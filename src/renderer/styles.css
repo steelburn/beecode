@@ -813,6 +813,22 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
   background: rgba(255, 255, 255, 0.06);
 }
 
+/* A row plus the actions that belong to the file it names. */
+.explorer-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.explorer-item .explorer-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.explorer-know {
+  flex: 0 0 auto;
+}
+
 .explorer-row.active {
   background: rgba(255, 255, 255, 0.1);
 }

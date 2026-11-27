@@ -739,6 +739,17 @@ async function changeWorkingDirectory(): Promise<void> {
   }
 }
 
+/**
+ * Whether a path is that folder or lives under it, compared the way Windows compares paths.
+ */
+function isInsideFolder(root: string, path?: string): boolean {
+  if (!path) return false;
+  const norm = (value: string) => value.trim().toLowerCase().replace(/[\\/]+$/, '');
+  const base = norm(root);
+  const target = norm(path);
+  return target === base || target.startsWith(`${base}\\`) || target.startsWith(`${base}/`);
+}
+
 async function openSession(sessionId: string): Promise<void> {
   const snapshot = await api.invoke('session.get', { sessionId });
   // Opening a session is what clears its "new output" flag; its transcript is re-read whole.
@@ -746,6 +757,13 @@ async function openSession(sessionId: string): Promise<void> {
   state.statuses[sessionId] = snapshot.status;
   state.current = snapshot;
   state.lastCwd = snapshot.cwd;
+  // The Files tab follows the session: one opened in another workspace lists *its* workspace,
+  // not the folder the app was last pointed at. Navigation inside one workspace is kept.
+  const sessionRoot = snapshot.workspace || snapshot.cwd;
+  if (sessionRoot && !isInsideFolder(sessionRoot, state.explorer.path)) {
+    state.explorer = { path: sessionRoot };
+    if (state.panel === 'explorer') void openExplorer(sessionRoot);
+  }
   state.entries = snapshot.entries;
   state.approval = snapshot.pendingApproval;
   state.question = undefined;
@@ -1958,7 +1976,6 @@ function renderPanels(): void {
 
   const explorerCallbacks = {
     open: (path?: string) => void openExplorer(path),
-    preview: (path: string) => void previewFile(path),
     openDoc: (path: string) => void openDocTab(path),
     addKnowledge: () => void addKnowledgeFolder(),
     removeKnowledge: (path: string) => void detachKnowledgeFolder(path),
@@ -1973,13 +1990,9 @@ function renderPanels(): void {
     createKnowledgeFolder: (path: string) => void createKnowledgeSubfolder(path),
     openSlate: (id: string, version?: number) => void openSlate(id, version),
     diffSlate,
-    removeSlate: (id: string) => void removeSlate(id),
-    promoteSlate: (id: string, version: number, path: string) => void promoteSlate(id, version, path),
+    removeSlate: (id: string) => removeSlate(id),
+    promoteSlate: (id: string, version: number, path: string) => promoteSlate(id, version, path),
     copyToKnowledge: (path: string) => void copyFileToKnowledge(path),
-    close: () => {
-      state.explorer = { ...state.explorer, file: undefined, view: undefined };
-      renderPanels();
-    },
     saveSchedule: async (input: ScheduleInput) => {
       const saved = await api.invoke('scheduler.save', input);
       state.schedules = saved.schedules;
@@ -1993,10 +2006,6 @@ function renderPanels(): void {
     runSchedule: async (id: string) => {
       const started = await api.invoke('scheduler.run', { id });
       return started.sessionId;
-    },
-    setView: (view: FileView) => {
-      state.explorer = { ...state.explorer, view };
-      renderPanels();
     },
   };
 
@@ -2078,7 +2087,11 @@ function renderPanels(): void {
         explorerCallbacks,
       );
     } else void openExplorer(state.explorer.path);
-  } else if (state.panel === 'slates') renderSlates(host, state.slates, state.slateError, callbacks);
+  } else if (state.panel === 'slates') {
+    // The slate actions live on the explorer handler set, not on the settings one: passing
+    // `callbacks` alone left Open, Remove and Promote silent no-ops.
+    renderSlates(host, state.slates, state.slateError, { ...callbacks, ...explorerCallbacks });
+  }
   else renderActivity(host, state.audit, callbacks);
 }
 
@@ -2313,15 +2326,13 @@ async function copyFileToKnowledge(path: string): Promise<void> {
 /** List one directory of the workspace; no path means the workspace root. */
 async function openExplorer(path?: string): Promise<void> {
   try {
-    const listing = await api.invoke('fs.list', path ? { path } : {});
+    const listing = await api.invoke('fs.list', { sessionId: state.current?.id, path });
     // `copyTarget`/`newFolder` belong to the panel, not to the folder being listed, so
     // navigating keeps them.
     state.explorer = {
       ...state.explorer,
       path: listing.path,
       listing,
-      file: undefined,
-      view: undefined,
       error: undefined,
     };
   } catch (error) {
@@ -2332,7 +2343,6 @@ async function openExplorer(path?: string): Promise<void> {
   if (state.panel === 'explorer') renderPanels();
 }
 
-/** Preview one file, clipped to the service's preview budget. */
 /* ------------------------------------------------------------ main-area tabs */
 
 const DOC_THEME_KEY = 'beecode.docTheme';
@@ -2398,6 +2408,8 @@ function renderMainArea(): void {
     // The gallery's Run/Stop switch and the document tab's live bar both paint from this.
     liveView: state.slateLive,
     liveOrigins: state.fileLiveOrigins,
+    // “Open live pages automatically”: a page’s scripts start with the tab.
+    autoLive: state.config?.features?.slateLiveByDefault !== false,
     sessionId: state.current?.id,
   });
 }
@@ -2420,11 +2432,10 @@ function activateMainTab(id: string): void {
   renderMainArea();
 }
 
-/** Open a file as a main-area tab, reusing the text the panel already fetched. */
+/** Open a file as a main-area tab: the main area is the only place a file is shown. */
 async function openDocTab(path: string): Promise<void> {
   try {
-    const file =
-      state.explorer.file?.path === path ? state.explorer.file : await api.invoke('fs.read', { path });
+    const file = await api.invoke('fs.read', { path, sessionId: state.current?.id });
     state.docs = openDoc(state.docs, file);
     renderMainArea();
   } catch (error) {
@@ -2491,16 +2502,6 @@ function toggleDocTheme(): void {
   state.docs = toggleTheme(state.docs);
   writeDocTheme(state.docs.theme);
   renderMainArea();
-}
-
-async function previewFile(path: string): Promise<void> {
-  try {
-    const file = await api.invoke('fs.read', { path });
-    state.explorer = { ...state.explorer, file, view: undefined, error: undefined };
-  } catch (error) {
-    state.explorer = { ...state.explorer, error: (error as Error).message };
-  }
-  if (state.panel === 'explorer') renderPanels();
 }
 
 /* ------------------------------------------------------------- workspace menu */

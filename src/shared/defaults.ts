@@ -67,7 +67,7 @@ export function defaultConfig(): BeeCodeConfig {
     // the directory the app happens to be installed in. Until the user picks a
     // folder the renderer shows the workspace setup step.
     workspace: { root: '', recent: [], restoreSession: true, knowledge: [] },
-    features: { goalTodo: true },
+    features: { goalTodo: true, slateLiveByDefault: true },
     tools: { disabled: [] },
     models: MODEL_PRESETS,
     defaultModelId: 'claude-sonnet',
@@ -302,6 +302,10 @@ export function normalizeFeatures(
 ): FeaturesConfig {
   return {
     goalTodo: typeof input?.goalTodo === 'boolean' ? input.goalTodo : fallback.goalTodo,
+    slateLiveByDefault:
+      typeof input?.slateLiveByDefault === 'boolean'
+        ? input.slateLiveByDefault
+        : fallback.slateLiveByDefault,
   };
 }
 

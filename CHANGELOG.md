@@ -4,6 +4,29 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **Fixed: Open in the Slates tab did nothing.** The gallery that paints above the document
+  area was handed the Settings callback set, while `openSlate`, `removeSlate` and
+  `promoteSlate` are registered on the explorer set: the tiles rendered, the click handler
+  ran, and no callback answered it. The gallery now receives both sets, so Open reads the
+  slate (`slate.read`) and lands it in the main area as a tab.
+- **A slate runs live as soon as it opens — as a setting.** `features.slateLiveByDefault`
+  (Settings, **Open live pages automatically**, on unless switched off) starts the page with
+  the origins the slate declared and keeps the Run bar and its origin editor out of the
+  layout, so the whole tab is the page. Off restores the explicit grant. A page started this
+  way is recorded per app run, so a repaint can neither restart it nor loop it; a failed run
+  is not retried behind the user’s back — the tab-strip switch is still there for that. Only
+  a slate starts itself: a workspace `.html` still asks for its Run, because opening a file
+  is not a grant to run what the file contains.
+- **The Files tab no longer carries its own little preview.** Clicking a file opens it where
+  documents live — a tab in the main area — instead of clipping a few lines into the narrow
+  panel and making the reader click again. `ExplorerState` drops `file` and `view`,
+  `ExplorerCallbacks` drops `preview` and `close`, and the in-panel preview renderer is gone.
+  Its header also carried the only *copy into knowledge* button, so that moved to the file
+  row it copies — `K+`, “Copy into a knowledge folder”.
+- **Workspace files follow the session you open.** `fs.list` and `fs.read` take the session
+  the panel belongs to, and the service resolves the path against that session’s workspace
+  before falling back to the configured root, so opening a session started elsewhere
+  re-points the Files tab at the folders it can actually reach.
 - **A dock tab closes on middle-click, and you can turn that off.** The tab strip treats
   button 1 the way a browser does: `mousedown` is swallowed — no Windows autoscroll cursor,
   no accidental pan while a middle-drag passes over the strip — and `auxclick` closes the

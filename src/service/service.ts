@@ -502,10 +502,18 @@ export class BeeCodeService {
         return this.workspaceState();
 
       case 'fs.list':
-        return this.listDirectory(typeof args.path === 'string' ? args.path : undefined);
+        // The Files tab follows the session, so a session named here widens the explorer to
+        // the workspace that session belongs to (see resolveExplorerPath).
+        return this.listDirectory(
+          typeof args.path === 'string' ? args.path : undefined,
+          this.sessionWorkspace(typeof args.sessionId === 'string' ? args.sessionId : undefined),
+        );
 
       case 'fs.read':
-        return this.readPreview(this.requireString(args, 'path'));
+        return this.readPreview(
+          this.requireString(args, 'path'),
+          this.sessionWorkspace(typeof args.sessionId === 'string' ? args.sessionId : undefined),
+        );
 
       case 'workspace.set': {
         const dir = resolve(this.requireString(args, 'path').trim());
@@ -968,8 +976,12 @@ export class BeeCodeService {
   /* -------------------------------------------------------------- explorer */
 
   /** True when `target` is one of the configured roots or lives below one of them. */
-  private isInsideRoots(target: string): boolean {
-    return [...this.workspaceRoots(), ...this.knowledgeRoots()]
+  private isInsideRoots(target: string, sessionRoot?: string): boolean {
+    return [
+      ...this.workspaceRoots(),
+      ...this.knowledgeRoots(),
+      ...(sessionRoot ? [sessionRoot] : []),
+    ]
       .map((root) => resolve(root))
       .some((root) => target === root || target.startsWith(`${root}${sep}`) || target.startsWith(`${root}/`));
   }
@@ -978,16 +990,29 @@ export class BeeCodeService {
    * Resolve a renderer-supplied path. The explorer is a read-only view of the workspace,
    * so it may walk the workspace root and the agent's working directory and nothing else.
    */
-  private resolveExplorerPath(input?: string): string {
-    const base = this.config.workspace.root || this.config.agent.workingDir;
+  private resolveExplorerPath(input?: string, sessionRoot?: string): string {
+    const base = sessionRoot || this.config.workspace.root || this.config.agent.workingDir;
     if (!base) throw new Error('no workspace is configured');
     const target = input?.trim() ? resolve(base, input) : resolve(base);
-    if (!this.isInsideRoots(target)) throw new Error(`path is outside the workspace: ${target}`);
+    if (!this.isInsideRoots(target, sessionRoot)) {
+      throw new Error(`path is outside the workspace: ${target}`);
+    }
     return target;
   }
 
-  private async listDirectory(input?: string): Promise<FsListing> {
-    const dir = this.resolveExplorerPath(input);
+  /**
+   * The workspace a session belongs to, so the Files tab can list it: the folder the session
+   * was created in, which stays put when its working directory moves inside it.
+   */
+  private sessionWorkspace(sessionId?: string): string | undefined {
+    if (!sessionId || !this.sessions.has(sessionId)) return undefined;
+    const session = this.sessions.get(sessionId);
+    const root = (session.workspace || session.cwd || '').trim();
+    return root ? resolve(root) : undefined;
+  }
+
+  private async listDirectory(input?: string, sessionRoot?: string): Promise<FsListing> {
+    const dir = this.resolveExplorerPath(input, sessionRoot);
     const dirents = await readdir(dir, { withFileTypes: true });
     const entries: FsEntry[] = [];
     for (const dirent of dirents.slice(0, FS_LIST_LIMIT)) {
@@ -1031,8 +1056,8 @@ export class BeeCodeService {
     }
   }
 
-  private async readPreview(input: string): Promise<FsFile> {
-    const path = this.resolveExplorerPath(input);
+  private async readPreview(input: string, sessionRoot?: string): Promise<FsFile> {
+    const path = this.resolveExplorerPath(input, sessionRoot);
     const info = await stat(path);
     if (!info.isFile()) throw new Error(`not a file: ${path}`);
     const office = officeFormat(basename(path));

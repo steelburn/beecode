@@ -1977,7 +1977,11 @@ export function renderSettings(
     ...config,
     agent: { ...config.agent },
     workspace: { ...config.workspace, root: config.workspace?.root ?? '', recent: [...(config.workspace?.recent ?? [])] },
-    features: { ...config.features, goalTodo: config.features?.goalTodo ?? true },
+    features: {
+      ...config.features,
+      goalTodo: config.features?.goalTodo ?? true,
+      slateLiveByDefault: config.features?.slateLiveByDefault ?? true,
+    },
     subagents: { ...config.subagents, cliAgents: (config.subagents.cliAgents ?? []).map((agent) => ({ ...agent })) },
     service: { ...config.service },
     desktop: { ...config.desktop },
@@ -2282,6 +2286,23 @@ export function renderSettings(
         toggle('Show the goal and the plan', draft.features.goalTodo, (checked) => {
           draft.features.goalTodo = checked;
           setNote('unsaved changes — press Save');
+        }),
+      ),
+    );
+
+    /* ----- slates ----- */
+    host.append(
+      h(
+        'div',
+        { class: 'card' },
+        h('h4', { text: 'Slates and live pages' }),
+        h('p', {
+          class: 'sub',
+          text: 'A slate version is HTML built by its own scripts, so it opens live: the scripts run in the slate sandbox and the page reaches only the origins the slate declares. The live bar is gone with this on \u2014 the page fills its whole tab.',
+        }),
+        toggle('Open live pages automatically', draft.features.slateLiveByDefault, (checked) => {
+          draft.features.slateLiveByDefault = checked;
+          setNote('unsaved changes \u2014 press Save');
         }),
       ),
     );

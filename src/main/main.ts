@@ -930,8 +930,10 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           };
           if (out.markdown && pick(out.markdown)) {
             out.markdownRendered = await waitFor(() => Boolean(document.querySelector('.explorer-rendered')), 20000);
-            out.toggle = Boolean(document.querySelector('.explorer-viewtoggle'));
-            const source = Array.from(document.querySelectorAll('.explorer-viewtoggle .btn')).find(
+            out.toggle = Boolean(document.querySelector('.doc-viewtoggle, .explorer-viewtoggle'));
+            const source = Array.from(
+              document.querySelectorAll('.doc-viewtoggle .doc-view, .explorer-viewtoggle .btn'),
+            ).find(
               (b) => (b.textContent || '').trim() === 'Source',
             );
             if (source) source.click();
@@ -991,9 +993,14 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
 
         mainArea: await (async () => {
           const out = { tab: false };
-          const opener = document.querySelector('.explorer-preview .btn[title^="Open in the main area"]');
+          // The file row is the opener: clicking it hands the file to the main area
+          // instead of previewing it in the panel.
+          const opener = Array.from(document.querySelectorAll(".explorer-row")).find(
+            (row) => !row.classList.contains("dir"),
+          );
           if (!opener) return { tab: false, opener: false };
           out.tab = true;
+          out.opener = "file-row";
           opener.click();
           const bodyOf = () => document.querySelector('#doc-pane .doc-body');
           out.strip = await waitFor(() => Boolean(document.querySelector('.view-tabs:not([hidden])')), 20000);
@@ -1032,19 +1039,22 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             () => (document.querySelector('.transcript')?.getBoundingClientRect().height ?? 0) > 0,
             20000,
           );
-          const closeButton = document.querySelector('.view-tabs .view-tab-close');
-          closeButton?.click();
+          const hadClosers = document.querySelectorAll(".view-tabs .view-tab-close").length > 0;
+          // Every file that was opened is a tab of its own, so close them all: the strip
+          // drains one button at a time.
+          for (let step = 0; step < 8; step += 1) {
+            const closer = document.querySelector(".view-tabs .view-tab-close");
+            if (!closer) break;
+            closer.click();
+            await waitFor(() => !document.querySelector(".view-tabs .view-tab-close"), 4000);
+          }
           // A Slates or Browser tab keeps the strip on screen after the document closes,
-          // so check the document tab itself: one was there to close, none is left and
-          // chat shows again. Without the first term a missing button would pass.
+          // so check the document tabs themselves: one was there to close, none is left
+          // and chat shows again. Without the first term a missing button would pass.
           out.closed =
-            Boolean(closeButton) &&
-            (await waitFor(
-              () =>
-                document.querySelectorAll('.view-tabs .view-tab-close').length === 0 &&
-                Boolean(document.querySelector('.workspace.view-chat')),
-              20000,
-            ));
+            hadClosers &&
+            document.querySelectorAll('.view-tabs .view-tab-close').length === 0 &&
+            Boolean(document.querySelector('.workspace.view-chat'));
           return out;
         })().catch((err) => ({ error: String(err) })),
         // Knowledge folders: attach a throwaway shelf, send the open file into it, create a
@@ -1068,8 +1078,11 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             Array.from(document.querySelectorAll(scope + ' button')).find(
               (b) => (b.textContent ?? '').trim() === text,
             );
+          const copyRow = document
+            .querySelector('.explorer-item .explorer-know')
+            ?.closest(".explorer-item");
           const copyName = (
-            document.querySelector('.explorer-preview .explorer-head .card-title')?.textContent ?? ''
+            copyRow?.querySelector('.explorer-name')?.textContent ?? ''
           ).trim();
           await window.beeCode.invoke('knowledge.add', { path: shelf, label: 'Smoke shelf' });
           const attached = await poll(
@@ -1081,7 +1094,7 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           ).trim();
           button('.explorer-knowledge-row', '[ ]')?.click();
           const starred = await poll(() => Boolean(button('.explorer-knowledge-row', '[*]')), 6000);
-          const copyButton = button('.explorer-preview .explorer-head', 'K+');
+          const copyButton = copyRow?.querySelector('.explorer-know');
           copyButton?.click();
           const copied = copyName
             ? await poll(async () => (await names(shelf)).includes(copyName), 8000)

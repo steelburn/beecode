@@ -82,6 +82,12 @@ export interface MainAreaView extends SlateGalleryView {
   liveOrigins?: Record<string, string[]>;
   /** The session on screen: a slate tab may only run a slate of the session it was opened in. */
   sessionId?: string;
+  /**
+   * `features.slateLiveByDefault`: start the page’s scripts as soon as the tab opens and
+   * leave the live bar out of the layout, so the body keeps the whole pane. The switch then
+   * lives in the tab strip.
+   */
+  autoLive?: boolean;
 }
 
 export interface MainAreaHost {
@@ -267,6 +273,10 @@ function renderDoc(
       binary: tab.binary,
       origins: view.liveOrigins?.[tab.path],
     });
+  // With `features.slateLiveByDefault` the page is live from the first paint, so the bar
+  // would spend height explaining a decision already made: the switch moves into the tab
+  // strip and the body keeps the whole pane.
+  const autoLive = Boolean(slate) && Boolean(target) && view.autoLive === true;
   clear(pane);
   const body = h('div', { class: `doc-body ${docThemeClass(state.theme)}` }, ...docPaneBody(tab));
   const head = h(
@@ -279,6 +289,7 @@ function renderDoc(
       h('span', { class: 'doc-path', text: tab.path, title: tab.path }),
     ),
     h('span', { class: 'doc-size', text: formatBytes(tab.size) }),
+    autoLive && target ? liveSwitch(target, view.liveView, handlers, body) : null,
     slateDocActions(tab, slate, handlers),
     canSwitchView(tab.kind) && !tab.binary ? viewToggle(tab, handlers, slate) : null,
     h('button', {
@@ -289,7 +300,11 @@ function renderDoc(
       on: { click: () => handlers.close(tab.path) },
     }),
   );
-  pane.append(head, ...(target ? [docLiveBar(target, view.liveView, handlers, body)] : []), body);
+  pane.append(
+    head,
+    ...(target && !autoLive ? [docLiveBar(target, view.liveView, handlers, body)] : []),
+    body,
+  );
   // Keep the native page on the body from now on: this render, and every relayout after it.
   liveStageSync = target
     ? () => handlers.boundsSlateLive(slateLiveBoundsOf(body.getBoundingClientRect()))
@@ -297,6 +312,91 @@ function renderDoc(
   // Republish the rectangle now when the page is already up: a fresh render has just moved
   // the body under a native view that does not reflow with the document by itself.
   if (docLiveHoldsLive(view.liveView, target)) liveStageSync?.();
+  // Measured after the append, so the body has a rectangle to publish as the page’s bounds.
+  if (autoLive && target) autoRunLive(target, view, handlers, body);
+}
+
+/** Live pages this app run started by itself, so a repaint cannot restart (or loop) one. */
+const autoLiveStarted = new Set<string>();
+
+/** One tab’s live page, named so a second version of the slate is a different page. */
+function liveKey(target: DocLiveTarget): string {
+  return target.kind === 'slate'
+    ? `slate:${target.sessionId ?? ''}:${target.id}:v${target.version}`
+    : `file:${target.path}`;
+}
+
+/**
+ * Put the tab’s page live without asking: the setting *is* the grant, so a slate gets the
+ * origins it declares and a plain file reaches nothing.
+ */
+async function runLive(
+  target: DocLiveTarget,
+  handlers: MainAreaHandlers,
+  stage: HTMLElement,
+): Promise<void> {
+  const bounds = slateLiveBoundsOf(stage.getBoundingClientRect());
+  if (target.kind === 'file') {
+    handlers.runFileLive(target.path, target.text, [...target.origins], bounds);
+    return;
+  }
+  // The store refuses a run it holds no consent for, so record the grant the setting stands for.
+  await handlers.setSlateLive(target.id, true, [...target.origins], target.sessionId);
+  handlers.runSlateLive(target.id, target.version, bounds, target.sessionId);
+}
+
+/**
+ * Start the live page once per tab and version. A failed run is not retried by itself: it
+ * publishes its error, and the tab-strip switch is there for a deliberate second try.
+ */
+function autoRunLive(
+  target: DocLiveTarget,
+  view: MainAreaView,
+  handlers: MainAreaHandlers,
+  stage: HTMLElement,
+): void {
+  if (docLiveHoldsLive(view.liveView, target)) return;
+  const key = liveKey(target);
+  if (autoLiveStarted.has(key)) return;
+  autoLiveStarted.add(key);
+  // A tab that was just built has no layout yet, so measure on the next frame — and the tab
+  // may be gone by then (another one opened, the pane repainted), in which case nothing runs.
+  requestAnimationFrame(() => {
+    if (!stage.isConnected) return;
+    void runLive(target, handlers, stage);
+  });
+}
+
+/**
+ * The one control the automatic mode keeps: a switch in the tab strip, where it costs the page
+ * no height. Running it stops; otherwise it runs the page (again) by hand.
+ */
+function liveSwitch(
+  target: DocLiveTarget,
+  liveView: SlateLiveState | undefined,
+  handlers: MainAreaHandlers,
+  stage: HTMLElement,
+): HTMLElement {
+  const running = docLiveHoldsLive(liveView, target);
+  const failed = !running && !liveView?.visible && Boolean(liveView?.error);
+  const label = running ? '■ Live' : failed ? '↻ Live' : '▶ Live';
+  const title = running
+    ? 'Stop the live page'
+    : failed
+      ? `Run the page again — the last run failed: ${liveView?.error ?? ''}`
+      : 'Run this page live in its sandbox';
+  return h('button', {
+    type: 'button',
+    class: `btn ghost small doc-live-switch${running ? ' running' : ''}`,
+    text: label,
+    title,
+    on: {
+      click: () => {
+        if (running) handlers.stopSlateLive();
+        else void runLive(target, handlers, stage);
+      },
+    },
+  });
 }
 
 /**

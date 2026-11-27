@@ -453,6 +453,12 @@ export interface WorkspaceConfig {
 export interface FeaturesConfig {
   /** Goal + to-do planning tools and the panel above the composer. */
   goalTodo: boolean;
+  /**
+   * Run a slate page’s own scripts as soon as its tab opens, and keep the live bar out of the
+   * layout. The setting stands for the consent the bar would ask for: the slate sandbox,
+   * and only the origins the slate itself declares.
+   */
+  slateLiveByDefault: boolean;
 }
 
 /**
@@ -911,8 +917,8 @@ export interface RpcRequests {
     params: { from: string; to: string; overwrite?: boolean };
     result: { path: string };
   };
-  'fs.list': { params: { path?: string }; result: FsListing };
-  'fs.read': { params: { path: string }; result: FsFile };
+  'fs.list': { params: { path?: string; sessionId?: string }; result: FsListing };
+  'fs.read': { params: { path: string; sessionId?: string }; result: FsFile };
   'goal.set': { params: { sessionId: string; text: string }; result: SessionSnapshot };
   'goal.clear': { params: { sessionId: string }; result: SessionSnapshot };
   'todo.list': { params: { sessionId: string }; result: { todos: TodoItem[] } };

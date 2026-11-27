@@ -1,12 +1,5 @@
-import type { FsFile, FsListing, KnowledgeFolder } from '../shared/protocol';
+import type { FsListing, KnowledgeFolder } from '../shared/protocol';
 import { clear, h } from './dom';
-import { canShowFile, mountFileView } from './fileView';
-import {
-  canSwitchView,
-  defaultView,
-  fileKind,
-  type FileView,
-} from './preview';
 
 /**
  * The workspace explorer: a read-only view of the folders under the workspace root.
@@ -20,10 +13,6 @@ export interface ExplorerState {
   /** Directory currently listed; undefined until the first listing arrives. */
   path?: string;
   listing?: FsListing;
-  /** Previewed file, if the user opened one. */
-  file?: FsFile;
-  /** Rendered or raw text; left out means the file kind's default view. */
-  view?: FileView;
   /** Last failure, shown in place of the listing. */
   error?: string;
   /** Read-only knowledge folders the workspace can consult (shared with other workspaces). */
@@ -37,13 +26,7 @@ export interface ExplorerState {
 export interface ExplorerCallbacks {
   /** List a directory; without a path the service lists the workspace root. */
   open: (path?: string) => void;
-  /** Preview a file. */
-  preview: (path: string) => void;
-  /** Close the preview and keep the listing. */
-  close: () => void;
-  /** Switch the preview between the rendered view and the raw source. */
-  setView: (view: FileView) => void;
-  /** Open the previewed file as a tab in the main area. */
+  /** Open a file as a tab in the main area — the only place a file is shown. */
   openDoc: (path: string) => void;
   /** Attach a folder as shared read-only knowledge. */
   addKnowledge: () => void;
@@ -112,17 +95,36 @@ export function renderExplorer(host: HTMLElement, state: ExplorerState, cb: Expl
     for (const entry of listing.entries) {
       list.append(
         h(
-          'button',
-          {
-            class: `explorer-row${entry.dir ? ' dir' : ''}${entry.path === state.file?.path ? ' active' : ''}`,
-            type: 'button',
-            title: entry.path,
-            on: { click: () => (entry.dir ? cb.open(entry.path) : cb.preview(entry.path)) },
-          },
-          h('span', { class: 'explorer-icon', text: entry.dir ? '▸' : '·' }),
-          h('span', { class: 'explorer-name', text: entry.name }),
-          entry.link ? h('span', { class: 'explorer-tag', text: 'link' }) : null,
-          entry.size === undefined ? null : h('span', { class: 'explorer-size', text: formatBytes(entry.size) }),
+          'div',
+          { class: 'explorer-item' },
+          h(
+            'button',
+            {
+              class: `explorer-row${entry.dir ? ' dir' : ''}`,
+              type: 'button',
+              title: entry.path,
+              // A file is read in the main area, never in a pane this narrow: the tab there
+              // has the room a table, a log or a picture needs.
+              on: { click: () => (entry.dir ? cb.open(entry.path) : cb.openDoc(entry.path)) },
+            },
+            h('span', { class: 'explorer-icon', text: entry.dir ? '▸' : '·' }),
+            h('span', { class: 'explorer-name', text: entry.name }),
+            entry.link ? h('span', { class: 'explorer-tag', text: 'link' }) : null,
+            entry.size === undefined
+              ? null
+              : h('span', { class: 'explorer-size', text: formatBytes(entry.size) }),
+          ),
+          // Copying a workspace file into a knowledge folder used to sit on the in-tab
+          // preview header; the file is right here, so the button is too.
+          entry.dir
+            ? null
+            : h('button', {
+                class: 'btn ghost small explorer-know',
+                type: 'button',
+                text: 'K+',
+                title: 'Copy into a knowledge folder',
+                on: { click: () => cb.copyToKnowledge(entry.path) },
+              }),
         ),
       );
     }
@@ -132,83 +134,8 @@ export function renderExplorer(host: HTMLElement, state: ExplorerState, cb: Expl
     card.append(list);
   }
 
-  if (state.file) card.append(renderPreview(state.file, state, cb));
   card.append(renderKnowledge(state, cb));
   host.append(card);
-}
-
-/*
- * One file at a time. Every view — picture, PDF, table, log, Markdown, source — comes from
- * `mountFileView`, the same entry point the document tab uses, so the peek and the tab
- * always agree. Markdown and HTML open rendered and can be flipped to the raw source; only
- * those two offer the switch.
- */
-function renderPreview(file: FsFile, state: ExplorerState, cb: ExplorerCallbacks): HTMLElement {
-  const kind = fileKind(file.name);
-  const view = file.binary ? 'source' : (state.view ?? defaultView(kind));
-  const body = h('div', { class: 'explorer-preview-body' });
-  // The panel peeks at one file: a picture, a PDF, a table or a log gets its own view,
-  // text is rendered or shown as source, and a binary file with no viewer is only named.
-  if (canShowFile(file)) {
-    body.append(mountFileView(file, { view }));
-  } else {
-    body.append(h('div', { class: 'explorer-empty', text: 'Binary file — no text preview.' }));
-  }
-  return h(
-    'div',
-    { class: 'explorer-preview' },
-    h(
-      'div',
-      { class: 'explorer-head' },
-      h('div', { class: 'card-title', text: file.name, title: file.path }),
-      h('span', { class: 'explorer-size', text: formatBytes(file.size) }),
-      canSwitchView(kind) && !file.binary
-        ? h(
-            'div',
-            { class: 'explorer-viewtoggle', role: 'group', title: 'View mode' },
-            ...(['rendered', 'source'] as FileView[]).map((mode) =>
-              h('button', {
-                class: `btn ghost small${mode === view ? ' active' : ''}`,
-                type: 'button',
-                text: mode === 'rendered' ? 'Rendered' : 'Source',
-                title: mode === 'rendered' ? 'Show the rendered file' : 'Show the raw text',
-                on: { click: () => cb.setView(mode) },
-              }),
-            ),
-          )
-        : null,
-      // The panel is 240px wide: it peeks at a file, the main area is where one is read.
-      !canShowFile(file)
-        ? null
-        : h('button', {
-            class: 'btn ghost small',
-            type: 'button',
-            text: '⤢',
-            title: 'Open in the main area as a tab',
-            on: { click: () => cb.openDoc(file.path) },
-          }),
-      (state.copyTarget ?? state.knowledge?.[0]?.path) && !isInsideKnowledge(file.path, state)
-        ? h('button', {
-            class: 'btn ghost small',
-            type: 'button',
-            text: 'K+',
-            title: 'Copy into the selected knowledge folder (read-only there)',
-            on: { click: () => cb.copyToKnowledge(file.path) },
-          })
-        : null,
-      h('button', {
-        class: 'btn ghost small',
-        type: 'button',
-        text: '✕',
-        title: 'Close the preview',
-        on: { click: () => cb.close() },
-      }),
-    ),
-    file.truncated
-      ? h('div', { class: 'explorer-empty', text: 'Preview clipped — open the file in an editor to see the rest.' })
-      : null,
-    body,
-  );
 }
 
 /**
@@ -305,15 +232,6 @@ function renderKnowledge(state: ExplorerState, cb: ExplorerCallbacks): HTMLEleme
   }
 
   return section;
-}
-
-/** True when `path` already lives in one of the knowledge folders (nothing to copy). */
-function isInsideKnowledge(path: string, state: ExplorerState): boolean {
-  const normalized = path.replace(/\\/g, '/').toLowerCase();
-  return (state.knowledge ?? []).some((folder) => {
-    const root = folder.path.replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '');
-    return normalized === root || normalized.startsWith(`${root}/`);
-  });
 }
 
 /** Sizes are read at a glance, so a compact power-of-two form beats the exact byte count. */
