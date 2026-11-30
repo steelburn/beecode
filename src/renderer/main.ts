@@ -2417,6 +2417,9 @@ function renderMainArea(): void {
     // “Open live pages automatically”: a page’s scripts start with the tab.
     autoLive: state.config?.features?.slateLiveByDefault !== false,
     sessionId: state.current?.id,
+    // The middle mouse button closes a document tab here too — off when the user turned it
+    // off for the dock, so a single setting governs both strips.
+    middleClickClosesTabs: state.config?.browser?.middleClickClosesTabs !== false,
   });
 }
 

@@ -11,6 +11,7 @@ import {
   docThemeClass,
   emptyDocTabs,
   isDocId,
+  middleClickCloses,
   openDoc,
   setDocView,
   toggleTheme,
@@ -110,4 +111,11 @@ test('tab ids distinguish documents from the two fixed views', () => {
   assert.equal(isDocId(CHAT_TAB), false);
   assert.equal(isDocId(BROWSER_TAB), false);
   assert.equal(activeDoc(emptyDocTabs()), undefined);
+});
+
+test('the middle button closes a tab only where that setting is on', () => {
+  assert.equal(middleClickCloses(true, 1), true);
+  assert.equal(middleClickCloses(false, 1), false);
+  assert.equal(middleClickCloses(true, 0), false);
+  assert.equal(middleClickCloses(true, 2), false);
 });

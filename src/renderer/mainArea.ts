@@ -7,6 +7,7 @@ import {
   activeDoc,
   docId,
   docThemeClass,
+  middleClickCloses,
   type DocTab,
   type DocTabsState,
   type DocTheme,
@@ -78,6 +79,11 @@ diffSlate(id: string, from: number, to: number): Promise<SlateDiff>;
 /** Everything below the strip needs besides the tab state itself. */
 export interface MainAreaView extends SlateGalleryView {
   browserVisible: boolean;
+  /**
+   * `config.browser.middleClickClosesTabs`: the middle mouse button closes a document tab,
+   * exactly like a tab in the dock's strip. Off leaves the ✕ as the only way to close.
+   */
+  middleClickClosesTabs?: boolean;
   /** Origins granted the last time a plain file ran live, keyed by path, so a repaint keeps them. */
   liveOrigins?: Record<string, string[]>;
   /** The session on screen: a slate tab may only run a slate of the session it was opened in. */
@@ -173,7 +179,12 @@ function renderStrip(
         ]
       : []),
     ...state.tabs.map((tab) =>
-      docTabButton(tab, state.active === docId(tab.path), handlers),
+      docTabButton(
+        tab,
+        state.active === docId(tab.path),
+        handlers,
+        view.middleClickClosesTabs === true,
+      ),
     ),
   ];
   if (view.browserVisible) {
@@ -228,7 +239,13 @@ function tabButton(
   );
 }
 
-function docTabButton(tab: DocTab, active: boolean, handlers: MainAreaHandlers): HTMLElement {
+function docTabButton(
+  tab: DocTab,
+  active: boolean,
+  handlers: MainAreaHandlers,
+  middleClickClosesTab: boolean,
+): HTMLElement {
+  const close = (): void => handlers.close(tab.path);
   return h(
     'div',
     {
@@ -236,6 +253,16 @@ function docTabButton(tab: DocTab, active: boolean, handlers: MainAreaHandlers):
       role: 'tab',
       title: tab.path,
       dataset: { tab: docId(tab.path) },
+      // `auxclick`, not `mousedown`: a middle press that turns into a strip scroll must not
+      // take the tab with it. preventDefault also stops Windows' middle-click autoscroll.
+      on: {
+        auxclick: (event) => {
+          const click = event as MouseEvent;
+          if (!middleClickCloses(middleClickClosesTab, click.button)) return;
+          click.preventDefault();
+          close();
+        },
+      },
     },
     h('button', {
       type: 'button',
@@ -248,7 +275,7 @@ function docTabButton(tab: DocTab, active: boolean, handlers: MainAreaHandlers):
       class: 'view-tab-close',
       title: `Close ${tab.name}`,
       text: '✕',
-      on: { click: () => handlers.close(tab.path) },
+      on: { click: close },
     }),
   );
 }

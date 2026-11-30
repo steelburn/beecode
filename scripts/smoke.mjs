@@ -9,7 +9,9 @@
 //     open would make this child quit before it checks anything — hence a private
 //     --user-data-dir.
 // The Electron binary is also invoked directly instead of through a shell shim.
-import { spawnSync } from 'node:child_process';
+// The run is time-boxed and killed as a tree: a probe that never finishes must not leave
+// an Electron process (and whatever it put on screen) behind for the user to clean up.
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,17 +45,51 @@ const userDataDir = join(root, 'dist-test', 'smoke-user-data');
 const reportPath = join(root, 'dist-test', 'smoke-report.json');
 rmSync(reportPath, { force: true });
 
-const result = spawnSync(exe, ['.', '--smoke', `--user-data-dir=${userDataDir}`], {
-  encoding: 'utf8',
+const SMOKE_TIMEOUT_MS = 240_000;
+
+/** Kill the child and everything it started: the gpu, renderer and utility processes are
+ *  not reachable from the node child handle. */
+function killTree(pid) {
+  if (!pid) return;
+  if (process.platform === 'win32') {
+    spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    return;
+  }
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    /* already gone */
+  }
+}
+
+const child = spawn(exe, ['.', '--smoke', `--user-data-dir=${userDataDir}`], {
   env,
   cwd: root,
+  stdio: ['ignore', 'pipe', 'pipe'],
+  windowsHide: true,
 });
-if (result.stderr) process.stderr.write(result.stderr);
+let stderr = '';
+child.stderr.on('data', (chunk) => {
+  stderr += chunk.toString('utf8');
+});
+const timer = setTimeout(() => {
+  console.error(`[smoke] no exit after ${SMOKE_TIMEOUT_MS / 1000}s — killing the run`);
+  killTree(child.pid);
+}, SMOKE_TIMEOUT_MS);
+const status = await new Promise((done) => {
+  child.on('error', (error) => {
+    console.error(`[smoke] could not start ${exe}: ${error.message}`);
+    done(null);
+  });
+  child.on('exit', (code) => done(code));
+});
+clearTimeout(timer);
+if (stderr) process.stderr.write(stderr);
 
 // The child also writes its report to disk: a consoleless parent gets nothing from stdio,
 // and that report is the whole point of the run.
 if (!existsSync(reportPath)) {
-  console.error(`[smoke] no report written (child exit ${result.status ?? 'null'})`);
+  console.error(`[smoke] no report written (child exit ${status ?? 'null'})`);
   process.exit(1);
 }
 
@@ -425,4 +461,4 @@ if (!ok) {
   process.exit(1);
 }
 
-process.exit(result.status ?? 0);
+process.exit(status ?? 0);

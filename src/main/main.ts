@@ -21,6 +21,15 @@ import { ServiceSupervisor } from './serviceSupervisor';
 
 const isDev = process.env.NODE_ENV === 'development';
 /**
+ * `electron . --smoke` is the offline boot gate. It drives a real renderer, so the window
+ * has to exist and paint — but it must never *appear*. A window that pops up over the
+ * user's editors, takes the focus away from them, or stays parked on top when a probe hangs
+ * is a bug in the gate, not an acceptable side effect of running it.
+ */
+const isSmoke = process.argv.includes('--smoke');
+/** Far enough off every monitor that a painted smoke window is never seen. */
+const SMOKE_ORIGIN = -32000;
+/**
  * The only workspace override is the environment. It is deliberately NOT `process.cwd()`:
  * in a packaged app that is the installation directory, and beeCode must never adopt it
  * silently. With no override the renderer shows the workspace setup step until the user
@@ -204,7 +213,9 @@ async function bootstrap(): Promise<void> {
   });
 
   createWindow();
-  createTray();
+  // No tray in a smoke run: the tray icon outlives the check, and a hung probe would leave
+  // an icon behind that has to be hunted down instead of a window that can be closed.
+  if (!isSmoke) createTray();
   scheduleUpdateChecks();
 
   // The background service starts independently of the window — closing the UI keeps
@@ -213,7 +224,7 @@ async function bootstrap(): Promise<void> {
   if (ok) await refreshBrowserConfig();
   if (!ok) console.error('[main] agent service failed to start — see ~/.beecode/logs/service.log');
 
-  if (process.argv.includes('--smoke')) {
+  if (isSmoke) {
     await runSmokeCheck(ok);
     return;
   }
@@ -308,6 +319,9 @@ function createWindow(): void {
     minWidth: 980,
     minHeight: 620,
     show: false,
+    // A smoke run paints off screen with no taskbar button: it still needs a display
+    // surface, it does not need to be in the user's way.
+    ...(isSmoke ? { x: SMOKE_ORIGIN, y: SMOKE_ORIGIN, skipTaskbar: true } : {}),
     backgroundColor: '#0d1016',
     title: 'beeCode',
     autoHideMenuBar: true,
@@ -325,7 +339,11 @@ function createWindow(): void {
     },
   });
 
-  mainWindow.once('ready-to-show', () => mainWindow?.show());
+  // `showInactive` in a smoke run: no activation, no focus theft from whatever the user is
+  // typing in, and no window at the front of the z-order.
+  mainWindow.once('ready-to-show', () =>
+    isSmoke ? mainWindow?.showInactive() : mainWindow?.show(),
+  );
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
@@ -401,7 +419,7 @@ async function refreshBrowserConfig(): Promise<void> {
 function scheduleUpdateChecks(): void {
   if (!app.isPackaged && process.env.BEECODE_UPDATE_CHECK !== 'force') return;
   // The smoke run is an offline gate; a check that leaves the machine would be a flaky one.
-  if (process.argv.includes('--smoke')) return;
+  if (isSmoke) return;
   const later = (ms: number) => {
     (setTimeout(() => void updates.check(), ms) as unknown as { unref?: () => void }).unref?.();
   };

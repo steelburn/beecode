@@ -133,6 +133,16 @@ export function docThemeClass(theme: DocTheme): string {
 }
 
 /** The document behind the active tab, if the active tab is one. */
+/**
+ * Whether a click on a tab should close it: the middle button closes, like a desktop
+ * browser, but only where the user kept `config.browser.middleClickClosesTabs` on. Both
+ * strips (the dock's and this one) ask the same question, so the setting can only be
+ * honoured once — and a left click can never fall through to a close.
+ */
+export function middleClickCloses(enabled: boolean, button: number): boolean {
+  return enabled && button === 1;
+}
+
 export function activeDoc(state: DocTabsState): DocTab | undefined {
   return state.tabs.find((tab) => docId(tab.path) === state.active);
 }

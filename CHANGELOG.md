@@ -4,6 +4,17 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **The smoke gate no longer disturbs the desktop.** `electron . --smoke` paints off screen
+  (created at -32000/-32000, `showInactive()` instead of `show()`, no taskbar button) and
+  skips the tray icon, so running the tests can no longer put a window over the user's
+  editors or take their focus. `npm run smoke` is also time-boxed now (4 minutes) and kills
+  the child *tree* with `taskkill /T /F` when it expires, instead of blocking forever and
+  leaving an Electron process to be killed by hand.
+- **Middle-click closes a document tab.** The main-area strip (Chat · Slates · documents ·
+  Browser) now answers the same `config.browser.middleClickClosesTabs` switch as the browser
+  dock: the middle button closes, `auxclick` so a middle-press that becomes a strip scroll
+  does not, and the default is prevented so Windows' autoscroll stays out of it.
+
 - **The topbar is drawn, not typed.** The workspace, column, terminal, browser and
   settings controls (plus both column reveal handles) now use inline stroke SVGs instead
   of Unicode glyphs, so they share one stroke weight and stay crisp at any zoom. The
