@@ -19,7 +19,7 @@
  * *before* the input is dispatched, so the user sees what the agent is about to do instead
  * of watching the page change under them.
  */
-import { BrowserWindow, Menu, WebContentsView, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, Menu, WebContentsView, type MenuItemConstructorOptions } from 'electron';
 import type {
   BrowserAction,
   BrowserBounds,
@@ -28,7 +28,9 @@ import type {
   BrowserPanelCommand,
   BrowserSnapshot,
   BrowserState,
+  BrowserUserAgentPreset,
 } from '../../shared/browser';
+import { browserUserAgent } from '../../shared/browser';
 import { OFFSCREEN_ORIGIN, OFFSCREEN_SIZE, SURFACE_ACTIONS, surfaceTarget } from './surface';
 import type { BrowserConfig } from '../../shared/protocol';
 import { agentBootstrapSource, AGENT_WORLD_ID } from './agentScript';
@@ -55,6 +57,8 @@ interface Tab {
   title: string;
   loading: boolean;
   lastUsed: number;
+  /** UA preset this tab presents; the agent can change it, closing the tab resets it. */
+  userAgentPreset: BrowserUserAgentPreset;
 }
 
 interface Point {
@@ -97,7 +101,7 @@ const KEY_CODES: Record<string, { key: string; code: string; vk: number; text?: 
 };
 
 /** Actions whose result carries a fresh snapshot, so the agent sees the effect immediately. */
-const SNAPSHOT_ACTIONS = new Set(['open', 'navigate', 'click', 'type', 'key', 'back', 'forward', 'reload']);
+const SNAPSHOT_ACTIONS = new Set(['open', 'navigate', 'click', 'type', 'key', 'back', 'forward', 'reload', 'user-agent']);
 
 /** Time a parked page gets to lay out and produce a frame before input is dispatched at it. */
 const OFFSCREEN_SETTLE_MS = 90;
@@ -135,6 +139,7 @@ export class BrowserHost {
       middleClickClosesTabs: this.opts.config().middleClickClosesTabs,
       tabs,
       activeTabId: this.activeId,
+      userAgent: this.activeTab()?.userAgentPreset ?? this.opts.config().userAgent,
       cursor: { enabled: this.cursorOn(), label: this.lastAction?.label },
       lastAction: this.lastAction,
       lastDownload: this.lastDownload,
@@ -320,6 +325,17 @@ export class BrowserHost {
         tab.view.webContents.reload();
         await this.settle(tab);
         return await this.result(params, tab, `reloaded ${tab.url}`);
+      }
+      case 'user-agent': {
+        const tab = this.requireActive(params.tabId);
+        const preset = params.userAgent ?? this.opts.config().userAgent;
+        tab.userAgentPreset = preset;
+        tab.view.webContents.setUserAgent(browserUserAgent(preset, app.userAgentFallback));
+        // The page's own `navigator.userAgent` was fixed when it loaded, so the reload is what
+        // makes the switch take effect — and that is the whole point of making it.
+        tab.view.webContents.reload();
+        await this.settle(tab);
+        return await this.result(params, tab, `user agent is now ${preset}`);
       }
       case 'screenshot': {
         const tab = this.requireActive(params.tabId);
@@ -572,6 +588,7 @@ export class BrowserHost {
         session: browserSession({
             persistSession: config.persistSession,
             workspace: this.opts.workspaceRoot?.(),
+            userAgent: config.userAgent,
             onDownload: (download) => {
               this.lastDownload = download;
               // A download is the only file a page can produce, so say where it landed (or
@@ -603,6 +620,7 @@ export class BrowserHost {
       title: '',
       loading: false,
       lastUsed: Date.now(),
+      userAgentPreset: config.userAgent,
     };
     const contents = view.webContents;
 

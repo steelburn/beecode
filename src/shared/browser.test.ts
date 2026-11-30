@@ -1,0 +1,41 @@
+/**
+ * User-agent presets: the dock has to look like the Chrome it actually is.
+ *
+ * The bug these pin down is Electron's own UA, which ends in `Electron/31.0.0` and
+ * `beecode/0.1.5` — the exact tokens Cloudflare, Google sign-in and most bot walls reject.
+ */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { BROWSER_USER_AGENT_PRESETS, browserUserAgent, isBrowserUserAgentPreset } from './browser';
+
+const ELECTRON_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ' +
+  'beecode/0.1.5 Chrome/126.0.6478.234 Electron/31.3.1 Safari/537.36';
+
+test('user agent: the chrome preset carries no Electron product tokens', () => {
+  const ua = browserUserAgent('chrome', ELECTRON_UA);
+  assert.doesNotMatch(ua, /Electron\//);
+  assert.doesNotMatch(ua, /beecode\//);
+  assert.match(ua, /^Mozilla\/5\.0 \([^)]+\) AppleWebKit\/537\.36/);
+  assert.match(ua, /Chrome\/\d+\.0\.0\.0 Safari\/537\.36$/);
+});
+
+test('user agent: the mobile preset asks for the mobile site', () => {
+  const ua = browserUserAgent('chrome-mobile', ELECTRON_UA);
+  assert.match(ua, /Android/);
+  assert.match(ua, /Mobile Safari\/537\.36$/);
+  assert.doesNotMatch(ua, /Electron\//);
+});
+
+test('user agent: the native preset keeps Electron string untouched', () => {
+  assert.equal(browserUserAgent('native', ELECTRON_UA), ELECTRON_UA);
+});
+
+test('user agent: only the known presets are accepted', () => {
+  assert.deepEqual(BROWSER_USER_AGENT_PRESETS, ['chrome', 'chrome-mobile', 'native']);
+  for (const preset of BROWSER_USER_AGENT_PRESETS) assert.equal(isBrowserUserAgentPreset(preset), true);
+  // A model-supplied UA string is a header-injection surface: it must not validate.
+  assert.equal(isBrowserUserAgentPreset('Mozilla/5.0 (evil)'), false);
+  assert.equal(isBrowserUserAgentPreset(''), false);
+  assert.equal(isBrowserUserAgentPreset(undefined), false);
+});

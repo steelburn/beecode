@@ -114,3 +114,17 @@ test('normalizeConfig gives an older config an empty tool switch list', () => {
   delete (raw as Partial<BeeCodeConfig>).tools;
   assert.deepEqual(normalizeConfig(raw).tools.disabled, []);
 });
+
+test('normalizeConfig replaces an unknown browser user agent instead of passing it through', () => {
+  const junk = {
+    ...defaultConfig(),
+    browser: { ...defaultConfig().browser, userAgent: 'curl/8.4.0' as never },
+  };
+  assert.equal(normalizeConfig(junk).browser.userAgent, 'chrome');
+
+  const kept = {
+    ...defaultConfig(),
+    browser: { ...defaultConfig().browser, userAgent: 'chrome-mobile' as const },
+  };
+  assert.equal(normalizeConfig(kept).browser.userAgent, 'chrome-mobile');
+});

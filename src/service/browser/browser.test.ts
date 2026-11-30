@@ -209,3 +209,13 @@ test('controller: an interaction is judged against the page the tab is on', asyn
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('browser policy: switching the user agent is a known action that follows requireApproval', () => {
+  const policy = browserOn((browser) => {
+    browser.allowAnyHost = true;
+    browser.requireApproval = true;
+  });
+  const decision = policy.evaluateBrowser('https://example.com', 'user-agent');
+  assert.equal(decision.allowed, true);
+  assert.equal(decision.requiresApproval, true);
+});

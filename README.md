@@ -143,7 +143,7 @@ A loopback Base URL (Ollama, LM Studio) may still run keyless.
 | Drive a UI | `desktop_invoke`, `desktop_set_value`, `desktop_type`, `desktop_hotkey` |
 | Work with files | `fs_list`, `fs_read`, `fs_write`, `fs_search`, `fs_mkdir`, `fs_delete`, `fs_move` |
 | Run allow-listed commands | `shell_run` |
-| Browse the web (sandboxed, AI cursor) | `browser_open`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_key`, `browser_scroll`, `browser_wait`, `browser_tabs`, `browser_screenshot`, `browser_close` |
+| Browse the web (sandboxed, AI cursor) | `browser_open`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_key`, `browser_scroll`, `browser_wait`, `browser_tabs`, `browser_screenshot`, `browser_user_agent`, `browser_close` |
 | Delegate | `subagent_delegate`, `agents_list`, `subagent_list`, `subagent_cancel` |
 | Remember | `todo_write` / `todo_read`, `memory_write` / `memory_read`, `ask_user` |
 

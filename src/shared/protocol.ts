@@ -1,3 +1,4 @@
+import type { BrowserUserAgentPreset } from './browser';
 import type { SlateDiff } from './slateDiff';
 import type { SlateSubmission, SlateSubmitError, SlateSubmitSchema } from './slateSubmit';
 import type { SlateRecipeStep } from './slateRecipe';
@@ -391,6 +392,12 @@ export interface BrowserConfig {
   middleClickClosesTabs: boolean;
   /** Let pages run scripts. Off turns the browser into a text-only viewer. */
   allowScripts: boolean;
+  /**
+   * User agent every dock tab presents. `chrome` (the default) drops the `Electron/…` and
+   * `<app>/…` product tokens that bot walls reject; `native` keeps Electron's own string.
+   * The agent may switch it per tab at runtime through `browser_user_agent`.
+   */
+  userAgent: BrowserUserAgentPreset;
 }
 
 /** One external coding-agent CLI as persisted in config.json. */

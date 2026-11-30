@@ -4,6 +4,17 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **The internal browser stops announcing itself as Electron.** Electron appends
+  `Electron/31.0.0` and `beecode/0.1.5` to its user agent, and those two tokens are exactly
+  what Cloudflare, Google sign-in and most bot walls reject — so the dock now presents a
+  stock Chrome UA. New `browser.userAgent` setting (`chrome` by default, `native` for
+  Electron's own string), picked in Settings → Internal browser.
+- **The agent can switch the user agent itself when a site insists.** New
+  `browser_user_agent` tool with `chrome`, `chrome-mobile` and `native` presets: it sets the
+  UA for one tab and reloads, goes through the same approval gate as any other mutating
+  browser action, appears in the audit log as `browser-act`, and is gone when the tab
+  closes. Presets only — the model never supplies raw UA text.
+
 - **The smoke gate no longer disturbs the desktop.** `electron . --smoke` paints off screen
   (created at -32000/-32000, `showInactive()` instead of `show()`, no taskbar button) and
   skips the tray icon, so running the tests can no longer put a window over the user's

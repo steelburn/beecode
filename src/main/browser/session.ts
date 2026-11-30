@@ -20,9 +20,9 @@
  * combination is what makes "the page cannot touch the OS" true rather than aspirational.
  */
 import { createHash } from 'node:crypto';
-import { session, type Session } from 'electron';
+import { app, session, type Session } from 'electron';
 import { reserveDownloadPath } from './downloads';
-import type { BrowserDownloadInfo } from '../../shared/browser';
+import { browserUserAgent, type BrowserDownloadInfo, type BrowserUserAgentPreset } from '../../shared/browser';
 
 /** Schemes a page may load. Everything else is cancelled before it hits the network. */
 const ALLOWED_SCHEME = /^(https?|wss?|data|blob|about):/i;
@@ -37,6 +37,11 @@ export interface BrowserSessionOptions {
    * folder never sees the logins of another: persistence is per workspace, not per app.
    */
   workspace?: string;
+  /**
+   * User agent the partition presents. `chrome` unless the user kept Electron's own string;
+   * the agent may still switch a single tab at runtime (`browser_user_agent`).
+   */
+  userAgent?: BrowserUserAgentPreset;
   /**
    * Called once per page download. A download is the only way a page writes to the machine,
    * so it is reported rather than performed silently, and the UI/agent can say where the file
@@ -61,6 +66,9 @@ export function browserPartition(options: BrowserSessionOptions): string {
 export function browserSession(options: BrowserSessionOptions): Session {
   const partition = browserPartition(options);
   const ses = session.fromPartition(partition);
+  // Kept outside `harden` on purpose: hardening is once per partition, but the UA follows the
+  // config and the agent's per-tab switches, so it is re-applied on every call.
+  ses.setUserAgent(browserUserAgent(options.userAgent ?? 'chrome', app.userAgentFallback));
   if (hardened.has(partition)) return ses;
   hardened.add(partition);
   harden(ses, options);

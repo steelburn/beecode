@@ -10,7 +10,7 @@
  * for this tier instead of `desktop_*`, and that a ref from `browser_snapshot` is the
  * handle it should click with.
  */
-import type { BrowserExecParams } from '../../shared/browser';
+import { BROWSER_USER_AGENT_PRESETS, isBrowserUserAgentPreset, type BrowserExecParams } from '../../shared/browser';
 import type { ToolContext, ToolDefinition, ToolResult } from '../../shared/tools';
 import { BrowserController, formatSnapshot } from '../browser/controller';
 import type { PolicyEngine } from '../policy';
@@ -300,6 +300,40 @@ export function browserTools(deps: BrowserToolDeps): ToolDefinition[] {
         const blocked = unavailable(controller);
         if (blocked) return blocked;
         return run(ctx, 'browser_screenshot', { action: 'screenshot', tabId: str(args, 'tabId') });
+      },
+    },
+    {
+      name: 'browser_user_agent',
+      description:
+        'Change the user agent the internal browser presents and reload the page. Reach for this only when a ' +
+        'site refuses to work — "unsupported browser", "checking your browser", a block page — and say why in ' +
+        'your reply. Presets: chrome (desktop Chrome, the default), chrome-mobile (asks for the mobile site), ' +
+        "native (Electron's own string, which is what those walls usually reject). The switch is per tab and " +
+        'is gone when the tab closes.',
+      mutating: true,
+      group: 'browser',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          preset: {
+            type: 'string',
+            enum: [...BROWSER_USER_AGENT_PRESETS],
+            description: 'Which user agent to present.',
+          },
+          tabId: { type: 'string', description: 'Tab to switch (defaults to the active tab).' },
+        },
+        required: ['preset'],
+        additionalProperties: false,
+      },
+      preview: gate('user-agent', (args) => `Present the browser as ${str(args, 'preset') || 'the default user agent'}`),
+      async handler(args, ctx) {
+        const blocked = unavailable(controller);
+        if (blocked) return blocked;
+        const preset = str(args, 'preset');
+        if (!isBrowserUserAgentPreset(preset)) {
+          return errorResult(`unknown user agent preset "${preset}"`, { presets: BROWSER_USER_AGENT_PRESETS });
+        }
+        return run(ctx, 'browser_user_agent', { action: 'user-agent', tabId: str(args, 'tabId'), userAgent: preset });
       },
     },
     {

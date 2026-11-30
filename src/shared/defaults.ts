@@ -11,6 +11,7 @@ import type {
   ToolsConfig,
   WorkspaceConfig,
 } from './protocol';
+import { isBrowserUserAgentPreset } from './browser';
 import { POLICY_DOCUMENT_VERSION } from './protocol';
 
 /**
@@ -90,6 +91,7 @@ export function defaultConfig(): BeeCodeConfig {
       showCursor: true,
       middleClickClosesTabs: true,
       allowScripts: true,
+      userAgent: 'chrome',
     },
     subagents: {
       enabled: true,
@@ -415,6 +417,9 @@ function normalizeBrowser(input: BrowserConfig | undefined, fallback: BrowserCon
     maxTabs: Number.isFinite(requested) ? Math.min(Math.max(requested, 1), 12) : fallback.maxTabs,
     homeUrl: (merged.homeUrl ?? '').trim() || fallback.homeUrl,
     middleClickClosesTabs: merged.middleClickClosesTabs !== false,
+    // An unknown preset would leave every tab on Electron's own UA, which is the failure
+    // this setting exists to avoid — so junk falls back to 'chrome' rather than through.
+    userAgent: isBrowserUserAgentPreset(merged.userAgent) ? merged.userAgent : fallback.userAgent,
   };
 }
 

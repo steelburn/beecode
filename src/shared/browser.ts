@@ -29,6 +29,7 @@ export type BrowserAction =
   | 'back'
   | 'forward'
   | 'reload'
+  | 'user-agent'
   | 'screenshot'
   | 'tabs'
   | 'close';
@@ -46,6 +47,7 @@ export const BROWSER_ACTIONS: BrowserAction[] = [
   'back',
   'forward',
   'reload',
+  'user-agent',
   'screenshot',
   'tabs',
   'close',
@@ -62,11 +64,58 @@ export const BROWSER_MUTATING_ACTIONS: BrowserAction[] = [
   'back',
   'forward',
   'reload',
+  'user-agent',
   'close',
 ];
 
 export function isMutatingBrowserAction(action: BrowserAction): boolean {
   return BROWSER_MUTATING_ACTIONS.includes(action);
+}
+
+/* ----------------------------------------------------------------- user agent */
+
+/**
+ * User-agent presets the dock may present.
+ *
+ * The string itself is built here rather than passed in by the model: a free-form UA would
+ * be a header-injection surface, and the one thing that actually needs fixing is that
+ * Electron appends `Electron/31.0.0` and `<app>/0.1.5` to its own UA — exactly the tokens
+ * bot walls key on. So `chrome` is the default and `native` is the way back.
+ */
+export type BrowserUserAgentPreset = 'chrome' | 'chrome-mobile' | 'native';
+
+export const BROWSER_USER_AGENT_PRESETS: BrowserUserAgentPreset[] = ['chrome', 'chrome-mobile', 'native'];
+
+export function isBrowserUserAgentPreset(value: unknown): value is BrowserUserAgentPreset {
+  return typeof value === 'string' && BROWSER_USER_AGENT_PRESETS.includes(value as BrowserUserAgentPreset);
+}
+
+/** Chrome reports `<major>.0.0.0`; the full Chromium build number would give itself away. */
+function chromeMajor(): string {
+  const version = typeof process === 'undefined' ? '' : (process.versions?.chrome ?? '');
+  const major = version.split('.')[0];
+  return /^\d+$/.test(major) ? major : '126';
+}
+
+/** The platform token a real Chrome on this machine would send. */
+function platformToken(): string {
+  const platform = typeof process === 'undefined' ? 'win32' : process.platform;
+  if (platform === 'darwin') return 'Macintosh; Intel Mac OS X 10_15_7';
+  if (platform === 'linux') return 'X11; Linux x86_64';
+  return 'Windows NT 10.0; Win64; x64';
+}
+
+/**
+ * The UA string a preset presents. `native` returns `fallback` untouched, i.e. Electron's
+ * own string — what a site that actually wants `Electron/…` would expect.
+ */
+export function browserUserAgent(preset: BrowserUserAgentPreset, fallback: string): string {
+  if (preset === 'native') return fallback;
+  const chrome = `AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeMajor()}.0.0.0`;
+  if (preset === 'chrome-mobile') {
+    return `Mozilla/5.0 (Linux; Android 14; Pixel 8) ${chrome} Mobile Safari/537.36`;
+  }
+  return `Mozilla/5.0 (${platformToken()}) ${chrome} Safari/537.36`;
 }
 
 /* --------------------------------------------------------------- observations */
@@ -126,6 +175,8 @@ export interface BrowserState {
   middleClickClosesTabs: boolean;
   tabs: BrowserTabInfo[];
   activeTabId?: string;
+  /** UA preset the active tab presents, so a switch the agent made is visible here. */
+  userAgent?: BrowserUserAgentPreset;
   /** Where the AI cursor overlay is drawn on the current page. */
   cursor: { enabled: boolean; label?: string };
   /** Last action the agent ran, so the UI can say what is happening. */
@@ -172,6 +223,8 @@ export interface BrowserExecParams {
   timeoutMs?: number;
   /** Set false to skip the automatic post-action snapshot (saves tokens on long pages). */
   includeSnapshot?: boolean;
+  /** UA preset for `user-agent`; defaults to `config.browser.userAgent`. */
+  userAgent?: BrowserUserAgentPreset;
 }
 
 export interface BrowserExecResult {

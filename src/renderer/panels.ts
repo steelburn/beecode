@@ -1980,6 +1980,21 @@ function renderConfigCards(draft: BeeCodeConfig, note: Note): HTMLElement[] {
         'https://example.com',
       ),
     ),
+    settingsField(
+      'User agent',
+      settingsChoice(
+        [
+          { value: 'chrome', label: 'Chrome (recommended)' },
+          { value: 'chrome-mobile', label: 'Chrome, mobile' },
+          { value: 'native', label: 'Electron (native)' },
+        ],
+        draft.browser.userAgent ?? 'chrome',
+        (next) => {
+          draft.browser.userAgent = next;
+          touch();
+        },
+      ),
+    ),
   );
 
   const subagentCard = h(
