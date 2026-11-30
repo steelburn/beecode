@@ -4,6 +4,16 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **An OCR plugin, with the model as fallback.** `ocr_image` reads the text out of an
+  image and works down a chain of engines: `tesseract` (word confidence included, so a
+  weak pass is detectable), then the Windows OCR engine — `Windows.Media.Ocr`, already on
+  Windows 10+, driven through a small PowerShell shim — and only then the configured
+  model, which is handed the image directly. A tier that fails, or that returns too little
+  text or too low a confidence, escalates instead of answering with half-read garbage;
+  `engine: "local"` refuses to spend tokens and `engine: "llm"` skips the local tiers.
+  Plugins can now reach the model at all: the contract grew `api.llm` and an `llm:invoke`
+  permission. It is one-shot by design — a prompt and optional images in, text out, no
+  streaming and no tool calls — and the service runs it on the calling session's preset.
 - **A project skill can be made global.** A skill under `<workspace>/.beecode/skills` only
   existed in that workspace. The Skills panel now shows a *Make global* button on those
   rows: it copies the whole folder — scripts and references included — into

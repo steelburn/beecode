@@ -17,13 +17,14 @@ PDF, write a workbook — and the work is small enough not to deserve its own pr
 
 ## Starter plugins
 
-Three plugins are bundled with the build (`src/plugins/builtin`) and active by default:
+Four plugins are bundled with the build (`src/plugins/builtin`) and active by default:
 
 | Plugin | Tool | What it does | Permissions |
 | --- | --- | --- | --- |
 | `pdf-viewer` | `pdf_open` | Opens a PDF in the internal viewer window (reused per file), optionally at a page. Read-only, never prompts for approval. | `files:read`, `pdf:view` |
 | `pdf-generator` | `pdf_generate` | Renders Markdown or an HTML document to a PDF through Chromium `printToPDF`. A3/A4/A5/Letter/Legal/Tabloid, landscape, background printing, margins. | `files:read`, `files:write`, `pdf:render` |
 | `table-export` | `excel_export` | Writes rows (arrays or objects) or a CSV/TSV string to a real `.xlsx` — OOXML, frozen bold header, column widths, no dependency. A `.csv` path falls back to delimited text. | `files:write` |
+| `ocr` | `ocr_image` | Reads the text out of an image — screenshot, photo, scanned page. `tesseract` first, then the Windows OCR engine, and only when the local pass is empty or low-confidence the vision model; `engine: "local"` never calls the model, `engine: "llm"` skips the local tiers. | `files:read`, `llm:invoke` |
 
 They exist to be read as much as used: each one is ~150 lines and shows the whole
 contract (manifest, `activate`, schema, permission use, in-band errors).
@@ -156,6 +157,7 @@ Copy-Item -Recurse resources\sample-plugin "$env:USERPROFILE\.beecode\plugins\md
 | `files:write` | `api.fs.writeText` / `writeBuffer` / `assertWrite`, and `api.host.call('pdf/render', …)` |
 | `pdf:view` | `api.host.call('pdf/open', …)` |
 | `pdf:render` | `api.host.call('pdf/render', …)` — the write also needs `files:write` |
+| `llm:invoke` | `api.llm.complete` — see [The model](#the-model) |
 
 Anything not in this list is dropped at load time, so a typo in `permissions` narrows
 access rather than widening it. Calling a gated function without the permission throws —
@@ -169,6 +171,23 @@ workspace-only policy applies to plugins too. Host calls are audited with action
 A host method that writes is not a way around that: `pdf/render` demands `files:write`
 on top of `pdf:render`, and `pdf_generate` calls `api.fs.assertWrite` before it creates
 the target directory, so a denied path is refused before anything reaches the disk.
+
+### The model
+
+| Member | Notes |
+| --- | --- |
+| `api.llm.available` | False when no model is configured, or the manifest does not declare `llm:invoke`. Check it before offering a model-backed tool. |
+| `api.llm.model` | The model id the host would call, for meta and logs. |
+| `api.llm.complete(request, ctx)` | `{ system?, prompt, images?: [{ mime, data }], maxTokens?, temperature? }` in, the assistant text out. |
+
+`api.llm` is small on purpose. It runs on the preset the calling session uses (the tool
+context carries the session id) and returns plain text: no streaming, no tool calls, no
+conversation history — a plugin cannot take over the agent loop, it can only ask the model
+about its own input. `images` are base64 payloads without the `data:` prefix, and the model
+has to support vision; that call fails in band when it does not, so a plugin must degrade
+instead of assuming it worked. The `ocr` starter uses exactly that: local OCR first, the
+model only when nothing readable came out, and `engine: "local"` to refuse the model
+outright.
 
 ### Host methods
 

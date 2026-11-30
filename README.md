@@ -66,9 +66,11 @@ Three extension points sit beside the built-in tools:
 
 - **Plugins** — bundled starters plus any folder you drop into `~/.beecode/plugins/`: a
   `plugin.json` manifest and a CommonJS module, no build step. A plugin adds tools and
-  reaches the outside world only through the permissions its manifest declares. Three ship
+  reaches the outside world only through the permissions its manifest declares. Four ship
   with the app — a PDF viewer (`pdf_open`), a Markdown/HTML → PDF generator
-  (`pdf_generate`) and an Excel exporter (`excel_export`) — and every plugin can be
+  (`pdf_generate`), an Excel exporter (`excel_export`) and an OCR reader (`ocr_image`),
+  which reads an image with local OCR and falls back to the vision model when the local
+  pass comes up short — and every plugin can be
   enabled or disabled in the **Plugins** card of the **MCP & skills** section of Settings.
 - **MCP servers** — point `mcpServers` in `~/.beecode/config.json` at any Model Context
   Protocol server (stdio or streamable HTTP); its tools appear as `mcp__<server>__<tool>`

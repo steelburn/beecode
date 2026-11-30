@@ -125,7 +125,7 @@ the reverse direction (`HostCall`) and the main process answers it.
 
 `src/plugins` is a third extension point beside MCP servers and skills: an in-process
 CommonJS module that contributes tools. The starters live in `src/plugins/builtin/`
-(`pdf_open`, `pdf_generate`, `excel_export`); user plugins load from
+(`pdf_open`, `pdf_generate`, `excel_export`, `ocr_image`); user plugins load from
 `~/.beecode/plugins/<id>/` (`plugin.json` plus the `main` it names, no build step).
 Full contract and config: [docs/plugins.md](docs/plugins.md).
 

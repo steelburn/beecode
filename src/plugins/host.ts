@@ -16,6 +16,7 @@ import {
   type PluginApi,
   type PluginDefinition,
   type PluginHostMethod,
+  type PluginLlmBridge,
   type PluginManifest,
   type PluginModule,
 } from './types';
@@ -35,6 +36,8 @@ export interface PluginHostOptions {
   audit: () => AuditLog;
   /** Bound by the transport; absent when the service runs headless. */
   hostCall: () => HostCall | undefined;
+  /** Backs `api.llm`. Absent means no model is wired and the API reports unavailable. */
+  llm?: PluginLlmBridge;
   /** Names the core registry already uses. */
   reservedNames: () => string[];
 }
@@ -257,6 +260,15 @@ export class PluginHost {
           throw new Error(`plugin "${id}" registered "${tool.name}" twice`);
         }
         plugin.tools.push(this.wrap(plugin, tool));
+      },
+      llm: {
+        available: Boolean(this.options.llm) && declared.has('llm:invoke'),
+        model: this.options.llm?.model,
+        complete: async (request, ctx) => {
+          require('llm:invoke', 'call the model');
+          if (!this.options.llm) throw new Error('no model is configured — api.llm is unavailable');
+          return this.options.llm.complete(request, ctx);
+        },
       },
       fs: {
         resolve: (ctx, path) => (isAbsolute(path) ? resolve(path) : resolve(ctx.cwd, path)),

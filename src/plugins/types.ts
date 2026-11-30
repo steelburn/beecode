@@ -23,6 +23,7 @@ export const PLUGIN_PERMISSIONS: readonly PluginPermission[] = [
   'files:write',
   'pdf:view',
   'pdf:render',
+  'llm:invoke',
 ] as const;
 
 /** Host methods a plugin may reach, each gated by the permission listed below. */
@@ -84,6 +85,38 @@ export interface PluginLogger {
   error(message: string): void;
 }
 
+/** One-shot model call a plugin may make through `api.llm`. */
+export interface PluginLlmRequest {
+  /** Instructions that frame the call: role, tone, output format. */
+  system?: string;
+  /** The question about the input. */
+  prompt: string;
+  /** Images attached to the prompt (base64 payloads without the `data:` prefix). */
+  images?: Array<{ mime: string; data: string }>;
+  maxTokens?: number;
+  temperature?: number;
+}
+
+/**
+ * Permission-gated access to the configured model (`llm:invoke`).
+ *
+ * Deliberately one-shot: a plugin asks a question and gets text back. It cannot stream,
+ * call tools or see the conversation, so a plugin cannot take over the agent loop.
+ */
+export interface PluginLlmApi {
+  /** False when no model is wired, or the manifest does not declare `llm:invoke`. */
+  readonly available: boolean;
+  /** Model id the host would call — for meta and logs. */
+  readonly model?: string;
+  complete(request: PluginLlmRequest, ctx: ToolContext): Promise<string>;
+}
+
+/** Service-side bridge that backs `api.llm`. */
+export interface PluginLlmBridge {
+  model?: string;
+  complete(request: PluginLlmRequest, ctx: ToolContext): Promise<string>;
+}
+
 export interface PluginApi {
   readonly manifest: Readonly<PluginManifest>;
   readonly log: PluginLogger;
@@ -91,6 +124,7 @@ export interface PluginApi {
   registerTool(tool: ToolDefinition): void;
   readonly fs: PluginFsApi;
   readonly host: PluginHostApi;
+  readonly llm: PluginLlmApi;
 }
 
 /** A plugin as the host knows it: manifest plus the activation hooks. */

@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { inflateRawSync } from 'node:zlib';
 import type { HostCall } from '../shared/browser';
-import type { PluginsConfig } from '../shared/protocol';
+import type { PluginPermission, PluginsConfig } from '../shared/protocol';
 import type { ToolContext, ToolDefinition } from '../shared/tools';
 import type { AuditLog } from '../service/audit';
 import type { Logger } from '../service/logger';
@@ -26,6 +26,7 @@ import {
   okResult,
   PLUGIN_API_VERSION,
   type PluginDefinition,
+  type PluginLlmBridge,
 } from './types';
 import { buildXlsx, columnName, crc32, sheetName } from './xlsx';
 import { parseDelimited, toCsv, toMatrix } from './builtin/tableExport';
@@ -60,6 +61,7 @@ function hostWith(
     policy?: PolicyEngine;
     reserved?: string[];
     hostCall?: HostCall;
+    llm?: PluginLlmBridge;
   } = {},
 ): PluginHost {
   return new PluginHost({
@@ -69,6 +71,7 @@ function hostWith(
     policy: () => options.policy ?? allowPolicy,
     audit: () => ({ record() {} }) as unknown as AuditLog,
     hostCall: () => options.hostCall,
+    llm: options.llm,
     reservedNames: () => options.reserved ?? [],
   });
 }
@@ -119,15 +122,16 @@ test('the bundled starters register their tools under the plugins group', async 
   await host.start();
   try {
     const info = host.info();
-    assert.deepEqual(info.map((plugin) => plugin.id).sort(), ['pdf-generator', 'pdf-viewer', 'table-export']);
+    assert.deepEqual(info.map((plugin) => plugin.id).sort(), ['ocr', 'pdf-generator', 'pdf-viewer', 'table-export']);
     assert.ok(info.every((plugin) => plugin.enabled && !plugin.error && plugin.source === 'builtin'));
 
     const tools = host.toolDefinitions();
-    assert.deepEqual(tools.map((tool) => tool.name).sort(), ['excel_export', 'pdf_generate', 'pdf_open']);
+    assert.deepEqual(tools.map((tool) => tool.name).sort(), ['excel_export', 'ocr_image', 'pdf_generate', 'pdf_open']);
     assert.ok(tools.every((tool) => tool.group === 'plugins'));
     // Nothing that only reads may be blocked behind an approval.
     assert.equal(tools.find((tool) => tool.name === 'pdf_open')?.mutating, false);
     assert.equal(tools.find((tool) => tool.name === 'excel_export')?.mutating, true);
+    assert.equal(tools.find((tool) => tool.name === 'ocr_image')?.mutating, false);
   } finally {
     await host.stop();
   }
@@ -589,7 +593,7 @@ test('every bundled plugin declares the permissions its tools actually reach for
   // tool turns it into an in-band failure (or swallowed it — that was the pdf:view gap). Scan the
   // sources so drift is caught statically instead of by a silently degraded tool.
   const dir = join(process.cwd(), 'src', 'plugins', 'builtin');
-  const files = (await readdir(dir)).filter((name) => name.endsWith('.ts') && name !== 'index.ts');
+  const files = (await readdir(dir)).filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts') && name !== 'index.ts');
   assert.ok(files.length > 0, `no bundled plugin sources under ${dir}`);
 
   const seen: string[] = [];
@@ -728,4 +732,79 @@ test('an entry point outside the plugin directory is refused', async () => {
     );
     await assert.rejects(() => loadExternalPlugin(pluginDir), /escapes the plugin directory/);
   });
+});
+
+/* ---------------------------------------------------------------------- api.llm */
+
+/** A plugin whose only tool calls `api.llm`, plus what the API reported at activate. */
+function llmProbe(permissions: PluginPermission[]) {
+  const state: { available?: boolean; model?: string } = {};
+  const plugin: PluginDefinition = {
+    source: 'builtin',
+    manifest: { id: 'llm-probe', name: 'LLM probe', version: '1.0.0', description: 'Probes api.llm.', permissions },
+    activate(api) {
+      state.available = api.llm.available;
+      state.model = api.llm.model;
+      api.registerTool({
+        name: 'llm_probe',
+        description: 'Calls api.llm.complete.',
+        mutating: false,
+        group: 'plugins',
+        inputSchema: { type: 'object', properties: {} },
+        summarize: () => 'Call api.llm',
+        handler: async (_args, ctx) => okResult(await api.llm.complete({ prompt: 'Transcribe this' }, ctx)),
+      });
+    },
+  };
+  return { plugin, state };
+}
+
+test('api.llm needs both a wired model and the llm:invoke permission', async () => {
+  const bridge = {
+    model: 'test-model',
+    calls: 0,
+    async complete(request: { prompt: string }) {
+      this.calls += 1;
+      return `model saw: ${request.prompt}`;
+    },
+  };
+
+  // No permission: the API says so up front and the call is refused in band.
+  const denied = llmProbe([]);
+  const deniedHost = hostWith({ builtins: [denied.plugin], llm: bridge });
+  await deniedHost.start();
+  const deniedTool = deniedHost.toolDefinitions()[0]!;
+  assert.equal(denied.state.available, false);
+  const refused = await deniedTool.handler({}, context(process.cwd()));
+  assert.equal(refused.failed, true);
+  assert.match(refused.content, /llm:invoke/);
+  assert.equal(bridge.calls, 0);
+  await deniedHost.stop();
+
+  // Permission + bridge: the call goes through with the plugin's own request.
+  const allowed = llmProbe(['llm:invoke']);
+  const allowedHost = hostWith({ builtins: [allowed.plugin], llm: bridge });
+  await allowedHost.start();
+  const allowedTool = allowedHost.toolDefinitions()[0]!;
+  assert.equal(allowed.state.available, true);
+  assert.equal(allowed.state.model, 'test-model');
+  const result = await allowedTool.handler({}, context(process.cwd()));
+  assert.equal(result.content, 'model saw: Transcribe this');
+  assert.equal(bridge.calls, 1);
+  await allowedHost.stop();
+});
+
+test('api.llm reports unavailable when the service wired no model', async () => {
+  const { plugin, state } = llmProbe(['llm:invoke']);
+  const host = hostWith({ builtins: [plugin] });
+  await host.start();
+  try {
+    assert.equal(state.available, false);
+    assert.equal(state.model, undefined);
+    const unwired = await host.toolDefinitions()[0]!.handler({}, context(process.cwd()));
+    assert.equal(unwired.failed, true);
+    assert.match(unwired.content, /no model/);
+  } finally {
+    await host.stop();
+  }
 });

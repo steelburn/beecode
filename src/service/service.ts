@@ -32,7 +32,10 @@ import type { HostCall } from '../shared/browser';
 import { paths } from '../shared/tools';
 import { BUILTIN_PLUGINS } from '../plugins/builtin';
 import { PluginHost } from '../plugins/host';
+import type { PluginLlmBridge } from '../plugins/types';
 import { AuditLog } from './audit';
+import { streamChat } from './llm/client';
+import type { LlmMessage } from './llm/types';
 import { SchedulerRunner } from './scheduler/runner';
 import { ScheduleStore } from './scheduler/store';
 import { BrowserController } from './browser/controller';
@@ -211,6 +214,7 @@ export class BeeCodeService {
     this.plugins = new PluginHost({
       plugins: () => this.config.plugins ?? { enabled: true, allowExternal: true, dirs: [], disabled: [] },
       builtins: BUILTIN_PLUGINS,
+      llm: this.pluginLlmBridge(),
       log: this.log,
       policy: () => this.policy,
       audit: () => this.audit,
@@ -362,6 +366,44 @@ export class BeeCodeService {
       },
       mcpServers: normalizeMcpServers({ ...base.mcpServers, ...(loaded.mcpServers ?? {}) }),
       skills: { ...base.skills, ...(loaded.skills ?? {}) },
+    };
+  }
+
+  /**
+   * Backs `api.llm` for plugins: one non-streaming completion. It runs on the model the
+   * calling session uses — the tool context carries the session id — and otherwise on the
+   * first configured preset, the same choice the agent loop makes.
+   */
+  private pluginLlmBridge(): PluginLlmBridge {
+    const presetFor = (sessionId?: string) => {
+      const model = sessionId && this.sessions?.has(sessionId) ? this.sessions.get(sessionId).model : undefined;
+      return this.config.models.find((candidate) => candidate.id === model) ?? this.config.models[0];
+    };
+    return {
+      get model() {
+        return presetFor()?.model;
+      },
+      complete: async (request, ctx) => {
+        const preset = presetFor(ctx.sessionId);
+        if (!preset) throw new Error('no model is configured — add one in Settings');
+        const messages: LlmMessage[] = [];
+        if (request.system) messages.push({ role: 'system', content: request.system });
+        messages.push({ role: 'user', content: request.prompt, images: request.images });
+        let text = '';
+        for await (const chunk of streamChat({
+          preset,
+          messages,
+          tools: [],
+          temperature: request.temperature ?? 0,
+          maxTokens: request.maxTokens ?? 1200,
+          signal: ctx.signal,
+        })) {
+          if (chunk.type === 'text') text += chunk.text;
+        }
+        const trimmed = text.trim();
+        if (!trimmed) throw new Error('the model returned no text');
+        return trimmed;
+      },
     };
   }
 
