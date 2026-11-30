@@ -30,7 +30,7 @@ import type {
   BrowserState,
   BrowserUserAgentPreset,
 } from '../../shared/browser';
-import { browserUserAgent } from '../../shared/browser';
+import { browserUserAgent, isBrowserUserAgentPreset } from '../../shared/browser';
 import { OFFSCREEN_ORIGIN, OFFSCREEN_SIZE, SURFACE_ACTIONS, surfaceTarget } from './surface';
 import type { BrowserConfig } from '../../shared/protocol';
 import { agentBootstrapSource, AGENT_WORLD_ID } from './agentScript';
@@ -329,11 +329,22 @@ export class BrowserHost {
       case 'user-agent': {
         const tab = this.requireActive(params.tabId);
         const preset = params.userAgent ?? this.opts.config().userAgent;
+        // Presets only, and never raw UA text: reject anything else at this boundary so
+        // the tab cannot record a preset that was not the one actually applied.
+        if (!isBrowserUserAgentPreset(preset)) {
+          return {
+            ok: false,
+            action,
+            tabId: tab.id,
+            error: `unknown user agent preset: ${String(preset)} (use chrome, chrome-mobile or native)`,
+          };
+        }
         tab.userAgentPreset = preset;
         tab.view.webContents.setUserAgent(browserUserAgent(preset, app.userAgentFallback));
-        // The page's own `navigator.userAgent` was fixed when it loaded, so the reload is what
-        // makes the switch take effect — and that is the whole point of making it.
-        tab.view.webContents.reload();
+        // navigator.userAgent is fixed per document, so the switch only takes effect on the
+        // next load. A reload is not enough: it re-creates the document from the cached block
+        // page and leaves it on screen (measured), so the tab is re-navigated instead.
+        await tab.view.webContents.loadURL(tab.url);
         await this.settle(tab);
         return await this.result(params, tab, `user agent is now ${preset}`);
       }

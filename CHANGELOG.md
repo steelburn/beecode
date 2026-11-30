@@ -11,9 +11,15 @@ All notable changes to beeCode will be documented in this file.
   Electron's own string), picked in Settings → Internal browser.
 - **The agent can switch the user agent itself when a site insists.** New
   `browser_user_agent` tool with `chrome`, `chrome-mobile` and `native` presets: it sets the
-  UA for one tab and reloads, goes through the same approval gate as any other mutating
-  browser action, appears in the audit log as `browser-act`, and is gone when the tab
-  closes. Presets only — the model never supplies raw UA text.
+  UA for one tab and re-navigates, goes through the same approval gate as any other
+  mutating browser action, appears in the audit log as `browser-act`, and is gone when the
+  tab closes. The re-navigation is deliberate: reload() is answered from cache and leaves
+  the block page on screen (measured), so the tab is requested again. Presets only — the
+  model never supplies raw UA text, and an unknown preset is refused at the host boundary
+  instead of being recorded. Verified against WhatsApp Web: its "To use WhatsApp, update
+  Chrome" wall is gone and the QR login renders. Note `chrome-mobile` is the wrong choice on
+  a desktop dock - WhatsApp answers it with "go to web.whatsapp.com from a browser on your
+  computer".
 
 - **The smoke gate no longer disturbs the desktop.** `electron . --smoke` paints off screen
   (created at -32000/-32000, `showInactive()` instead of `show()`, no taskbar button) and
