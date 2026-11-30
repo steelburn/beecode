@@ -141,6 +141,7 @@ export const RENDERER_METHODS: RpcMethod[] = [
   'skill.reload',
   'skill.install',
   'skill.remove',
+  'skill.promote',
   'skill.read',
   'slate.list',
   'slate.read',

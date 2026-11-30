@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { readdir, readFile, rm } from 'node:fs/promises';
+import { cp, copyFile, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { SkillInfo } from '../../shared/protocol';
 import { paths } from '../../shared/tools';
@@ -99,6 +99,55 @@ export class SkillStore {
     const target = folder === resolve(root.dir) ? file : folder;
     await rm(target, { recursive: true, force: true });
     return { removed: target, skills: await this.load(options) };
+  }
+
+  /**
+   * Copies a project skill into the user root, so it follows every workspace.
+   *
+   * The whole folder that holds the `SKILL.md` is copied — scripts and references come
+   * along — to `~/.beecode/skills/<name>`. An existing global skill of the same name is
+   * replaced only when `overwrite` is set, and it is deleted first so no stale file
+   * survives the copy. A skill that already lives in the user root is refused instead of
+   * being copied onto itself, and so is a record that points outside every scan root.
+   */
+  async promote(
+    name: string,
+    options: SkillScanOptions,
+    opts: { overwrite?: boolean } = {},
+  ): Promise<{ name: string; path: string; skills: SkillInfo[] }> {
+    // Resolve the name against the disk, not the last scan: a skill added since then is
+    // promotable without waiting for a reload.
+    await this.load(options);
+    const record = this.get(name);
+    if (!record) throw new Error(`no skill named "${name}"`);
+
+    const file = resolve(record.info.path);
+    const root = this.roots(options).find((entry) => within(entry.dir, file));
+    if (!root) throw new Error(`"${name}" is outside the skill folders — refusing to copy it`);
+    if (root.source === 'user') {
+      throw new Error(`"${record.info.name}" is already global in ${root.dir}`);
+    }
+
+    const targetRoot = join(paths().home, 'skills');
+    const target = join(targetRoot, slug(record.info.name));
+    if (existsSync(target)) {
+      if (!opts.overwrite) {
+        throw new Error(`a global skill named "${record.info.name}" already exists`);
+      }
+      await rm(target, { recursive: true, force: true });
+    }
+    await mkdir(targetRoot, { recursive: true });
+
+    if (dirname(file) === resolve(root.dir)) {
+      // A flat `<root>/<name>.md` becomes `<user>/skills/<name>/SKILL.md`.
+      await mkdir(target, { recursive: true });
+      await copyFile(file, join(target, 'SKILL.md'));
+    } else {
+      await cp(dirname(file), target, { recursive: true });
+    }
+
+    const skills = await this.load(options);
+    return { name: record.info.name, path: join(target, 'SKILL.md'), skills };
   }
 
   /** System-prompt section; empty string when no skill is installed. */

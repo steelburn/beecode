@@ -4,6 +4,14 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **A project skill can be made global.** A skill under `<workspace>/.beecode/skills` only
+  existed in that workspace. The Skills panel now shows a *Make global* button on those
+  rows: it copies the whole folder — scripts and references included — into
+  `~/.beecode/skills`, so every workspace sees it, while the project copy stays where it
+  is. An existing global skill of the same name is never clobbered silently (the call
+  fails and the panel says why; the button hides once a global copy exists). Backed by a
+  new `skill.promote` RPC and a `skill_promote` agent tool — mutating, so it goes through
+  the approval gate like every other write.
 - **Fixed: Open in the Slates tab did nothing.** The gallery that paints above the document
   area was handed the Settings callback set, while `openSlate`, `removeSlate` and
   `promoteSlate` are registered on the explorer set: the tiles rendered, the click handler

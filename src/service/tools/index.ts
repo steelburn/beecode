@@ -41,6 +41,12 @@ export interface ToolDeps {
   slates: SlateStore;
   /** Rescans the skill roots for a working directory (config-aware). */
   scanSkills: (cwd: string) => Promise<SkillInfo[]>;
+  /** Copy a project skill into the user root (`skill_promote`); absent = tool off. */
+  promoteSkill?: (
+    name: string,
+    cwd: string,
+    overwrite?: boolean,
+  ) => Promise<{ name: string; path: string; skills: SkillInfo[] }>;
   /** Scheduler store + runner behind the `schedule` tool; absent when scheduling is off. */
   scheduler?: SchedulerToolDeps;
   /** MCP servers; when present their tools join the catalogue. */
@@ -82,7 +88,11 @@ export function buildToolRegistry(deps: ToolDeps, options: { allowDelegation: bo
       memory: deps.memory,
       goalTodoEnabled: deps.goalTodoEnabled,
     }),
-    ...skillTools({ store: deps.skills, scan: deps.scanSkills }),
+    ...skillTools({
+      store: deps.skills,
+      scan: deps.scanSkills,
+      promote: deps.promoteSkill,
+    }),
     ...slateTools({ store: deps.slates, policy: deps.policy }),
     ...(deps.scheduler ? schedulerTools(deps.scheduler) : []),
     ...agentTools({ subagents: deps.subagents, allowDelegation: options.allowDelegation }),

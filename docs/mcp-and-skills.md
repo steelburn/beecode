@@ -157,6 +157,14 @@ removed only for a skill that sits flat in a root. Nothing outside a scan root i
 deleted: a record pointing elsewhere, or a name that is already gone, is refused instead of
 guessed at.
 
+A skill in `<workspace>/.beecode/skills` is local to that workspace. Its row carries a
+*Make global* button that copies the whole folder — scripts and references included — into
+`~/.beecode/skills` through `skill.promote`, so every workspace sees it. Copying is the safe
+direction: the project copy stays where it is. Nothing is overwritten by accident either —
+an existing global skill of the same name makes the call fail unless `overwrite` is set, and
+the button is not rendered at all once a global copy exists. The agent can do the same with
+the `skill_promote` tool, which is mutating and therefore asks for approval first.
+
 `npm run smoke` asserts the panel renders in a real Electron window (headings present, no
 renderer errors), alongside the markdown/chart check.
 
@@ -170,6 +178,7 @@ renderer errors), alongside the markdown/chart check.
 | `skill.reload` | `{ cwd? }` | `{ skills: SkillInfo[] }` — forgets the cache and rescans |
 | `skill.read` | `{ name, cwd? }` | `{ skill: SkillInfo, content }` — the raw playbook |
 | `skill.remove` | `{ name, cwd? }` | `{ removed: string, skills: SkillInfo[] }` — deletes the skill folder and rescans |
+| `skill.promote` | `{ name, cwd?, overwrite? }` | `{ name, path, skills: SkillInfo[] }` — copies a project skill into `~/.beecode/skills` and rescans |
 
 ## Code map
 

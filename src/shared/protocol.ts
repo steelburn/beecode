@@ -699,6 +699,16 @@ export interface SkillRemoveResult {
   skills: SkillInfo[];
 }
 
+/** Answer to `skill.promote`: the global copy the project skill was written to. */
+export interface SkillPromoteResult {
+  /** The skill name as the service resolved it (already slugged). */
+  name: string;
+  /** Absolute path of the global `SKILL.md` the copy was written to. */
+  path: string;
+  /** The re-scanned list, so the caller never has to read the folders again. */
+  skills: SkillInfo[];
+}
+
 
 /* ---------------------------------------------------------------- scheduler */
 
@@ -933,6 +943,10 @@ export interface RpcRequests {
   'skill.read': { params: { name: string; cwd?: string }; result: SkillReadResult };
   'skill.install': { params: SkillInstallInput; result: SkillInstallResult };
   'skill.remove': { params: { name: string; cwd?: string }; result: SkillRemoveResult };
+  'skill.promote': {
+    params: { name: string; cwd?: string; overwrite?: boolean };
+    result: SkillPromoteResult;
+  };
 
   'session.list': { params: Record<string, never>; result: SessionSummary[] };
   'session.create': {

@@ -233,6 +233,8 @@ export class BeeCodeService {
       skills: this.skills,
       slates: this.slates,
       scanSkills: (cwd) => this.scanSkills(cwd),
+      promoteSkill: (name, cwd, overwrite) =>
+        this.skills.promote(name, this.skillScanOptions(cwd), { overwrite }),
       mcp: this.mcp,
       // Same contract as MCP: the thunk is re-read on every rebuildRegistries(), which
       // service.ts already runs after `plugins.reload()`.
@@ -796,6 +798,16 @@ export class BeeCodeService {
         const name = this.requireString(args, 'name');
         const result = await this.skills.remove(name, this.skillScanOptions(cwd));
         this.log.info('skill removed', { name, path: result.removed });
+        return result;
+      }
+
+      case 'skill.promote': {
+        const cwd = this.skillsCwd(args);
+        const name = this.requireString(args, 'name');
+        const result = await this.skills.promote(name, this.skillScanOptions(cwd), {
+          overwrite: args.overwrite === true,
+        });
+        this.log.info('skill promoted', { name: result.name, path: result.path });
         return result;
       }
 

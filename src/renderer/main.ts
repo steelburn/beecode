@@ -1934,6 +1934,12 @@ function renderPanels(): void {
       renderPanels();
       return result.skills;
     },
+    promoteSkill: async (name: string, overwrite?: boolean) => {
+      const result = await api.invoke('skill.promote', { name, overwrite });
+      state.skills = result.skills;
+      renderPanels();
+      return result.skills;
+    },
     togglePlugin: async (id: string, enabled: boolean) => {
       const result = await api.invoke('plugin.setEnabled', { id, enabled });
       state.plugins = result.plugins;

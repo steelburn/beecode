@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -127,6 +127,122 @@ test('skill tool lists, loads and rejects unknown skills', async () => {
       const missing = await tool.handler({ name: 'nope' }, ctx);
       assert.equal(missing.failed, true);
       assert.match(missing.content, /release-notes/);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+test('promote copies a project skill into the user root and keeps the project copy', async () => {
+  await withHome(async (home) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'beecode-skills-cwd-'));
+    try {
+      const skill = '---\nname: release\ndescription: Ship it.\n---\nGroup the commits.';
+      await mkdir(join(cwd, '.beecode', 'skills', 'release', 'scripts'), { recursive: true });
+      await writeFile(join(cwd, '.beecode', 'skills', 'release', 'SKILL.md'), skill);
+      await writeFile(join(cwd, '.beecode', 'skills', 'release', 'scripts', 'bump.sh'), 'echo bump');
+
+      const store = new SkillStore();
+      await store.load({ cwd });
+      const promoted = await store.promote('release', { cwd });
+
+      assert.equal(promoted.name, 'release');
+      assert.equal(promoted.path, join(home, 'skills', 'release', 'SKILL.md'));
+      assert.equal(await readFile(promoted.path, 'utf8'), skill);
+      // The folder comes along whole, and the project copy is left in place.
+      assert.equal(
+        await readFile(join(home, 'skills', 'release', 'scripts', 'bump.sh'), 'utf8'),
+        'echo bump',
+      );
+      assert.equal(await readFile(join(cwd, '.beecode', 'skills', 'release', 'SKILL.md'), 'utf8'), skill);
+
+      // A second promote refuses to clobber the global copy unless it is asked to.
+      await assert.rejects(() => store.promote('release', { cwd }), /already exists/);
+      const again = await store.promote('release', { cwd }, { overwrite: true });
+      assert.equal(again.path, promoted.path);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+test('promote lifts a flat project skill into a folder of its own', async () => {
+  await withHome(async (home) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'beecode-skills-cwd-'));
+    try {
+      await mkdir(join(cwd, '.beecode', 'skills'), { recursive: true });
+      await writeFile(
+        join(cwd, '.beecode', 'skills', 'single.md'),
+        '---\nname: single\ndescription: One file.\n---\nDo the thing.',
+      );
+
+      const store = new SkillStore();
+      await store.load({ cwd });
+      const promoted = await store.promote('single', { cwd });
+      assert.equal(promoted.path, join(home, 'skills', 'single', 'SKILL.md'));
+      assert.match(await readFile(promoted.path, 'utf8'), /Do the thing/);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+test('promote refuses a skill that is already global, and an unknown name', async () => {
+  await withHome(async (home) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'beecode-skills-cwd-'));
+    try {
+      await mkdir(join(home, 'skills', 'release'), { recursive: true });
+      await writeFile(
+        join(home, 'skills', 'release', 'SKILL.md'),
+        '---\nname: release\ndescription: Ship it.\n---\nGroup the commits.',
+      );
+
+      const store = new SkillStore();
+      await store.load({ cwd });
+      await assert.rejects(() => store.promote('release', { cwd }), /already global/);
+      await assert.rejects(() => store.promote('nope', { cwd }), /no skill named/);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+test('the skill_promote tool copies a project skill and reports where it went', async () => {
+  await withHome(async (home) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'beecode-skills-cwd-'));
+    try {
+      await mkdir(join(cwd, '.beecode', 'skills', 'release'), { recursive: true });
+      await writeFile(
+        join(cwd, '.beecode', 'skills', 'release', 'SKILL.md'),
+        '---\nname: release\ndescription: Ship it.\n---\nGroup the commits.',
+      );
+
+      const store = new SkillStore();
+      const promote = (name: string, dir: string, overwrite?: boolean) =>
+        store.promote(name, { cwd: dir }, { overwrite });
+      const tool = skillTools({
+        store,
+        scan: (dir) => store.load({ cwd: dir }),
+        promote,
+      }).find((entry) => entry.name === 'skill_promote');
+      assert.ok(tool);
+
+      const ctx = {
+        sessionId: 'session-1',
+        cwd,
+        mode: 'ask' as const,
+        workspaceRoots: [cwd],
+        signal: new AbortController().signal,
+        depth: 0,
+      };
+
+      const result = await tool.handler({ name: 'release' }, ctx);
+      const payload = JSON.parse(result.content) as { name: string; path: string };
+      assert.equal(payload.name, 'release');
+      assert.equal(payload.path, join(home, 'skills', 'release', 'SKILL.md'));
+
+      const missing = await tool.handler({}, ctx);
+      assert.equal(missing.failed, true);
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }

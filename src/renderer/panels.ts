@@ -66,6 +66,8 @@ export interface PanelCallbacks {
   installPlugins?(paths: string[]): Promise<PluginInstallResult>;
   /** Delete one installed skill (`skill.remove`); returns the re-scanned list. */
   removeSkill?(name: string): Promise<SkillInfo[]>;
+  /** Copy a project skill into the user root (`skill.promote`); returns the rescanned list. */
+  promoteSkill?(name: string, overwrite?: boolean): Promise<SkillInfo[]>;
   /** Validate, persist and activate a workspace folder (`workspace.set`). */
   setWorkspace?(path: string): Promise<void>;
   /** Open one version of a slate as a document tab (Slates panel). */
@@ -717,6 +719,40 @@ function renderSkillRemove(
 }
 
 /**
+ * The "make global" control for a project skill.
+ *
+ * Copying is the safe direction — the project copy stays put — so one press is enough;
+ * the service refuses a name that is already global and its message lands in the card
+ * note rather than a dialog nobody reads.
+ */
+function renderSkillPromote(
+  skill: SkillInfo,
+  cb: PanelCallbacks,
+  note: HTMLElement,
+): HTMLElement {
+  const button = h('button', {
+    class: 'btn ghost small skill-promote',
+    type: 'button',
+    text: 'Make global',
+    on: {
+      click: async () => {
+        button.disabled = true;
+        try {
+          await cb.promoteSkill?.(skill.name);
+          note.textContent = `${skill.name} is available in every workspace ✓`;
+        } catch (error) {
+          note.textContent = `Could not make ${skill.name} global: ${
+            error instanceof Error ? error.message : String(error)
+          }`;
+          button.disabled = false;
+        }
+      },
+    },
+  }) as HTMLButtonElement;
+  return button;
+}
+
+/**
  * The install controls for plugins: one drop target, two native pickers.
  *
  * A dropped folder or `.zip` goes to the service, which validates the manifest, copies it
@@ -1215,6 +1251,10 @@ function renderSkillsCard(skills: SkillInfo[], cb: PanelCallbacks): HTMLElement 
   card.append(h('div', { class: 'skill-url' }, urlInput, urlButton));
 
   if (!skills.length) card.append(h('div', { class: 'empty', text: 'No skills found.' }));
+  // A skill that already exists in the user root has nothing left to promote.
+  const globallyNamed = new Set(
+    skills.filter((entry) => entry.source === 'user').map((entry) => entry.name),
+  );
   for (const skill of skills) {
     const row = h(
       'div',
@@ -1222,6 +1262,9 @@ function renderSkillsCard(skills: SkillInfo[], cb: PanelCallbacks): HTMLElement 
       h('h4', {}, skill.name, ' ', h('span', { class: 'badge', text: skill.source })),
       h('p', { class: 'sub', text: skill.description }),
     );
+    if (cb.promoteSkill && skill.source !== 'user' && !globallyNamed.has(skill.name)) {
+      row.append(renderSkillPromote(skill, cb, note));
+    }
     if (cb.removeSkill) row.append(renderSkillRemove(skill, cb, note));
     card.append(row);
   }
