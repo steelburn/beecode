@@ -4,6 +4,8 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-11-30
+
 - **OCR: the chain now finds tesseract, retries before escalating, and says when it was cut
   off.** Four fixes, each driven by a benchmark on real screenshots:
   - tier 1 was dead on any machine where tesseract was installed but not on `PATH` (the
