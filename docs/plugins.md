@@ -24,7 +24,7 @@ Four plugins are bundled with the build (`src/plugins/builtin`) and active by de
 | `pdf-viewer` | `pdf_open` | Opens a PDF in the internal viewer window (reused per file), optionally at a page. Read-only, never prompts for approval. | `files:read`, `pdf:view` |
 | `pdf-generator` | `pdf_generate` | Renders Markdown or an HTML document to a PDF through Chromium `printToPDF`. A3/A4/A5/Letter/Legal/Tabloid, landscape, background printing, margins. | `files:read`, `files:write`, `pdf:render` |
 | `table-export` | `excel_export` | Writes rows (arrays or objects) or a CSV/TSV string to a real `.xlsx` — OOXML, frozen bold header, column widths, no dependency. A `.csv` path falls back to delimited text. | `files:write` |
-| `ocr` | `ocr_image`, `ocr_screen` | Reads the text out of an image — screenshot, photo, scanned page — and off the screen: `ocr_screen` captures a window and reads it in one step, so there is no PNG to manage. `tesseract` first, then the Windows OCR engine, and only when the local pass is empty or low-confidence the vision model; `engine: "local"` never calls the model, `engine: "llm"` skips the local tiers. | `files:read`, `llm:invoke`, `desktop:capture` |
+| `ocr` | `ocr_image`, `ocr_screen` | Reads the text out of an image — screenshot, photo, scanned page — and off the screen: `ocr_screen` captures a window and reads it in one step, so there is no PNG to manage. `tesseract` first (looked up on `PATH`, in the install folders and via `TESSERACT_PATH`), a 2x refinement pass when its first attempt is weak, then the Windows OCR engine, and only when those come up short the vision model; `engine: "local"` never calls the model, `engine: "llm"` skips the local tiers. | `files:read`, `llm:invoke`, `desktop:capture` |
 
 They exist to be read as much as used: each one is ~150 lines and shows the whole
 contract (manifest, `activate`, schema, permission use, in-band errors).
@@ -179,7 +179,7 @@ the target directory, so a denied path is refused before anything reaches the di
 | --- | --- |
 | `api.llm.available` | False when no model is configured, or the manifest does not declare `llm:invoke`. Check it before offering a model-backed tool. |
 | `api.llm.model` | The model id the host would call, for meta and logs. |
-| `api.llm.complete(request, ctx)` | `{ system?, prompt, images?: [{ mime, data }], maxTokens?, temperature? }` in, the assistant text out. |
+| `api.llm.complete(request, ctx)` | `{ system?, prompt, images?: [{ mime, data }], maxTokens?, temperature? }` in, `{ text, truncated, finishReason? }` out. `truncated` means the model stopped at `maxTokens` and `text` is only a prefix — a transcript that lost its tail should say so rather than look complete. |
 
 `api.llm` is small on purpose. It runs on the preset the calling session uses (the tool
 context carries the session id) and returns plain text: no streaming, no tool calls, no
@@ -202,6 +202,35 @@ and refuses with a message when there is none rather than picking one.
 The `ocr` starter pairs the two halves of the screenshot workflow: `ocr_screen` captures a
 window, writes the PNG into a temp directory, runs the OCR chain on it and removes it again,
 so "read what is on that window" is one tool call and no file to clean up.
+
+### The OCR chain
+
+Both tools run the same tiers, and each one is where it is because of measurements on real
+screenshots:
+
+1. `tesseract` — resolved beyond `PATH`: `TESSERACT_PATH`, then the Program Files /
+   LOCALAPPDATA install folders, then `where`/`which`. The Windows installer does not touch
+   `PATH`, and a silently dead tier 1 costs 2-3x the latency *and* accuracy.
+2. tesseract again, with `--psm 11`, when the first pass reported word confidence under 70.
+   `psm 11` ("sparse text") keeps the regions `psm 3`'s page segmentation drops — measured,
+   it recovers 426 → 585 characters on a chat-window screenshot. On an image small enough for
+   it to pay off — up to 600k pixels, which stands in for "text rendered small" — the retry
+   runs on a 2x copy, the cheapest accuracy win tesseract has: 7 px text went from 8.4% to
+   1.0% character error. Above that the copy is skipped (on a 1200x760 screenshot it cost
+   1.7 s more and read *less*) and the retry stays at native size. `ocr_screen` asks for
+   `psm 11` on the first pass as well — a window is sparse text, a scanned page is not.
+3. `Windows.Media.Ocr` — nothing to install, the best recall on a real UI, about a second a
+   call.
+4. the configured model — the only tier that reads 11 px dense text correctly, and the only
+   one that costs tokens.
+
+Escalation stops at the first *trustworthy* result (enough text, confidence ≥ 55), and the
+chain reports the **best** attempt rather than the last: confidence ≥ 55 wins outright, ≥ 40
+still beats an engine that reports no confidence at all, and length only breaks the tie —
+text too thin to be a reading cannot win on confidence alone. A model answer cut off by
+`maxTokens` comes back flagged (`truncated`), and the tool output says so instead of passing
+a half screen off as a whole one; a model that spends the whole budget thinking and writes
+nothing is reported as a budget problem, not as a blank screenshot.
 
 ### Host methods
 

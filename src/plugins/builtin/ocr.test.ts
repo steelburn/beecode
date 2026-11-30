@@ -15,15 +15,22 @@ import {
   clipText,
   isUnusable,
   languageFor,
+  findTesseract,
   mimeFor,
   normalizeOcrText,
   ocrPlugin,
   ocrScreenTool,
   ocrTool,
   parseTesseractTsv,
+  pickBest,
   planFor,
+  pngSize,
+  resetTesseractLookup,
   runOcr,
   stripVisionChatter,
+  tesseractCandidates,
+  visionBudget,
+  worthUpscaling,
   type OcrEngines,
   type OcrInput,
   type OcrOptions,
@@ -128,7 +135,7 @@ test('runOcr: a good local pass never touches the model', async () => {
       tesseract: async () => ({ text: 'Invoice 1042', confidence: 92 }),
       llm: async () => {
         visionCalls += 1;
-        return 'nope';
+        return { text: 'nope', truncated: false };
       },
     }),
     input,
@@ -162,7 +169,7 @@ test('runOcr: a low-confidence local pass escalates to the model', async () => {
     engines({
       tesseract: async () => ({ text: 'lnvoice 1O42', confidence: 31 }),
       windows: async () => ({ text: 'Inv' }),
-      llm: async () => 'Invoice 1042',
+      llm: async () => ({ text: 'Invoice 1042', truncated: false }),
     }),
     input,
     options,
@@ -182,7 +189,7 @@ test('runOcr: mode "local" refuses to call the model', async () => {
         windows: async () => ({ text: '' }),
         llm: async () => {
           visionCalls += 1;
-          return 'text';
+          return { text: 'text', truncated: false };
         },
       }),
       input,
@@ -197,7 +204,7 @@ test('runOcr: mode "local" refuses to call the model', async () => {
 test('runOcr: mode "llm" skips the local tiers entirely', async () => {
   const outcome = await runOcr(
     engines({
-      llm: async () => 'Invoice 1042',
+      llm: async () => ({ text: 'Invoice 1042', truncated: false }),
     }),
     input,
     { mode: 'llm', maxChars: 1000 },
@@ -299,7 +306,7 @@ test('ocr_image: falls back to the model and says so', async () => {
       windows: async () => {
         throw new Error('the Windows OCR engine is only available on Windows');
       },
-      llm: async () => 'Invoice 1042',
+      llm: async () => ({ text: 'Invoice 1042', truncated: false }),
     }),
   );
   const result = await tool.handler({ path: 'C:\\work\\shot.png' }, ctx);
@@ -328,6 +335,48 @@ test('ocr_image: says which permission is missing when the model is out of reach
 test('the plugin asks for exactly the permissions it uses', () => {
   assert.deepEqual(ocrPlugin.manifest.permissions, ['files:read', 'llm:invoke', 'desktop:capture']);
   assert.equal(typeof ocrPlugin.activate, 'function');
+});
+
+/* -------------------------------------------------------------------- pngSize */
+
+/** A PNG-shaped buffer: signature, IHDR head, then width and height. */
+function pngOf(width: number, height: number, padding = 0): Buffer {
+  const data = Buffer.alloc(24 + padding);
+  Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').copy(data, 0);
+  data.writeUInt32BE(width, 16);
+  data.writeUInt32BE(height, 20);
+  return data;
+}
+
+function inputOf(data: Buffer, path = 'shot.png'): OcrInput {
+  return { path, data, mime: mimeFor(path) ?? 'image/png' };
+}
+
+test('pngSize: reads the dimensions out of a PNG header', () => {
+  assert.deepEqual(pngSize(pngOf(1280, 720)), { width: 1280, height: 720 });
+});
+
+test('pngSize: rejects data that is not a PNG, or carries no dimensions', () => {
+  assert.equal(pngSize(Buffer.from('screen-png-bytes')), undefined);
+  assert.equal(pngSize(pngOf(1280, 720).subarray(0, 20)), undefined);
+  assert.equal(pngSize(pngOf(0, 720)), undefined);
+});
+
+test('worthUpscaling: a screenshot too big in pixels is not worth the 2x copy', () => {
+  // Measured on 1200x760: the 2x copy cost 1.7 s more and read less (565 against 585 chars).
+  assert.equal(worthUpscaling(inputOf(pngOf(1200, 760))), false);
+  assert.equal(worthUpscaling(inputOf(pngOf(800, 600))), true);
+});
+
+test('worthUpscaling: the threshold is on pixels, not on one side', () => {
+  assert.equal(worthUpscaling(inputOf(pngOf(600, 300))), true);
+  assert.equal(worthUpscaling(inputOf(pngOf(2001, 300))), false);
+});
+
+test('worthUpscaling: for formats without a readable header, bytes are the proxy', () => {
+  const jpeg = (bytes: number) => inputOf(Buffer.alloc(bytes, 7), 'shot.jpg');
+  assert.equal(worthUpscaling(jpeg(400 * 1024)), true);
+  assert.equal(worthUpscaling(jpeg(400 * 1024 + 1)), false);
 });
 
 /* -------------------------------------------------------------------- ocr_screen */
@@ -413,7 +462,7 @@ test('ocr_screen: escalates to the model when no local engine finds text', async
         throw new Error('tesseract is not installed (not on PATH)');
       },
       windows: async () => ({ text: '' }),
-      llm: async () => 'Foreground window text',
+      llm: async () => ({ text: 'Foreground window text', truncated: false }),
     }),
   );
   const result = await tool.handler({}, ctx);
@@ -422,4 +471,172 @@ test('ocr_screen: escalates to the model when no local engine finds text', async
   assert.match(result.content, /Foreground window text/);
   assert.match(result.content, /after tesseract failed: tesseract is not installed/);
   assert.match(result.content, /windows 0 chars/);
+});
+
+
+test("findTesseract honours TESSERACT_PATH before anything else", async () => {
+  const previous = process.env.TESSERACT_PATH;
+  process.env.TESSERACT_PATH = process.execPath;
+  resetTesseractLookup();
+  try {
+    assert.equal(await findTesseract(), process.execPath);
+  } finally {
+    if (previous === undefined) delete process.env.TESSERACT_PATH;
+    else process.env.TESSERACT_PATH = previous;
+    resetTesseractLookup();
+  }
+});
+
+test("tesseractCandidates knows the install folders the installer never puts on PATH", () => {
+  assert.ok(tesseractCandidates().some((candidate) => candidate.includes('Tesseract-OCR')));
+});
+
+test("visionBudget leaves the model room for the whole transcript, within bounds", () => {
+  assert.equal(visionBudget(300), 2000);
+  assert.equal(visionBudget(12_000), 4000);
+  assert.equal(visionBudget(1_000_000), 8000);
+});
+
+test("runOcr: a weak tesseract pass is refined at 2x before the slower tiers", async () => {
+  let windowsCalls = 0;
+  let refineCalls = 0;
+  const outcome = await runOcr(
+    engines({
+      tesseract: async () => ({ text: 'dense text', confidence: 51 }),
+      refine: async () => {
+        refineCalls += 1;
+        return { text: 'dense text, now readable', confidence: 78, variant: 'psm 11 at 2x' };
+      },
+      windows: async () => {
+        windowsCalls += 1;
+        return { text: 'windows guess' };
+      },
+    }),
+    input,
+    { mode: 'auto', maxChars: 1000 },
+    ctx,
+  );
+  assert.equal(refineCalls, 1);
+  assert.equal(windowsCalls, 0);
+  assert.equal(outcome.engine, 'tesseract');
+  assert.equal(outcome.text, 'dense text, now readable');
+  assert.equal(outcome.attempts[1]!.variant, 'psm 11 at 2x');
+});
+
+test("runOcr: a clean pass does not pay for the refinement retry", async () => {
+  let refineCalls = 0;
+  const outcome = await runOcr(
+    engines({
+      tesseract: async () => ({ text: 'clean text', confidence: 88 }),
+      refine: async () => {
+        refineCalls += 1;
+        return { text: 'cleaner text' };
+      },
+    }),
+    input,
+    { mode: 'local', maxChars: 1000 },
+    ctx,
+  );
+  assert.equal(refineCalls, 0);
+  assert.equal(outcome.text, 'clean text');
+});
+
+test("runOcr: an image with no text skips the refinement pass", async () => {
+  let refineCalls = 0;
+  await assert.rejects(
+    runOcr(
+      engines({
+        tesseract: async () => ({ text: '' }),
+        refine: async () => {
+          refineCalls += 1;
+          return { text: 'too late' };
+        },
+        windows: async () => ({ text: '' }),
+        llm: async () => ({ text: '', truncated: false }),
+      }),
+      input,
+      { mode: 'local', maxChars: 1000 },
+      ctx,
+    ),
+    /no engine could read this image/,
+  );
+  assert.equal(refineCalls, 0);
+});
+
+test("runOcr: keep-best prefers a reported confidence over a longer silent pass", async () => {
+  const outcome = await runOcr(
+    engines({
+      tesseract: async () => ({ text: 'short', confidence: 51 }),
+      windows: async () => ({ text: 'a much longer transcript from the other engine' }),
+    }),
+    input,
+    { mode: 'local', maxChars: 1000 },
+    ctx,
+  );
+  assert.equal(outcome.engine, 'tesseract');
+  assert.equal(outcome.text, 'short');
+});
+
+test("runOcr: a truncated model transcript is flagged, not passed off as complete", async () => {
+  const outcome = await runOcr(
+    engines({
+      tesseract: async () => ({ text: '' }),
+      windows: async () => {
+        throw new Error('the Windows OCR engine is only available on Windows');
+      },
+      llm: async () => ({ text: 'the beginning of a very long screen', truncated: true }),
+    }),
+    input,
+    { mode: 'auto', maxChars: 1000 },
+    ctx,
+  );
+  assert.equal(outcome.engine, 'llm');
+  assert.equal(outcome.truncated, true);
+});
+
+test("pickBest: too-thin text never wins on confidence alone", () => {
+  const best = pickBest([
+    { engine: 'tesseract', text: 'ab', confidence: 96, ms: 1 },
+    { engine: 'windows', text: 'a full window of text', ms: 1 },
+  ]);
+  assert.equal(best?.engine, 'windows');
+});
+
+test("ocr_image asks for document segmentation, ocr_screen for sparse text", async () => {
+  const seen: Array<number | undefined> = [];
+  const spy = engines({
+    tesseract: async (_input, options) => {
+      seen.push(options.psm);
+      return { text: 'text from the window', confidence: 90 };
+    },
+  });
+  await ocrTool(fakeApi(), spy).handler({ path: 'C:\\work\\shot.png' }, ctx);
+  await ocrScreenTool(fakeApi({ capture: async () => screenCapture() }), spy).handler({}, ctx);
+  assert.deepEqual(seen.slice(0, 2), [3, 11]);
+});
+
+test("ocr_screen says so when the model ran out of output tokens", async () => {
+  const tool = ocrScreenTool(
+    fakeApi({ capture: async () => screenCapture() }),
+    engines({
+      tesseract: async () => ({ text: '' }),
+      windows: async () => ({ text: '' }),
+      llm: async () => ({ text: 'line one of a huge wall of text', truncated: true }),
+    }),
+  );
+  const result = await tool.handler({}, ctx);
+  assert.match(result.content, /hit its output limit/);
+});
+test('ocr_image blames the budget, not the screenshot, when the model spends it all thinking', async () => {
+  // Measured against deepseek-flash: 2000 output tokens of reasoning, finish=length, content "".
+  const tool = ocrTool(
+    fakeApi(),
+    engines({
+      llm: async () => ({ text: '', truncated: true }),
+    }),
+  );
+  const result = await tool.handler({ path: 'C:\\work\\shot.png', mode: 'llm' }, ctx);
+  assert.equal(result.failed, true);
+  assert.match(result.content, /hit its output limit/);
+  assert.doesNotMatch(result.content, /saw no legible text/);
 });

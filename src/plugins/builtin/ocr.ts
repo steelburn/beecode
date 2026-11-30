@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import type { ToolContext } from '../../shared/tools';
@@ -18,13 +18,15 @@ import {
  *
  *   1. `tesseract` — the real thing when it is installed: word boxes and a confidence
  *      score, so a bad pass is detectable instead of silently wrong.
+ *   1b. tesseract again, on a 2x copy and with sparse-text segmentation — earned only by a
+ *      pass that came back with text it does not trust, and cheaper than either tier below.
  *   2. the Windows OCR engine (`Windows.Media.Ocr`, shipped with Windows 10+) via a small
  *      PowerShell shim — no install, no language packs beyond the user's own.
  *   3. the configured model, which reads the image directly.
  *
- * Tiers 1 and 2 have no confidence when the engine does not provide one, so a short or
- * empty result is what triggers the escalation. Tier 3 is the fallback, never the default:
- * it costs tokens and a round trip.
+ * A short, empty or low-confidence result escalates — and the chain reports the *best*
+ * attempt it made, not the last one. Tier 3 is the fallback, never the default: it costs
+ * tokens and a round trip.
  */
 
 /** Local OCR of one image. */
@@ -32,6 +34,10 @@ export interface OcrLocalResult {
   text: string;
   /** 0-100 when the engine reports it (tesseract); undefined otherwise. */
   confidence?: number;
+  /** The engine stopped early: the text is a prefix of what is in the image. */
+  truncated?: boolean;
+  /** What this pass actually was, when it differs from the tier default. */
+  variant?: string;
 }
 
 export type OcrEngineName = 'tesseract' | 'windows' | 'llm';
@@ -59,6 +65,10 @@ export interface OcrAttempt {
   text: string;
   confidence?: number;
   error?: string;
+  /** e.g. `psm 11 at 2x` when the attempt was a refinement pass. */
+  variant?: string;
+  /** The model hit its output limit, so this text is cut off. */
+  truncated?: boolean;
   ms: number;
 }
 
@@ -67,22 +77,55 @@ export interface OcrOutcome {
   engine: OcrEngineName;
   confidence?: number;
   attempts: OcrAttempt[];
+  /** The model hit its output limit: the text is only the beginning. */
+  truncated?: boolean;
 }
 
 /** The three tiers, injectable so the chain can be tested without binaries or a model. */
 export interface OcrEngines {
   tesseract(input: OcrInput, options: OcrOptions, ctx: ToolContext): Promise<OcrLocalResult>;
   windows(input: OcrInput, options: OcrOptions, ctx: ToolContext): Promise<OcrLocalResult>;
-  llm(input: OcrInput, options: OcrOptions, ctx: ToolContext): Promise<string>;
+  llm(input: OcrInput, options: OcrOptions, ctx: ToolContext): Promise<OcrLocalResult>;
+  /**
+   * The refinement tier: tesseract again on a bigger copy. Optional — a host with no image
+   * scaler simply skips it.
+   */
+  refine?(input: OcrInput, options: OcrOptions, ctx: ToolContext): Promise<OcrLocalResult>;
 }
 
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 /** Tesseract word confidence below this means the pass mostly guessed. */
 const MIN_CONFIDENCE = 55;
+/** Confidence this high is still worth reporting when no tier came back clean. */
+const KEEP_CONFIDENCE = 40;
+/**
+ * A tesseract pass below this is worth one refinement attempt. Measured: the clean cases
+ * report 89-96 and gain nothing, while 7 px text reports 63 at 8.4% CER and drops to 1.0%
+ * at 2x. Real screenshots sit at 67-82, so a capture (psm 11 first) rarely pays for it.
+ */
+const REFINE_CONFIDENCE = 70;
 /** Fewer non-space characters than this means the engine found no text at all. */
 const MIN_CHARS = 4;
 const DEFAULT_MAX_CHARS = 20_000;
 const ENGINE_TIMEOUT_MS = 90_000;
+/** psm 3 is page segmentation — right for a document, wrong for a UI screenshot (psm 11). */
+const PSM_DOCUMENT = 3;
+const PSM_SCREEN = 11;
+/** The refinement pass: tesseract again, upscaled and with sparse-text segmentation. */
+const REFINE_SCALE = 2;
+const REFINE_VARIANT = `psm ${PSM_SCREEN} at ${REFINE_SCALE}x`;
+/**
+ * Up to this many pixels the 2x copy is worth it. Measured on a 1200x760 screenshot the
+ * 2x copy cost 1.7 s more and read *less* (565 against 585 chars), because the text was
+ * already big enough for tesseract: the retry degenerates to a plain psm 11 pass there.
+ */
+const REFINE_MAX_PIXELS = 600_000;
+/** Formats whose size cannot be read cheaply: judge by bytes instead. */
+const REFINE_MAX_BYTES = 400 * 1024;
+/** UI text runs ~3 characters per output token; the transcript needs room for all of them. */
+const CHARS_PER_TOKEN = 3;
+const MIN_VISION_TOKENS = 2000;
+const MAX_VISION_TOKENS = 8000;
 
 const IMAGE_MIME: Record<string, string> = {
   '.png': 'image/png',
@@ -200,6 +243,14 @@ const WINDOWS_LANGUAGES: Record<string, string> = {
   ara: 'ar-SA',
 };
 
+/**
+ * Output room for a whole transcript. A fixed 2000 tokens cut dense screens off mid-page —
+ * and the cut-off transcript looked exactly like a complete one.
+ */
+export function visionBudget(maxChars: number): number {
+  return Math.min(MAX_VISION_TOKENS, Math.max(MIN_VISION_TOKENS, Math.ceil(maxChars / CHARS_PER_TOKEN)));
+}
+
 export function buildVisionPrompt(options: { language?: string; maxChars: number }): string {
   const language = (options.language ?? '').trim();
   return [
@@ -229,9 +280,12 @@ export function mimeFor(path: string): string | undefined {
 }
 
 /**
- * Runs the tier plan. An unusable local result escalates instead of being returned, and
- * a failing tier never aborts the chain: each attempt is recorded and the next one runs.
- * When every tier fails but one produced *some* text, the longest text wins.
+ * Runs the tier plan. An unusable result escalates instead of being returned, and a failing
+ * tier never aborts the chain: each attempt is recorded and the next one runs.
+ *
+ * Two things happen before the chain pays for a slower tier: a pass below REFINE_CONFIDENCE
+ * earns the refinement attempt (2x, psm 11), and whatever the chain ends with is the *best*
+ * attempt it made rather than the last one — see `pickBest`.
  */
 export async function runOcr(
   engines: OcrEngines,
@@ -239,37 +293,104 @@ export async function runOcr(
   options: OcrOptions,
   ctx: ToolContext,
 ): Promise<OcrOutcome> {
-  const plan = planFor(options.mode);
   const attempts: OcrAttempt[] = [];
-  for (const engine of plan) {
+  const attempt = async (engine: OcrEngineName, run?: () => Promise<OcrLocalResult>): Promise<OcrAttempt> => {
     const started = Date.now();
     try {
-      const local =
-        engine === 'llm'
-          ? { text: await engines.llm(input, options, ctx) }
+      const local = run
+        ? await run()
+        : engine === 'llm'
+          ? await engines.llm(input, options, ctx)
           : await engines[engine](input, options, ctx);
-      const text = normalizeOcrText(local.text);
-      const confidence = local.confidence;
-      attempts.push({ engine, text, confidence, ms: Date.now() - started });
-      if (!isUnusable(text, confidence) && text) {
-        return { text: clipText(text, options.maxChars), engine, confidence, attempts };
-      }
+      const recorded: OcrAttempt = {
+        engine,
+        text: normalizeOcrText(local.text),
+        confidence: local.confidence,
+        variant: local.variant,
+        truncated: local.truncated,
+        ms: Date.now() - started,
+      };
+      attempts.push(recorded);
+      return recorded;
     } catch (error) {
-      attempts.push({ engine, text: '', error: (error as Error).message, ms: Date.now() - started });
+      const failed: OcrAttempt = { engine, text: '', error: (error as Error).message, ms: Date.now() - started };
+      attempts.push(failed);
+      return failed;
     }
+  };
+
+  for (const engine of planFor(options.mode)) {
+    const first = await attempt(engine);
+    // A weak tesseract pass is refined before anything slower is paid for — including when it
+    // merely clears MIN_CONFIDENCE: 63 reads 7 px text at 8.4% CER where 2x reads 1.0%.
+    const worthRefining =
+      engine === 'tesseract' &&
+      engines.refine !== undefined &&
+      first.error === undefined &&
+      first.text.length > 0 &&
+      (first.confidence ?? 100) < REFINE_CONFIDENCE;
+    if (worthRefining) {
+      if (isSettled(await attempt('tesseract', () => engines.refine!(input, options, ctx)))) break;
+      continue;
+    }
+    if (isSettled(first)) break;
   }
-  const usable = attempts.filter((attempt) => attempt.text.length > 0);
-  usable.sort((a, b) => b.text.length - a.text.length);
-  const best = usable[0];
-  if (best) return { text: clipText(best.text, options.maxChars), engine: best.engine, confidence: best.confidence, attempts };
-  const reasons = attempts.map((attempt) => `${attempt.engine}: ${attempt.error ?? 'found no text'}`).join('; ');
-  throw new Error(`no engine could read this image (${reasons})`);
+
+  const best = pickBest(attempts);
+  if (!best) {
+    const reasons = attempts
+      .map((item) => `${item.engine}: ${item.error ?? (item.truncated ? 'hit its output limit before writing any text' : 'found no text')}`)
+      .join('; ');
+    throw new Error(`no engine could read this image (${reasons})`);
+  }
+  return {
+    text: clipText(best.text, options.maxChars),
+    engine: best.engine,
+    confidence: best.confidence,
+    truncated: best.truncated,
+    attempts,
+  };
+}
+
+/** Has this attempt earned a stop, or does the chain keep going? */
+function isSettled(attempt: OcrAttempt): boolean {
+  return attempt.error === undefined && attempt.text.length > 0 && !isUnusable(attempt.text, attempt.confidence);
+}
+
+/**
+ * Which attempt to report once the chain stops.
+ *
+ * Measured on real screenshots, this order beats both "the last tier wins" and "the longest
+ * text wins": a tesseract pass reporting 51% read 11 px dense text at 22.7% CER where the
+ * Windows engine's longer, unscoreable pass managed 35.6%. So a confidence that clears
+ * MIN_CONFIDENCE wins outright, a confidence that clears KEEP_CONFIDENCE still beats an
+ * engine that reports nothing at all, and length only decides between equals.
+ */
+export function pickBest(attempts: OcrAttempt[]): OcrAttempt | undefined {
+  const candidates = attempts.filter((item) => item.text.length > 0);
+  if (candidates.length === 0) return undefined;
+  const substantial = candidates.filter((item) => item.text.replace(/\s/g, '').length >= MIN_CHARS);
+  const pool = substantial.length > 0 ? substantial : candidates;
+  const clean = pool.filter((item) => (item.confidence ?? -1) >= MIN_CONFIDENCE);
+  if (clean.length > 0) return clean.reduce(better);
+  const trusted = pool.filter((item) => (item.confidence ?? -1) >= KEEP_CONFIDENCE);
+  if (trusted.length > 0) return trusted.reduce(better);
+  const unscoreable = pool.filter((item) => item.confidence === undefined);
+  return (unscoreable.length > 0 ? unscoreable : pool).reduce(better);
+}
+
+/** Confidence first (unknown counts as none), then how much text came back. */
+function better(a: OcrAttempt, b: OcrAttempt): OcrAttempt {
+  const aScore = a.confidence ?? -1;
+  const bScore = b.confidence ?? -1;
+  if (aScore !== bScore) return bScore > aScore ? b : a;
+  return b.text.length > a.text.length ? b : a;
 }
 
 /** One process, stdout only, killed on abort or timeout. */
-function exec(command: string, args: string[], ctx: ToolContext): Promise<string> {
+function exec(command: string, args: string[], ctx?: ToolContext): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { windowsHide: true, signal: ctx.signal });
+    const child = spawn(command, args, { windowsHide: true, signal: ctx?.signal });
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => {
@@ -301,10 +422,163 @@ function exec(command: string, args: string[], ctx: ToolContext): Promise<string
   });
 }
 
-async function runTesseract(input: OcrInput, options: OcrOptions, ctx: ToolContext): Promise<OcrLocalResult> {
-  const args = [input.path, 'stdout', '-l', languageFor('tesseract', options.language), '--psm', String(options.psm ?? 3), 'tsv'];
-  const tsv = await exec('tesseract', args, ctx);
-  return parseTesseractTsv(tsv);
+/**
+ * Where tesseract actually lives. The Windows installer does not touch PATH, so spawning
+ * `tesseract` fails on a machine that has it installed — and a dead tier 1 is expensive:
+ * every call then pays for the Windows engine instead (measured: 1.0-1.2 s against
+ * 0.35-0.45 s per call, 11.4% against 9.7% mean CER).
+ */
+export function tesseractCandidates(): string[] {
+  const env = process.env;
+  const candidates = [env.TESSERACT_PATH, env.TESSERACT_CMD];
+  for (const root of [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA, env.ProgramData]) {
+    if (root) candidates.push(join(root, 'Tesseract-OCR', 'tesseract.exe'));
+  }
+  if (env.LOCALAPPDATA) candidates.push(join(env.LOCALAPPDATA, 'Programs', 'Tesseract-OCR', 'tesseract.exe'));
+  if (env.ProgramData) candidates.push(join(env.ProgramData, 'chocolatey', 'bin', 'tesseract.exe'));
+  return candidates.filter((candidate): candidate is string => Boolean(candidate));
+}
+
+let located: Promise<string | undefined> | undefined;
+
+/** The tesseract binary, or undefined when it is not installed. Cached for the process. */
+export function findTesseract(): Promise<string | undefined> {
+  located ??= (async () => {
+    for (const candidate of tesseractCandidates()) {
+      try {
+        await access(candidate);
+        return candidate;
+      } catch {
+        // not this one — keep looking
+      }
+    }
+    try {
+      const listed = await exec(process.platform === 'win32' ? 'where.exe' : 'which', ['tesseract']);
+      return listed
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find((line) => line.length > 0);
+    } catch {
+      return undefined;
+    }
+  })();
+  return located;
+}
+
+/** Forgets the cached lookup — for tests, and for a tesseract installed mid-session. */
+export function resetTesseractLookup(): void {
+  located = undefined;
+}
+
+async function runTesseract(
+  input: OcrInput,
+  options: OcrOptions,
+  ctx: ToolContext,
+  pass: { path: string; psm: number; variant?: string } = { path: input.path, psm: options.psm ?? PSM_DOCUMENT },
+): Promise<OcrLocalResult> {
+  const binary = await findTesseract();
+  if (!binary) {
+    throw new Error(
+      `tesseract is not installed (nothing on PATH, nothing in ${tesseractCandidates().length} install folders) — install it or set TESSERACT_PATH`,
+    );
+  }
+  const args = [pass.path, 'stdout', '-l', languageFor('tesseract', options.language), '--psm', String(pass.psm), 'tsv'];
+  const parsed = parseTesseractTsv(await exec(binary, args, ctx));
+  return pass.variant ? { ...parsed, variant: pass.variant } : parsed;
+}
+
+/**
+ * System.Drawing resize through PowerShell: the only image scaler this app can assume. It
+ * costs ~0.5 s of process startup, which the refinement tier pays only when tesseract
+ * could not vouch for its first pass.
+ */
+const UPSCALE_SCRIPT = `param(
+  [Parameter(Mandatory = $true)][string]$In,
+  [Parameter(Mandatory = $true)][string]$Out,
+  [int]$Scale = 2
+)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
+[System.Drawing.Image]$source = [System.Drawing.Image]::FromFile($In)
+try {
+  [int]$width = [int]($source.Width * $Scale)
+  [int]$height = [int]($source.Height * $Scale)
+[System.Drawing.Bitmap]$target = New-Object System.Drawing.Bitmap $width, $height
+[System.Drawing.Graphics]$canvas = [System.Drawing.Graphics]::FromImage($target)
+  $canvas.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+  $canvas.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+  $canvas.DrawImage($source, 0, 0, $width, $height)
+  $canvas.Dispose()
+  $target.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
+  $target.Dispose()
+} finally {
+  $source.Dispose()
+}
+`;
+
+async function upscale(input: OcrInput, scale: number, ctx: ToolContext): Promise<{ path: string; discard(): Promise<void> }> {
+  if (process.platform !== 'win32') throw new Error('no image scaler on this platform');
+  const dir = await mkdtemp(join(tmpdir(), 'beecode-ocr-scale-'));
+  const discard = async () => {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  };
+  try {
+    const script = join(dir, 'scale.ps1');
+    const path = join(dir, `scale-${scale}x.png`);
+    await writeFile(script, UPSCALE_SCRIPT, 'utf8');
+    await exec(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-In', input.path, '-Out', path, '-Scale', String(scale)],
+      ctx,
+    );
+    return { path, discard };
+  } catch (error) {
+    await discard();
+    throw error;
+  }
+}
+
+/**
+ * The refinement pass: the same engine again, on a 2x copy and with sparse-text
+ * segmentation. Measured, this is the cheapest accuracy win tesseract has — upscaling took
+ * 13 px text from 2.5% to 0.0% CER and 11 px dense text from 22.7% to 12.9%, and psm 11
+ * recovers UI regions that psm 3's page segmentation drops. Falls back to plain psm 11 when
+ * the image cannot be scaled.
+ */
+/** Width and height from the PNG header, without decoding the image. */
+export function pngSize(data: Buffer): { width: number; height: number } | undefined {
+  const signature = '89504e470d0a1a0a';
+  if (data.length < 24 || data.subarray(0, 8).toString('hex') !== signature) return undefined;
+  const width = data.readUInt32BE(16);
+  const height = data.readUInt32BE(20);
+  if (!width || !height) return undefined;
+  return { width, height };
+}
+
+/**
+ * Is a 2x copy worth the process round trip? Only for images whose text is small in pixels —
+ * which is exactly what a big canvas cannot tell us, so size is the proxy.
+ */
+export function worthUpscaling(input: OcrInput): boolean {
+  const size = pngSize(input.data);
+  if (!size) return input.data.length <= REFINE_MAX_BYTES;
+  return size.width * size.height <= REFINE_MAX_PIXELS;
+}
+
+export async function runTesseractRefined(input: OcrInput, options: OcrOptions, ctx: ToolContext): Promise<OcrLocalResult> {
+  const plain = { path: input.path, psm: PSM_SCREEN, variant: `psm ${PSM_SCREEN}` };
+  if (!worthUpscaling(input)) return runTesseract(input, options, ctx, plain);
+  let scaled: { path: string; discard(): Promise<void> };
+  try {
+    scaled = await upscale(input, REFINE_SCALE, ctx);
+  } catch {
+    return runTesseract(input, options, ctx, plain);
+  }
+  try {
+    return await runTesseract(input, options, ctx, { path: scaled.path, psm: PSM_SCREEN, variant: REFINE_VARIANT });
+  } finally {
+    await scaled.discard();
+  }
 }
 
 /**
@@ -360,32 +634,30 @@ async function runWindowsOcr(input: OcrInput, options: OcrOptions, ctx: ToolCont
   }
 }
 
-function runVision(api: PluginApi, input: OcrInput, options: OcrOptions, ctx: ToolContext): Promise<string> {
+async function runVision(api: PluginApi, input: OcrInput, options: OcrOptions, ctx: ToolContext): Promise<OcrLocalResult> {
   if (!api.llm.available) {
     throw new Error('the vision model is not reachable from here (no model configured, or the llm:invoke permission is missing)');
   }
-  return api.llm
-    .complete(
-      {
-        system: 'You transcribe text from images verbatim. You never guess and never invent text.',
-        prompt: buildVisionPrompt({ language: languageFor('llm', options.language), maxChars: options.maxChars }),
-        images: [{ mime: input.mime, data: input.data.toString('base64') }],
-        maxTokens: 2000,
-        temperature: 0,
-      },
-      ctx,
-    )
-    .then((raw) => {
-      const text = stripVisionChatter(raw);
-      if (!text) throw new Error('the model saw no legible text');
-      return text;
-    });
+  const completion = await api.llm.complete(
+    {
+      system: 'You transcribe text from images verbatim. You never guess and never invent text.',
+      prompt: buildVisionPrompt({ language: languageFor('llm', options.language), maxChars: options.maxChars }),
+      images: [{ mime: input.mime, data: input.data.toString('base64') }],
+      maxTokens: visionBudget(options.maxChars),
+      temperature: 0,
+    },
+    ctx,
+  );
+  const text = stripVisionChatter(completion.text);
+  if (!text) throw new Error(completion.truncated ? 'the model hit its output limit before writing any of the transcript' : 'the model saw no legible text');
+  return { text, truncated: completion.truncated };
 }
 
 /** Tier 1-3 wired to the real world; tests inject fakes instead. */
 export function defaultOcrEngines(api: PluginApi): OcrEngines {
   return {
     tesseract: runTesseract,
+    refine: runTesseractRefined,
     windows: runWindowsOcr,
     llm: (input, options, ctx) => runVision(api, input, options, ctx),
   };
@@ -393,7 +665,11 @@ export function defaultOcrEngines(api: PluginApi): OcrEngines {
 
 function describeAttempts(attempts: OcrAttempt[]): string {
   return attempts
-    .map((attempt) => `${attempt.engine} ${attempt.error ? `failed: ${attempt.error}` : `${attempt.text.length} chars`}`)
+    .map((attempt) => {
+      const name = attempt.variant ? `${attempt.engine} (${attempt.variant})` : attempt.engine;
+      if (attempt.error) return `${name} failed: ${attempt.error}`;
+      return `${name} ${attempt.text.length} chars${attempt.truncated ? ", truncated" : ""}`;
+    })
     .join(', ');
 }
 
@@ -401,9 +677,9 @@ export function ocrTool(api: PluginApi, engines = defaultOcrEngines(api)) {
   return {
     name: 'ocr_image',
     description:
-      'Extract the text from an image file — a screenshot, a photo, a scanned page. Runs a local OCR ' +
-      'engine (tesseract, then the Windows OCR engine) and falls back to the vision model when the local ' +
-      'pass is empty or low-confidence. Returns the transcribed text.',
+      'Extract the text from an image file — a screenshot, a photo, a scanned page. Runs local OCR ' +
+      '(tesseract, retried once on a 2x copy when the first pass is weak, then the Windows engine) and ' +
+      'falls back to the vision model when those come up short. Returns the transcribed text.',
     mutating: false,
     group: 'plugins' as const,
     inputSchema: {
@@ -422,7 +698,7 @@ export function ocrTool(api: PluginApi, engines = defaultOcrEngines(api)) {
         },
         psm: {
           type: 'number',
-          description: 'Tesseract page-segmentation mode: 6 for a single uniform block, 11 for sparse text, 3 (default) for a whole page.',
+          description: 'Tesseract page-segmentation mode: 6 for a single uniform block, 11 for sparse text, 3 for a whole page; ocr_screen defaults to 11, because a window is sparse text.',
         },
       },
       required: ['path'],
@@ -450,20 +726,23 @@ export function ocrTool(api: PluginApi, engines = defaultOcrEngines(api)) {
       const options: OcrOptions = {
         mode,
         language: str(args, 'language'),
-        psm: num(args, 'psm'),
+        psm: num(args, 'psm') ?? PSM_DOCUMENT,
         maxChars: DEFAULT_MAX_CHARS,
       };
       try {
         const outcome = await runOcr(engines, { path, data, mime }, options, ctx);
         const confidence = outcome.confidence === undefined ? '' : `, local confidence ${Math.round(outcome.confidence)}%`;
         const escalated = outcome.attempts.length > 1 ? ` after ${describeAttempts(outcome.attempts.slice(0, -1))}` : '';
-        return okResult(`${outcome.text}\n\n(file: ${path} · engine: ${outcome.engine}${confidence}${escalated})`, {
+        const cut = outcome.truncated ? '\n\n(the model hit its output limit — the text above is only the beginning of what is on screen)' : '';
+        return okResult(`${outcome.text}${cut}\n\n(file: ${path} · engine: ${outcome.engine}${confidence}${escalated})`, {
           path,
           engine: outcome.engine,
           chars: outcome.text.length,
           confidence: outcome.confidence,
           attempts: outcome.attempts.map((attempt) => ({
             engine: attempt.engine,
+            variant: attempt.variant,
+            truncated: attempt.truncated,
             chars: attempt.text.length,
             confidence: attempt.confidence,
             error: attempt.error,
@@ -489,8 +768,9 @@ export function ocrScreenTool(api: PluginApi, engines = defaultOcrEngines(api)) 
     description:
       'Capture a window and read its text in one step, without saving a screenshot first. Targets a ' +
       'window by permitted app id or handle, or the window in the foreground when neither is given. ' +
-      'Runs the same OCR chain as ocr_image (tesseract, then the Windows OCR engine) and falls back ' +
-      'to the vision model when the local pass is empty or low-confidence.',
+      'Runs the same OCR chain as ocr_image — tesseract at psm 11 because a window is sparse text, a 2x ' +
+      'retry when that pass is weak, then the Windows engine — and falls back to the vision model when ' +
+      'those come up short.',
     mutating: false,
     group: 'plugins' as const,
     inputSchema: {
@@ -514,7 +794,7 @@ export function ocrScreenTool(api: PluginApi, engines = defaultOcrEngines(api)) 
         psm: {
           type: 'number',
           description:
-            'Tesseract page-segmentation mode: 6 for a single uniform block, 11 for sparse text, 3 (default) for a whole page.',
+            'Tesseract page-segmentation mode: 6 for a single uniform block, 11 for sparse text, 3 for a whole page; ocr_screen defaults to 11, because a window is sparse text.',
         },
       },
     },
@@ -532,7 +812,7 @@ export function ocrScreenTool(api: PluginApi, engines = defaultOcrEngines(api)) 
       const options: OcrOptions = {
         mode: requested === 'local' || requested === 'llm' ? requested : 'auto',
         language: str(args, 'language'),
-        psm: num(args, 'psm'),
+        psm: num(args, 'psm') ?? PSM_SCREEN,
         maxChars: DEFAULT_MAX_CHARS,
       };
       let capture: PluginDesktopCapture;
@@ -557,7 +837,8 @@ export function ocrScreenTool(api: PluginApi, engines = defaultOcrEngines(api)) 
         const outcome = await runOcr(engines, { path, data, mime: 'image/png' }, options, ctx);
         const confidence = outcome.confidence === undefined ? '' : `, local confidence ${Math.round(outcome.confidence)}%`;
         const escalated = outcome.attempts.length > 1 ? ` after ${describeAttempts(outcome.attempts.slice(0, -1))}` : '';
-        return okResult(`${outcome.text}\n\n(capture: ${where} · engine: ${outcome.engine}${confidence}${escalated})`, {
+        const cut = outcome.truncated ? '\n\n(the model hit its output limit — the text above is only the beginning of what is on screen)' : '';
+        return okResult(`${outcome.text}${cut}\n\n(capture: ${where} · engine: ${outcome.engine}${confidence}${escalated})`, {
           capture: capture.window,
           width: capture.width,
           height: capture.height,
@@ -567,6 +848,8 @@ export function ocrScreenTool(api: PluginApi, engines = defaultOcrEngines(api)) 
           escalated: outcome.attempts.length > 1,
           attempts: outcome.attempts.map((attempt) => ({
             engine: attempt.engine,
+            variant: attempt.variant,
+            truncated: attempt.truncated,
             chars: attempt.text.length,
             confidence: attempt.confidence,
             error: attempt.error,

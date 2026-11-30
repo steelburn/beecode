@@ -109,13 +109,25 @@ export interface PluginLlmApi {
   readonly available: boolean;
   /** Model id the host would call — for meta and logs. */
   readonly model?: string;
-  complete(request: PluginLlmRequest, ctx: ToolContext): Promise<string>;
+  complete(request: PluginLlmRequest, ctx: ToolContext): Promise<PluginLlmCompletion>;
+}
+
+/** What one `api.llm.complete` answers with. */
+export interface PluginLlmCompletion {
+  text: string;
+  /**
+   * The model stopped at `maxTokens`, so `text` is a prefix of the answer — a transcription
+   * that silently lost its tail is worse than one that says so.
+   */
+  truncated: boolean;
+  /** Provider-reported reason, e.g. `stop` or `length`. */
+  finishReason?: string;
 }
 
 /** Service-side bridge that backs `api.llm`. */
 export interface PluginLlmBridge {
   model?: string;
-  complete(request: PluginLlmRequest, ctx: ToolContext): Promise<string>;
+  complete(request: PluginLlmRequest, ctx: ToolContext): Promise<PluginLlmCompletion>;
 }
 
 /** Addresses the window to capture: an app id the policy permits, or an exact handle. */

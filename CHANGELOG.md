@@ -4,6 +4,27 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **OCR: the chain now finds tesseract, retries before escalating, and says when it was cut
+  off.** Four fixes, each driven by a benchmark on real screenshots:
+  - tier 1 was dead on any machine where tesseract was installed but not on `PATH` (the
+    Windows installer never adds it), so every call fell through to the ~1 s Windows engine.
+    The binary is now looked up in `TESSERACT_PATH`, the Program Files / LOCALAPPDATA install
+    folders and via `where`/`which`, and the failure message names what was tried.
+  - a tesseract pass with word confidence under 70 earns one refinement pass before the
+    chain pays for a slower tier: `--psm 11` on a 2x copy, which took 7 px text from 8.4% to
+    1.0% character error. Above ~600k pixels the 2x copy is skipped and the retry stays at
+    native size — upscaling text that is already big costs 1.7 s and reads less.
+  - the chain reports the *best* attempt instead of the last: confidence ≥ 55 wins outright,
+    ≥ 40 beats an engine that reports no confidence, length only breaks the tie — so a pass
+    with a reported 51% is no longer replaced by a worse one from a slower engine.
+  - `ocr_screen` reads windows with `psm 11` (sparse text) by default; `ocr_image` keeps
+    `psm 3` for whole pages.
+  - the model tier no longer truncates silently: `api.llm.complete` returns
+    `{ text, truncated, finishReason? }`, the output budget scales with the requested text
+    (2 000-8 000 tokens instead of a flat 2 000), and a cut-off transcript is flagged in the
+    tool result. Measured against deepseek-flash, a dense screen can spend the entire 2 000
+    tokens on reasoning and return no text at all — that now reads as a budget problem instead
+    of "the model saw no legible text".
 - **`ocr_screen` captures and reads the screen in one step.** Reading a dialog used to
   take two tools and a file in between — screenshot, then OCR the PNG. `ocr_screen` does
   both: it captures a window (by permitted app id, by handle, or the window in the

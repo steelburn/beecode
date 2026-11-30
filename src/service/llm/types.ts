@@ -42,7 +42,9 @@ export type LlmChunk =
   | { type: 'text'; text: string }
   | { type: 'reasoning'; text: string }
   | { type: 'tool-call'; call: { id: string; name: string; args: Record<string, unknown> } }
-  | { type: 'usage'; inputTokens: number; outputTokens: number };
+  | { type: 'usage'; inputTokens: number; outputTokens: number }
+  /** Why the provider stopped: `stop`, `length`, `tool_calls`. Emitted once, last. */
+  | { type: 'finish'; reason: string };
 
 export class LlmError extends Error {
   constructor(

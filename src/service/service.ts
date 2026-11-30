@@ -391,6 +391,7 @@ export class BeeCodeService {
         if (request.system) messages.push({ role: 'system', content: request.system });
         messages.push({ role: 'user', content: request.prompt, images: request.images });
         let text = '';
+        let finishReason: string | undefined;
         for await (const chunk of streamChat({
           preset,
           messages,
@@ -400,10 +401,11 @@ export class BeeCodeService {
           signal: ctx.signal,
         })) {
           if (chunk.type === 'text') text += chunk.text;
+          else if (chunk.type === 'finish') finishReason = chunk.reason;
         }
         const trimmed = text.trim();
         if (!trimmed) throw new Error('the model returned no text');
-        return trimmed;
+        return { text: trimmed, truncated: finishReason === 'length', finishReason };
       },
     };
   }

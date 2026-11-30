@@ -763,7 +763,7 @@ function llmProbe(permissions: PluginPermission[]) {
         group: 'plugins',
         inputSchema: { type: 'object', properties: {} },
         summarize: () => 'Call api.llm',
-        handler: async (_args, ctx) => okResult(await api.llm.complete({ prompt: 'Transcribe this' }, ctx)),
+        handler: async (_args, ctx) => okResult((await api.llm.complete({ prompt: 'Transcribe this' }, ctx)).text),
       });
     },
   };
@@ -776,7 +776,7 @@ test('api.llm needs both a wired model and the llm:invoke permission', async () 
     calls: 0,
     async complete(request: { prompt: string }) {
       this.calls += 1;
-      return `model saw: ${request.prompt}`;
+      return { text: `model saw: ${request.prompt}`, truncated: false };
     },
   };
 

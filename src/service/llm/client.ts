@@ -124,6 +124,7 @@ async function* streamOpenAi(req: LlmRequest): AsyncGenerator<LlmChunk> {
         yield { type: 'tool-call', call: { id: call.id, name: call.name, args: parseArgs(call.args) } };
       }
       pending.length = 0;
+      yield { type: 'finish', reason: String(choice.finish_reason) };
     }
   }
 }
