@@ -24,7 +24,7 @@ Four plugins are bundled with the build (`src/plugins/builtin`) and active by de
 | `pdf-viewer` | `pdf_open` | Opens a PDF in the internal viewer window (reused per file), optionally at a page. Read-only, never prompts for approval. | `files:read`, `pdf:view` |
 | `pdf-generator` | `pdf_generate` | Renders Markdown or an HTML document to a PDF through Chromium `printToPDF`. A3/A4/A5/Letter/Legal/Tabloid, landscape, background printing, margins. | `files:read`, `files:write`, `pdf:render` |
 | `table-export` | `excel_export` | Writes rows (arrays or objects) or a CSV/TSV string to a real `.xlsx` — OOXML, frozen bold header, column widths, no dependency. A `.csv` path falls back to delimited text. | `files:write` |
-| `ocr` | `ocr_image` | Reads the text out of an image — screenshot, photo, scanned page. `tesseract` first, then the Windows OCR engine, and only when the local pass is empty or low-confidence the vision model; `engine: "local"` never calls the model, `engine: "llm"` skips the local tiers. | `files:read`, `llm:invoke` |
+| `ocr` | `ocr_image`, `ocr_screen` | Reads the text out of an image — screenshot, photo, scanned page — and off the screen: `ocr_screen` captures a window and reads it in one step, so there is no PNG to manage. `tesseract` first, then the Windows OCR engine, and only when the local pass is empty or low-confidence the vision model; `engine: "local"` never calls the model, `engine: "llm"` skips the local tiers. | `files:read`, `llm:invoke`, `desktop:capture` |
 
 They exist to be read as much as used: each one is ~150 lines and shows the whole
 contract (manifest, `activate`, schema, permission use, in-band errors).
@@ -158,6 +158,7 @@ Copy-Item -Recurse resources\sample-plugin "$env:USERPROFILE\.beecode\plugins\md
 | `pdf:view` | `api.host.call('pdf/open', …)` |
 | `pdf:render` | `api.host.call('pdf/render', …)` — the write also needs `files:write` |
 | `llm:invoke` | `api.llm.complete` — see [The model](#the-model) |
+| `desktop:capture` | `api.desktop.capture` — see [The screen](#the-screen) |
 
 Anything not in this list is dropped at load time, so a typo in `permissions` narrows
 access rather than widening it. Calling a gated function without the permission throws —
@@ -188,6 +189,19 @@ has to support vision; that call fails in band when it does not, so a plugin mus
 instead of assuming it worked. The `ocr` starter uses exactly that: local OCR first, the
 model only when nothing readable came out, and `engine: "local"` to refuse the model
 outright.
+
+### The screen
+
+`api.desktop` is capture-only: a plugin can look at a window the policy already permits,
+but it cannot click, type or close anything. `capture` goes through the same
+`DesktopController` as `desktop_screenshot`, so `evaluateDesktop('screenshot', …)`, the
+audit entry and the driver are the ones the agent uses — a plugin gets no quieter path to a
+window. With neither `app` nor `handle` the service captures the window in the foreground,
+and refuses with a message when there is none rather than picking one.
+
+The `ocr` starter pairs the two halves of the screenshot workflow: `ocr_screen` captures a
+window, writes the PNG into a temp directory, runs the OCR chain on it and removes it again,
+so "read what is on that window" is one tool call and no file to clean up.
 
 ### Host methods
 

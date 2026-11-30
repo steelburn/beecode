@@ -4,6 +4,17 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **`ocr_screen` captures and reads the screen in one step.** Reading a dialog used to
+  take two tools and a file in between — screenshot, then OCR the PNG. `ocr_screen` does
+  both: it captures a window (by permitted app id, by handle, or the window in the
+  foreground when neither is given), writes the PNG into a temp directory, runs the same
+  engine chain as `ocr_image` and deletes the file again. Nothing to manage, nothing left
+  behind, and `engine: "local"` still refuses to spend tokens.
+- **Plugins can capture the screen.** The contract grew `api.desktop.capture` and a
+  `desktop:capture` permission. It is capture-only — a plugin can look at a window the
+  policy permits, never click or type in it — and the call runs through the same
+  `DesktopController` as `desktop_screenshot`, so the policy decision and the audit entry
+  are the ones the agent itself would produce.
 - **An OCR plugin, with the model as fallback.** `ocr_image` reads the text out of an
   image and works down a chain of engines: `tesseract` (word confidence included, so a
   weak pass is detectable), then the Windows OCR engine — `Windows.Media.Ocr`, already on

@@ -68,7 +68,8 @@ Three extension points sit beside the built-in tools:
   `plugin.json` manifest and a CommonJS module, no build step. A plugin adds tools and
   reaches the outside world only through the permissions its manifest declares. Four ship
   with the app — a PDF viewer (`pdf_open`), a Markdown/HTML → PDF generator
-  (`pdf_generate`), an Excel exporter (`excel_export`) and an OCR reader (`ocr_image`),
+  (`pdf_generate`), an Excel exporter (`excel_export`) and an OCR reader (`ocr_image`, plus
+  `ocr_screen` for reading a window without a screenshot file),
   which reads an image with local OCR and falls back to the vision model when the local
   pass comes up short — and every plugin can be
   enabled or disabled in the **Plugins** card of the **MCP & skills** section of Settings.

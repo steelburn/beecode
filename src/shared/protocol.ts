@@ -594,7 +594,13 @@ export interface SkillInfo {
 }
 
 /** What a plugin may reach outside its own state; declared in its manifest. */
-export type PluginPermission = 'files:read' | 'files:write' | 'pdf:view' | 'pdf:render' | 'llm:invoke';
+export type PluginPermission =
+  | 'files:read'
+  | 'files:write'
+  | 'pdf:view'
+  | 'pdf:render'
+  | 'llm:invoke'
+  | 'desktop:capture';
 
 export interface PluginsConfig {
   /** Master switch: off registers no plugin tools at all. */

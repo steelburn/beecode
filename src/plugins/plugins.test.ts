@@ -26,6 +26,8 @@ import {
   okResult,
   PLUGIN_API_VERSION,
   type PluginDefinition,
+  type PluginDesktopBridge,
+  type PluginDesktopTarget,
   type PluginLlmBridge,
 } from './types';
 import { buildXlsx, columnName, crc32, sheetName } from './xlsx';
@@ -62,6 +64,7 @@ function hostWith(
     reserved?: string[];
     hostCall?: HostCall;
     llm?: PluginLlmBridge;
+    desktop?: PluginDesktopBridge;
   } = {},
 ): PluginHost {
   return new PluginHost({
@@ -72,6 +75,7 @@ function hostWith(
     audit: () => ({ record() {} }) as unknown as AuditLog,
     hostCall: () => options.hostCall,
     llm: options.llm,
+    desktop: options.desktop,
     reservedNames: () => options.reserved ?? [],
   });
 }
@@ -126,7 +130,14 @@ test('the bundled starters register their tools under the plugins group', async 
     assert.ok(info.every((plugin) => plugin.enabled && !plugin.error && plugin.source === 'builtin'));
 
     const tools = host.toolDefinitions();
-    assert.deepEqual(tools.map((tool) => tool.name).sort(), ['excel_export', 'ocr_image', 'pdf_generate', 'pdf_open']);
+    assert.deepEqual(tools.map((tool) => tool.name).sort(), [
+      'excel_export',
+      'ocr_image',
+      'ocr_screen',
+      'pdf_generate',
+      'pdf_open',
+    ]);
+    assert.equal(tools.find((tool) => tool.name === 'ocr_screen')?.mutating, false);
     assert.ok(tools.every((tool) => tool.group === 'plugins'));
     // Nothing that only reads may be blocked behind an approval.
     assert.equal(tools.find((tool) => tool.name === 'pdf_open')?.mutating, false);
@@ -804,6 +815,94 @@ test('api.llm reports unavailable when the service wired no model', async () => 
     const unwired = await host.toolDefinitions()[0]!.handler({}, context(process.cwd()));
     assert.equal(unwired.failed, true);
     assert.match(unwired.content, /no model/);
+  } finally {
+    await host.stop();
+  }
+});
+
+/* ------------------------------------------------------------------ api.desktop */
+
+/** A plugin whose only tool calls `api.desktop.capture`, plus what the API reported. */
+function desktopProbe(permissions: PluginPermission[]) {
+  const state: { available?: boolean } = {};
+  const plugin: PluginDefinition = {
+    source: 'builtin',
+    manifest: {
+      id: 'desktop-probe',
+      name: 'Desktop probe',
+      version: '1.0.0',
+      description: 'Probes api.desktop.',
+      permissions,
+    },
+    activate(api) {
+      state.available = api.desktop.available;
+      api.registerTool({
+        name: 'desktop_probe',
+        description: 'Captures a window.',
+        mutating: false,
+        group: 'plugins',
+        inputSchema: { type: 'object', properties: {} },
+        summarize: () => 'Capture api.desktop',
+        handler: async () => okResult((await api.desktop.capture({ app: 'notepad' })).window.title),
+      });
+    },
+  };
+  return { plugin, state };
+}
+
+test('api.desktop captures through the bridge the service wired', async () => {
+  const asked: PluginDesktopTarget[] = [];
+  const bridge: PluginDesktopBridge = {
+    capture: async (target) => {
+      asked.push(target);
+      return {
+        png: 'cG5n',
+        width: 800,
+        height: 600,
+        window: { handle: 'hwnd-7', title: 'Untitled - Notepad', exe: 'notepad.exe' },
+      };
+    },
+  };
+  const { plugin, state } = desktopProbe(['desktop:capture']);
+  const host = hostWith({ builtins: [plugin], desktop: bridge });
+  await host.start();
+  try {
+    assert.equal(state.available, true);
+    const result = await host.toolDefinitions()[0]!.handler({}, context(process.cwd()));
+    assert.equal(result.failed, undefined);
+    assert.equal(result.content, 'Untitled - Notepad');
+    assert.deepEqual(asked, [{ app: 'notepad' }]);
+  } finally {
+    await host.stop();
+  }
+});
+
+test('api.desktop.capture needs the desktop:capture permission', async () => {
+  const bridge: PluginDesktopBridge = {
+    capture: async () => ({ png: 'cG5n', width: 1, height: 1, window: { handle: 'hwnd-1', title: 'Notepad' } }),
+  };
+  const { plugin, state } = desktopProbe([]);
+  const host = hostWith({ builtins: [plugin], desktop: bridge });
+  await host.start();
+  try {
+    assert.equal(state.available, false);
+    const refused = await host.toolDefinitions()[0]!.handler({}, context(process.cwd()));
+    assert.equal(refused.failed, true);
+    assert.match(refused.content, /desktop:capture/);
+  } finally {
+    await host.stop();
+  }
+});
+
+test('api.desktop reports unavailable when the service wired no capture', async () => {
+  const { plugin, state } = desktopProbe(['desktop:capture']);
+  const host = hostWith({ builtins: [plugin] });
+  await host.start();
+  try {
+    assert.equal(state.available, false);
+    const unwired = await host.toolDefinitions()[0]!.handler({}, context(process.cwd()));
+    assert.equal(unwired.failed, true);
+    assert.match(unwired.content, /no desktop capture is attached/);
   } finally {
     await host.stop();
   }

@@ -423,7 +423,7 @@ audit model. It is not v1, and nothing in Tier A can be talked into it.
 | Databases | no native driver in `src/`. Via **MCP** — `protocol.ts:513`, external servers whose tools are exposed to the agent — so a Postgres/SQLite/MSSQL server hands the agent query tools; or `shell_run` with `psql`/`sqlcmd`/`sqlite3` where the shell policy allows it | ✅ works, configuration-dependent |
 | Apps over HTTP | there is **no generic `http_fetch`** tool. Routes: `shell_run` (curl / `Invoke-WebRequest`), an MCP server for that app, or the `browser_*` tools when only a UI exists | ✅ works, indirect |
 | Desktop apps | `desktop_*` (UI Automation) reads a native app's UI tree and values | ✅ works |
-| Plugins as connectors | ❌ `PLUGIN_PERMISSIONS` (`src/plugins/types.ts:21`) is `files:read`, `files:write`, `pdf:view`, `pdf:render`, `llm:invoke` — the last is a one-shot model call, not arbitrary network access, and there is no database permission, and user plugins load in-process (`src/plugins/host.ts:373` — `createRequire` + `require`; no `vm`, no worker, no `utilityProcess`), so that list bounds the API surface rather than a sandbox | do not build a datasource layer here |
+| Plugins as connectors | ❌ `PLUGIN_PERMISSIONS` (`src/plugins/types.ts:21`) is `files:read`, `files:write`, `pdf:view`, `pdf:render`, `llm:invoke`, `desktop:capture` — the model one is a one-shot call, not arbitrary network access, and there is no database permission, and user plugins load in-process (`src/plugins/host.ts:373` — `createRequire` + `require`; no `vm`, no worker, no `utilityProcess`), so that list bounds the API surface rather than a sandbox | do not build a datasource layer here |
 
 ### Snapshots, not dashboards
 

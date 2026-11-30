@@ -15,6 +15,7 @@ import {
   PLUGIN_PERMISSIONS,
   type PluginApi,
   type PluginDefinition,
+  type PluginDesktopBridge,
   type PluginHostMethod,
   type PluginLlmBridge,
   type PluginManifest,
@@ -38,6 +39,8 @@ export interface PluginHostOptions {
   hostCall: () => HostCall | undefined;
   /** Backs `api.llm`. Absent means no model is wired and the API reports unavailable. */
   llm?: PluginLlmBridge;
+  /** Backs `api.desktop`. Absent means a plugin cannot capture the screen. */
+  desktop?: PluginDesktopBridge;
   /** Names the core registry already uses. */
   reservedNames: () => string[];
 }
@@ -268,6 +271,16 @@ export class PluginHost {
           require('llm:invoke', 'call the model');
           if (!this.options.llm) throw new Error('no model is configured — api.llm is unavailable');
           return this.options.llm.complete(request, ctx);
+        },
+      },
+      desktop: {
+        available: declared.has('desktop:capture') && Boolean(this.options.desktop),
+        capture: async (target) => {
+          require('desktop:capture', 'capture the screen');
+          if (!this.options.desktop) {
+            throw new Error('no desktop capture is attached — api.desktop is unavailable');
+          }
+          return this.options.desktop.capture(target);
         },
       },
       fs: {

@@ -4,7 +4,14 @@ import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import type { ToolContext } from '../../shared/tools';
 import { num, str } from '../args';
-import { failResult, okResult, PLUGIN_API_VERSION, type PluginApi, type PluginDefinition } from '../types';
+import {
+  failResult,
+  okResult,
+  PLUGIN_API_VERSION,
+  type PluginApi,
+  type PluginDefinition,
+  type PluginDesktopCapture,
+} from '../types';
 
 /**
  * OCR built as a chain, cheapest tier first:
@@ -470,19 +477,126 @@ export function ocrTool(api: PluginApi, engines = defaultOcrEngines(api)) {
   };
 }
 
+/**
+ * Capture plus OCR in one step: the top half of a screenshot workflow that always ran together.
+ * The capture goes through the desktop layer, so the permission policy and the audit log behave
+ * exactly as they do for `desktop_screenshot`; what disappears is the file round trip — the PNG
+ * lands in a temp directory, is OCR'd and is removed again.
+ */
+export function ocrScreenTool(api: PluginApi, engines = defaultOcrEngines(api)) {
+  return {
+    name: 'ocr_screen',
+    description:
+      'Capture a window and read its text in one step, without saving a screenshot first. Targets a ' +
+      'window by permitted app id or handle, or the window in the foreground when neither is given. ' +
+      'Runs the same OCR chain as ocr_image (tesseract, then the Windows OCR engine) and falls back ' +
+      'to the vision model when the local pass is empty or low-confidence.',
+    mutating: false,
+    group: 'plugins' as const,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        app: {
+          type: 'string',
+          description: 'Permitted app id, e.g. "notepad". Omit app and handle to read the foreground window.',
+        },
+        handle: { type: 'string', description: 'Exact window handle from desktop_list_windows.' },
+        engine: {
+          type: 'string',
+          enum: ['auto', 'local', 'llm'],
+          description:
+            'auto (default) escalates to the model when local OCR comes up short; local never calls the model; llm sends the capture straight to the model.',
+        },
+        language: {
+          type: 'string',
+          description: 'Hint such as "eng", "deu" or "eng+deu"; a BCP-47 tag like "de-DE" also works.',
+        },
+        psm: {
+          type: 'number',
+          description:
+            'Tesseract page-segmentation mode: 6 for a single uniform block, 11 for sparse text, 3 (default) for a whole page.',
+        },
+      },
+    },
+    summarize: (args: Record<string, unknown>) => {
+      const target = str(args, 'app') ?? str(args, 'handle');
+      return target ? `Read the text on screen (${target})` : 'Read the text on screen';
+    },
+    handler: async (args: Record<string, unknown>, ctx: ToolContext) => {
+      if (!api.desktop.available) {
+        return failResult(
+          'ocr_screen needs desktop capture — the desktop:capture permission and a running desktop layer.',
+        );
+      }
+      const requested = str(args, 'engine') ?? 'auto';
+      const options: OcrOptions = {
+        mode: requested === 'local' || requested === 'llm' ? requested : 'auto',
+        language: str(args, 'language'),
+        psm: num(args, 'psm'),
+        maxChars: DEFAULT_MAX_CHARS,
+      };
+      let capture: PluginDesktopCapture;
+      try {
+        capture = await api.desktop.capture({ app: str(args, 'app'), handle: str(args, 'handle') });
+      } catch (error) {
+        return failResult(`Could not capture the screen: ${(error as Error).message}`);
+      }
+      const where =
+        (capture.window.title || capture.window.handle) +
+        (capture.window.exe ? ` (${capture.window.exe})` : '') +
+        `, ${capture.width}x${capture.height}`;
+      const data = Buffer.from(capture.png, 'base64');
+      if (data.byteLength > MAX_IMAGE_BYTES) {
+        const mb = (data.byteLength / (1024 * 1024)).toFixed(1);
+        return failResult(`The capture of ${where} is ${mb} MB — over the ${MAX_IMAGE_BYTES / (1024 * 1024)} MB OCR limit.`);
+      }
+      const dir = await mkdtemp(join(tmpdir(), 'beecode-ocr-screen-'));
+      try {
+        const path = join(dir, 'screen.png');
+        await writeFile(path, data);
+        const outcome = await runOcr(engines, { path, data, mime: 'image/png' }, options, ctx);
+        const confidence = outcome.confidence === undefined ? '' : `, local confidence ${Math.round(outcome.confidence)}%`;
+        const escalated = outcome.attempts.length > 1 ? ` after ${describeAttempts(outcome.attempts.slice(0, -1))}` : '';
+        return okResult(`${outcome.text}\n\n(capture: ${where} · engine: ${outcome.engine}${confidence}${escalated})`, {
+          capture: capture.window,
+          width: capture.width,
+          height: capture.height,
+          engine: outcome.engine,
+          chars: outcome.text.length,
+          confidence: outcome.confidence,
+          escalated: outcome.attempts.length > 1,
+          attempts: outcome.attempts.map((attempt) => ({
+            engine: attempt.engine,
+            chars: attempt.text.length,
+            confidence: attempt.confidence,
+            error: attempt.error,
+            ms: attempt.ms,
+          })),
+        });
+      } catch (error) {
+        return failResult(`OCR of the screen (${where}) failed: ${(error as Error).message}`);
+      } finally {
+        await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      }
+    },
+  };
+}
+
 export const ocrPlugin: PluginDefinition = {
   source: 'builtin',
   manifest: {
     id: 'ocr',
     name: 'OCR',
-    version: '1.0.0',
-    description: 'Reads text out of images: tesseract or the Windows OCR engine first, the vision model when those come up short.',
+    version: '1.1.0',
+    description:
+      'Reads text out of images and off the screen: tesseract or the Windows OCR engine first, the vision model when those come up short.',
     author: 'beeCode',
     api: PLUGIN_API_VERSION,
-    permissions: ['files:read', 'llm:invoke'],
+    permissions: ['files:read', 'llm:invoke', 'desktop:capture'],
   },
   activate(api) {
-    api.log.info('registered ocr_image');
+    api.log.info('registered ocr_image and ocr_screen');
     api.registerTool(ocrTool(api));
+    api.registerTool(ocrScreenTool(api));
   },
 };

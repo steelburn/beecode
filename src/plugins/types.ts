@@ -24,6 +24,7 @@ export const PLUGIN_PERMISSIONS: readonly PluginPermission[] = [
   'pdf:view',
   'pdf:render',
   'llm:invoke',
+  'desktop:capture',
 ] as const;
 
 /** Host methods a plugin may reach, each gated by the permission listed below. */
@@ -117,6 +118,44 @@ export interface PluginLlmBridge {
   complete(request: PluginLlmRequest, ctx: ToolContext): Promise<string>;
 }
 
+/** Addresses the window to capture: an app id the policy permits, or an exact handle. */
+export interface PluginDesktopTarget {
+  app?: string;
+  handle?: string;
+}
+
+/** One captured window as base64 PNG, plus what the desktop layer resolved it to. */
+export interface PluginDesktopCapture {
+  /** Base64 PNG — no `data:` prefix. */
+  png: string;
+  width: number;
+  height: number;
+  /** The window the capture came from; `exe` is the process that owns its content. */
+  window: { handle: string; title: string; exe?: string };
+}
+
+/**
+ * Permission-gated desktop *capture* (`desktop:capture`).
+ *
+ * Read-only by construction: a plugin can look at a window the policy already permits, but it
+ * cannot click, type or close anything. The service resolves the target and runs the same
+ * policy and audit as the desktop tools, so naming a window here is not a way around them.
+ */
+export interface PluginDesktopApi {
+  /** False when no capture bridge is wired, or the manifest lacks `desktop:capture`. */
+  readonly available: boolean;
+  /**
+   * Captures the target window. With neither `app` nor `handle` the service uses the window
+   * in the foreground, and refuses with a message rather than picking something at random.
+   */
+  capture(target: PluginDesktopTarget): Promise<PluginDesktopCapture>;
+}
+
+/** Service-side bridge that backs `api.desktop`. */
+export interface PluginDesktopBridge {
+  capture(target: PluginDesktopTarget): Promise<PluginDesktopCapture>;
+}
+
 export interface PluginApi {
   readonly manifest: Readonly<PluginManifest>;
   readonly log: PluginLogger;
@@ -125,6 +164,7 @@ export interface PluginApi {
   readonly fs: PluginFsApi;
   readonly host: PluginHostApi;
   readonly llm: PluginLlmApi;
+  readonly desktop: PluginDesktopApi;
 }
 
 /** A plugin as the host knows it: manifest plus the activation hooks. */

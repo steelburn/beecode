@@ -125,13 +125,14 @@ the reverse direction (`HostCall`) and the main process answers it.
 
 `src/plugins` is a third extension point beside MCP servers and skills: an in-process
 CommonJS module that contributes tools. The starters live in `src/plugins/builtin/`
-(`pdf_open`, `pdf_generate`, `excel_export`, `ocr_image`); user plugins load from
+(`pdf_open`, `pdf_generate`, `excel_export`, `ocr_image`, `ocr_screen`); user plugins load from
 `~/.beecode/plugins/<id>/` (`plugin.json` plus the `main` it names, no build step).
 Full contract and config: [docs/plugins.md](docs/plugins.md).
 
 - **`types.ts` stays import-free.** External plugins load that contract as plain JS, so it
   may import types only — never Electron or the service.
-- **Capability arrives through the manifest.** `api.fs.*` and `api.host.call()` re-check
+- **Capability arrives through the manifest.** `api.fs.*`, `api.host.call()`, `api.llm` and
+  `api.desktop` re-check
   the declared permission on every call and throw in-band when it is missing;
   `normalizeManifest` drops unknown permissions, so a typo narrows access. Never widen a
   check inside `PluginHost` to make a starter work.

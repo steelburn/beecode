@@ -32,7 +32,7 @@ import type { HostCall } from '../shared/browser';
 import { paths } from '../shared/tools';
 import { BUILTIN_PLUGINS } from '../plugins/builtin';
 import { PluginHost } from '../plugins/host';
-import type { PluginLlmBridge } from '../plugins/types';
+import type { PluginDesktopBridge, PluginLlmBridge } from '../plugins/types';
 import { AuditLog } from './audit';
 import { streamChat } from './llm/client';
 import type { LlmMessage } from './llm/types';
@@ -215,6 +215,7 @@ export class BeeCodeService {
       plugins: () => this.config.plugins ?? { enabled: true, allowExternal: true, dirs: [], disabled: [] },
       builtins: BUILTIN_PLUGINS,
       llm: this.pluginLlmBridge(),
+      desktop: this.pluginDesktopBridge(),
       log: this.log,
       policy: () => this.policy,
       audit: () => this.audit,
@@ -405,6 +406,38 @@ export class BeeCodeService {
         return trimmed;
       },
     };
+  }
+
+  /**
+   * Backs `api.desktop`. Capture runs through the desktop controller, so the permission
+   * policy, the audit log and the driver are the ones `desktop_screenshot` uses — a plugin
+   * gets no quieter path to a window than the agent itself.
+   */
+  private pluginDesktopBridge(): PluginDesktopBridge {
+    return {
+      capture: async (target) => {
+        const handle = target.handle ?? (target.app ? undefined : await this.foregroundHandle());
+        const shot = await this.desktop.screenshot(handle ? { handle } : { app: target.app });
+        return {
+          png: shot.png,
+          width: shot.width,
+          height: shot.height,
+          window: { handle: shot.window.handle, title: shot.window.title, exe: shot.window.exe },
+        };
+      },
+    };
+  }
+
+  /** The window the user is looking at — used only when the caller named no target. */
+  private async foregroundHandle(): Promise<string> {
+    const windows = await this.desktop.driver.listWindows();
+    const foreground = windows.find((window) => window.isForeground);
+    if (!foreground) {
+      throw new Error(
+        'no window is in the foreground — pass an `app` (a permitted app id) or a window `handle` instead.',
+      );
+    }
+    return foreground.handle;
   }
 
   private async loadPolicyState(): Promise<void> {
