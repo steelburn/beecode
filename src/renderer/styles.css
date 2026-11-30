@@ -467,6 +467,14 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .btn.danger:hover:not(:disabled) { background: #2a161a; }
 .btn.ghost { background: transparent; }
 .btn.small { padding: 5px 9px; font-size: 12px; }
+/* Icon-only controls (workspace, both column toggles, terminal, browser, settings): the
+   glyph is an inline SVG, so it needs a tighter, centred box than a text label. */
+#workspace-btn, #toggle-rail, #toggle-panel, #toggle-terminal, #toggle-browser, #open-settings {
+  display: inline-flex; align-items: center; justify-content: center; padding: 5px 7px;
+}
+.topbar-controls .btn svg { width: 15px; height: 15px; display: block; }
+/* The edge handles are 18px wide, so their chevron gets a slightly smaller box. */
+.col-reveal svg { width: 13px; height: 13px; display: block; }
 .btn.ok { border-color: #2c5c40; color: #a7e8c3; }
 .hidden { display: none !important; }
 

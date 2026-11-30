@@ -4,6 +4,13 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **The topbar is drawn, not typed.** The workspace, column, terminal, browser and
+  settings controls (plus both column reveal handles) now use inline stroke SVGs instead
+  of Unicode glyphs, so they share one stroke weight and stay crisp at any zoom. The
+  browser toggle loses the cryptic `www` label for a globe, the terminal glyph becomes a
+  real `>_` prompt, and the JS-driven column chevron is now SVG too rather than a
+  `textContent` swap. Icon buttons are re-boxed as centred 15px flex targets.
+
 ## [0.1.5] - 2026-11-30
 
 - **OCR: the chain now finds tesseract, retries before escalating, and says when it was cut

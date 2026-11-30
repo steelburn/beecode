@@ -25,6 +25,13 @@ const CENTER_FLOOR = 360;
 /** Arrow-key step on a focused grip. */
 const KEY_STEP = 16;
 
+/** The double chevron a column toggle draws. innerHTML, not textContent, so both
+ *  directions stay one string and the arrows carry the weight of the other topbar icons. */
+const CHEVRONS = {
+  left: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11.4 6.6 5.9 12l5.5 5.4"/><path d="M18.4 6.6 12.9 12l5.5 5.4"/></svg>',
+  right: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12.6 6.6 18.1 12l-5.5 5.4"/><path d="M5.6 6.6 11.1 12l-5.5 5.4"/></svg>',
+};
+
 const KEY = {
   railWidth: 'beecode.rail.width',
   panelWidth: 'beecode.panel.width',
@@ -130,16 +137,16 @@ export function initColumns(els: ColumnElements): ColumnState {
     reveal(els.revealPanel, state.panelHidden, 'Show the side panel');
   }
 
-  /** Chevron plus label for a column toggle, in the direction the click moves it. */
+  /** Chevron plus title for a column toggle, in the direction the click moves it. */
   function setToggle(
     button: HTMLButtonElement,
     hidden: boolean,
     left: boolean,
     name: string,
   ): void {
-    const outward = left ? '\u00ab' : '\u00bb';
-    const inward = left ? '\u00bb' : '\u00ab';
-    button.textContent = hidden ? inward : outward;
+    const outward = left ? CHEVRONS.left : CHEVRONS.right;
+    const inward = left ? CHEVRONS.right : CHEVRONS.left;
+    button.innerHTML = hidden ? inward : outward;
     button.title = hidden ? `Show the ${name}` : `Hide the ${name}`;
     button.setAttribute('aria-label', button.title);
   }
