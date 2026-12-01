@@ -17,7 +17,12 @@ test.after(async () => {
   // A cancelled child can hold its working directory for a moment on Windows, which makes
   // the recursive remove fail with EPERM; retry briefly instead of failing the suite.
   await new Promise((done) => setTimeout(done, 300));
-  rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  try {
+    rmSync(root, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
+  } catch {
+    // A leftover temp folder is not a test result: on a saturated machine the shell can hold
+    // its working directory beyond any sane retry budget. The OS cleans %TEMP% up itself.
+  }
 });
 
 /** Resolve once no command is running, so assertions see the final state. */
