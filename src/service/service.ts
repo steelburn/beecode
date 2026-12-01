@@ -52,6 +52,8 @@ import { installPlugins } from './plugins/install';
 import { createLogger, readJsonFile, writeJsonFile, type Logger } from './logger';
 import { loadEnvPreset } from './llm/envPreset';
 import { listModels } from './llm/models';
+import { watchWorkspace, type WorkspaceWatch } from './fsWatch';
+import type { ModelCatalog, ModelCatalogProvider } from '../shared/protocol';
 import { resolveApiKey } from './llm/types';
 import { PolicyEngine } from './policy';
 import { AgentLoop } from './session/AgentLoop';
@@ -117,6 +119,12 @@ export class BeeCodeService {
   private listeners = new Set<(event: ServiceEvent) => void>();
   private startedAt = new Date().toISOString();
   private stopping = false;
+  /**
+   * One watcher over the workspace roots. The Files tab needs to hear about a file the app
+   * did not write itself (a build, another program, Explorer), but it never trusts the
+   * event as a description: it re-lists what it shows and repaints only on a real change.
+   */
+  private workspaceWatch?: WorkspaceWatch;
 
   private readonly secrets = installSecrets();
 
@@ -868,7 +876,11 @@ export class BeeCodeService {
         return this.sessions.setMode(this.requireString(args, 'sessionId'), args.mode as never);
 
       case 'session.setModel':
-        return this.sessions.setModel(this.requireString(args, 'sessionId'), this.requireString(args, 'model'));
+        return this.sessions.setModel(
+          this.requireString(args, 'sessionId'),
+          this.requireString(args, 'model'),
+          typeof args.modelName === 'string' ? args.modelName : undefined,
+        );
 
       case 'skill.remove': {
         const cwd = this.skillsCwd(args);
@@ -913,6 +925,12 @@ export class BeeCodeService {
 
       // Settings probes the endpoint for its model list; the key may still be a draft that
       // has not been saved yet, so it travels with the request instead of being read from disk.
+      // The model picker shows what the providers actually offer. Each configured preset is
+      // asked for its model list; one that cannot answer still contributes its own model, so
+      // an offline or key-less install keeps a usable picker instead of an empty one.
+      case 'models.catalog':
+        return this.modelCatalog();
+
       case 'models.list':
         return listModels({
           presetId: typeof args.presetId === 'string' ? args.presetId : undefined,
@@ -1045,6 +1063,8 @@ export class BeeCodeService {
     // Flush the debounced transcript writes: a closed window must not lose the last turn.
     await this.sessions.flush();
     this.scheduleRunner?.stop();
+    this.workspaceWatch?.dispose();
+    this.workspaceWatch = undefined;
     await this.mcp.stop();
     await this.audit.flush();
     this.log.info('service stopping');
@@ -1172,6 +1192,55 @@ export class BeeCodeService {
   }
 
   /* ------------------------------------------------------------- workspace */
+
+  /**
+   * Every model this install can reach, grouped by configured provider.
+   *
+   * Never throws: a provider that times out or has no key contributes its configured model
+   * plus the reason, which is what the picker shows in place of a list.
+   */
+  private async modelCatalog(): Promise<ModelCatalog> {
+    const presets = this.config.models ?? [];
+    const providers: ModelCatalogProvider[] = await Promise.all(
+      presets.map(async (preset) => {
+        const listed = await listModels({
+          presetId: preset.id,
+          provider: preset.provider,
+          baseUrl: preset.baseUrl,
+          apiKeyEnv: preset.apiKeyEnv,
+        });
+        const models = [...new Set(listed.models.map((model) => model.trim()).filter(Boolean))];
+        return {
+          presetId: preset.id,
+          label: preset.label || preset.id,
+          provider: preset.provider,
+          configured: preset.model,
+          models,
+          ...(listed.warning ? { warning: listed.warning } : {}),
+        };
+      }),
+    );
+    return { providers, defaultModelId: this.config.defaultModelId };
+  }
+
+  /**
+   * Point the workspace watch at the current roots. Cheap enough to redo on every workspace
+   * switch or config write, which is the only way a moved root stops being watched.
+   */
+  private syncWorkspaceWatch(): void {
+    this.workspaceWatch?.dispose();
+    this.workspaceWatch = undefined;
+    if (this.stopping) return;
+    const roots = this.workspaceRoots();
+    if (!roots.length) return;
+    this.workspaceWatch = watchWorkspace({
+      roots,
+      log: this.log,
+      onChange: (change) => {
+        if (!this.stopping) this.emit({ type: 'fs.changed', payload: change });
+      },
+    });
+  }
 
   /** Policy roots: the session working directory and the chosen workspace, deduped. */
   private workspaceRoots(): string[] {
@@ -1331,6 +1400,8 @@ export class BeeCodeService {
   private syncPolicyRoots(): void {
     this.policy.setWorkspaceRoots(this.workspaceRoots());
     this.policy.setKnowledgeRoots(this.knowledgeRoots());
+    // Policy and the file watch follow the same roots, so they are kept in one place.
+    this.syncWorkspaceWatch();
   }
 
   /** The read-only knowledge block of the system prompt ('' when none is attached). */

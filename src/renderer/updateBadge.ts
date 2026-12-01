@@ -56,7 +56,13 @@ export function paintUpdateBadge(
 export function renderUpdateSection(
   host: HTMLElement,
   status: UpdateStatus,
-  options: { version: string; onCheck: () => void; onDownload: () => void },
+  options: {
+    version: string;
+    onCheck: () => void;
+    onDownload: () => void;
+    /** Opens the changelog: this build's changes, or the notes of the release on offer. */
+    onChangelog: () => void;
+  },
 ): void {
   host.querySelector('#settings-updates')?.remove();
   const text = updateSectionText(status, options.version);
@@ -88,6 +94,17 @@ export function renderUpdateSection(
   check.addEventListener('click', () => options.onCheck());
 
   actions.append(check);
+
+  // "What changed" is offered whatever the state is: before installing it is the notes of the
+  // waiting release, after it is the changelog of what is already running.
+  const changelog = document.createElement('button');
+  changelog.type = 'button';
+  changelog.className = 'btn ghost small';
+  changelog.id = 'update-changelog';
+  changelog.textContent = text.download ? 'View changes' : 'Changelog';
+  changelog.addEventListener('click', () => options.onChangelog());
+
+  actions.append(changelog);
 
   if (text.download) {
     const download = document.createElement('button');

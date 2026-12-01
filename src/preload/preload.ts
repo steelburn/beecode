@@ -46,6 +46,8 @@ const bridge: BeeCodeBridge = {
   copyIntoWorkspace: (paths: string[], targetDir?: string): Promise<CopyIntoWorkspaceResult> =>
     ipcRenderer.invoke('beecode:copy-to-workspace', { paths, targetDir }),
 
+  revealPath: (path: string): Promise<void> => ipcRenderer.invoke('beecode:reveal-path', path),
+
   // Runs in the isolated preload world, so the File objects handed over by the page
   // still resolve to real paths; the renderer itself has no such API.
   pathsForFiles: (files: File[]) =>
@@ -122,6 +124,12 @@ const bridge: BeeCodeBridge = {
       ipcRenderer.on('beecode:update-status', handler);
       return () => ipcRenderer.removeListener('beecode:update-status', handler);
     },
+
+    // The changelog ships with the app, so this reads a file the main process owns rather
+    // than anything the renderer could point somewhere else.
+    whatsNew: () => ipcRenderer.invoke('beecode:whats-new'),
+
+    markWhatsNewSeen: (version: string) => ipcRenderer.invoke('beecode:whats-new-seen', version),
   },
 
   // The terminal is a main-process command runner: fire a command, then follow the state

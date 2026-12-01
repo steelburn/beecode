@@ -118,7 +118,13 @@ export interface SessionSummary {
    */
   workspace?: string;
   mode: AgentMode;
+  /** Preset the session runs on; its provider, key and endpoint come from config. */
   model: string;
+  /**
+   * Model chosen from inside that preset's provider (the model picker lists what the
+   * endpoint actually offers). Absent means the preset's own configured model is used.
+   */
+  modelName?: string;
   status: SessionStatus;
   createdAt: string;
   updatedAt: string;
@@ -348,6 +354,30 @@ export interface ModelPreset {
   contextWindow?: number;
   supportsVision?: boolean;
   supportsTools?: boolean;
+}
+
+/**
+ * One configured provider as the model picker sees it: the preset, the models its endpoint
+ * lists, and — when the list could not be read — why, so the picker can still offer the
+ * preset's own model instead of going blank.
+ */
+export interface ModelCatalogProvider {
+  /** Preset id: what a session stores in its "model" field. */
+  presetId: string;
+  label: string;
+  provider: ProviderId;
+  /** The model configured on the preset — always selectable, listed or not. */
+  configured: string;
+  /** Model ids the endpoint reported, deduped and sorted. */
+  models: string[];
+  /** Read failure for this preset (no key, endpoint down, timeout). */
+  warning?: string;
+}
+
+/** Every model this install can reach, grouped by configured provider. */
+export interface ModelCatalog {
+  providers: ModelCatalogProvider[];
+  defaultModelId: string;
 }
 
 export interface ServiceConfig {
@@ -971,11 +1001,21 @@ export interface RpcRequests {
   'session.prompt': { params: PromptArgs; result: { accepted: boolean } };
   'session.abort': { params: { sessionId: string }; result: { aborted: boolean } };
   'session.setMode': { params: { sessionId: string; mode: AgentMode }; result: SessionSummary };
-  'session.setModel': { params: { sessionId: string; model: string }; result: SessionSummary };
+  /**
+   * Switch preset and, optionally, the model inside it. An empty modelName clears a
+   * previously picked model so the preset's configured one applies again.
+   */
+  'session.setModel': {
+    params: { sessionId: string; model: string; modelName?: string };
+    result: SessionSummary;
+  };
   'session.setCwd': { params: { sessionId: string; cwd: string }; result: SessionSummary };
   'approval.respond': { params: ApprovalResponse; result: { ok: true } };
   'policy.get': { params: Record<string, never>; result: PolicyDocument };
   'policy.set': { params: { policy: PolicyDocument }; result: PolicyDocument };
+  /** Every model reachable from the configured providers, grouped by preset. */
+  'models.catalog': { params: Record<string, never>; result: ModelCatalog };
+
   'models.list': {
     params: { presetId?: string; provider?: string; baseUrl?: string; apiKeyEnv?: string; apiKey?: string };
     result: { models: string[]; warning?: string };
@@ -1050,8 +1090,20 @@ export type RpcMethod = keyof RpcRequests;
 
 /* ------------------------------------------------------------- event types */
 
+/** A workspace folder changed on disk (the Files tab refreshes on it). */
+export interface FsChange {
+  /** Workspace root the watcher belongs to. */
+  root: string;
+  /** Representative paths that changed, capped — the listener re-lists, it does not patch. */
+  paths: string[];
+  /** True when the batch overflowed the cap and only a full re-list is faithful. */
+  truncated: boolean;
+  at: string;
+}
+
 export type ServiceEvent =
   | { type: 'session.snapshot'; payload: SessionSnapshot }
+  | { type: 'fs.changed'; payload: FsChange }
   | { type: 'session.status'; payload: { sessionId: string; status: SessionStatus } }
   | { type: 'session.entry'; payload: { sessionId: string; entry: TranscriptEntry } }
   | { type: 'slate.delta'; payload: SlateDelta }

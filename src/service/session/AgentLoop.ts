@@ -51,6 +51,11 @@ export interface SessionState {
   workspace?: string;
   mode: AgentMode;
   model: string;
+  /**
+   * Model the user picked from the provider's own list, overriding the preset's configured
+   * one. Undefined or empty means the preset decides.
+   */
+  modelName?: string;
   status: SessionStatus;
   createdAt: string;
   updatedAt: string;
@@ -168,6 +173,10 @@ export class AgentLoop {
       for (let step = 0; step < maxSteps; step += 1) {
         const preset = config.models.find((m) => m.id === session.model) ?? config.models[0];
         if (!preset) throw new Error('no model presets configured — add one in the Models panel');
+        // The picker lists models per provider, so the session carries the chosen name next
+        // to the preset: the preset still supplies provider, endpoint and key.
+        const picked = session.modelName?.trim();
+        const active = picked ? { ...preset, model: picked } : preset;
 
         const tools = this.deps.tools(session);
         const schemas: LlmToolSchema[] = tools.schemas();
@@ -193,7 +202,7 @@ export class AgentLoop {
         const calls: ToolCallRecord[] = [];
 
         for await (const chunk of streamChat({
-          preset,
+          preset: active,
           messages,
           tools: schemas,
           signal: session.abort.signal,
@@ -525,6 +534,7 @@ export function summarizeSession(session: SessionState): SessionSummary {
     workspace: session.workspace ?? session.cwd,
     mode: session.mode,
     model: session.model,
+    ...(session.modelName ? { modelName: session.modelName } : {}),
     status: session.status,
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,

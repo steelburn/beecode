@@ -1,6 +1,17 @@
 import type { AppInfo, BeeCodeBridge, ServiceStatusPayload } from '../shared/bridge';
+import type { WhatsNewView } from '../shared/changelog';
 import { updateNotice, type UpdateStatus } from '../shared/update';
 import { paintUpdateBadge, renderUpdateSection } from './updateBadge';
+import {
+  closeWhatsNew,
+  isWhatsNewOpen,
+  presentWhatsNew,
+  whatsNewForInstall,
+  whatsNewForLog,
+  whatsNewForRelease,
+  type WhatsNewElements,
+  type WhatsNewModel,
+} from './whatsNew';
 import { AGENT_MODES, MODE_LABELS, describeMode } from '../shared/modes';
 import type {
   AgentInfo,
@@ -43,6 +54,17 @@ import { initColumns } from './columns';
 import { clear, formatJsonForDisplay, h, renderMarkdown } from './dom';
 import { mountBrowserDock, type BrowserDock, type DockMode } from './browserDock';
 import { renderExplorer, type ExplorerState } from './explorer';
+import { changeTouchesFolder, sameListing } from './fsChange';
+import { labelForValue, modelGroups, modelValue, parseModelValue, type ModelGroup } from './modelOptions';
+import {
+  applyThemeMode,
+  nextThemeMode,
+  readThemeMode,
+  themeIcon,
+  themeLabel,
+  writeThemeMode,
+} from './theme';
+import type { FsChange, ModelCatalog } from '../shared/protocol';
 import { mountMainArea, type MainArea } from './mainArea';
 import { groupSessions, workspaceKey } from './sessionGroups';
 import {
@@ -77,6 +99,10 @@ declare global {
     beeCode: BeeCodeBridge;
     /** Smoke-check hook (see scripts/smoke.mjs): counts what a sample message rendered. */
     __renderMessageSample?: () => Record<string, number>;
+    /** Smoke-check hook: opens the changelog dialog, reports what it painted, closes it. */
+    __whatsNewSample?: () => Promise<Record<string, unknown>>;
+    /** Smoke-check hook: the same dialog fed a fabricated release (the update entry point). */
+    __whatsNewReleaseSample?: () => Promise<Record<string, unknown>>;
     /** Smoke-check hook: rolls the session rail up around two sample workspaces and reports it. */
     __renderRailSample?: () => Record<string, number>;
     /** Screenshot-capture hook (see src/main/docsCapture.ts): renders a demo transcript. */
@@ -314,6 +340,7 @@ const els = {
   cwd: document.getElementById('session-cwd') as HTMLElement,
   modeSelect: document.getElementById('mode-select') as HTMLSelectElement,
   modelSelect: document.getElementById('model-select') as HTMLSelectElement,
+  themeToggle: document.getElementById('theme-toggle') as HTMLButtonElement,
   input: document.getElementById('input') as HTMLTextAreaElement,
   composer: document.getElementById('composer') as HTMLFormElement,
   send: document.getElementById('send') as HTMLButtonElement,
@@ -324,6 +351,15 @@ const els = {
   serviceDot: document.getElementById('service-dot') as HTMLElement,
   serviceText: document.getElementById('service-text') as HTMLElement,
   updateBadge: document.getElementById('update-badge') as HTMLButtonElement,
+  whatsNew: {
+    backdrop: document.getElementById('whats-new-modal') as HTMLElement,
+    title: document.getElementById('whats-new-title') as HTMLElement,
+    body: document.getElementById('whats-new-body') as HTMLElement,
+    full: document.getElementById('whats-new-full') as HTMLButtonElement,
+    download: document.getElementById('whats-new-download') as HTMLButtonElement,
+    close: document.getElementById('close-whats-new') as HTMLButtonElement,
+  } satisfies WhatsNewElements,
+  whatsNewCloseHead: document.getElementById('close-whats-new-head') as HTMLButtonElement,
   restart: document.getElementById('restart-service') as HTMLButtonElement,
   newSession: document.getElementById('new-session') as HTMLButtonElement,
   panel: document.getElementById('panel') as HTMLElement,
@@ -355,12 +391,44 @@ let browserShown = false;
 /** The dock mode to restore when the user leaves the browser tab. */
 let dockModeBeforeTab: DockMode = 'normal';
 
+/* ---------------------------------------------------------------- theme */
+
+/**
+ * The colour scheme is one attribute on <html>: the stylesheet is written against tokens and
+ * `[data-theme='light']` re-points them, so no component knows which scheme is on — the rail,
+ * the transcript, the panels and the modals all follow from that one rule.
+ *
+ * The choice is remembered per window and defaults to the system, so a light desktop opens a
+ * light window without the user hunting for a setting first.
+ */
+function paintTheme(): void {
+  const mode = readThemeMode();
+  const theme = applyThemeMode(mode);
+  els.themeToggle.textContent = themeIcon(mode);
+  els.themeToggle.dataset.theme = theme;
+  els.themeToggle.setAttribute('aria-label', `Colour scheme: ${themeLabel(mode)}`);
+  els.themeToggle.title = `Colour scheme: ${themeLabel(mode)} — ${theme} right now. Click to change.`;
+}
+
+function bindTheme(): void {
+  els.themeToggle.addEventListener('click', () => {
+    writeThemeMode(nextThemeMode(readThemeMode()));
+    paintTheme();
+  });
+  // An explicit choice outranks the OS, so only the "system" mode follows a live change.
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    if (readThemeMode() === 'system') paintTheme();
+  });
+}
+
 /* ------------------------------------------------------------------ boot */
 
 void boot();
 
 async function boot(): Promise<void> {
+  paintTheme();
   bindUi();
+  bindTheme();
   dock = mountBrowserDock(els.browserDock, api.browser);
   mainArea = mountMainArea(
     { workspace: els.workspace, strip: els.viewTabs, pane: els.docPane },
@@ -417,7 +485,18 @@ async function boot(): Promise<void> {
     state.update = status;
     paintUpdates();
   });
-  els.updateBadge.addEventListener('click', () => void api.updates.open());
+  // The badge is the update's own entry point: rather than firing a download at somebody who
+  // only wondered what changed, it opens the release notes with the download one click away.
+  els.whatsNewCloseHead.addEventListener('click', closeWhatsNewDialog);
+  // Clicking the backdrop is the gesture people try first; the panel itself must not close on a
+  // click that lands inside it, hence the target test rather than a listener on the backdrop.
+  els.whatsNew.backdrop.addEventListener('click', (event) => {
+    if (event.target === els.whatsNew.backdrop) closeWhatsNewDialog();
+  });
+  els.updateBadge.addEventListener('click', () => {
+    if (state.update.state === 'available') void openReleaseNotes();
+    else void api.updates.open();
+  });
   void api.updates
     .status()
     .then((status) => {
@@ -425,6 +504,9 @@ async function boot(): Promise<void> {
       paintUpdates();
     })
     .catch(() => undefined);
+  // First run after an install or an update: say what changed since the version this app last
+  // ran. The main process decides whether there is anything to announce, and marks it seen.
+  void announceWhatsNew();
 
   api.browser.onState((next) => {
     browserShown = next.visible;
@@ -612,10 +694,29 @@ function bindUi(): void {
     state.current.mode = mode;
   });
 
+  // Reading a provider's real model list costs one probe each, so it happens when the user
+  // shows interest in the list (and again after the TTL) rather than on every render.
+  els.modelSelect.addEventListener('pointerdown', () => void loadModelCatalog());
   els.modelSelect.addEventListener('change', async () => {
     if (!state.current) return;
-    await api.invoke('session.setModel', { sessionId: state.current.id, model: els.modelSelect.value });
-    state.current.model = els.modelSelect.value;
+    const choice = parseModelValue(els.modelSelect.value);
+    try {
+      // The service re-runs the loop against the newly picked model and answers with the
+      // summary, so the rail and the top bar agree without a second round trip.
+      const summary = await api.invoke('session.setModel', {
+        sessionId: state.current.id,
+        model: choice.presetId,
+        modelName: choice.modelName,
+      });
+      state.current.model = summary.model;
+      state.current.modelName = summary.modelName;
+      const label = labelForValue(modelPickerGroups(), els.modelSelect.value);
+      setHint(`${label ?? choice.modelName ?? choice.presetId} is answering this session now.`);
+    } catch (error) {
+      // The picker moved but the service did not: put the picker back where the session is.
+      setHint(`Could not switch the model: ${(error as Error).message}`);
+      selectCurrentModel();
+    }
   });
 
   // Both side columns are dragged, collapsed and remembered by the columns module.
@@ -674,6 +775,11 @@ function bindUi(): void {
       return;
     }
     // Esc closes whatever the top layer is — the dialog first, then the drawer.
+    if (event.key === 'Escape' && whatsNewOpen()) {
+      event.preventDefault();
+      closeWhatsNewDialog();
+      return;
+    }
     if (event.key === 'Escape') {
       if (state.settings.open) setSettingsOpen(false);
       else if (state.terminalOpen) setTerminalOpen(false);
@@ -1097,6 +1203,14 @@ function noteStatus(sessionId: string, status: SessionStatus): void {
 
 function handleEvent(event: import('../shared/protocol').ServiceEvent): void {
   switch (event.type) {
+    case 'fs.changed': {
+      // Something appeared, changed or vanished under a watched workspace root. The watcher
+      // cannot say what the listing looks like now, so re-read it — and repaint only if the
+      // answer differs, or a formatter that saves on every keystroke would make the panel
+      // flicker once per burst.
+      void refreshExplorerAfterChange(event.payload);
+      break;
+    }
     case 'workspace.state': {
       // Another window or a direct RPC changed the workspace: adopt it and drop a copy
       // target that no longer exists.
@@ -1275,6 +1389,9 @@ function paintUpdates(): void {
       version: state.info?.version ?? '',
       onCheck: () => void checkForUpdates(),
       onDownload: () => void api.updates.open(),
+      // With an installer waiting, "changes" means that release's notes; otherwise it is what
+      // this build already contains.
+      onChangelog: () => void (state.update.state === 'available' ? openReleaseNotes() : openChangelog()),
     });
   }
 }
@@ -1310,16 +1427,90 @@ function renderHeader(): void {
     rememberMode(session.mode);
     els.modeSelect.value = session.mode;
   } else els.modeSelect.value = rememberedMode();
-  if (session?.model) els.modelSelect.value = session.model;
+  selectCurrentModel();
+}
+
+/**
+ * What `models.catalog` last reported, and when. Configured presets alone are enough to *show*
+ * a picker but not to pick from what the endpoint really offers, so the catalogue is read at
+ * startup (and again when the config is saved) rather than on every render.
+ */
+let modelCatalog: ModelCatalog | undefined;
+let modelCatalogAt = 0;
+let modelCatalogPending: Promise<void> | undefined;
+const MODEL_CATALOG_TTL = 5 * 60_000;
+
+/** One group per configured provider: its configured model first, then what the API listed. */
+function modelPickerGroups(): ModelGroup[] {
+  const session = state.current;
+  return modelGroups({
+    catalog: modelCatalog,
+    presets: state.config?.models ?? [],
+    current: session?.model ? { presetId: session.model, modelName: session.modelName } : undefined,
+  });
+}
+
+/**
+ * Point the closed select at the session's own choice. The value is always one of the options
+ * because the group builder keeps the current pick listed even when the provider dropped it.
+ */
+function selectCurrentModel(groups: ModelGroup[] = modelPickerGroups()): void {
+  const session = state.current;
+  const value = session?.model ? modelValue({ presetId: session.model, modelName: session.modelName }) : undefined;
+  if (value && groups.some((group) => group.options.some((option) => option.value === value))) {
+    els.modelSelect.value = value;
+  } else if (value) {
+    // A preset that is no longer configured: keep the select on a real option instead of
+    // silently showing someone else as the answer.
+    els.modelSelect.value = els.modelSelect.options[0]?.value ?? "";
+  }
+  const label = labelForValue(groups, els.modelSelect.value);
+  els.modelSelect.title = label
+    ? `Model: ${label} — pick another model from the configured providers`
+    : "Pick the model this session talks to";
 }
 
 function populateModels(): void {
-  const models = state.config?.models ?? [];
+  // Built from the config alone and synchronously, so the top bar is usable before the
+  // catalogue (one probe per provider) has answered.
+  paintModelOptions(modelPickerGroups());
+  void loadModelCatalog(true);
+}
+
+function paintModelOptions(groups: ModelGroup[]): void {
   clear(els.modelSelect);
-  for (const model of models) {
-    els.modelSelect.append(h('option', { value: model.id, text: model.label }));
+  for (const group of groups) {
+    // A provider is a heading, not a choice: `optgroup` keeps it out of the value while still
+    // making the grouping visible in the open list.
+    const optgroup = h('optgroup', { label: group.label });
+    for (const option of group.options) {
+      optgroup.append(h('option', { value: option.value, text: option.label }));
+    }
+    els.modelSelect.append(optgroup);
   }
-  if (state.current) els.modelSelect.value = state.current.model;
+  selectCurrentModel(groups);
+}
+
+/**
+ * Read the models every configured provider actually offers. A failure is not the user's
+ * problem: the presets from the config stay on screen and stay selectable.
+ */
+async function loadModelCatalog(force = false): Promise<void> {
+  if (!force && modelCatalog && Date.now() - modelCatalogAt < MODEL_CATALOG_TTL) return;
+  if (modelCatalogPending) return modelCatalogPending;
+  modelCatalogPending = (async () => {
+    try {
+      const catalog = await api.invoke('models.catalog', {});
+      modelCatalog = catalog;
+      modelCatalogAt = Date.now();
+      paintModelOptions(modelPickerGroups());
+    } catch {
+      // Offline, unkeyed or an endpoint that does not list models: the preset list stands.
+    } finally {
+      modelCatalogPending = undefined;
+    }
+  })();
+  return modelCatalogPending;
 }
 
 /** Rail sections collapsed by the user: `{ workspaceKey: true }`, remembered across restarts. */
@@ -1983,6 +2174,7 @@ function renderPanels(): void {
   const explorerCallbacks = {
     open: (path?: string) => void openExplorer(path),
     openDoc: (path: string) => void openDocTab(path),
+    reveal: (path?: string) => revealInExplorer(path),
     addKnowledge: () => void addKnowledgeFolder(),
     removeKnowledge: (path: string) => void detachKnowledgeFolder(path),
     selectKnowledge: (path: string) => {
@@ -2100,6 +2292,124 @@ function renderPanels(): void {
   }
   else renderActivity(host, state.audit, callbacks);
 }
+
+/**
+ * Paint the changelog dialog and show it. Every entry point — the announcement after an install,
+ * the update badge, the button in Settings — builds one model and hands it here.
+ */
+function showWhatsNew(model: WhatsNewModel): void {
+  presentWhatsNew(els.whatsNew, model, {
+    // The download URL is derived in the main process from the status it fetched; the renderer
+    // only asks for it.
+    onDownload: () => void api.updates.open(),
+    onClose: closeWhatsNewDialog,
+  });
+}
+
+function closeWhatsNewDialog(): void {
+  closeWhatsNew(els.whatsNew);
+}
+
+/** True while the changelog dialog is up, so Escape closes it before anything under it. */
+function whatsNewOpen(): boolean {
+  return isWhatsNewOpen(els.whatsNew);
+}
+
+/**
+ * First run after an install or an update. The main process owns the decision (it holds the
+ * changelog and the version this install last ran), so this only renders what it reports — and
+ * a failure here must not disturb the boot, because the changelog is a nicety.
+ */
+async function announceWhatsNew(): Promise<void> {
+  let view: WhatsNewView;
+  try {
+    view = await api.updates.whatsNew();
+  } catch {
+    return;
+  }
+  if (!view.show) return;
+  showWhatsNew(whatsNewForInstall(view));
+  // Acknowledged as soon as it is on screen: the point of the flag is "you were shown this",
+  // not "you read it", and a dialog nobody dismisses must not come back on every launch.
+  void api.updates.markWhatsNewSeen(view.currentVersion);
+}
+
+/**
+ * "View changes" for the update that is waiting. The notes come from the release itself, and
+ * the complete log is offered behind them, so the dialog answers both "what does this release
+ * do" and "what have I missed" without a second round trip when the toggle is pressed.
+ */
+async function openReleaseNotes(): Promise<void> {
+  if (state.update.state !== 'available') return;
+  const { release, version } = state.update;
+  const all = await api.updates
+    .whatsNew()
+    .then((view) => view.all)
+    .catch(() => []);
+  showWhatsNew(whatsNewForRelease(release, version, all));
+}
+
+/** The complete changelog, for someone who asked rather than being told. */
+async function openChangelog(): Promise<void> {
+  try {
+    showWhatsNew(whatsNewForLog(await api.updates.whatsNew()));
+  } catch {
+    addSystemEntry('Could not read the changelog.');
+  }
+}
+
+/**
+ * Smoke-check hook: open the changelog dialog on the bundled file, report what it painted, then
+ * close it. The gate drives a real window, so it must never be left with a dialog over the
+ * surfaces it measures afterwards.
+ */
+window.__whatsNewSample = async (): Promise<Record<string, unknown>> => {
+  showWhatsNew(whatsNewForLog(await api.updates.whatsNew()));
+  const entries = Array.from(document.querySelectorAll('#whats-new-body .whats-new-entry'));
+  const painted = {
+    open: whatsNewOpen(),
+    entries: entries.length,
+    versions: entries.map((entry) => entry.querySelector('.whats-new-version')?.textContent ?? ''),
+    // The first section is rendered as markdown, so a bullet has to have become a list item.
+    bullets: document.querySelectorAll('#whats-new-body .whats-new-text li').length,
+    listHidden: els.whatsNew.full.classList.contains('hidden'),
+    downloadHidden: els.whatsNew.download.classList.contains('hidden'),
+  };
+  closeWhatsNewDialog();
+  return { ...painted, closed: !whatsNewOpen() };
+};
+
+/**
+ * The release entry point, fed a fabricated release: the update feed is not something a smoke
+ * run may touch, so the model is built here instead. It must name the waiting version and offer
+ * the download button, which the install announcement does not.
+ */
+window.__whatsNewReleaseSample = async (): Promise<Record<string, unknown>> => {
+  const view = await api.updates.whatsNew();
+  showWhatsNew(
+    whatsNewForRelease(
+      {
+        version: '0.2.0',
+        tag: 'v0.2.0',
+        name: 'beeCode 0.2.0',
+        notes: 'Fabricated release notes, so the update entry point can be asserted offline.',
+        url: 'https://example.invalid/beecode/releases/v0.2.0',
+        publishedAt: '2020-01-02T00:00:00.000Z',
+        asset: null,
+      },
+      view.currentVersion,
+      view.all,
+    ),
+  );
+  const painted = {
+    title: els.whatsNew.title.textContent,
+    entries: els.whatsNew.body.querySelectorAll('.whats-new-entry').length,
+    downloadHidden: els.whatsNew.download.classList.contains('hidden'),
+    downloadLabel: els.whatsNew.download.textContent,
+  };
+  closeWhatsNewDialog();
+  return { ...painted, closed: !whatsNewOpen() };
+};
 
 /**
  * Open or close the settings dialog. Configuration belongs to the app rather than to a
@@ -2327,6 +2637,42 @@ async function copyFileToKnowledge(path: string): Promise<void> {
   } catch (error) {
     setHint(`Could not copy into knowledge: ${(error as Error).message}`);
   }
+}
+
+/**
+ * The Files tab follows the disk. Files that appear while the panel is open (an agent wrote
+ * one, another editor saved one) reach it through `fs.changed`: re-list the folder on screen
+ * and repaint only when the listing really changed, so the scroll position survives.
+ */
+async function refreshExplorerAfterChange(change: FsChange): Promise<void> {
+  const shown = state.explorer.path;
+  if (!shown) return;
+  if (!changeTouchesFolder(change, shown)) return;
+  try {
+    const listing = await api.invoke('fs.list', { sessionId: state.current?.id, path: shown });
+    // The user navigated while the listing was in flight: that answer is for another folder.
+    if (state.explorer.path !== shown) return;
+    if (sameListing(state.explorer.listing, listing)) return;
+    state.explorer = { ...state.explorer, listing, error: undefined };
+    // Never rebuild the panel under the user's fingers: the listing is already in state, so the
+    // next render picks it up and typing a folder name is not interrupted by an agent's save.
+    if (state.panel === 'explorer' && !els.panel.contains(document.activeElement)) renderPanels();
+  } catch {
+    // A folder that was deleted or renamed is reported when the user next opens it: a
+    // watcher event is not an action the user took, so it must not raise an error banner.
+  }
+}
+
+/** Show the folder the panel is on — or the workspace root — in the OS file manager. */
+function revealInExplorer(path?: string): void {
+  const target = path ?? state.explorer.path ?? state.workspace?.root;
+  if (!target) {
+    setHint('Open a workspace folder first — there is nothing to show yet.');
+    return;
+  }
+  void api.revealPath(target).catch((error: unknown) => {
+    setHint(`Could not open that folder: ${(error as Error).message}`);
+  });
 }
 
 /** List one directory of the workspace; no path means the workspace root. */

@@ -28,6 +28,11 @@ export interface ExplorerCallbacks {
   open: (path?: string) => void;
   /** Open a file as a tab in the main area — the only place a file is shown. */
   openDoc: (path: string) => void;
+  /**
+   * Show a path in the OS file manager: the folder currently listed, or the workspace root.
+   * The renderer cannot do this itself — the shell lives in the main process.
+   */
+  reveal: (path?: string) => void;
   /** Attach a folder as shared read-only knowledge. */
   addKnowledge: () => void;
   /** Detach a knowledge folder; nothing on disk is deleted. */
@@ -50,13 +55,24 @@ export function renderExplorer(host: HTMLElement, state: ExplorerState, cb: Expl
       'div',
       { class: 'explorer-head' },
       h('div', { class: 'card-title', text: 'Workspace files' }),
-      h('button', {
-        class: 'btn ghost small',
-        type: 'button',
-        text: '⟳',
-        title: 'Reload this folder',
-        on: { click: () => cb.open(state.path) },
-      }),
+      h(
+        'div',
+        { class: 'explorer-head-actions' },
+        h('button', {
+          class: 'btn ghost small',
+          type: 'button',
+          text: 'Open',
+          title: 'Open this folder in Explorer',
+          on: { click: () => cb.reveal(state.path) },
+        }),
+        h('button', {
+          class: 'btn ghost small',
+          type: 'button',
+          text: '⟳',
+          title: 'Reload this folder',
+          on: { click: () => cb.open(state.path) },
+        }),
+      ),
     ),
   );
 
@@ -134,6 +150,14 @@ export function renderExplorer(host: HTMLElement, state: ExplorerState, cb: Expl
     card.append(list);
   }
 
+  // The panel is a drop target (the renderer hands the paths to the main process, which
+  // copies them here), so it says so rather than relying on the user guessing.
+  card.append(
+    h('div', {
+      class: 'explorer-note',
+      text: 'Drop files here to copy them into this folder.',
+    }),
+  );
   card.append(renderKnowledge(state, cb));
   host.append(card);
 }

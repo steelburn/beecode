@@ -18,6 +18,7 @@ import type { SlateLiveDocument } from '../shared/slateSandbox';
 import { WorkspaceTerminal } from './terminal';
 import { createPluginHostBridge, type PluginHostBridge } from './pluginHost';
 import { ServiceSupervisor } from './serviceSupervisor';
+import { WhatsNew } from './whatsNew';
 
 const isDev = process.env.NODE_ENV === 'development';
 /**
@@ -180,12 +181,22 @@ async function bootstrap(): Promise<void> {
     },
   });
 
+  // The changelog of the build that is running, and the version this install last saw. A smoke
+  // run reads both but never announces: the gate drives a real window and nothing may cover it.
+  const whatsNew = new WhatsNew({
+    changelogPath: join(distDir, 'CHANGELOG.md'),
+    statePath: join(beeCodeHome(), 'ui-state.json'),
+    currentVersion: app.getVersion(),
+    quiet: isSmoke,
+  });
+
   registerIpc({
     supervisor,
     getWindow: () => mainWindow,
     workspace,
     terminal,
     updates,
+    whatsNew,
     browserCommand: (command) => browserHost?.command(command),
     slateLive: (command) => {
       const host = slateLiveHost;
@@ -209,6 +220,7 @@ async function bootstrap(): Promise<void> {
     browserCommand: (command) => browserHost?.command(command),
     terminal,
     updates,
+    whatsNew,
     restartService: async () => ({ ok: false }),
   });
 
@@ -673,6 +685,47 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
         // The side panel keeps the session surfaces only (subagents, activity, files):
         // configuration lives in the settings dialog and the terminal in the drawer, so
         // report the strip as it is.
+        // The colour scheme is one attribute re-pointing the tokens: the toggle has to cycle,
+        // land back where it started, and really repaint — otherwise the light palette is
+        // only dead CSS.
+        theme: await (async () => {
+          const root = document.documentElement;
+          const toggle = document.getElementById('theme-toggle');
+          const snap = () => ({
+            mode: root.dataset.themeMode || '',
+            theme: root.dataset.theme || '',
+            bg: window.getComputedStyle(document.body).backgroundColor,
+          });
+          const start = snap();
+          const after = [];
+          for (let i = 0; i < 3; i += 1) {
+            toggle?.click();
+            await sleep(40);
+            after.push(snap());
+          }
+          return {
+            toggle: !!toggle,
+            glyph: ((toggle && toggle.textContent) || '').trim().length > 0,
+            start,
+            cycle: after.length === 3 && after[2].mode === start.mode,
+            schemes: Array.from(new Set([start.theme].concat(after.map((s) => s.theme)))).sort(),
+            repainted: new Set([start.bg].concat(after.map((s) => s.bg))).size > 1,
+          };
+        })(),
+        // The picker: one group per configured provider, and a title that says what is on.
+        modelPicker: await (async () => {
+          const select = document.getElementById('model-select');
+          const groups = Array.from((select && select.querySelectorAll('optgroup')) || []);
+          const options = Array.from((select && select.options) || []);
+          return {
+            select: !!select,
+            titled: !!select && select.title.length > 0,
+            groups: groups.length,
+            labels: groups.map((g) => g.getAttribute('label') || ''),
+            options: options.length,
+            selected: select ? select.value : '',
+          };
+        })(),
         panelTabs: await (async () => {
           const tabs = Array.from(document.querySelectorAll('.panel-tabs .tab'));
           return {
@@ -1001,11 +1054,31 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
         // itself is unit-tested — so only the surface and the bridge are gated.
         updates: await (async () => {
           const badge = document.getElementById('update-badge');
+          // The changelog dialog: opened on the bundled CHANGELOG.md, read through the bridge,
+          // and closed again. A smoke run never announces it on its own (the main process is
+          // quiet), so this is the only thing that puts it on screen.
+          let whatsNew = { missing: true };
+          try {
+            whatsNew = window.__whatsNewSample ? await window.__whatsNewSample() : { missing: true };
+          } catch (err) {
+            whatsNew = { error: String(err) };
+          }
           return {
             badge: Boolean(badge),
             hidden: Boolean(badge && badge.hidden),
             bridge: typeof window.beeCode?.updates?.check === 'function',
             download: typeof window.beeCode?.updates?.open === 'function',
+            changelog: typeof window.beeCode?.updates?.whatsNew === 'function',
+            whatsNew,
+            whatsNewRelease: await (async () => {
+              try {
+                return window.__whatsNewReleaseSample
+                  ? await window.__whatsNewReleaseSample()
+                  : { missing: true };
+              } catch (err) {
+                return { error: String(err) };
+              }
+            })(),
           };
         })().catch((err) => ({ error: String(err) })),
 
@@ -1045,11 +1118,15 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           const composerBox = () => document.querySelector('.composer').getBoundingClientRect();
           out.composerVisible = composerBox().height > 0 && composerBox().bottom <= window.innerHeight + 1;
           out.before = getComputedStyle(bodyOf()).backgroundColor;
+          out.chromeBefore = getComputedStyle(document.body).backgroundColor;
           document.querySelector('.view-theme')?.click();
           out.light = await waitFor(() => (bodyOf()?.className ?? '').includes('doc-light'), 20000);
           out.after = getComputedStyle(bodyOf()).backgroundColor;
           out.themeFlipped = out.before !== out.after && out.after === 'rgb(255, 255, 255)';
-          out.chromeDark = getComputedStyle(document.body).backgroundColor !== out.after;
+          // The document panel owns its own scheme: flipping it must not repaint the app
+          // chrome, which follows the OS or the user's own choice instead.
+          out.chromeUnchanged =
+            getComputedStyle(document.body).backgroundColor === out.chromeBefore;
           document.querySelector('.view-theme')?.click();
           await waitFor(() => (bodyOf()?.className ?? '').includes('doc-dark'), 20000);
           document.querySelector('.view-tab[data-tab="chat"] .view-tab-label')?.click();

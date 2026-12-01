@@ -58,6 +58,7 @@
             <button type="button" class="cwd" id="session-cwd" title="Change the working directory of this session"></button>
           </div>
           <div class="topbar-controls">
+            <button type="button" id="theme-toggle" class="btn ghost small theme-toggle" aria-label="Colour scheme" title="Colour scheme">◐</button>
             <button type="button" id="workspace-btn" class="btn ghost small" title="Switch workspace"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.6a1.9 1.9 0 0 1 1.9-1.9h3.3l1.9 2.1h8a1.9 1.9 0 0 1 1.9 1.9v6.7a1.9 1.9 0 0 1-1.9 1.9H5.4a1.9 1.9 0 0 1-1.9-1.9Z"/></svg></button>
             <label class="field">
               <span>how much it decides</span>
@@ -165,6 +166,26 @@
           </nav>
           <div class="modal-body" id="settings-body"></div>
         </div>
+      </div>
+    </div>
+
+    <!-- What changed: the notes of the update that is waiting, the sections since the version
+         this app last ran, or the complete log — all three are the same dialog with a different
+         model, and it is the only place a changelog is ever shown. -->
+    <div class="modal-backdrop hidden" id="whats-new-modal">
+      <div class="modal whats-new" role="dialog" aria-modal="true" aria-labelledby="whats-new-title">
+        <header class="modal-head">
+          <h2 id="whats-new-title">What's new</h2>
+          <button type="button" id="close-whats-new-head" class="btn ghost small"
+                  title="Close (Esc)">✕</button>
+        </header>
+        <div class="modal-body whats-new-body" id="whats-new-body"></div>
+        <footer class="modal-foot">
+          <button type="button" id="whats-new-full" class="btn ghost small hidden">See complete changelog</button>
+          <span class="modal-foot-gap"></span>
+          <button type="button" id="whats-new-download" class="btn primary small hidden">Download</button>
+          <button type="button" id="close-whats-new" class="btn small">Close</button>
+        </footer>
       </div>
     </div>
 

@@ -4,6 +4,40 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **What's new after an install, and what is in the next release.** A dialog now shows the
+  sections of `CHANGELOG.md` newer than the version this install last ran, announced once on the
+  first launch after an install or update (a first install gets its own release alone); the update
+  badge no longer downloads on click but opens the same dialog on the release that is waiting, with
+  a **Download** button, and the update row in Settings → General gained a **View changes**
+  button. **See complete changelog** expands either view to the whole log.
+  `src/shared/changelog.ts` parses the file, `src/main/whatsNew.ts` ships it from the build and
+  records the acknowledged version in `ui-state.json`, and `src/renderer/whatsNew.ts` keeps what
+  the dialog says pure and testable.
+
+- **The Files tab follows the disk.** A file an agent (or another editor) writes under a watched
+  workspace root now appears without anyone touching the panel: `src/service/fsWatch.ts` batches a
+  burst of changes into one `fs.changed` event, and `src/renderer/fsChange.ts` decides whether the
+  folder on screen is affected at all and whether the new listing differs from what is painted. A
+  formatter that rewrites a file on every save therefore neither flickers nor loses the scroll
+  position.
+- **Dropping onto the Files panel says where the file lands.** The panel copies into the folder it
+  is showing (the window keeps its own drop-to-copy for the workspace root) and now says so in one
+  line, instead of leaving the affordance invisible.
+- **Open the workspace folder in Explorer.** A new `beecode:reveal-path` bridge call —
+  `shell.openPath` for a folder, `showItemInFolder` for a file — refuses any path outside the
+  workspace, and the Files header gained an **Open** button for the folder it is showing.
+- **The model picker lists what the providers actually offer.** `models.catalog` probes every
+  configured preset through the existing `models.list`, and the top-bar dropdown groups the answer
+  per provider — the configured model first, then the endpoint's own list — encoding preset and
+  model in a single option value. Picking one calls `session.setModel` with `modelName`, so a
+  session can run a model that is not its preset's default; a provider whose list cannot be read
+  still contributes its configured model and stays selectable.
+- **Light and dark for the whole app.** The stylesheet's hard-coded colours became tokens
+  (`--bg-sunken`, `--bg-hover`, `--sheen`, …) with both palettes defined once, in `:root` and
+  `[data-theme='light']`, so the rail, the transcript, the panels and the modals switch together;
+  a toggle in the top bar cycles system → light → dark and remembers the choice
+  (`src/renderer/theme.ts`). The document panes keep their own scheme, so a light window can still
+  show a dark document.
 - **Hiding both side columns no longer empties the window.** Collapse the side panel, then the
   navigation column, and the chat area showed nothing: a collapsed column is `display: none`, so
   it stopped being a grid item and the remaining ones auto-placed one track to the left - the

@@ -306,7 +306,7 @@ const mainAreaOk =
   mainArea.composerVisible === true &&
   mainArea.light === true &&
   mainArea.themeFlipped === true &&
-  mainArea.chromeDark === true &&
+  mainArea.chromeUnchanged === true &&
   mainArea.backToChat === true &&
   mainArea.closed === true;
 
@@ -332,11 +332,31 @@ const railOk =
 // the bridge exposes both the check and the download. The check itself never runs here —
 // smoke is offline by design and the checker has its own unit tests.
 const updates = report.dom?.updates ?? {};
+// The changelog dialog is the second half of the update surface: it has to render the sections
+// the build ships, and it has to put itself away again so nothing is left over the window.
+const whatsNew = updates.whatsNew ?? {};
+// The update entry point: the same dialog, but naming the waiting release and offering the
+// download — which the install announcement must never show (asserted just above).
+const whatsNewRelease = updates.whatsNewRelease ?? {};
 const updatesOk =
   updates.badge === true &&
   updates.hidden === true &&
   updates.bridge === true &&
-  updates.download === true;
+  updates.download === true &&
+  updates.changelog === true &&
+  whatsNew.open === true &&
+  typeof whatsNew.entries === 'number' &&
+  whatsNew.entries >= 1 &&
+  Array.isArray(whatsNew.versions) &&
+  whatsNew.versions.length === whatsNew.entries &&
+  whatsNew.bullets >= 1 &&
+  whatsNew.downloadHidden === true &&
+  whatsNew.closed === true &&
+  typeof whatsNewRelease.title === 'string' &&
+  whatsNewRelease.title.includes('is available') &&
+  whatsNewRelease.entries >= 1 &&
+  whatsNewRelease.downloadHidden === false &&
+  whatsNewRelease.closed === true;
 
 const terminal = report.dom?.terminal ?? {};
 const terminalOk =
@@ -424,10 +444,31 @@ const columnsOk =
   columns.bothPanelBack === true &&
   columns.bothHandlesHidden === true;
 
+const theme = report.dom?.theme ?? {};
+// One attribute re-points the tokens: the toggle has to cycle through all three modes, land
+// back where it started, and actually change what is painted.
+const themeOk =
+  theme.toggle === true &&
+  theme.glyph === true &&
+  theme.cycle === true &&
+  theme.repainted === true &&
+  theme.schemes?.length === 2;
+
+const modelPicker = report.dom?.modelPicker ?? {};
+// The picker must exist, offer every configured provider as its own group, and say what is
+// selected — a select with no title is one the user cannot read.
+const modelPickerOk =
+  modelPicker.select === true &&
+  modelPicker.titled === true &&
+  modelPicker.groups === modelPicker.labels?.length &&
+  (modelPicker.groups === 0 || modelPicker.options >= modelPicker.groups);
+
 const ok =
   report.serviceReady === true &&
   report.dom?.bridge === true &&
   report.dom?.errors?.length === 0 &&
+  themeOk &&
+  modelPickerOk &&
   markdownOk &&
   columnsOk &&
   panelTabsOk &&
@@ -452,6 +493,9 @@ const ok =
   railOk &&
   terminalOk &&
   updatesOk;
+if (!themeOk) console.error(`[smoke] colour scheme check failed: ${JSON.stringify(theme)}`);
+if (!modelPickerOk)
+  console.error(`[smoke] model picker check failed: ${JSON.stringify(modelPicker)}`);
 if (!columnsOk) console.error(`[smoke] side column check failed: ${JSON.stringify(columns)}`);
 if (!slatesOk) console.error(`[smoke] slate check failed: ${JSON.stringify(slates)}`);
 if (!liveSlateOk) console.error(`[smoke] live slate check failed: ${JSON.stringify(liveSlate)}`);

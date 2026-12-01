@@ -112,9 +112,14 @@ does not exist. Existing sessions keep the directory they were created with.
 
 beeCode checks `releases/latest` on GitHub at start and every six hours; a newer
 published version shows as a clickable badge at the foot of the rail and as a **Download
-x.y.z** button at the bottom of this dialog. **Check now** repeats the check on demand.
-The check is read-only: no download, no install, no telemetry — it opens the release page
-and you decide. If GitHub cannot be reached the notice says so (and keeps any update it
+x.y.z** button at the bottom of this dialog. Clicking the badge opens the release notes of
+the version that is waiting instead of downloading at once, and **See complete changelog**
+widens that to the whole log. On the first launch after an install or an update the same
+dialog appears by itself with the sections newer than the version this install last ran (a
+first install gets its own release alone) — once per version, since the acknowledged version
+is kept in `ui-state.json` rather than in `config.json`. **Check now** repeats the check on
+demand. The check is read-only: no download, no install, no telemetry — it opens the release
+page and you decide. If GitHub cannot be reached the notice says so (and keeps any update it
 already found) rather than claiming you are up to date.
 
 ### Where the key lives

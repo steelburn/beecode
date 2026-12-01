@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
-import { readdir, writeFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { readdir, stat, writeFile } from 'node:fs/promises';
+import { basename, join, resolve } from 'node:path';
 import type { BrowserPanelCommand } from '../shared/browser';
 import type { SlateLiveCommand, SlateLiveState } from '../shared/slateSandbox';
 import { RELEASES_PAGE_URL, updateDownloadUrl } from '../shared/update';
@@ -17,8 +17,10 @@ import type { BeeCodeConfig, PolicyDocument, RpcMethod, RpcRequests } from '../s
 import { beeCodeHome } from '../shared/tools';
 import type { ServiceSupervisor } from './serviceSupervisor';
 import type { WorkspaceTerminal } from './terminal';
+import { isInsideWorkspace } from './terminal';
 import { copyIntoWorkspace } from './workspaceFiles';
 import type { UpdateChecker } from './updateCheck';
+import type { WhatsNew } from './whatsNew';
 
 export interface IpcDeps {
   supervisor: ServiceSupervisor;
@@ -32,6 +34,8 @@ export interface IpcDeps {
    * manual check and the background one cannot disagree about what is published.
    */
   updates: UpdateChecker;
+  /** The bundled changelog and the version this user last saw. */
+  whatsNew: WhatsNew;
   /** Panel geometry and chrome commands for the internal browser view. */
   browserCommand: (command: BrowserPanelCommand) => void;
   /**
@@ -283,6 +287,14 @@ export function registerIpc(deps: IpcDeps): void {
     await shell.openExternal(url);
   });
 
+  // "What's new": the bundled changelog, cut at the version this install last ran. Both halves
+  // are read here — the renderer gets no path it could swap for a different file.
+  ipcMain.handle('beecode:whats-new', async () => deps.whatsNew.view());
+
+  ipcMain.handle('beecode:whats-new-seen', async (_event, version?: string) =>
+    deps.whatsNew.acknowledge(typeof version === 'string' ? version : undefined),
+  );
+
   ipcMain.handle('beecode:open-external', async (_event, url: string) => {
     // Only http(s) — never let the page hand us a file:// or custom-scheme URI.
     if (!/^https?:\/\//i.test(url)) throw new Error('only http(s) links can be opened');
@@ -317,6 +329,28 @@ export function pipeServiceEvents(deps: Omit<IpcDeps, 'slateLive'>): void {
       ? await dialog.showOpenDialog(win, dialogOptions)
       : await dialog.showOpenDialog(dialogOptions);
     return result.canceled ? [] : result.filePaths;
+  });
+
+  // "Open in Explorer": the renderer names a path (the workspace root, or a file it is
+  // showing) and the main process decides whether it may be shown. A path outside the
+  // workspace is refused rather than opened, so a stale renderer cannot turn this into an
+  // arbitrary file-manager launch.
+  ipcMain.handle('beecode:reveal-path', async (_event, target: unknown): Promise<void> => {
+    const wanted = typeof target === 'string' && target.trim() ? target : deps.workspace;
+    const path = resolve(wanted);
+    if (!isInsideWorkspace(deps.workspace, path)) {
+      throw new Error('that path is outside the workspace');
+    }
+    const info = await stat(path).catch(() => undefined);
+    if (!info) throw new Error('that path has gone');
+    // A folder is opened so its contents are visible; a file is revealed with its folder
+    // around it, which is what "show me where this is" means for a file.
+    if (!info.isDirectory()) {
+      shell.showItemInFolder(path);
+      return;
+    }
+    const failure = await shell.openPath(path);
+    if (failure) throw new Error(failure);
   });
 
   // Drag-and-drop of files onto the window: copied here, where the file system is.

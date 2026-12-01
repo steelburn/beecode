@@ -253,11 +253,20 @@ export class SessionManager {
     return summarizeSession(session);
   }
 
-  setModel(id: string, model: string): SessionSummary {
+  /**
+   * Switch the preset and, when the picker chose a model from that provider, the model
+   * inside it. An empty or blank modelName clears the pick, so the preset's configured
+   * model applies again.
+   */
+  setModel(id: string, model: string, modelName?: string): SessionSummary {
     const session = this.get(id);
     session.model = model;
+    const picked = modelName?.trim();
+    if (picked) session.modelName = picked;
+    else delete session.modelName;
     session.updatedAt = new Date().toISOString();
-    this.persist(session);
+    this.persist(session, true);
+    this.deps.emit({ type: 'session.snapshot', payload: this.snap(session) });
     return summarizeSession(session);
   }
 

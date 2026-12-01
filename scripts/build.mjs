@@ -55,6 +55,9 @@ async function copyAssets() {
     recursive: true,
     filter: (src) => !src.endsWith('.ts'),
   });
+  // The changelog ships with the app: the "What's new" dialog reads it from next to the
+  // bundles, and electron-builder already packs dist/**, so this is its only copy step.
+  await cp(resolve(root, 'CHANGELOG.md'), resolve(out, 'CHANGELOG.md'));
 }
 
 await rm(out, { recursive: true, force: true });

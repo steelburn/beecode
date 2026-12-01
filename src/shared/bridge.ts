@@ -1,6 +1,7 @@
 import type { BrowserPanelApi } from './browser';
 import type { SlateLiveBounds, SlateLiveState } from './slateSandbox';
 import type { TerminalApi } from './terminal';
+import type { WhatsNewView } from './changelog';
 import type { UpdateStatus } from './update';
 import type {
   BeeCodeConfig,
@@ -130,6 +131,7 @@ export const RENDERER_METHODS: RpcMethod[] = [
   'config.get',
   'config.set',
   'models.list',
+  'models.catalog',
   'audit.list',
   'agents.list',
   'subagent.list',
@@ -203,6 +205,14 @@ export interface UpdateApi {
   open(): Promise<void>;
   /** A background check finished — the badge appears without the user doing anything. */
   onStatus(callback: (status: UpdateStatus) => void): void;
+  /**
+   * The changelog of the build that is running: the sections since the version this app last
+   * ran, and the complete log behind them. `show` is true once per install or update, and
+   * stays true until the version is acknowledged.
+   */
+  whatsNew(): Promise<WhatsNewView>;
+  /** Remember that this version's changes have been put in front of the user. */
+  markWhatsNewSeen(version: string): Promise<{ ok: boolean }>;
 }
 
 export interface BeeCodeBridge {
@@ -268,4 +278,11 @@ export interface BeeCodeBridge {
    * preload resolves the paths with `webUtils.getPathForFile`.
    */
   pathsForFiles(files: File[]): string[];
+
+  /**
+   * Show a workspace path in the OS file manager: a folder opens there, a file is revealed
+   * with its folder around it. The main process resolves nothing — the path is checked
+   * against the open workspace and handed to the shell.
+   */
+  revealPath(path: string): Promise<void>;
 }
