@@ -280,10 +280,15 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .plan-item.completed .plan-mark { color: var(--green); }
 
 .topbar {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px 16px;
+  flex-wrap: wrap;
   padding: 12px 18px; border-bottom: 1px solid var(--line); background: var(--bg);
 }
-.topbar-title { min-width: 0; }
+/* Only the title block gives up width: the session name truncates instead of the field
+   labels, which were the shrink victims before - "how much it decides" broke into two
+   wrapped lines and the cluster drifted over the cwd line. If both groups still cannot
+   share a row, the bar moves the controls onto their own row instead of overlapping. */
+.topbar-title { flex: 1 1 220px; min-width: 0; overflow: hidden; }
 .topbar-title h1 { font-size: 15px; margin: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cwd {
   font-size: 11px; color: var(--text-faint); font-family: var(--mono); display: block;
@@ -293,13 +298,28 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 }
 .cwd::before { content: '📁 '; opacity: .65; }
 .cwd:hover, .cwd:focus-visible { color: var(--amber); outline: none; }
-.topbar-controls { display: flex; align-items: center; gap: 10px; }
+.topbar-controls {
+  display: flex; align-items: center; justify-content: flex-end;
+  gap: 10px; flex: 0 1 auto; min-width: 0;
+}
 
-.field { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-faint); }
+.field {
+  display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-faint);
+  flex: 0 1 auto; min-width: 0;
+}
+/* The label keeps its words on one line; the select is what gives way, clipping a long
+   endpoint name instead of pushing the whole cluster onto a second row. */
+.field > span { flex: 0 0 auto; white-space: nowrap; }
 .field select {
   background: var(--bg-raised); color: var(--text); border: 1px solid var(--line);
   border-radius: 7px; padding: 5px 8px; font-size: 12px; font-family: inherit;
+  /* A native select is as wide as its widest option, so "Custom endpoint (host)" ate the
+     whole bar. Cap it and let the text ellipsize inside the control. */
+  flex: 0 0 auto; max-width: 230px; text-overflow: ellipsis;
 }
+/* The model picker names an endpoint, which can be arbitrarily long: it is the one control
+   allowed to shrink, so the mode picker keeps its words and a long host clips instead. */
+#model-select { flex: 0 1 auto; min-width: 96px; }
 
 /* ------------------------------------------------------------ transcript */
 
@@ -540,6 +560,7 @@ body.drag-files-over-composer .composer { background: #171308; }
 .audit-row { display: grid; grid-template-columns: 62px 1fr; gap: 6px; font-size: 11.5px; padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
 .audit-row .time { color: var(--text-faint); font-family: var(--mono); }
 .audit-row .what { overflow-wrap: anywhere; }
+.audit-row > .badge { align-self: start; justify-self: start; white-space: nowrap; margin-right: 0; }
 .badge { font-size: 10px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); margin-right: 6px; color: var(--text-dim); }
 .badge.allowed, .badge.approved, .badge.succeeded, .badge.running { border-color: #2c5c40; color: #a7e8c3; }
 .badge.denied, .badge.failed, .badge.denied-by-user { border-color: #5a2a30; color: #ffb3ba; }

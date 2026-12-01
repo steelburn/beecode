@@ -4,6 +4,17 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **The topbar no longer comes apart when the window is narrow.** The mode and model fields
+  sat in a flex row with no shrink budget, so with a long endpoint name (“Custom endpoint
+  (host)”) the labels were the first thing to give: “how much it decides” wrapped onto two
+  lines and the cluster drifted over the cwd line. Labels stay on one line, the model picker
+  is the only control that shrinks (96px floor, a long host clips instead), the session
+  title is what truncates, and the bar puts the controls on their own row rather than
+  overlapping. Measured 460–1200px: no wrap, no overlap.
+- **Agent badges in the Subagents panel are pills again.** Grid items stretch by default, so
+  a two-line agent row drew the kind badge (“internal”, “cli”) as a tall oval running
+  into the label. The badge stays single-line and pinned to the top of its row.
+
 ## [0.1.6] - 2026-12-01
 
 - **The internal browser stops announcing itself as Electron.** Electron appends
