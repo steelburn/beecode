@@ -1214,6 +1214,7 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           out.handlesIdle = revealRail.hidden && revealPanel.hidden;
           toggleRail.click();
           out.railHidden = await waitFor(() => widthOf('#rail') === 0, 20000);
+          out.railAwayCentre = widthOf('.workspace');
           out.railHandleShown = shown(revealRail);
           out.railToggleLabel = toggleRail.getAttribute('aria-label');
           revealRail.click();
@@ -1241,6 +1242,34 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           revealPanel.click();
           out.panelShown = await waitFor(() => widthOf('#panel') === out.panel, 20000);
           out.panelHandleHidden = await waitFor(() => revealPanel.hidden, 20000);
+
+          // Both at once - hide the side panel first, then the navigation column. Each
+          // column comes back through its own edge handle, so the gate here is that the
+          // window is not a dead end with both gone: both handles are shown and
+          // hit-testable and the centre column takes the space back.
+          const centreBefore = widthOf('.workspace');
+          togglePanel.click();
+          out.bothPanelAway = await waitFor(() => widthOf('#panel') === 0, 20000);
+          toggleRail.click();
+          out.bothRailAway = await waitFor(() => widthOf('#rail') === 0, 20000);
+          out.bothHandlesShown = !revealRail.hidden && !revealPanel.hidden;
+          out.bothReach = { rail: reachable('reveal-rail'), panel: reachable('reveal-panel') };
+          out.bothCentreWidth = widthOf('.workspace');
+
+          await new Promise((r) => setTimeout(r, 300));
+          out.bothCentreSettled = widthOf('.workspace');
+          out.bothCentreGrew = out.bothCentreWidth > centreBefore;
+          revealRail.click();
+          out.bothRailBack = await waitFor(() => widthOf('#rail') === out.rail, 20000);
+          revealPanel.click();
+          out.bothPanelBack = await waitFor(() => widthOf('#panel') === out.panel, 20000);
+          out.bothHandlesHidden = revealRail.hidden && revealPanel.hidden;
+          out.sharedGrid = {
+            rail: widthOf('#rail'),
+            panel: widthOf('#panel'),
+            centre: widthOf('.workspace'),
+            window: window.innerWidth,
+          };
           // A synthetic drag: press the grip, move 60px right, release.
           const before = widthOf('#rail');
           const x = Math.round(grip.getBoundingClientRect().left) + 4;

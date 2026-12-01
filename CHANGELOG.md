@@ -4,6 +4,16 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **Hiding both side columns no longer empties the window.** Collapse the side panel, then the
+  navigation column, and the chat area showed nothing: a collapsed column is `display: none`, so
+  it stopped being a grid item and the remaining ones auto-placed one track to the left - the
+  workspace landed in the zero-width rail track (`0px 1264px 0px` with the workspace measuring
+  0 px wide). Each shell item is now pinned to its own track (`.app > .rail`, `.workspace`,
+  `.panel` -> `grid-column: 1 | 2 | 3`), so a hidden column leaves its slot empty instead of
+  shifting the others. The smoke probe walks that exact path - hide the side panel, hide the
+  navigation column, come back through both edge handles - and asserts the workspace takes the
+  whole window, plus the rail-only case (window minus the panel).
+
 - **Every native page now obeys one overlay rule, and a new host cannot opt out.** The dock and
   the live slate pane each carried their own copy of "attach here, stand down when covered",
   which is how the two drifted apart in the first place. The applying half now lives in

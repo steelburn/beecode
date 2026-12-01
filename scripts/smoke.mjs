@@ -408,7 +408,21 @@ const columnsOk =
   columns.panelToggleLabel === 'Show the side panel' &&
   columns.collapsedReach?.togglePanel === true &&
   columns.collapsedReach?.settings === true &&
-  columns.collapsedReach?.terminal === true;
+  columns.collapsedReach?.terminal === true &&
+  columns.bothPanelAway === true &&
+  columns.bothRailAway === true &&
+  columns.bothHandlesShown === true &&
+  columns.bothReach?.rail === true &&
+  columns.bothReach?.panel === true &&
+  columns.bothCentreGrew === true &&
+  // The workspace owns the full window once neither column takes a track - this is the
+  // exact regression: a display:none column used to shift the others one track left.
+  columns.bothCentreWidth === columns.sharedGrid?.window &&
+  columns.bothCentreSettled === columns.sharedGrid?.window &&
+  columns.railAwayCentre === columns.sharedGrid?.window - columns.panel &&
+  columns.bothRailBack === true &&
+  columns.bothPanelBack === true &&
+  columns.bothHandlesHidden === true;
 
 const ok =
   report.serviceReady === true &&

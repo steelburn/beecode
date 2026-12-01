@@ -46,6 +46,13 @@ html, body {
 
 .app.rail-hidden.panel-hidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
 
+/* Every shell item keeps its own track. Without this a collapsed column, being
+   display:none, is no longer a grid item at all and the remaining ones auto-place into the
+   earlier tracks - the workspace would end up in the zero-width track above. */
+.app > .rail { grid-column: 1; }
+.app > .workspace { grid-column: 2; }
+.app > .panel { grid-column: 3; }
+
 /* Column grips: a 10px strip on the inner edge of each side column, invisible until the
    pointer or the keyboard arrives. Absolutely positioned, so it is not a grid item. */
 .col-resizer {
