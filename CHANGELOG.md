@@ -4,6 +4,8 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-01
+
 - **What's new after an install, and what is in the next release.** A dialog now shows the
   sections of `CHANGELOG.md` newer than the version this install last ran, announced once on the
   first launch after an install or update (a first install gets its own release alone); the update
