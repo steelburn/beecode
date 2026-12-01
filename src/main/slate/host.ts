@@ -38,6 +38,7 @@ import {
   type SlateLiveTarget,
 } from '../../shared/slateSandbox';
 import { SLATE_SUBMIT_LIMITS, type SlateSubmission, type SlateSubmitError, type SlateSubmitSchema } from '../../shared/slateSubmit';
+import { attachStage, detachStage, stageCovered, stageRect } from '../nativeStage';
 
 export interface SlateLiveHostDeps {
   /** Read one version through the service — never from disk. */
@@ -87,6 +88,8 @@ export class SlateLiveHost {
   private view: WebContentsView | null = null;
   private hosted: Hosted | null = null;
   private attached = false;
+  /** An overlay covers the pane: the page is off the window, but still loaded. */
+  private covered = false;
   private bounds: SlateLiveBounds = { x: 0, y: 0, width: 1, height: 1 };
   private state: SlateLiveState = { visible: false };
   /** Partitions already hardened — `setPermissionRequestHandler` is per session, once. */
@@ -96,6 +99,14 @@ export class SlateLiveHost {
 
   getState(): SlateLiveState {
     return { ...this.state };
+  }
+
+  /**
+   * What the window is painting right now: the last real rectangle, whether the view is on the
+   * window, and whether an overlay is holding it off. Read-only — the boot smoke samples it.
+   */
+  boundsNow(): SlateLiveBounds & { attached: boolean; covered: boolean } {
+    return { ...this.bounds, attached: this.attached, covered: this.covered };
   }
 
   /**
@@ -362,15 +373,31 @@ export class SlateLiveHost {
 
   hide(): SlateLiveState {
     this.detach();
+    this.covered = false;
     this.hosted = null;
     this.state = { visible: false };
     this.publish();
     return this.getState();
   }
 
+  /**
+   * Place the page — or take it off the window while something else is painted over it.
+   *
+   * The renderer reports a zero rectangle while an overlay (the Settings dialog, any modal)
+   * covers the pane, and the view is native: it paints above the DOM, so leaving it attached
+   * would put the page on top of the dialog. Detaching is the only way to let the dialog
+   * through, and `hosted` is untouched, so the page is back exactly as it was once the
+   * overlay closes.
+   */
   setBounds(bounds: SlateLiveBounds): void {
+    if (stageCovered(bounds)) {
+      this.covered = true;
+      this.detach();
+      return;
+    }
+    this.covered = false;
     this.bounds = normaliseBounds(bounds);
-    if (this.view && this.attached) this.view.setBounds(this.bounds);
+    if (this.hosted) this.attach();
   }
 
   /** The window is closing: drop the view and forget the document. */
@@ -405,23 +432,17 @@ export class SlateLiveHost {
     const win = this.deps.getWindow();
     const view = this.view;
     if (!win || win.isDestroyed() || !view) return;
-    if (!this.attached) {
-      win.contentView.addChildView(view);
-      this.attached = true;
-    }
+    // A covered page stays off the window until the overlay clears, otherwise adding it back
+    // would put it on top of the dialog.
+    if (this.covered) return;
+    this.attached = attachStage(win, view);
     view.setBounds(this.bounds);
   }
 
   private detach(): void {
     const win = this.deps.getWindow();
     const view = this.view;
-    if (view && this.attached && win && !win.isDestroyed()) {
-      try {
-        win.contentView.removeChildView(view);
-      } catch {
-        // The window went away first; nothing to detach from.
-      }
-    }
+    if (view && win) detachStage(win, view);
     this.attached = false;
   }
 
@@ -513,16 +534,9 @@ export class SlateLiveHost {
 }
 
 function normaliseBounds(bounds: SlateLiveBounds): SlateLiveBounds {
-  const clamp = (value: number): number => {
-    const n = Number.isFinite(value) ? Math.floor(value) : 0;
-    return n < 0 ? 0 : n;
-  };
-  return {
-    x: clamp(bounds.x),
-    y: clamp(bounds.y),
-    width: Math.max(1, clamp(bounds.width)),
-    height: Math.max(1, clamp(bounds.height)),
-  };
+  // Whole, non-negative pixels, with zeros preserved: a covered page keeps reporting its
+  // real rectangle, and the covered flag — not a 1x1 clamp — decides attachment.
+  return stageRect(bounds);
 }
 
 function messageOf(error: unknown): string {

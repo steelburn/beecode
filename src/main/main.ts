@@ -1294,6 +1294,12 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
   // into it, so this drives the real chain — host exec -> state push -> dock layout ->
   // setBounds -> attached view — instead of checking the pieces separately.
   let browser: Record<string, unknown> = { skipped: true };
+  /**
+   * The slate live page's placement, sampled by the main process: a native view has to follow a
+   * pane that moves without resizing, and stand down while an overlay covers it — the rules the
+   * browser dock follows, applied to the other native page in the app.
+   */
+  let slateLiveBounds: Record<string, unknown> = { skipped: true };
   try {
     if (browserHost && win) {
       const opened = await browserHost.exec({ action: 'open', url: 'about:blank' });
@@ -1420,6 +1426,128 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
         closeOthersOk,
         items: captured.map((item) => `${item.label}${item.enabled ? '' : ' (off)'}`),
       };
+
+      // Bounds tracking: the page is a native rectangle painted above the DOM, so it has to
+      // follow the dock when the dock *moves* without resizing — a panel entering the column
+      // below it shrinks the transcript and slides the dock up — and it has to stand down
+      // while an overlay covers it. Both cases are invisible to the dock's ResizeObserver,
+      // and both are how the page ends up painted over the plan panel or over a dialog.
+      const dockHost = browserHost;
+      const dockStep = (
+        body: string,
+      ): Promise<{ x: number; y: number; width: number; height: number } | null> =>
+        win.webContents.executeJavaScript(`(async () => {
+          const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+          ${body}
+          await wait(320);
+          const r = document.querySelector('.browser-surface')?.getBoundingClientRect();
+          return r ? { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) } : null;
+        })()`) as Promise<{ x: number; y: number; width: number; height: number } | null>;
+      const tracksDock = (rect: { x: number; y: number; width: number; height: number } | null): boolean => {
+        const painted = dockHost.boundsNow();
+        if (!rect || !painted.attached) return false;
+        return (
+          Math.abs(painted.x - rect.x) <= 2 &&
+          Math.abs(painted.y - rect.y) <= 2 &&
+          Math.abs(painted.width - rect.width) <= 2 &&
+          Math.abs(painted.height - rect.height) <= 2
+        );
+      };
+      const base = await dockStep('');
+      const baseTracked = tracksDock(base);
+      // Pin the dock, then push it down with a fixed slice above it: the dock keeps its exact
+      // size and only *translates*, which is what a size observer cannot see — and the case
+      // that leaves the page painted where the dock used to be.
+      const shifted = await dockStep(`(() => {
+        const dock = document.getElementById('browser-dock');
+        if (!dock) return;
+        dock.style.flex = '0 0 auto';
+        dock.style.height = Math.round(dock.getBoundingClientRect().height) + 'px';
+        const spacer = document.createElement('div');
+        spacer.id = '__smoke_dock_shift';
+        spacer.style.cssText = 'flex: 0 0 auto; height: 120px;';
+        dock.before(spacer);
+      })()`);
+      const shiftedTracked = tracksDock(shifted);
+      const back = await dockStep(`(() => {
+        document.getElementById('__smoke_dock_shift')?.remove();
+        const dock = document.getElementById('browser-dock');
+        if (!dock) return;
+        dock.style.flex = '';
+        dock.style.height = '';
+      })()`);
+      const backTracked = tracksDock(back);
+      await dockStep(`document.getElementById('open-settings')?.click();`);
+      const whileDialog = dockHost.boundsNow();
+      const afterDialog = await dockStep(`document.getElementById('close-settings')?.click();`);
+      browser.dockBounds = {
+        base,
+        baseTracked,
+        shifted,
+        shiftedTracked,
+        // A pure move: the dock kept its size, so only a rectangle watch can follow it.
+        movedOnly:
+          !!base &&
+          !!shifted &&
+          shifted.y >= base.y + 100 &&
+          Math.abs(shifted.height - base.height) <= 2,
+        backAtBase:
+          !!base && !!back && Math.abs(back.y - base.y) <= 2 && Math.abs(back.height - base.height) <= 2,
+        back,
+        backTracked,
+        whileDialog,
+        dialogDetached: whileDialog.width === 0 && whileDialog.height === 0,
+        dialogClosedTracked: tracksDock(afterDialog),
+      };
+
+      // The same two cases for a live slate page, driven straight at the host: that is the half
+      // which decides where the view is painted, and the renderer half is the shared rectangle
+      // watcher the dock gate above already exercises. The page cannot stay attached here — the
+      // renderer takes down a live page no tab holds, which is why the samples below read
+      // `attached: false` — so this asserts the rectangle contract instead: a moved rectangle is
+      // followed, a zero one takes the view off the window, and the real rectangle is kept so
+      // the page returns to it. Attachment itself is the live-slate probe above.
+      const slateHost = slateLiveHost;
+      if (!slateHost || !smokeSlateRoot) {
+        slateLiveBounds = { skipped: true };
+      } else {
+        const base = { x: 60, y: 180, width: 420, height: 320 };
+        await slateHost.run({
+          kind: 'show',
+          sessionId: 'smoke-live',
+          id: 'smoke-demo',
+          cwd: smokeSlateRoot,
+          bounds: base,
+        });
+        const shown = slateHost.getState();
+        const atBase = slateHost.boundsNow();
+        // A pure move: the same size, pushed down like a panel opening above the pane.
+        await slateHost.run({ kind: 'bounds', bounds: { ...base, y: base.y + 120 } });
+        const moved = slateHost.boundsNow();
+        // What the watcher sends while a dialog covers the pane: a zero rectangle.
+        await slateHost.run({ kind: 'bounds', bounds: { x: 0, y: 0, width: 0, height: 0 } });
+        const covered = slateHost.boundsNow();
+        await slateHost.run({ kind: 'bounds', bounds: base });
+        const restored = slateHost.boundsNow();
+        slateHost.hide();
+        slateLiveBounds = {
+          base: atBase,
+          state: shown,
+          moved,
+          covered,
+          restored,
+          // The size never changed, so only a rectangle watch can follow the move.
+          movedTracked: moved.y === base.y + 120 && moved.height === base.height,
+          // A zero rectangle is the renderer's "an overlay covers the pane" signal, and the host
+          // answers it by taking the view off the window.
+          coveredStandsDown: covered.covered === true && covered.attached === false,
+          // The real rectangle is kept while covered, so the page returns where it was.
+          restoredTracked:
+            restored.covered === false &&
+            restored.y === base.y &&
+            restored.height === base.height,
+        };
+      }
 
       // Window controls: minimize must collapse the dock (and report no area, so the page
       // view detaches), maximize must grow it into the column, close must remove the tabs.
@@ -1605,6 +1733,7 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
     driver: health?.desktopDriver,
     windowLoaded: loaded,
     browser,
+    slateLiveBounds,
     dom,
   };
   // A GUI-subsystem process on Windows may have no console attached, in which case

@@ -4,6 +4,18 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **Every native page now obeys one overlay rule, and a new host cannot opt out.** The dock and
+  the live slate pane each carried their own copy of "attach here, stand down when covered",
+  which is how the two drifted apart in the first place. The applying half now lives in
+  `src/main/nativeStage.ts` - `stageRect` keeps zeros, `stageCovered` reads a degenerate
+  rectangle as a cover signal, `attachStage`/`detachStage` are idempotent and window-aware - and
+  both hosts route through it. The dock's off-screen holder is documented as the one place that
+  deliberately does not: it is a separate window, and nothing can be painted over it. Those two
+  are the only `WebContentsView` constructions in the app (the PDF viewer and the print renderer
+  are separate windows), so there was no third surface to fix; a guard test scans `src/main` for
+  `new WebContentsView` and fails when such a file does not import the module, which was
+  confirmed by adding a probe host and watching the suite exit 1.
+
 - **A "Download document" button that opens a new window now downloads in the dock.** The
   window-open handler denied every popup, which is how job boards and portals serve
   attachments: the click reported success, no download event ever fired, and the save went
@@ -27,6 +39,33 @@ All notable changes to beeCode will be documented in this file.
 - **Agent badges in the Subagents panel are pills again.** Grid items stretch by default, so
   a two-line agent row drew the kind badge (“internal”, “cli”) as a tall oval running
   into the label. The badge stays single-line and pinned to the top of its row.
+
+- **The internal browser's page no longer lands on top of the plan panel or a dialog.** The
+  page is a native `WebContentsView` painted above the renderer, positioned from the
+  rectangle the dock reports — and the dock only reported when its *size* changed. A panel
+  entering or leaving the chat column slides the dock without resizing it (the plan/goal
+  slot, an approval, the terminal drawer), so the page stayed at the old rectangle, straight
+  over the goals panel; and nothing ever moved it off an overlay, so the Settings dialog
+  opened with the live page punched through it. The dock now watches its rectangle frame by
+  frame, re-reports it on a pure move, and detaches the view while something covers its
+  centre — a `.modal-backdrop` dialog — reattaching when that closes. One sampled point, so a
+  corner chip never blanks the page. Boot smoke: the dock is pinned and pushed 120px with its
+  size unchanged and the view must follow, the settings dialog must report a zero rectangle
+  and give the view back when it closes; with the watcher disabled the run fails on the
+  dialog check.
+
+- **A live slate page no longer floats over its pane — or through a dialog.** The slate
+  preview is the app's second native `WebContentsView`, and it was placed from a rectangle
+  the renderer reported only when the pane *resized*: a panel opening above the pane moved the
+  page without resizing it, and a dialog was covered by it. Both surfaces — the document
+  Preview and the slate gallery — now report through the shared frame watcher the browser
+  dock uses (`renderer/nativeStage.ts`): it samples the box every frame, reports a pure move,
+  and reports a zero rectangle while something covers the box's centre. On the main side a
+  zero rectangle now stands the view down instead of being clamped to a 1×1 page
+  (`SlateLiveHost.setBounds`): the view leaves the window, the document stays loaded, and the
+  next real rectangle puts it back where it was. The watcher is unit-tested (move without a
+  resize, cover, no repeat traffic, stop) and the boot smoke drives the same three steps at
+  the host — moved 120px at the same size, zeroed, restored — on both native surfaces.
 
 ## [0.1.6] - 2026-12-01
 

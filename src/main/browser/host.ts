@@ -45,6 +45,7 @@ import type { BrowserConfig } from '../../shared/protocol';
 import { agentBootstrapSource, AGENT_WORLD_ID } from './agentScript';
 import { browserSession, isAllowedNavigation } from './session';
 import { tabMenuItems, type TabMenuCommand } from './tabMenu';
+import { attachStage, detachStage, stageCovered, stageRect } from '../nativeStage';
 
 export interface BrowserHostOptions {
   getWindow: () => BrowserWindow | null;
@@ -192,6 +193,14 @@ export class BrowserHost {
     // `bounds` without the attached view following it, and a skipped resync on the next
     // identical report would then leave the page painted over the dock chrome for good.
     this.syncView();
+  }
+
+  /**
+   * The rectangle the page view is painted into right now, and whether it is attached at all.
+   * Read-only: the boot smoke uses it to prove the reported rectangle follows the dock's box.
+   */
+  boundsNow(): BrowserBounds & { attached: boolean } {
+    return { ...this.bounds, attached: this.attached.size > 0 };
   }
 
   command(command: BrowserPanelCommand): void {
@@ -919,7 +928,7 @@ export class BrowserHost {
     const win = this.opts.getWindow();
     if (win && !win.isDestroyed()) {
       try {
-        win.contentView.removeChildView(tab.view);
+        detachStage(win, tab.view);
       } catch {
         /* view was never attached */
       }
@@ -949,22 +958,17 @@ export class BrowserHost {
       // surface out from under the click that is about to land.
       if (this.parked.has(tab.id)) continue;
       const isActive = tab.id === this.activeId;
-      const show = this.visible && isActive && this.bounds.width > 1 && this.bounds.height > 1;
+      const show = this.visible && isActive && !stageCovered(this.bounds);
       const alreadyAttached = this.attached.has(tab.id);
       if (show && !alreadyAttached) {
-        win.contentView.addChildView(tab.view);
+        attachStage(win, tab.view);
         this.attached.add(tab.id);
       } else if (!show && alreadyAttached) {
-        win.contentView.removeChildView(tab.view);
+        detachStage(win, tab.view);
         this.attached.delete(tab.id);
       }
       if (show) {
-        tab.view.setBounds({
-          x: Math.max(0, this.bounds.x),
-          y: Math.max(0, this.bounds.y),
-          width: Math.max(1, this.bounds.width),
-          height: Math.max(1, this.bounds.height),
-        });
+        tab.view.setBounds(stageRect(this.bounds));
       }
     }
   }
@@ -1039,15 +1043,13 @@ export class BrowserHost {
     if (target === 'live') return await fn();
     this.parked.add(tab.id);
     try {
-      if (this.attached.has(tab.id) && win && !win.isDestroyed()) {
-        try {
-          win.contentView.removeChildView(tab.view);
-        } catch {
-          /* already detached */
-        }
+      if (this.attached.has(tab.id) && win) {
+        detachStage(win, tab.view);
         this.attached.delete(tab.id);
       }
       const holder = this.surfaceHolder();
+      // The holder is a separate off-screen window, not the app window: nothing can be
+      // painted over it, so the native-page stage rule does not apply here.
       holder.contentView.addChildView(tab.view);
       tab.view.setBounds(this.offscreenBounds());
       await delay(OFFSCREEN_SETTLE_MS);

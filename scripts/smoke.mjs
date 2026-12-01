@@ -354,6 +354,26 @@ const tabsFitOk =
   (tabStrip.expected < 2 ||
     (tabStrip.minWidth >= 80 && (tabStrip.overflow !== true || tabStrip.activeVisible === true)));
 
+// The page view is a native rectangle painted above the DOM: it has to follow the dock when
+// the dock slides up under a panel entering the column, and detach while a dialog covers it.
+// A stale rectangle is painted straight over the plan panel, a live one over the dialog.
+const dockBounds = report.browser?.dockBounds ?? {};
+// A live slate page is a native view too: it must follow a pane that moved without resizing,
+// and come off the window while an overlay covers it (the watcher then sends a zero rectangle).
+const slateLiveBounds = report.slateLiveBounds ?? {};
+const dockBoundsOk =
+  dockBounds.baseTracked === true &&
+  dockBounds.movedOnly === true &&
+  dockBounds.shiftedTracked === true &&
+  dockBounds.backTracked === true &&
+  dockBounds.backAtBase === true &&
+  dockBounds.dialogDetached === true &&
+  dockBounds.dialogClosedTracked === true;
+const slateLiveBoundsOk =
+  slateLiveBounds.movedTracked === true &&
+  slateLiveBounds.coveredStandsDown === true &&
+  slateLiveBounds.restoredTracked === true;
+
 // The dock tab's right-click menu is built in main (a native menu cannot be drawn in the DOM
 // over the page view), so the renderer only forwards the event. Check that the round trip
 // produced the close rows a multi-tab strip must offer.
@@ -413,6 +433,8 @@ const ok =
   browserTabOk &&
   tabsFitOk &&
   tabMenuOk &&
+  dockBoundsOk &&
+  slateLiveBoundsOk &&
   railOk &&
   terminalOk &&
   updatesOk;
@@ -440,6 +462,10 @@ if (!browserTabOk)
 if (!tabMenuOk) {
   console.error(`[smoke] browser tab menu check failed: ${JSON.stringify(tabMenu)}`);
 }
+if (!dockBoundsOk)
+  console.error(`[smoke] browser dock bounds check failed: ${JSON.stringify(dockBounds)}`);
+if (!slateLiveBoundsOk)
+  console.error(`[smoke] slate live bounds check failed: ${JSON.stringify(slateLiveBounds)}`);
 if (!tabsFitOk)
   console.error(`[smoke] browser tab strip check failed: ${JSON.stringify(tabStrip)}`);
 if (!railOk) console.error(`[smoke] session rail grouping check failed: ${JSON.stringify(rail)}`);

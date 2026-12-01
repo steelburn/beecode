@@ -3,6 +3,7 @@ import type { SlateDiff } from '../shared/slateDiff';
 import { renderSlateDiff, renderSlateDiffError } from './slateDiffView';
 import { liveSlateLabel } from './slateLive';
 import { clear, h } from './dom';
+import { watchStage, type StageWatcher } from './nativeStage';
 import { defaultSlatePath } from './slateTarget';
 import { parseSlateOrigins } from './slateDocLive';
 import type { SlateLiveBounds, SlateLiveState } from '../shared/slateSandbox';
@@ -18,6 +19,8 @@ import type { SlateLiveBounds, SlateLiveState } from '../shared/slateSandbox';
 
 /** The bounds observer of the live page, re-created on every render. */
 let paneObserver: ResizeObserver | null = null;
+/** The watcher behind it: same rule as the document pane — follow a move, stand down under an overlay. */
+let paneStage: StageWatcher | null = null;
 
 export interface SlateGalleryHandlers {
   /** Compare two versions; the gallery renders the result in its own panel. */
@@ -93,9 +96,20 @@ export function renderSlateGallery(
   }
   paneObserver?.disconnect();
   paneObserver = null;
+  paneStage?.stop();
+  paneStage = null;
   if (view.liveView?.visible) {
-    paneObserver = new ResizeObserver(() => handlers.boundsSlateLive(paneBounds()));
+    // The live page is a native view over this pane: it has to follow a pane that is *moved*
+    // by a panel opening above it, and it has to stand down while a dialog covers it.
+    paneStage = watchStage({
+      rect: () => pane.getBoundingClientRect(),
+      own: () => pane,
+      hidden: () => !pane.isConnected,
+      report: (bounds) => handlers.boundsSlateLive(bounds),
+    });
+    paneObserver = new ResizeObserver(() => paneStage?.start());
     paneObserver.observe(pane);
+    paneStage.start();
   }
   renderLiveTiles(live, view.live ?? []);
 

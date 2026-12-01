@@ -12,6 +12,7 @@ import {
   type DocTabsState,
   type DocTheme,
 } from './docTabs';
+import { watchStage, type StageWatcher } from './nativeStage';
 import { canSwitchView, type FileView } from './preview';
 import { slateDocFromPath, slateExportName, type SlateDocRef } from './slateDoc';
 import {
@@ -109,20 +110,21 @@ export interface MainArea {
 }
 
 /**
- * Where the live page must go after this render — the document body it covers, or nothing.
+ * The watcher that keeps the live page on the document body it covers, or nothing.
  *
  * A native page does not reflow with the DOM, so every relayout has to hand the host the
- * rectangle again. Module scope because the pane exists once: the observers are registered
- * with `mountMainArea`, the rectangle comes from whichever tab is painted now.
+ * rectangle again — and while a dialog covers the body the page has to come off the window,
+ * or it paints straight through the dialog. Module scope because the pane exists once: the
+ * watcher is created by whichever tab is painted now, and `mountMainArea` only nudges it.
  */
-let liveStageSync: (() => void) | undefined;
+let liveStage: StageWatcher | null = null;
 
 export function mountMainArea(host: MainAreaHost, handlers: MainAreaHandlers): MainArea {
-  // Window resizes and dock drags both land here: a live page that was left where it started
-  // ends up floating over the chat as soon as the pane moves under it.
-  const paneResize = new ResizeObserver(() => liveStageSync?.());
+  // Window resizes and dock drags both land here: the watcher follows a move by itself, this
+  // only makes it report on the same frame as the relayout instead of the next one.
+  const paneResize = new ResizeObserver(() => liveStage?.start());
   paneResize.observe(host.pane);
-  window.addEventListener('resize', () => liveStageSync?.());
+  window.addEventListener('resize', () => liveStage?.start());
   return {
     render(state, view) {
       const doc = activeDoc(state);
@@ -136,10 +138,12 @@ export function mountMainArea(host: MainAreaHost, handlers: MainAreaHandlers): M
       if (doc) renderDoc(host.pane, doc, state, view, handlers);
       else if (slateActive) {
         // The gallery keeps its own pane observer; nothing here owns a stage rectangle.
-        liveStageSync = undefined;
+        liveStage?.stop();
+        liveStage = null;
         renderSlateGallery(host.pane, view, handlers);
       } else {
-        liveStageSync = undefined;
+        liveStage?.stop();
+        liveStage = null;
         clear(host.pane);
       }
     },
@@ -333,12 +337,19 @@ function renderDoc(
     body,
   );
   // Keep the native page on the body from now on: this render, and every relayout after it.
-  liveStageSync = target
-    ? () => handlers.boundsSlateLive(slateLiveBoundsOf(body.getBoundingClientRect()))
-    : undefined;
-  // Republish the rectangle now when the page is already up: a fresh render has just moved
-  // the body under a native view that does not reflow with the document by itself.
-  if (docLiveHoldsLive(view.liveView, target)) liveStageSync?.();
+  liveStage?.stop();
+  liveStage = target
+    ? watchStage({
+        rect: () => body.getBoundingClientRect(),
+        own: () => body,
+        // A body that left the document (another tab, another panel) has no rectangle to keep.
+        hidden: () => !body.isConnected,
+        report: (bounds) => handlers.boundsSlateLive(bounds),
+      })
+    : null;
+  // Report now when the page is already up: a fresh render has just moved the body under a
+  // native view that does not reflow with the document by itself.
+  liveStage?.start();
   // Measured after the append, so the body has a rectangle to publish as the page’s bounds.
   if (autoLive && target) autoRunLive(target, view, handlers, body);
 }

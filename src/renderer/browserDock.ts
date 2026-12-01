@@ -1,6 +1,7 @@
-import type { BrowserPanelApi, BrowserState } from '../shared/browser';
+import type { BrowserBounds, BrowserPanelApi, BrowserState } from '../shared/browser';
 import { activeTabPosition, middleClickClosesTab, tabLabel, tabsSignature } from './browserTabs';
 import { clear, h } from './dom';
+import { stageBoundsOf, stageCovered } from './nativeStage';
 
 /**
  * The renderer half of the internal browser.
@@ -107,22 +108,30 @@ export function mountBrowserDock(host: HTMLElement, api: BrowserPanelApi): Brows
   /** Height to restore when leaving minimize/maximize (0 = whatever the CSS says). */
   let normalHeight = 0;
   let lastActionAt: string | undefined;
+  /**
+   * What main is painting right now: the reserved rectangle, or a zero rect while the page
+   * is detached. Kept so the watcher below can tell a *move* from a no-op.
+   */
+  let reported: BrowserBounds = { x: 0, y: 0, width: 0, height: 0 };
+
+  /**
+   * Is something painted over the reserved rectangle? A `WebContentsView` always sits above
+   * the renderer, so a dialog — the settings page, an approval, any other overlay — would
+   * have the live page punched straight through it. The middle of the surface is the test
+   * that matters: an overlay that covers the dock covers its centre, while a corner chip
+   * (the download note, a toast) does not and must not blank the page.
+   */
+  const isOccluded = (rect: DOMRect): boolean => stageCovered(rect, host);
+
   /** Report the reserved rectangle to main; only meaningful while the dock is on screen. */
   const sendBounds = (): void => {
     if (!shown) return;
     const rect = surface.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) {
-      // Minimized: the surface has no area, so tell main to detach the view. Returning
-      // without reporting would leave the page painted on top of the chat.
-      api.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-      return;
-    }
-    api.setBounds({
-      x: Math.round(rect.left),
-      y: Math.round(rect.top),
-      width: Math.round(rect.width),
-      height: Math.round(rect.height),
-    });
+    // Minimized, or covered by an overlay: a zero rect detaches the view. Returning without
+    // reporting would leave the page painted on top of the chat — or of the dialog.
+    const detached = rect.width < 1 || rect.height < 1 || isOccluded(rect);
+    reported = stageBoundsOf(rect, detached);
+    api.setBounds(reported);
   };
 
   /**
@@ -142,6 +151,46 @@ export function mountBrowserDock(host: HTMLElement, api: BrowserPanelApi): Brows
     };
     requestAnimationFrame(flush);
     setTimeout(flush, BOUNDS_BACKSTOP_MS);
+  };
+
+  /**
+   * Watch the reserved rectangle frame to frame and re-report it when it *moves*.
+   *
+   * A `ResizeObserver` only fires on a size change, yet the dock slides up whenever the
+   * column grows a panel below it: the plan (goal and to-do list), the approval and question
+   * slots, the terminal drawer. Unreported, main keeps painting the page at the old
+   * rectangle, straight over the panel that just appeared. The same tick keeps the page off
+   * an overlay covering the dock, and brings it back once that overlay closes.
+   */
+  let frame = 0;
+  const watchGeometry = (): void => {
+    frame = 0;
+    if (!shown || mode === 'minimized') return;
+    frame = requestAnimationFrame(watchGeometry);
+    const rect = surface.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return;
+    if (isOccluded(rect)) {
+      // Detach once; the first frame after the overlay closes brings the page back.
+      if (reported.width > 0 || reported.height > 0) scheduleBounds();
+      return;
+    }
+    if (
+      reported.width < 1 ||
+      reported.height < 1 ||
+      Math.round(rect.left) !== reported.x ||
+      Math.round(rect.top) !== reported.y ||
+      Math.round(rect.width) !== reported.width ||
+      Math.round(rect.height) !== reported.height
+    ) {
+      scheduleBounds();
+    }
+  };
+  const stopWatching = (): void => {
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+  };
+  const startWatching = (): void => {
+    if (!frame) frame = requestAnimationFrame(watchGeometry);
   };
 
   // The strip is rebuilt from `BrowserState`, which is emitted on every navigation, title
@@ -253,7 +302,12 @@ export function mountBrowserDock(host: HTMLElement, api: BrowserPanelApi): Brows
       // while hidden, or the surface would have no box to measure when it returns.
       if (mode !== 'normal') applyMode('normal');
       // The view can only be positioned once the dock has a layout box, hence the frame.
-      if (visible) scheduleBounds();
+      if (visible) {
+        startWatching();
+        scheduleBounds();
+      } else {
+        stopWatching();
+      }
     }
     // Only an explicit `open` is worth surfacing — that is the agent asking for a page to be
     // looked at. Every other action drives the page silently, so a minimized dock stays exactly
@@ -311,6 +365,8 @@ export function mountBrowserDock(host: HTMLElement, api: BrowserPanelApi): Brows
       if (height > 0) normalHeight = height;
     }
     mode = next;
+    if (mode === 'minimized') stopWatching();
+    else startWatching();
     host.classList.toggle('minimized', mode === 'minimized');
     host.classList.toggle('maximized', mode === 'maximized');
     if (mode === 'minimized') host.style.height = '';
@@ -393,6 +449,7 @@ export function mountBrowserDock(host: HTMLElement, api: BrowserPanelApi): Brows
     setMode: applyMode,
     currentMode: () => mode,
     destroy(): void {
+      stopWatching();
       observer.disconnect();
       window.removeEventListener('resize', onWindowResize);
       window.removeEventListener('focus', onWindowFocus);
