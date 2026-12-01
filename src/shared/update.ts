@@ -107,6 +107,48 @@ function pickInstaller(assets: unknown): UpdateAsset | null {
   return { name, size, url };
 }
 
+/** Longest release body the update dialog renders, in characters. */
+export const NOTES_LIMIT = 2000;
+
+/** Appended to a shortened body, so a cut does not read as the end of the notes. */
+const NOTES_MARKER = '…';
+
+/** How a line may end and still read as finished — markdown emphasis included. */
+const FINISHED_LINE = /[.!?)\]"'`*_\u201d\u2019]$/;
+
+/**
+ * Shorten a release body to at most `limit` characters without cutting a line in half. GitHub
+ * bodies are markdown wrapped by hand or by the editor, so a blind slice ended mid-word
+ * ("…probes every") and even a line-boundary cut could stop mid-sentence. Take the last line
+ * that reads as *finished* — terminal punctuation, past the halfway mark of the budget — else
+ * the last whole line, else the last whole word, and only then cut blindly. A heading that lost
+ * its body to the cut goes with it: an empty section looks like a bug, not a truncation.
+ */
+export function releaseNotes(body: string, limit: number = NOTES_LIMIT): string {
+  const text = body.trim();
+  if (text.length <= limit) return text;
+  const room = limit - NOTES_MARKER.length;
+  if (room <= 0) return NOTES_MARKER;
+  const window = text.slice(0, room);
+  let cut = lastLineBreak(window, room / 2, FINISHED_LINE) ?? lastLineBreak(window, room / 2);
+  if (cut === null) cut = window.replace(/\s+\S*$/, '');
+  cut = cut.replace(/\s+$/, '');
+  const breakAt = cut.lastIndexOf('\n');
+  if (breakAt > 0 && /^#{1,6}\s/.test(cut.slice(breakAt + 1))) cut = cut.slice(0, breakAt).replace(/\s+$/, '');
+  return cut.length > 0 ? cut + NOTES_MARKER : NOTES_MARKER;
+}
+
+/**
+ * Everything up to the last line break at or past `floor`, taking the line before it into
+ * account only when `finished` matches it — so the result ends on a whole line either way.
+ */
+function lastLineBreak(text: string, floor: number, finished?: RegExp): string | null {
+  for (let at = text.lastIndexOf('\n'); at >= floor; at = text.lastIndexOf('\n', at - 1)) {
+    if (!finished || finished.test(text.slice(text.lastIndexOf('\n', at - 1) + 1, at))) return text.slice(0, at);
+  }
+  return null;
+}
+
 /**
  * Read one `releases/latest` payload. Drafts and prereleases are refused by name: they are
  * not something a user can be pointed at, and `releases/latest` may still surface one when
@@ -120,7 +162,7 @@ export function readLatestRelease(payload: unknown): UpdateRelease | null {
   const parsed = parseVersion(tag);
   if (!parsed) return null;
   const version = parsed.parts.join('.');
-  const notes = typeof raw.body === 'string' ? raw.body.slice(0, 2000) : '';
+  const notes = typeof raw.body === 'string' ? releaseNotes(raw.body) : '';
   return {
     version,
     tag,

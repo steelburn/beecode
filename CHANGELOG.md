@@ -4,6 +4,12 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **The release notes in the update dialog end on a whole line.** A long GitHub body was cut at a
+  flat 2,000 characters, so the notes stopped mid-word ("…probes every"); `releaseNotes` in
+  `src/shared/update.ts` now takes the last line that reads as *finished* — terminal punctuation,
+  past the halfway mark of the budget — then falls back to the last whole line, then the last whole
+  word, and marks the cut with an ellipsis. A heading that loses its body to the cut goes with it.
+
 ## [0.1.7] - 2026-12-01
 
 - **What's new after an install, and what is in the next release.** A dialog now shows the

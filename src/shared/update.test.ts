@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  NOTES_LIMIT,
   RELEASES_PAGE_URL,
   compareVersions,
   evaluateRelease,
@@ -8,6 +9,7 @@ import {
   isNewerVersion,
   parseVersion,
   readLatestRelease,
+  releaseNotes,
   updateBadgeLabel,
   updateDownloadUrl,
   updateNotice,
@@ -124,4 +126,73 @@ test('a size is shown in the unit a person reads', () => {
   assert.equal(formatUpdateSize(126_900_581), '121.0 MB');
   assert.equal(formatUpdateSize(2048), '2 KB');
   assert.equal(formatUpdateSize(0), '');
+});
+
+test('a body that fits the budget is returned unchanged and unmarked', () => {
+  const body = '### Added\n\n- One thing.\n- Another thing.';
+  assert.equal(releaseNotes(body), body);
+  assert.equal(releaseNotes('   \n\t '), '');
+});
+
+test('a long body is cut on a line boundary, never mid-word', () => {
+  const lines = Array.from({ length: 200 }, (_, i) => `- item ${i} of the release notes.`);
+  const notes = releaseNotes(lines.join('\n'));
+  assert.ok(notes.length <= NOTES_LIMIT, `notes ran to ${notes.length}`);
+  assert.ok(notes.endsWith('…'), 'a cut body must say it was cut');
+  const kept = notes.slice(0, -1).split('\n');
+  for (const line of kept) assert.ok(lines.includes(line), `half a line survived: ${line}`);
+  // Snapping must not throw the budget away: the cut lands near the limit, not at its start.
+  assert.ok(notes.length > NOTES_LIMIT * 0.9, `snapped far too early: ${notes.length}`);
+});
+
+test('wrapped prose is cut after the last finished line, not mid-sentence', () => {
+  const prose = '  a wrapped prose line that runs on without a full stop';
+  const done = '  the last finished sentence of this paragraph.';
+  const lines = Array.from({ length: 30 }, () => prose);
+  const body = lines.join('\n') + '\n' + done + '\n' + Array.from({ length: 80 }, () => prose).join('\n');
+  const notes = releaseNotes(body);
+  assert.ok(notes.endsWith(done + '…'), `cut mid-sentence: ${notes.slice(-90)}`);
+  assert.ok(notes.length <= NOTES_LIMIT);
+});
+
+test('a finished line far too early does not throw the budget away', () => {
+  const prose = '  a wrapped line with no full stop in it at all';
+  const body = 'Done.\n' + Array.from({ length: 120 }, () => prose).join('\n');
+  const notes = releaseNotes(body);
+  assert.ok(notes.length > 1500, `fell back too far: ${notes.length}`);
+  assert.ok(!notes.startsWith('Done.…'), 'a finished line near the start was preferred');
+  assert.ok(notes.endsWith('all…'), `cut mid-word: ${notes.slice(-40)}`);
+});
+
+test('a body with no line break in range is cut on a word boundary', () => {
+  const body = Array.from({ length: 600 }, (_, i) => `word${i}`).join(' ');
+  const notes = releaseNotes(body);
+  assert.ok(notes.length <= NOTES_LIMIT);
+  assert.ok(notes.endsWith('…'));
+  const last = notes.slice(0, -1).split(' ').pop() ?? '';
+  assert.match(last, /^word\d+$/, `left a partial word: ${last}`);
+});
+
+test('a body with no whitespace at all is still bounded', () => {
+  const notes = releaseNotes('x'.repeat(NOTES_LIMIT * 2));
+  assert.equal(notes.length, NOTES_LIMIT);
+  assert.equal(notes, 'x'.repeat(NOTES_LIMIT - 1) + '…');
+});
+
+test('a heading that lost its body to the cut is dropped with it', () => {
+  const filler = '- a line of the release notes that takes up a whole line.\n'.repeat(30);
+  const body = filler + '### Fixed\n' + 'a long paragraph that runs past the budget. '.repeat(20);
+  const notes = releaseNotes(body);
+  assert.ok(notes.length <= NOTES_LIMIT);
+  assert.ok(!notes.includes('### Fixed'), 'a heading with nothing under it must not survive');
+  assert.ok(notes.endsWith('whole line.…'));
+});
+
+test('the notes read from a release payload are bounded, not sliced mid-word', () => {
+  const body = Array.from({ length: 400 }, (_, i) => `- note ${i}`).join('\n');
+  const read = readLatestRelease(release({ body }));
+  assert.ok(read);
+  assert.ok(read.notes.length <= NOTES_LIMIT, `notes ran to ${read.notes.length}`);
+  assert.ok(read.notes.endsWith('…'));
+  assert.ok(read.notes.startsWith('- note 0\n'));
 });
