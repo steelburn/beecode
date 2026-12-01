@@ -4,6 +4,19 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **A "Download document" button that opens a new window now downloads in the dock.** The
+  window-open handler denied every popup, which is how job boards and portals serve
+  attachments: the click reported success, no download event ever fired, and the save went
+  silently nowhere. A popup is now allowed only inside the two seconds after a click or key
+  press the host itself injected, it loads in the tab's own session so the existing download
+  handler applies, it stays hidden, and it is destroyed as soon as it stops mattering - its
+  download finished or was interrupted, 15 s idle if no download ever started, or 30 s with
+  no byte progress, so a slow transfer keeps its window. Popups the page opens on its own are
+  still refused. Clicking also arms the gesture before the dispatch now: the page's handler
+  runs while the dispatch is still in flight, and the old after-only arming blocked real
+  buttons at random. Probed in Electron against a 20 s transfer: the popup outlives the old
+  15 s grace and the file completes, plain-page popups are reaped idle, scripted popups stay
+  blocked.
 - **The topbar no longer comes apart when the window is narrow.** The mode and model fields
   sat in a flex row with no shrink budget, so with a long endpoint name (“Custom endpoint
   (host)”) the labels were the first thing to give: “how much it decides” wrapped onto two

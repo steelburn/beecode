@@ -19,7 +19,16 @@
  * *before* the input is dispatched, so the user sees what the agent is about to do instead
  * of watching the page change under them.
  */
-import { app, BrowserWindow, Menu, WebContentsView, type MenuItemConstructorOptions } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  Menu,
+  WebContentsView,
+  type DownloadItem,
+  type Event as ElectronEvent,
+  type MenuItemConstructorOptions,
+  type WebContents,
+} from 'electron';
 import type {
   BrowserAction,
   BrowserBounds,
@@ -59,6 +68,11 @@ interface Tab {
   lastUsed: number;
   /** UA preset this tab presents; the agent can change it, closing the tab resets it. */
   userAgentPreset: BrowserUserAgentPreset;
+  /**
+   * Timestamp until which the page counts as "just driven": set by a click or key the host
+   * injected itself, so the window-open policy can tell a real gesture from page spam.
+   */
+  gestureUntil: number;
 }
 
 interface Point {
@@ -102,6 +116,15 @@ const KEY_CODES: Record<string, { key: string; code: string; vk: number; text?: 
 
 /** Actions whose result carries a fresh snapshot, so the agent sees the effect immediately. */
 const SNAPSHOT_ACTIONS = new Set(['open', 'navigate', 'click', 'type', 'key', 'back', 'forward', 'reload', 'user-agent']);
+
+/** How long after a gesture the popup it opens still counts as user-initiated. */
+const GESTURE_WINDOW_MS = 2_000;
+
+/** How long a download popup may live without producing a download before it is reaped. */
+const POPUP_IDLE_MS = 15_000;
+
+/** How long a started download may go without moving a byte before its popup is reaped. */
+const POPUP_STALL_MS = 30_000;
 
 /** Time a parked page gets to lay out and produce a frame before input is dispatched at it. */
 const OFFSCREEN_SETTLE_MS = 90;
@@ -383,7 +406,12 @@ export class BrowserHost {
     await delay(this.cursorOn() ? CURSOR_LEAD_MS : 0);
 
     const target = { ref: params.ref, selector: params.selector };
+    // Armed before the input, not just after: the page runs its own click handler while
+    // `dispatchClick` is still in flight, so a deadline set afterwards would deny the very
+    // popup that click asked for. The re-arm below starts the window at the click the page saw.
+    this.armGesture(tab);
     const trusted = await this.dispatchClick(tab, located.point);
+    if (trusted) this.armGesture(tab);
     if (!trusted) {
       if (!params.ref && !params.selector) {
         return {
@@ -396,10 +424,12 @@ export class BrowserHost {
       const fallback = await this.run<{ ok: boolean; error?: string }>(
         tab,
         `return B.domClick(${JSON.stringify(target)});`,
+        { gesture: true },
       );
       if (!fallback?.ok) {
         return { ok: false, action: 'click', tabId: tab.id, error: fallback?.error ?? 'click failed' };
       }
+      this.armGesture(tab);
     }
     await delay(180);
     return await this.result(params, tab, `clicked ${located.name ?? located.role ?? 'element'}`);
@@ -455,10 +485,16 @@ export class BrowserHost {
         nativeVirtualKeyCode: info.vk,
       });
       ok = true;
+      this.armGesture(tab);
     } else {
-      const fallback = await this.run<{ ok: boolean; error?: string }>(tab, `return B.domKey(${JSON.stringify(key)});`);
+      const fallback = await this.run<{ ok: boolean; error?: string }>(
+        tab,
+        `return B.domKey(${JSON.stringify(key)});`,
+        { gesture: true },
+      );
       ok = fallback?.ok === true;
       if (!ok) return { ok: false, action: 'key', tabId: tab.id, error: fallback?.error ?? `key "${key}" is not supported` };
+      this.armGesture(tab);
     }
     await delay(200);
     return await this.result(params, tab, `pressed ${key}`);
@@ -565,6 +601,82 @@ export class BrowserHost {
     return result;
   }
 
+  /** Remember that the page was just driven, so a popup it opens is treated as user intent. */
+  private armGesture(tab: Tab): void {
+    tab.gestureUntil = Date.now() + GESTURE_WINDOW_MS;
+  }
+
+  /**
+   * A download popup is a courier, not a window. It is hidden the moment it exists, its own
+   * popups are refused, and it is destroyed once the download it started is finished with it.
+   * The deadline follows the bytes rather than the clock: every chunk that arrives buys the
+   * window another stall window, so a large slow file is never cut off mid-transfer, while a
+   * transfer that stops moving does not keep a hidden window (and its session listener) alive.
+   * A popup that never produced a download at all is reaped after the idle grace. That keeps
+   * the one thing the dock wants from it (the request that becomes a file) and nothing else:
+   * no stray window, no second place to browse, no silently reaped leak.
+   */
+  private reapPopup(win: BrowserWindow, url: string): void {
+    const contents = win.webContents;
+    const session = contents.session;
+    win.hide();
+    // Chromium may still ask the native window to show once it has a document.
+    win.once('show', () => win.hide());
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    contents.on('will-navigate', (event, target) => {
+      if (!isAllowedNavigation(target)) event.preventDefault();
+    });
+
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let item: DownloadItem | undefined;
+    let moved = 0;
+
+    const wait = (ms: number, why: string): void => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => close(why), ms);
+    };
+    const close = (why: string): void => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      session.removeListener('will-download', onDownload);
+      item?.removeListener('updated', onProgress);
+      if (!win.isDestroyed()) win.destroy();
+      const level = why === 'download settled' ? 'info' : 'warn';
+      this.opts.log?.(level, `[browser] download popup closed (${why}): ${url}`);
+    };
+    // Only bytes that actually arrive buy the window more time; a pause or a stall does not.
+    const onProgress = (_event: ElectronEvent, state: string): void => {
+      if (state === 'interrupted') {
+        close('download interrupted');
+        return;
+      }
+      const received = item?.getReceivedBytes() ?? 0;
+      if (received <= moved) return;
+      moved = received;
+      wait(POPUP_STALL_MS, 'download stalled');
+    };
+    // The session hears about every download in the app; only the one this popup started counts.
+    const onDownload = (_event: ElectronEvent, download: DownloadItem, initiator?: WebContents): void => {
+      if (initiator && initiator.id !== contents.id) return;
+      item = download;
+      moved = download.getReceivedBytes();
+      download.on('updated', onProgress);
+      download.once('done', () => close('download settled'));
+      wait(POPUP_STALL_MS, 'download stalled');
+    };
+
+    wait(POPUP_IDLE_MS, 'no download started');
+    session.on('will-download', onDownload);
+    contents.once('destroyed', () => {
+      done = true;
+      if (timer) clearTimeout(timer);
+      session.removeListener('will-download', onDownload);
+      item?.removeListener('updated', onProgress);
+    });
+  }
+
   private normalizeUrl(input: string | undefined): string {
     const raw = (input ?? '').trim();
     if (!raw) return this.opts.config().homeUrl;
@@ -632,12 +744,46 @@ export class BrowserHost {
       loading: false,
       lastUsed: Date.now(),
       userAgentPreset: config.userAgent,
+      gestureUntil: 0,
     };
     const contents = view.webContents;
 
-    // A page never gets to open windows, never navigates itself to a non-web scheme, and
-    // never replaces the tab the agent is driving with a custom protocol handler.
-    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    // A page never navigates itself to a non-web scheme and never replaces the tab the agent
+    // is driving with a custom protocol handler. Windows are the exception, narrowly: job
+    // boards and document portals hand files out through `window.open`, and with the popup
+    // denied outright the request dies before it can become a download, so the click reports
+    // success and nothing is saved. A popup is therefore allowed only inside the window opened
+    // by a click or key the host injected itself — page script running on its own never gets
+    // one. It is never shown; see `reapPopup` for how quickly it is taken away again.
+    contents.setWindowOpenHandler((details) => {
+      if (!isAllowedNavigation(details.url) || Date.now() >= tab.gestureUntil) {
+        this.opts.log?.('info', `[browser] blocked a ${details.disposition} popup to ${details.url}`);
+        return { action: 'deny' };
+      }
+      this.opts.log?.('info', `[browser] let a ${details.disposition} popup through to ${details.url}`);
+      return {
+        action: 'allow',
+        outlivesOpener: false,
+        // Same session as the tab, or the popup would arrive without the tab's cookies and
+        // would not reach the `will-download` handler that saves the file.
+        overrideBrowserWindowOptions: {
+          show: false,
+          webPreferences: {
+            session: tab.view.webContents.session,
+            sandbox: true,
+            contextIsolation: true,
+            nodeIntegration: false,
+            nodeIntegrationInSubFrames: false,
+            webviewTag: false,
+            devTools: false,
+            spellcheck: false,
+            backgroundThrottling: false,
+            javascript: config.allowScripts,
+          },
+        },
+      };
+    });
+    contents.on('did-create-window', (child, details) => this.reapPopup(child, details.url));
     contents.on('will-navigate', (event, target) => {
       if (!isAllowedNavigation(target)) {
         event.preventDefault();
@@ -825,6 +971,9 @@ export class BrowserHost {
 
   private async load(tab: Tab, url: string): Promise<void> {
     tab.url = url;
+    // A gesture does not survive a page load: whoever navigated the tab last cannot hand the
+    // new document permission to open windows.
+    tab.gestureUntil = 0;
     tab.loading = true;
     this.emit();
     try {
@@ -852,11 +1001,14 @@ export class BrowserHost {
    * Evaluate `body` inside the page's isolated world. The bridge install is prepended, so a
    * single round trip both guarantees the API exists and runs the action.
    */
-  private async run<T>(tab: Tab, body: string): Promise<T> {
+  private async run<T>(tab: Tab, body: string, opts: { gesture?: boolean } = {}): Promise<T> {
     const contents = tab.view.webContents;
     if (contents.isDestroyed()) throw new Error('the tab was closed');
     const code = `${agentBootstrapSource()}\n;(function(){var B=globalThis.__beeCodeBrowser;${body}})();`;
-    return (await contents.executeJavaScriptInIsolatedWorld(AGENT_WORLD_ID, [{ code }], false)) as T;
+    // `userGesture` gives the snippet transient activation. Without it a `window.open` the
+    // page runs from a synthetic click is swallowed by Chromium's popup blocker, so the
+    // window-open handler — and therefore `will-download` — is never consulted at all.
+    return (await contents.executeJavaScriptInIsolatedWorld(AGENT_WORLD_ID, [{ code }], opts.gesture === true)) as T;
   }
 
   /** Run a surface-bound action with a real compositor surface under the page. */
