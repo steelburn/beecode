@@ -4,8 +4,10 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-01
+
 - **The internal browser stops announcing itself as Electron.** Electron appends
-  `Electron/31.0.0` and `beecode/0.1.5` to its user agent, and those two tokens are exactly
+  `Electron/42.11.16` and `beecode/0.1.5` to its user agent, and those two tokens are exactly
   what Cloudflare, Google sign-in and most bot walls reject — so the dock now presents a
   stock Chrome UA. New `browser.userAgent` setting (`chrome` by default, `native` for
   Electron's own string), picked in Settings → Internal browser.
@@ -18,9 +20,8 @@ All notable changes to beeCode will be documented in this file.
   model never supplies raw UA text, and an unknown preset is refused at the host boundary
   instead of being recorded. Verified against WhatsApp Web: its "To use WhatsApp, update
   Chrome" wall is gone and the QR login renders. Note `chrome-mobile` is the wrong choice on
-  a desktop dock - WhatsApp answers it with "go to web.whatsapp.com from a browser on your
+  a desktop dock — WhatsApp answers it with "go to web.whatsapp.com from a browser on your
   computer".
-
 - **The smoke gate no longer disturbs the desktop.** `electron . --smoke` paints off screen
   (created at -32000/-32000, `showInactive()` instead of `show()`, no taskbar button) and
   skips the tray icon, so running the tests can no longer put a window over the user's
@@ -31,7 +32,6 @@ All notable changes to beeCode will be documented in this file.
   Browser) now answers the same `config.browser.middleClickClosesTabs` switch as the browser
   dock: the middle button closes, `auxclick` so a middle-press that becomes a strip scroll
   does not, and the default is prevented so Windows' autoscroll stays out of it.
-
 - **The topbar is drawn, not typed.** The workspace, column, terminal, browser and
   settings controls (plus both column reveal handles) now use inline stroke SVGs instead
   of Unicode glyphs, so they share one stroke weight and stay crisp at any zoom. The
