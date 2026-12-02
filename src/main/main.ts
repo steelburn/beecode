@@ -781,6 +781,46 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
               .map((s) => ({ theme: s.theme, bg: s.bg, menu: s.menu })),
           };
         })(),
+        // The bar loses words, it does not overlap them: squeezed, a field keeps its label
+        // and its select inside its own box, so nothing paints over the next control. The bar
+        // is narrowed by hand, which is what a crowded row does to the same fields.
+        topbar: await (async () => {
+          const bar = document.querySelector('.topbar');
+          if (!bar) return { missing: true };
+          const previous = bar.style.width;
+          bar.style.width = '640px';
+          const squeezed = Array.from(bar.querySelectorAll('.field')).map((field) => {
+            const label = field.querySelector('span');
+            const select = field.querySelector('select');
+            const box = field.getBoundingClientRect();
+            const labelBox = label ? label.getBoundingClientRect() : null;
+            const selectBox = select ? select.getBoundingClientRect() : null;
+            const holds = (rect) =>
+              !rect || (rect.left >= box.left - 1 && rect.right <= box.right + 1);
+            return {
+              label: labelBox ? Math.round(labelBox.width) : 0,
+              select: selectBox ? Math.round(selectBox.width) : 0,
+              labelInside: holds(labelBox),
+              selectInside: holds(selectBox),
+              clear: !labelBox || !selectBox || labelBox.right <= selectBox.left + 1,
+            };
+          });
+          const barBox = bar.getBoundingClientRect();
+          const spill = Array.from(bar.querySelectorAll('.field')).some((field) => {
+            const box = field.getBoundingClientRect();
+            return box.left < barBox.left - 1 || box.right > barBox.right + 1;
+          });
+          bar.style.width = previous;
+          return {
+            fields: squeezed.length,
+            squeezed,
+            spill,
+            ok:
+              squeezed.length >= 2 &&
+              !spill &&
+              squeezed.every((entry) => entry.labelInside && entry.selectInside && entry.clear),
+          };
+        })(),
         // The picker: one group per configured provider, and a title that says what is on.
         modelPicker: await (async () => {
           const select = document.getElementById('model-select');

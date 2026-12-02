@@ -4,6 +4,16 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **The session bar drops words instead of overlapping them.** The mode and model fields kept
+  their labels at `flex-shrink: 0` while the field around them was allowed to collapse to
+  nothing, so a tight row shrank the *field* and let its content spill out: "how much it
+  decides" ran into its own "Hands off" picker and "model" printed over the endpoint select
+  beside it. The label is now the first thing to give way — it ellipsizes, then collapses to
+  zero — and the selects shrink down to a still-clickable minimum, so a crowded bar loses a
+  word rather than stacking two over each other. (`src/renderer/styles.css`; the smoke grew a
+  `topbar` gate that narrows the bar to 640px and asserts every field keeps its label and its
+  select inside its own box.)
+
 - **The side panel no longer comes out behind the internal browser.** The page is a
   `WebContentsView`, painted above the renderer, so an unpinned panel slides *under* it; the
   dock does give the sheet's strip up (`stageFreeBox` + `floatingSheet`), but only from a

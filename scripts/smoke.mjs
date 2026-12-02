@@ -579,6 +579,18 @@ const modelPickerOk =
   modelPicker.groups === modelPicker.labels?.length &&
   (modelPicker.groups === 0 || modelPicker.options >= modelPicker.groups);
 
+// The topbar drops words instead of overlapping them: squeezed, every field keeps its label
+// and its select inside the field's own box, so a label can never paint over the next control.
+const topbar = report.dom?.topbar ?? {};
+const topbarOk =
+  topbar.fields >= 2 &&
+  topbar.spill === false &&
+  Array.isArray(topbar.squeezed) &&
+  topbar.squeezed.length === topbar.fields &&
+  topbar.squeezed.every(
+    (entry) => entry.labelInside === true && entry.selectInside === true && entry.clear === true,
+  );
+
 // The prompt is the one control the user cannot do without: whatever the dock is doing —
 // minimized, maximized, or just after a tab closed — it has to stay inside the window and
 // out of the dock's way.
@@ -617,6 +629,7 @@ const ok =
   surfaceOk &&
   windowBgOk &&
   modelPickerOk &&
+  topbarOk &&
   markdownOk &&
   columnsOk &&
   layoutOk &&
@@ -657,6 +670,7 @@ if (!windowBgOk)
   console.error(`[smoke] window background check failed: ${JSON.stringify(windowSamples)}`);
 if (!modelPickerOk)
   console.error(`[smoke] model picker check failed: ${JSON.stringify(modelPicker)}`);
+if (!topbarOk) console.error(`[smoke] topbar squeeze check failed: ${JSON.stringify(topbar)}`);
 if (!columnsOk) console.error(`[smoke] side column check failed: ${JSON.stringify(columns)}`);
 if (!layoutOk) console.error(`[smoke] layout check failed: ${JSON.stringify(layout)}`);
 if (!slatesOk) console.error(`[smoke] slate check failed: ${JSON.stringify(slates)}`);

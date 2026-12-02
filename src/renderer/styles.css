@@ -556,19 +556,26 @@ body.dragging-split { cursor: col-resize; user-select: none; }
   display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-faint);
   flex: 0 1 auto; min-width: 0;
 }
-/* The label keeps its words on one line; the select is what gives way, clipping a long
-   endpoint name instead of pushing the whole cluster onto a second row. */
-.field > span { flex: 0 0 auto; white-space: nowrap; }
+/* A tight bar drops words instead of overlapping them. The label is the first thing to go:
+   it ellipsizes, then collapses to nothing. It used to hold its words (flex-shrink: 0), so
+   the field shrank around a label that could not, and label plus select spilled out of the
+   field's box and painted over the neighbouring control. A wordless field still reads: the
+   select carries a title and its options say the same thing. */
+.field > span {
+  flex: 0 100 auto; min-width: 0; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
 .field select {
   background: var(--bg-raised); color: var(--text); border: 1px solid var(--line);
   border-radius: 7px; padding: 5px 8px; font-size: 12px; font-family: inherit;
   /* A native select is as wide as its widest option, so "Custom endpoint (host)" ate the
-     whole bar. Cap it and let the text ellipsize inside the control. */
-  flex: 0 0 auto; max-width: 230px; text-overflow: ellipsis;
+     whole bar. Cap it, and let it shrink down to something still clickable: the text
+     ellipsizes inside the control instead of the control growing over its neighbour. */
+  flex: 0 1 auto; min-width: 44px; max-width: 230px; text-overflow: ellipsis;
 }
-/* The model picker names an endpoint, which can be arbitrarily long: it is the one control
-   allowed to shrink, so the mode picker keeps its words and a long host clips instead. */
-#model-select { flex: 0 1 auto; min-width: 96px; }
+/* The model picker names an endpoint, which can be arbitrarily long: it gets to keep a
+   little more room than the mode picker, whose options are fixed and short. */
+#model-select { min-width: 76px; }
 
 /* ------------------------------------------------------------ transcript */
 
