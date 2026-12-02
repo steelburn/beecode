@@ -875,12 +875,37 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           const body = document.getElementById('settings-body');
           const inputs = Array.from(body.querySelectorAll('.settings-input'));
           const labels = Array.from(body.querySelectorAll('.settings-field > span')).map((n) => n.textContent);
+          /**
+           * A switch has to look flipped the moment it is clicked: the chip hides its input, so
+           * the 'on' class is the whole visible state. Clicked twice and never saved — the probe
+           * must not leave the section dirty.
+           */
+          const switches = (() => {
+            const chip = Array.from(body.querySelectorAll('label.chip')).find((el) =>
+              (el.textContent ?? '').includes('Show the goal and the plan'));
+            const input = chip?.querySelector('input[type="checkbox"]');
+            if (!chip || !input) return { found: false };
+            const before = chip.classList.contains('on');
+            input.click();
+            const flipped = chip.classList.contains('on') === !before;
+            const noted = Array.from(body.querySelectorAll('.settings-note'))
+              .some((n) => /unsaved/i.test(n.textContent ?? ''));
+            input.click();
+            return {
+              found: true,
+              flipped,
+              noted,
+              restored: chip.classList.contains('on') === before,
+              saveButtons: body.querySelectorAll('.settings-actions button.btn.primary').length,
+            };
+          })();
           const out = {
             opener: true,
             dialog: dialogOpen,
             cards: body.querySelectorAll('.card').length,
             fields: labels,
             defaultRadios: body.querySelectorAll('input[type="radio"]').length,
+            switches,
             workingDir: (() => {
               const field = Array.from(body.querySelectorAll('.settings-field')).find((n) =>
                 (n.querySelector('span')?.textContent ?? '').toLowerCase().includes('working directory'));

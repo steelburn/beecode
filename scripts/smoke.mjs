@@ -139,6 +139,23 @@ const slatesOk =
   slates.diffHunks === 1 &&
   slates.diffIdentical === false;
 
+const settings = report.dom?.settings ?? {};
+const generalSwitches = settings.switches ?? {};
+// Settings → General is one long scrolled form of custom chip switches: the checkbox behind
+// each one is hidden, so the `on` class is the entire visible state. A switch that only paints
+// on the next rebuild reads as broken, which is exactly how it shipped once — click has to
+// flip the chip now, the section has to say it is dirty, and a Save has to stay in reach at
+// the bottom of the form.
+const settingsOk =
+  settings.opener === true &&
+  settings.dialog === true &&
+  settings.hasSave === true &&
+  generalSwitches.found === true &&
+  generalSwitches.flipped === true &&
+  generalSwitches.noted === true &&
+  generalSwitches.restored === true &&
+  (generalSwitches.saveButtons ?? 0) >= 2;
+
 const panelTabsOk =
   panelTabs.count === 4 &&
   JSON.stringify(panelTabs.panels) ===
@@ -510,6 +527,7 @@ const ok =
   markdownOk &&
   columnsOk &&
   panelTabsOk &&
+  settingsOk &&
   slatesOk &&
   liveSlateOk &&
   toolsOk &&
@@ -546,6 +564,8 @@ if (!liveSlateOk) console.error(`[smoke] live slate check failed: ${JSON.stringi
 if (!panelTabsOk)
   console.error(`[smoke] panel tab strip check failed: ${JSON.stringify(panelTabs)}`);
 if (!markdownOk) console.error(`[smoke] markdown/chart render check failed: ${JSON.stringify(rendered)}`);
+if (!settingsOk)
+  console.error(`[smoke] settings switch check failed: ${JSON.stringify(settings)}`);
 if (!toolsOk) console.error(`[smoke] tools section check failed: ${JSON.stringify(tools)}`);
 if (!permissionsOk)
   console.error(`[smoke] permissions section check failed: ${JSON.stringify(permissions)}`);

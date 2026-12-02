@@ -664,11 +664,14 @@ body.drag-files-over-composer .composer { background: var(--bg-warn-soft); }
 .app-rule .exe { font-family: var(--mono); font-size: 10.5px; color: var(--text-faint); }
 .actions-grid { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip {
-  display: inline-flex; align-items: center; gap: 5px; font-size: 11px; padding: 3px 8px;
+  display: inline-flex; position: relative; align-items: center; gap: 5px; font-size: 11px; padding: 3px 8px;
   border-radius: 999px; border: 1px solid var(--line); color: var(--text-faint); cursor: pointer; user-select: none;
 }
 .chip.on { border-color: var(--amber-dim); color: var(--amber); background: var(--bg-warn-soft); }
-.chip input { display: none; }
+/* Visually hidden, not `display: none`: the input is the switch, so it has to stay
+   focusable and keep telling the keyboard and a screen reader whether it is on. */
+.chip input { position: absolute; width: 1px; height: 1px; opacity: 0; margin: 0; pointer-events: none; }
+.chip:has(input:focus-visible) { outline: 2px solid var(--amber-dim); outline-offset: 2px; }
 
 .audit-row { display: grid; grid-template-columns: 62px 1fr; gap: 6px; font-size: 11.5px; padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
 .audit-row .time { color: var(--text-faint); font-family: var(--mono); }

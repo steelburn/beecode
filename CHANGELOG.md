@@ -4,6 +4,19 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **The switches in Settings → General show that they were clicked.** Every switch in that
+  form is a chip whose checkbox is hidden, so the `on` class painted at build time was the whole
+  visible state: a click changed nothing at all until Save rebuilt the section, which is why a
+  card full of them read as broken. `toggle()` in `panels.ts` now flips the class (and the
+  input's own state) on the click itself, and the input is visually hidden instead of
+  `display: none`, so the keyboard can still reach it and a focus ring shows where it is. The
+  form also grew a second **Save changes** bar at the bottom — the header holds the only Save
+  button and scrolls out of view long before the cards end, so a switch flipped down there was
+  dropped without a word when the dialog closed. Two rows in the Service card that no code ever
+  read ("Start the service with the app" and an HTTP port) are gone; the card offers the action
+  the supervisor does support, **Restart service**. The smoke `settings` probe now clicks a
+  switch twice and fails if the chip, or the "unsaved" note, does not answer on the click.
+
 - **Light mode is readable again wherever a surface floats over the page.** The workspace
   switcher kept a fixed dark card while the light palette turned its text dark, so the folder
   list came out dark on dark; a floating menu now takes `--bg-menu` / `--shadow-menu`, which the

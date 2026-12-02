@@ -32,6 +32,8 @@ import { defaultSlatePath } from './slateTarget';
 export interface PanelCallbacks {
   savePolicy(next: PolicyDocument): Promise<void>;
   saveConfig?(next: BeeCodeConfig): Promise<void>;
+  /** Bounce the background service (Settings → General keeps the only button for it). */
+  restartService?(): Promise<{ ok: boolean }>;
   /** Probe the configured endpoint for the models it advertises (Settings model picker). */
   listModels?(input: {
     presetId?: string;
@@ -1447,18 +1449,29 @@ function textArea(value: string, onChange: (value: string) => void): HTMLElement
 }
 
 function toggle(label: string, checked: boolean, onChange: (checked: boolean) => void): HTMLElement {
-  return h(
+  /**
+   * The state has to appear on the click, not on the next paint. `.chip` hides its input,
+   * so the `on` class is the entire visible state of the switch: painting it only at build
+   * time left every switch in Settings → General looking dead until Save rebuilt the
+   * section, which read as "the toggles do not work".
+   */
+  const chip = h(
     'label',
     { class: `chip${checked ? ' on' : ''}`, style: 'margin-bottom:8px' },
     h('input', {
       type: 'checkbox',
       checked,
       on: {
-        change: (event: Event) => onChange((event.target as HTMLInputElement).checked),
+        change: (event: Event) => {
+          const input = event.target as HTMLInputElement;
+          chip.classList.toggle('on', input.checked);
+          onChange(input.checked);
+        },
       },
     }),
     document.createTextNode(label),
   );
+  return chip;
 }
 
 /* ---------------------------------------------------------- agent catalogue */
@@ -1826,7 +1839,7 @@ function settingsChoice<T extends string>(
  * and settings must then actually contain that field. Rules (what the agent may do) stay in
  * the Permissions section; preferences (how it runs) live here.
  */
-function renderConfigCards(draft: BeeCodeConfig, note: Note): HTMLElement[] {
+function renderConfigCards(draft: BeeCodeConfig, note: Note, cb: PanelCallbacks): HTMLElement[] {
   const touch = (): void => note('unsaved changes');
 
   const agentCard = h(
@@ -1877,28 +1890,47 @@ function renderConfigCards(draft: BeeCodeConfig, note: Note): HTMLElement[] {
     ),
   );
 
+  /**
+   * "Start the service with the app" and an HTTP port used to sit here and nothing read
+   * either of them: the window spawns the service over stdio on launch and owns its life.
+   * Two switches that could never do anything are worse than none, so the card keeps the
+   * action the supervisor does support — a restart.
+   */
   const serviceCard = h(
     'div',
     { class: 'card' },
     h('h4', { text: 'Service' }),
     h('p', {
       class: 'sub',
-      text: 'The background agent service. It speaks JSON-RPC over stdio to this window; the HTTP transport is for headless use and other clients.',
+      text: 'The background agent service starts with the app and speaks JSON-RPC over stdio to this window; the HTTP transport is for headless use and other clients.',
     }),
-    toggle('Start the service with the app', draft.service.autoStart, (checked) => {
-      draft.service.autoStart = checked;
-      touch();
-    }),
-    settingsField(
-      'HTTP port (0 = ephemeral)',
-      settingsNumber(
-        draft.service.httpPort,
-        (next) => {
-          draft.service.httpPort = next;
-          touch();
+    h(
+      'div',
+      { class: 'settings-actions' },
+      h('button', {
+        class: 'btn small',
+        type: 'button',
+        text: 'Restart service',
+        on: {
+          click: (event: Event) => {
+            const button = event.currentTarget as HTMLButtonElement;
+            button.disabled = true;
+            void (cb.restartService?.() ?? Promise.resolve({ ok: false }))
+              .then((result) => {
+                button.disabled = false;
+                note(
+                  result?.ok
+                    ? 'service restarted'
+                    : 'the service did not come back — see the status in the header',
+                );
+              })
+              .catch((error: unknown) => {
+                button.disabled = false;
+                note(`restart failed: ${(error as Error).message}`);
+              });
+          },
         },
-        { min: 0, max: 65535 },
-      ),
+      }),
     ),
   );
 
@@ -2046,14 +2078,15 @@ export function renderSettings(
     browser: { ...config.browser },
     models: config.models.map((model) => ({ ...model })),
   };
-  let note: HTMLElement = h('span', { class: 'settings-note' });
+  /** Painted per paint(): the header note and the one in the save bar at the bottom. */
+  let notes: HTMLElement[] = [];
 
   const setNote = (text: string): void => {
-    if (!note.isConnected) {
-      const live = host.querySelector<HTMLElement>('.settings-note');
-      if (live) note = live;
+    // A repaint replaces the notes; adopt whatever the live DOM holds.
+    if (notes.length === 0 || !notes.every((el) => el.isConnected)) {
+      notes = [...host.querySelectorAll<HTMLElement>('.settings-note')];
     }
-    note.textContent = text;
+    for (const el of notes) el.textContent = text;
   };
 
   const save = async (): Promise<void> => {
@@ -2081,7 +2114,8 @@ export function renderSettings(
 
   const paint = (): void => {
     clear(host);
-    note = h('span', { class: 'settings-note' });
+    const note = h('span', { class: 'settings-note' });
+    notes = [note];
 
     /* ----- header ----- */
     host.append(
@@ -2366,10 +2400,30 @@ export function renderSettings(
     );
 
     /* ----- everything else in config.json ----- */
-    host.append(...renderConfigCards(draft, setNote));
+    host.append(...renderConfigCards(draft, setNote, cb));
 
     /* ----- external CLI agents ----- */
     host.append(renderAgentsCard(agents, cb, setNote));
+
+    /*
+     * The cards run past a screen and the header scrolls away with the only Save button,
+     * so a switch flipped at the bottom had nothing to press and was dropped on close.
+     */
+    const footNote = h('span', { class: 'settings-note' });
+    notes.push(footNote);
+    host.append(
+      h(
+        'div',
+        { class: 'card settings-actions' },
+        h('button', {
+          class: 'btn primary small',
+          type: 'button',
+          text: 'Save changes',
+          on: { click: () => void save() },
+        }),
+        footNote,
+      ),
+    );
   };
 
   paint();

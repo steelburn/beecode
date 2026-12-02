@@ -2095,6 +2095,7 @@ function renderPanels(): void {
       renderGoalPanel();
       renderPanels();
     },
+    restartService: () => api.restartService(),
     pickDirectory: async () => api.pickDirectory(),
     listInstalledApps: () => api.listInstalledApps(),
     pickExecutable: () => api.pickExecutable(),
