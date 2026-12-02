@@ -332,7 +332,7 @@ export function slateTools(deps: SlateToolDeps): ToolDefinition[] {
     {
       name: 'package_slate',
       description:
-        'Package a slate version into a deployable archive: a .zip in the workspace export folder holding a manifest, the entry file, every version and the form submissions, so the unpacked folder can be served as a static site. Writes the archive; it never changes the slate.',
+        'Package a slate version into a deployable archive: a .zip in the workspace export folder holding a manifest, the entry file, every version, the form submissions and `serve.mjs` — a dependency-free host that serves the folder and accepts the page\'s form posts (node serve.mjs, localhost:8080). The unpacked folder runs as-is; it can also be served by any static host, where a declared form has nothing to post to. Writes the archive; it never changes the slate.',
       mutating: true,
       group: 'slate',
       preview: (args, ctx) => {

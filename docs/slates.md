@@ -332,7 +332,8 @@ What follows from the move:
   index.html | document.md | data.csv       the entry: the version's bytes, byte for byte
   versions/001-<slug>.md                    every version, so nothing is lost on the way out
   submissions.json                          the frozen submission log, when there are any
-  README.md                                 what this folder is and how to serve it
+  serve.mjs                                 the host: static serving plus POST /submit
+  README.md                                 what this folder is, and how to run it
 ```
 
 Design notes:
@@ -342,10 +343,14 @@ Design notes:
   store's own names so a version can be traced back to the app it came from.
 * **Everything sits under one folder**, so unpacking does not litter the target — the zip
   is meant to be dropped into a static host as-is.
-* **Nothing live travels.** No approval, no origin allowlist the author granted, no
-  `slate://` route: `origins` in the manifest is declared *intent* for whoever serves the
-  archive, and the server (or its user) decides what to grant. Submissions travel as a
-  frozen snapshot — data the author already has, not a sink a deployed copy can append to.
+* **Nothing live travels.** No approval, no `slate://` route, no origin the author granted:
+  `origins` in the manifest is declared *intent*, which `serve.mjs` turns into CSP headers —
+  the recipient still decides whether to run it. Submissions travel as a frozen snapshot,
+  and the host appended to it continues the log in `submissions.jsonl`.
+* **The archive carries its own host.** `serve.mjs` (one file, Node 18+, no dependencies)
+  is what makes "deployable" mean something: static serving, the declared allowlist as a
+  `Content-Security-Policy`, and the same `POST /submit` the live host answers. A slate with
+  a form deployed to a static host keeps the form and loses the answers; this does not.
 * **It is an artifact, not a store.** The archive is written outside both stores, so
   packaging changes no slate, and a failed packaging leaves no half-app behind.
 * **A version can be pinned** with `version`: that version's bytes are the entry and that
@@ -597,33 +602,25 @@ the first travels.
 | **Approval and origin allowlist** | no | it belongs to the machine that approved it; a shared app must never inherit the author's allowlist |
 | **Submission sink** — the `slate://` route and `submissions.jsonl` | no | app-local state, next to the conversation that produced it |
 
-### What `slate.package` writes today
+### What the archive ships
 
-The archive described in *Packaging — a deployable archive* is the implemented form of this
-section: `app.json` in place of the sketched `slate.json`, the entry named for its kind,
-every version under `versions/`, and `submissions.json` when the slate took submissions.
-The sketch below is kept for the `slateSubmit.mjs` client the bundle eventually needs.
-
-### The bundle
+The bundle in *Packaging — a deployable archive* is this section, implemented: `app.json` in
+place of the sketched `slate.json`, the entry named for its kind, every version under
+`versions/`, `submissions.json` when the slate took submissions, and `serve.mjs` — the host,
+in one dependency-free file.
 
 | File | Contents |
 | --- | --- |
-| `index.html` | the version's html, byte for byte |
-| `slate.json` | `{ slate: { id, version, kind }, origins, submit }` — the sidecar that makes the document mean something elsewhere |
-| `slateSubmit.mjs` | optional: the compiled validator (`dist/host/slateSubmit.mjs`, built from `src/shared/slateSubmit.ts`) |
+| `app.json` | the manifest: `id`, `kind`, `version`, `entry`, `versions[]`, `origins`, `submit`, `recipe` |
+| `index.html` / `document.md` / `data.csv` | the version's bytes, byte for byte |
+| `versions/001-<slug>.md` | every version, so nothing is lost on the way out |
+| `submissions.json` | the frozen log, present only when the slate received any |
+| `serve.mjs` | static serving, the slate CSP, and `POST /submit` |
 
-The sidecar is `meta.json` reduced to what a host needs:
-
-```json
-{
-  "slate": { "id": "contact-intake", "version": 1, "kind": "html" },
-  "origins": ["https://api.example.com"],
-  "submit": { "fields": [{ "name": "email", "type": "text", "required": true }] }
-}
-```
-
-`origins` is **declared intent**, not permission: it tells the host what the page wants to
-reach, and the host (or its user) decides whether that is granted.
+`origins` travels as **declared intent**, and `serve.mjs` makes it enforceable: the manifest's
+allowlist becomes a `Content-Security-Policy` response header, so a packaged live slate keeps
+the origins it was authored against instead of silently inheriting the whole network. A host
+that sends no such header hands the copy everything.
 
 ### The wire contract
 
@@ -631,31 +628,40 @@ One route, one payload, identical to the live host:
 
 | | |
 | --- | --- |
-| Request | `POST <app base>/submit`, `content-type: application/json`, `{ submissionId, fields }`, 64 KB |
+| Request | `POST <any path>/submit`, `content-type: application/json`, `{ submissionId, fields }`, 64 KB |
 | Accepted | `200 { "ok": true, "n": 3 }` |
-| Rejected | `400 { "ok": false, "errors": [{ "field": "email", "message": "this field is required" }] }` |
-| Replayed | the same `submissionId` again returns the **existing** row instead of appending a second one |
+| Rejected | `422 { "ok": false, "errors": [{ "field": "hours", "message": "expected a number" }] }` |
+| Wrong type | `415` — a cross-site `<form>` posts urlencoded, so JSON is the only accepted body |
+| Foreign origin | `403` — an `Origin` that is not this host is not this page |
+| Replayed | the same `submissionId` returns the **existing** row instead of appending a second one |
+| Ceiling | `429` at 200 rows: refused, never pruned |
 | Never | anything beyond ok/errors — no method names, no state, no autocompletion of what the page may ask for |
 
-The page keeps `fetch('submit', …)` **relative**. That single rule is why an export works:
-nothing in the document names a host, so the same html runs under
-`slate://live/<session>/<id>/v<N>/` and under `https://app.example.com/`. Absolute
-`slate://` URLs, session ids or version numbers baked into a page are exactly what has to
-be rewritten per host — so a slate that is meant to be shared must not contain them.
+The page posts to `location.pathname + '/submit'` — **relative**, one path deeper than the
+document it was served from. That single rule is why an archive works: nothing in the document
+names a host, so the same html runs under `slate://live/<session>/<id>/v<N>/` and under
+`http://127.0.0.1:8080/`. Absolute `slate://` URLs, session ids or version numbers baked into
+a page are exactly what has to be rewritten per host — so a slate meant to be shared must not
+contain them. A page that does contain them still renders in the archive; only its post goes
+nowhere.
 
-### What a host must implement
+### What `serve.mjs` does, and what it refuses
 
-1. **Serve the document** with the slate CSP as a response header —
-   `slateLiveCsp(origins, { submit: true })`. The CSP is set at serve time, not embedded in
-   the html, so an exported page carries no containment with it: a host that omits the
-   header silently loses every guarantee the live tier makes.
-2. **Accept `POST /submit`** and refuse every other write. `form-action` stays `'none'`, so
-   a page that relies on `<form action>` does nothing — that is the rule, not a bug.
-3. **Validate with `validateSlateSubmission(schema, fields)`** — the same function, unchanged.
-   It is pure (no Electron, no `fs`, no `slate://`), so it runs as-is in a Node server, a
-   worker or an edge function. A second validator is a second set of bugs.
-4. **Persist append-only**, unique on `(slateId, submissionId)`, with a ceiling that refuses
-   rather than prunes.
+1. **Serves the folder it sits in** — the entry file at `/`, every other file by name, nothing
+   outside the folder, no directory listing, no dotfiles, no traversal.
+2. **Sets the CSP at serve time** from `app.json`: a live slate keeps
+   `connect-src 'self' <origins>`, a static one gets `script-src 'none'`.
+3. **Accepts `POST /submit` and no other write.** `form-action` stays `'self'`, so a page that
+   relies on `<form action="…">` does nothing — that is the rule, not a bug.
+4. **Validates with the same rules as `validateSlateSubmission`** — unknown keys rejected,
+   values never coerced, `required` enforced, `select` closed, `maxLength` capped at 4000.
+5. **Appends to `submissions.jsonl`** — unique on `submissionId`, ceiling at 200, and it seeds
+   the numbering from `submissions.json` on the first post, so a packaged slate continues
+   where the live one stopped.
+6. **Never serves `submissions.jsonl` or `submissions.json` over HTTP.** Publishing the folder
+   does not publish what people sent; read them from disk.
+7. **Binds `127.0.0.1` by default.** `--host 0.0.0.0` exists and warns, because binding wider
+   is the moment the tier changes.
 
 ### What a host must not implement
 
@@ -666,43 +672,38 @@ be rewritten per host — so a slate that is meant to be shared must not contain
 - **A public read endpoint.** Submissions are the owner's data: gate reads behind a token or
   leave them to the agent (`slate_submissions`).
 
-### The prototype
+### The reference host
 
-`scripts/slate-host/mini-app-host.mjs` is a reference host: it serves the bundle, publishes
-`slateLiveCsp`, validates with the app's own compiled validator, and persists to **SQLite**
-via `node:sqlite` — a Node builtin, so still no dependency — or to JSONL with
-`--sink=jsonl` (a Node build without `node:sqlite` says so and falls back).
+`serve.mjs` is the shipped minimum: a JSONL sink, no auth, no reads over HTTP.
+`scripts/slate-host/mini-app-host.mjs` is the fuller reference for a deployment that outgrows
+it — the same route and contract, validating with the app's own compiled validator, persisting
+to **SQLite** via `node:sqlite` (a Node builtin, so still no dependency) or to JSONL with
+`--sink=jsonl`, and exposing `GET /submissions` only when a `--token` is configured.
 
 ```
-npm run build                                                                    # dist/host/*
+npm run build
 node scripts/slate-host/mini-app-host.mjs scripts/slate-host/example --sink=sqlite
 ```
 
-It binds `127.0.0.1` only (there is no `--host` flag on purpose), requires
-`content-type: application/json` — a cross-site html form posts urlencoded, so that alone
-blocks the classic CSRF shape — rejects a foreign `Origin`, and exposes
-`GET /submissions` only when a `--token` is configured. Reads come back as
-`{ n, id, at, version, fields }` under either sink: the storage shape (a row, or a jsonl line
-carrying `slateId`/`submissionId`) is the sink's own business, never the route's.
-
-SQLite appears **here** because a hosted app is a different artifact from an in-app slate.
-The app's own sink stays `submissions.jsonl`: append-only, diffable, and written while the
-user is watching the page.
+SQLite appears there because a hosted app is a different artifact from an in-app slate. The
+app's own sink — and the archive's — stays `submissions.jsonl`: append-only, diffable, and
+written while the user is watching the page.
 
 ### The tier change to be deliberate about
 
-A static host keeps the Tier A/B story: it serves a document and stores nothing. A host with
-a sink **leaves the sandbox** — data persists without the user watching, identity exists, and
-a shared app can affect a recipient before they interact with it. That needs its own review
-story instead of an extension of the live-tier rules, and it is much cheaper to decide while
-the contract has exactly one implementation.
+A static host keeps the Tier A/B story: it serves a document and stores nothing. A host with a
+sink **leaves the sandbox** — data persists without the user watching, identity exists, and a
+shared app can affect a recipient before they interact with it. That needs its own review story
+instead of an extension of the live-tier rules, and it is much cheaper to decide while the
+contract has exactly one implementation.
 
-### Known gap
+### Known gaps
 
-There is no export tool yet. `promote_slate` writes the document into the workspace and the
-panel can download the html, but nothing emits `slate.json` next to it and nothing computes
-a bundle. Until something does, the contract above is what a host — or a human assembling a
-bundle by hand — has to satisfy.
+- **A shared app is re-approved where it runs.** `serve.mjs` enforces the declared origins, but
+  nothing re-asks the recipient: the archive is trusted the moment they run it.
+- **No identity.** `submissionId` dedupes retries, not people — any client can post as anyone.
+- **One page, one folder.** No routing, no uploads, no multi-page app. A slate that needs those
+  needs a real deployment.
 
 ## Renderer
 

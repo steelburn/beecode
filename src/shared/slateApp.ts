@@ -1,6 +1,7 @@
 import type { SlateKind } from './protocol';
 import type { SlateRecipeStep } from './slateRecipe';
 import type { SlateSubmitSchema } from './slateSubmit';
+import { SLATE_SERVE_NAME, SLATE_SERVE_SCRIPT } from './slateServe';
 
 /**
  * A promoted slate is an app of the workspace, and an app has a manifest: what it is,
@@ -147,21 +148,39 @@ export function slateArchiveReadme(manifest: SlateAppManifest): string {
     '## Open it',
     '',
     `- Double-click \`${manifest.entry}\` — it is a plain ${manifest.kind === 'html' ? 'page' : manifest.kind === 'markdown' ? 'Markdown document' : 'CSV table'} with no build step.`,
-    `- Or serve the folder: \`npx serve .\` and open the printed URL.`,
+    '',
+    '## Serve it',
+    '',
+    `\`${SLATE_SERVE_NAME}\` is a host for exactly this folder: one file, no dependencies, Node 18+. \`node ${SLATE_SERVE_NAME}\` serves it on http://127.0.0.1:8080/, and \`--port\` / \`--host\` move that.`,
+    '',
+    "- It sends the manifest origins as a `Content-Security-Policy`, so a live slate keeps the allowlist it was authored against instead of silently gaining the whole network.",
+    "- Nothing outside this folder is reachable, and `submissions.jsonl` is never served over HTTP: publishing the folder does not publish what people sent.",
     '',
     '## What is inside',
     '',
     '- `app.json` — the manifest: id, kind, version, every version file, and what the app may reach.',
     `- \`${manifest.entry}\` — the packaged version.`,
     '- `versions/` — the full history, oldest first.',
+    `- \`${SLATE_SERVE_NAME}\` — the host this archive runs on (Node, no dependencies).`,
   ];
+  if (manifest.submit) {
+    const count = manifest.submit.fields.length;
+    lines.push(
+      '',
+      '## Submissions',
+      '',
+      `The page declares a form (${count} field${count === 1 ? '' : 's'}). Under \`${SLATE_SERVE_NAME}\` its posts carry \`{ submissionId, fields }\` to \`POST /submit\` — the request the beeCode host answers — and land in \`submissions.jsonl\` beside \`app.json\`.`,
+      '',
+      'On a plain static host that form has nowhere to post: you would have to answer `POST /submit` yourself, or the results are lost.',
+    );
+  }
   if (manifest.live) {
     lines.push(
       '',
       '## Live scripts',
       '',
       `This slate runs its own scripts. It may reach: ${manifest.origins.length ? manifest.origins.join(', ') : 'nothing'}.`,
-      'The beeCode app hosts it in a sandbox with that allowlist; a plain browser gives it no sandbox, so only serve this copy to people you trust.',
+      `A CSP from \`${SLATE_SERVE_NAME}\` holds that allowlist; a static host that sends no such header hands the copy the whole network, so publish it only where the manifest word is enough.`,
     );
   }
   lines.push('', `Packaged ${manifest.packagedAt ?? manifest.updatedAt} by beeCode.`, '');
@@ -170,7 +189,8 @@ export function slateArchiveReadme(manifest: SlateAppManifest): string {
 
 /**
  * The archive layout: `<id>/` holds the manifest, the entry file, every version, the
- * submissions the live pages sent (if any) and the readme. Names are relative to the
+ * submissions the live pages sent (if any), the host the archive runs on and the readme.
+ * Names are relative to the
  * archive root, so unzipping produces one tidy folder.
  */
 export function slateArchivePlan(input: {
@@ -195,6 +215,7 @@ export function slateArchivePlan(input: {
   if (input.submissions) {
     files.push({ name: `${folder}/submissions.json`, data: input.submissions });
   }
+  files.push({ name: `${folder}/${SLATE_SERVE_NAME}`, data: SLATE_SERVE_SCRIPT });
   files.push({ name: `${folder}/README.md`, data: slateArchiveReadme(manifest) });
   return { files, names: files.map((file) => file.name) };
 }

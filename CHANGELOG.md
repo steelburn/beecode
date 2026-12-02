@@ -23,7 +23,19 @@ All notable changes to beeCode will be documented in this file.
   `submissions.json` when the slate has submissions, and a `README.md` — one folder, so
   unpacking it into a static host produces a working copy. Nothing live travels (no
   approval, no granted origin, no `slate://` route); `origins` in the manifest is declared
-  intent for whoever serves it. Version can be pinned, the store is never touched, and the
+  intent for whoever serves it.
+- **Every archive ships `serve.mjs`, the host it needs to be deployable.** A zip full of
+  files is not an app: `file://` cannot POST, so a packaged slate with a form used to lose
+  the form the moment it left. The archive now carries a host — one file, Node 18+, no
+  dependencies — that serves the folder it sits in (`node serve.mjs`, `127.0.0.1:8080` by
+  default, `--port` / `--host`) and answers the same `POST <any path>/submit` the in-app
+  host answers, validating with the same rules and appending to `submissions.jsonl` beside
+  `app.json` (idempotent on `submissionId`, 200-row ceiling, numbering seeded from the
+  packaged snapshot). It sends the manifest allowlist as a `Content-Security-Policy`, so a
+  live slate keeps the origins it was authored against instead of silently gaining the
+  network, refuses non-JSON bodies (415) and foreign origins (403) so a cross-site form
+  cannot post, never serves the submission log over HTTP, and reaches nothing outside its
+  own folder (`src/shared/slateServe.ts`, tested by unpacking an archive and posting to it). Version can be pinned, the store is never touched, and the
   Slates panel, the gallery card and the document tab all offer Package / Download through
   that one call. The writer is a dependency-free ZIP implementation
   (`src/shared/zip.ts`): CRC-32, deflate-or-store, UTF-8 names, central directory and EOCD.

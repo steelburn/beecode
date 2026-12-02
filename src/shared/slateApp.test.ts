@@ -105,6 +105,7 @@ test('the archive plan flattens the entry and keeps every version under versions
     'sales-q3/document.md',
     'sales-q3/versions/001-sales-q3.md',
     'sales-q3/versions/002-sales-q3.md',
+    'sales-q3/serve.mjs',
     'sales-q3/README.md',
   ]);
   const byName = new Map(plan.files.map((file) => [file.name, file.data]));
@@ -132,4 +133,6 @@ test('submissions ride along when there are any, and the readme explains the fol
   const readme = slateArchiveReadme(slateAppManifest(source(), { entry: 'document.md' }));
   assert.match(readme, /Sales Q3/);
   assert.match(readme, /document\.md/);
+  assert.match(readme, /serve\.mjs/, 'the readme says how to run the archive host');
+  assert.match(readme, /node serve\.mjs/);
 });

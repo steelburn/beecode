@@ -943,6 +943,7 @@ test('packaging writes a deployable archive outside both stores', async () => {
       'report/document.md',
       'report/versions/001-report.md',
       'report/versions/002-report.md',
+      'report/serve.mjs',
       'report/README.md',
     ]);
     const bytes = await readFile(archive.path);
@@ -981,6 +982,7 @@ test('a packaged form slate carries its submissions', async () => {
       'hours/index.html',
       'hours/versions/001-hours.html',
       'hours/submissions.json',
+      'hours/serve.mjs',
       'hours/README.md',
     ]);
   } finally {

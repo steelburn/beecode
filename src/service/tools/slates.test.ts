@@ -261,6 +261,7 @@ test('package_slate writes a deployable archive of the current version', async (
       'sales-q3/document.md',
       'sales-q3/versions/001-sales-q3.md',
       'sales-q3/versions/002-sales-q3.md',
+      'sales-q3/serve.mjs',
       'sales-q3/README.md',
     ]);
     assert.equal((await readFile(payload.path)).subarray(0, 2).toString('latin1'), 'PK');
