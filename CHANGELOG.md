@@ -4,6 +4,21 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **The split is even, keeps the chat history, and remembers the width you give it.** The split
+  main area put the stage in a fixed 520px column and, in a document view, hid the transcript in
+  the column beside it — so the left half was a chat without its history, and the right half was
+  sized by a number instead of by the window. The default split is now even: the stage takes
+  `calc(50% - 3.5px)` of the row, so both columns follow the window until the user decides
+  otherwise, and only a width the user has dragged is stored (`beecode.split.width` absent means
+  even, not 520px). Dragging the grip starts from the width on screen instead of from the stored
+  number, so the first drag does not jump, and the remembered width is re-clamped whenever the row
+  itself changes size — tucking or opening a side column fires no window resize, so a
+  `ResizeObserver` on the row does it. A document view keeps the transcript now: the chat history,
+  the input and the goals stay in the left column while the document is read on the right. Covered
+  by `split.test.ts` and the smoke layout probe (`docSplit`, `evenSplit`, `dragWidened`,
+  `dragRemembered`), which now measures the split with both side columns tucked away — the case the
+  split exists for (`src/renderer/split.ts`, `src/renderer/styles.css`).
+
 - **An unpinned side panel can be brought back.** Unpinning slid the panel out of its column
   and made it a sheet over the workspace, but the sheet was sized against the panel's own grid
   area — which float mode collapses to zero — so it came out as a 1px hairline at the right

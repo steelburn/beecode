@@ -393,7 +393,7 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 
 .workspace.split.view-doc .stage-col,
 .workspace.split.view-browser .stage-col {
-  order: 0; flex: 0 0 var(--stage-w, 520px);
+  order: 0; flex: 0 0 var(--stage-w, calc(50% - 3.5px));
   border-left: 1px solid var(--line);
   background: var(--bg);
 }
@@ -412,6 +412,7 @@ body.dragging-split .split-grip::after { background: var(--amber-dim); }
 body.dragging-split { cursor: col-resize; user-select: none; }
 
 /* Split, the chat stays beside the page it is discussing… */
+.workspace.split.view-doc .transcript,
 .workspace.split.view-browser .transcript { display: flex; }
 /* …and the dock is a column of the stage instead of a strip under the chat. */
 .workspace.split .browser-dock { flex: 1 1 auto; border-top: 0; }
@@ -421,7 +422,7 @@ body.dragging-split { cursor: col-resize; user-select: none; }
 .workspace.split.split-dock .work-body { flex-direction: row; }
 .workspace.split.split-dock .chat-col { flex: 1 1 0; }
 .workspace.split.split-dock .stage-col {
-  order: 0; flex: 0 0 var(--stage-w, 520px);
+  order: 0; flex: 0 0 var(--stage-w, calc(50% - 3.5px));
   border-left: 1px solid var(--line);
   background: var(--bg);
 }
@@ -440,6 +441,7 @@ body.dragging-split { cursor: col-resize; user-select: none; }
   .workspace.split.view-browser .stage-col { order: -1; flex: 1 1 auto; border-left: 0; }
   .workspace.split.view-doc .chat-col,
   .workspace.split.view-browser .chat-col { flex: 0 0 auto; }
+  .workspace.split.view-doc .chat-col .transcript,
   .workspace.split.view-browser .chat-col .transcript { display: none; }
   .workspace.split.split-dock .work-body { flex-direction: column; }
   .workspace.split.split-dock .split-grip { display: none; }

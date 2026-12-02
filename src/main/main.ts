@@ -1506,6 +1506,78 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           out.composerKept = (composer?.h ?? 0) > 0;
           out.splitStored = localStorage.getItem('beecode.split.on') === '1';
 
+          // The chat keeps its history beside a document, with the input and the goals under
+          // it: the left column is the conversation that produced the document on the right.
+          // The document view is asserted on the class the main area sets for it — opening a
+          // file is verified in the main-area probe, and its CSS contract is what broke here.
+          const transcript = document.getElementById('transcript');
+          const docHidden = (() => {
+            workspace.classList.remove('view-browser');
+            workspace.classList.add('view-doc');
+            const display = getComputedStyle(transcript).display;
+            workspace.classList.remove('view-doc');
+            workspace.classList.add('view-browser');
+            return display === 'none';
+          })();
+          const chatCol = box('#chat-col');
+          const composerCol = box('#composer');
+          out.docSplit = {
+            transcript: !docHidden,
+            composer: Boolean(composerCol && composerCol.h > 0),
+            goalsInChat: Boolean(document.getElementById('goal-slot')?.closest('#chat-col')),
+            composerInChat: Boolean(
+              chatCol && composerCol
+              && composerCol.x >= chatCol.x - 1
+              && composerCol.x + composerCol.w <= chatCol.x + chatCol.w + 1,
+            ),
+          };
+
+          // Even by default, and measured with both side columns tucked away — the case the
+          // split exists for: the chat floor leaves no room to resize while they are open.
+          const toggleRail = document.getElementById('toggle-rail');
+          const togglePanel = document.getElementById('toggle-panel');
+          toggleRail.click();
+          togglePanel.click();
+          await settle();
+          out.tucked = {
+            rail: app.classList.contains('rail-hidden'),
+            panel: app.classList.contains('panel-hidden'),
+          };
+          const wideChat = box('#transcript');
+          const wideStage = box('#browser-dock');
+          out.evenSplit = Boolean(
+            wideChat && wideStage && Math.abs(wideChat.w - wideStage.w) <= 2,
+          );
+
+          // Dragging the grip sizes the split, and that width survives a repaint: sizing it
+          // once is the user's decision, and it outranks the even default from then on.
+          out.widthStoredBefore = localStorage.getItem('beecode.split.width');
+          const grip = document.getElementById('split-grip');
+          const gripBox = box('#split-grip');
+          const stageBefore = box('#stage-col')?.w ?? 0;
+          if (grip && gripBox) {
+            const at = { clientX: gripBox.x + 3, clientY: 300, bubbles: true, pointerId: 1 };
+            grip.dispatchEvent(new PointerEvent('pointerdown', at));
+            grip.dispatchEvent(new PointerEvent('pointermove', { ...at, clientX: at.clientX - 120 }));
+            grip.dispatchEvent(new PointerEvent('pointerup', { ...at, clientX: at.clientX - 120 }));
+            await settle();
+            const dragged = box('#stage-col')?.w ?? 0;
+            out.dragStored = Number(localStorage.getItem('beecode.split.width')) > 0;
+            out.dragWidened = dragged > stageBefore + 60;
+            // Off and on again: the remembered width is what comes back.
+            splitBtn.click();
+            await settle();
+            splitBtn.click();
+            await settle();
+            out.dragRemembered = Math.abs((box('#stage-col')?.w ?? 0) - dragged) <= 2;
+            localStorage.removeItem('beecode.split.width');
+          }
+
+          // Both columns back, so the panel checks below find the layout they expect.
+          toggleRail.click();
+          togglePanel.click();
+          await settle();
+
           // Off again: one view at a time, exactly as before the split existed.
           splitBtn.click();
           await settle();

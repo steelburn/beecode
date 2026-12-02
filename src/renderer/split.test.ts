@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CHAT_FLOOR, STAGE_MIN, clampStageWidth, splitVisible } from './split';
+import {
+  CHAT_FLOOR,
+  EVEN_STAGE_W,
+  GRIP_W,
+  STAGE_MIN,
+  clampStageWidth,
+  renderedStageWidth,
+  splitVisible,
+  stageCssWidth,
+} from './split';
 
 test('clampStageWidth keeps the stage inside its own minimum and the chat floor', () => {
   // 1200px of room: the stage may take 1200 - 360 = 840 at most.
@@ -19,6 +28,24 @@ test('clampStageWidth never grows the stage past the room when the window is tin
   // Narrower than stage + chat: the minimum wins, the chat gives way in CSS.
   assert.equal(clampStageWidth(520, STAGE_MIN), STAGE_MIN);
   assert.equal(clampStageWidth(520, CHAT_FLOOR), STAGE_MIN);
+});
+
+test('an unsized split is even, and a drag starts where the grip already is', () => {
+  // 1200px of row: each column gets (1200 - 7) / 2, rounded to whole pixels.
+  assert.equal(renderedStageWidth(null, 1200), 597);
+  assert.equal(renderedStageWidth(null, 1200), Math.round((1200 - GRIP_W) / 2));
+  // Before the split is laid out there is no row to halve, so the clamp falls back to the
+  // stage minimum — a first drag never starts from nothing.
+  assert.equal(renderedStageWidth(null, 0), STAGE_MIN);
+  // A width the user set wins — still held to the stage minimum and the chat floor.
+  assert.equal(renderedStageWidth(520, 1200), 520);
+  assert.equal(renderedStageWidth(20, 1200), STAGE_MIN);
+  assert.equal(renderedStageWidth(2000, 1200), 1200 - CHAT_FLOOR);
+});
+
+test('stageCssWidth keeps an unsized split in percentages so it follows the window', () => {
+  assert.equal(stageCssWidth(null), EVEN_STAGE_W);
+  assert.equal(stageCssWidth(480), '480px');
 });
 
 test('splitVisible only splits while a document or the browser is on screen', () => {

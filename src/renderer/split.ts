@@ -18,10 +18,15 @@ export type MainAreaMode = 'chat' | 'doc' | 'browser';
 export interface SplitState {
   /** The user wants the chat beside the stage. */
   on: boolean;
-  /** Stage column width in pixels. */
-  width: number;
+  /** Stage width in pixels once the user has sized the split; null while it is even. */
+  width: number | null;
 }
 
+/** The grip is a column of its own, so the stage takes half the body less exactly this. */
+export const GRIP_W = 7;
+/** Until the grip is dragged the split is even, and the columns follow the window width. */
+export const EVEN_STAGE_W = 'calc(50% - 3.5px)';
+/** Only sizes the very first drag: before layout there is no body to halve. */
 export const DEFAULT_SPLIT_WIDTH = 520;
 /** The stage never squeezes narrower than this. */
 export const STAGE_MIN = 300;
@@ -36,10 +41,12 @@ const KEY = {
 };
 
 export function readSplitState(): SplitState {
-  const width = Number(read(KEY.width, String(DEFAULT_SPLIT_WIDTH)));
+  const remembered = read(KEY.width, '');
+  const width = Number(remembered);
   return {
     on: read(KEY.on, '0') === '1',
-    width: Number.isFinite(width) && width > 0 ? Math.round(width) : DEFAULT_SPLIT_WIDTH,
+    // No remembered width is no error: it is the even split, which the CSS sizes from the body.
+    width: remembered !== '' && Number.isFinite(width) && width > 0 ? Math.round(width) : null,
   };
 }
 
@@ -52,6 +59,20 @@ export function clampStageWidth(width: number, bodyWidth: number): number {
   const room = bodyWidth > 0 ? bodyWidth : STAGE_MIN + CHAT_FLOOR;
   const most = Math.max(STAGE_MIN, room - CHAT_FLOOR);
   return Math.round(Math.min(Math.max(width, STAGE_MIN), most));
+}
+
+/** The `--stage-w` value: the width the user set, or half the body while the split is even. */
+export function stageCssWidth(width: number | null): string {
+  return width === null ? EVEN_STAGE_W : `${width}px`;
+}
+
+/**
+ * The width on screen, which is what the grip adjusts: until the user has sized the split it is
+ * half the body, so the first drag starts from where the divider already is instead of jumping.
+ */
+export function renderedStageWidth(width: number | null, bodyWidth: number): number {
+  const even = bodyWidth > 0 ? (bodyWidth - GRIP_W) / 2 : DEFAULT_SPLIT_WIDTH;
+  return clampStageWidth(width ?? even, bodyWidth);
 }
 
 /**
@@ -102,9 +123,13 @@ export function initSplit(els: SplitElements): Split {
   function apply(next: MainAreaMode = mode): void {
     mode = next;
     const visible = splitVisible(state.on, mode, docked());
+    // An even split stays a percentage so it keeps following the window; a width the user
+    // dragged is theirs to keep, but never at the cost of the chat's floor.
     els.workspace.style.setProperty(
       '--stage-w',
-      `${clampStageWidth(state.width, els.body.clientWidth)}px`,
+      stageCssWidth(
+        state.width === null ? null : clampStageWidth(state.width, els.body.clientWidth),
+      ),
     );
     els.workspace.classList.toggle('split', visible);
     // The dock alone on the stage is still a split: the chat sits beside it, not above it.
@@ -131,7 +156,7 @@ export function initSplit(els: SplitElements): Split {
     }
     document.body.classList.add('dragging-split');
     const originX = event.clientX;
-    const originWidth = state.width;
+    const originWidth = renderedStageWidth(state.width, els.body.clientWidth);
     const move = (ev: PointerEvent): void => {
       // The grip is between the two columns, so dragging it left grows the stage.
       state.width = clampStageWidth(originWidth - (ev.clientX - originX), els.body.clientWidth);
@@ -154,13 +179,23 @@ export function initSplit(els: SplitElements): Split {
     const step = event.key === 'ArrowLeft' ? KEY_STEP : event.key === 'ArrowRight' ? -KEY_STEP : 0;
     if (!step) return;
     event.preventDefault();
-    state.width = clampStageWidth(state.width + step, els.body.clientWidth);
+    state.width = clampStageWidth(
+      renderedStageWidth(state.width, els.body.clientWidth) + step,
+      els.body.clientWidth,
+    );
     apply();
     write(KEY.width, String(state.width));
   });
 
   // A window resize changes how much room the two columns can share.
   window.addEventListener('resize', () => apply());
+
+  // The side columns change the row the split lives in, and a CSS variable fires no resize
+  // event: watching the body keeps a width the user dragged inside the chat's floor, and
+  // restores it when the room comes back.
+  new ResizeObserver(() => {
+    if (state.width !== null) apply();
+  }).observe(els.body);
 
   // Docking or closing the browser changes what the stage holds, so repaint with it.
   new MutationObserver(() => {

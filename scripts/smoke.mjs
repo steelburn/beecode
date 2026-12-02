@@ -475,6 +475,14 @@ const layoutOk =
   layout.stageNarrow === true &&
   layout.composerKept === true &&
   layout.splitStored === true &&
+  layout.evenSplit === true &&
+  layout.docSplit?.transcript === true &&
+  layout.docSplit?.composer === true &&
+  layout.docSplit?.goalsInChat === true &&
+  layout.docSplit?.composerInChat === true &&
+  layout.dragStored === true &&
+  layout.dragWidened === true &&
+  layout.dragRemembered === true &&
   layout.splitOff === true &&
   layout.splitOffStored === true &&
   layout.chatBack === true &&
