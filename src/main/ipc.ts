@@ -3,7 +3,6 @@ import { readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import type { BrowserPanelCommand } from '../shared/browser';
 import type { SlateLiveCommand, SlateLiveState } from '../shared/slateSandbox';
-import { RELEASES_PAGE_URL, updateDownloadUrl } from '../shared/update';
 import type { WindowTheme } from './windowTheme';
 import {
   RENDERER_METHODS,
@@ -21,6 +20,7 @@ import type { WorkspaceTerminal } from './terminal';
 import { isInsideWorkspace } from './terminal';
 import { copyIntoWorkspace } from './workspaceFiles';
 import type { UpdateChecker } from './updateCheck';
+import type { UpdateDownloader } from './updateDownload';
 import type { WhatsNew } from './whatsNew';
 
 export interface IpcDeps {
@@ -35,6 +35,11 @@ export interface IpcDeps {
    * manual check and the background one cannot disagree about what is published.
    */
   updates: UpdateChecker;
+  /**
+   * The background installer download. It owns the file on disk and the launch that follows,
+   * so the renderer only ever sees the state it pushes back.
+   */
+  downloads: UpdateDownloader;
   /** The bundled changelog and the version this user last saw. */
   whatsNew: WhatsNew;
   /**
@@ -296,12 +301,21 @@ export function registerIpc(deps: IpcDeps): void {
     deps.updates.check(force === true),
   );
 
-  // The URL is never taken from the renderer: it is derived from the status this process
-  // fetched, so a compromised renderer cannot turn this into an open-anything link.
-  ipcMain.handle('beecode:update-open', async () => {
-    const url = updateDownloadUrl(deps.updates.status) ?? RELEASES_PAGE_URL;
-    await shell.openExternal(url);
+  // Nothing here comes from the renderer: the release is the one this process fetched, so a
+  // compromised renderer can neither point the download at another host nor run an installer
+  // it chose itself. The download continues after the invoke has answered — progress arrives
+  // over `beecode:update-download`.
+  ipcMain.handle('beecode:update-download', async () => {
+    const status = deps.updates.status;
+    if (status.state !== 'available') return deps.downloads.status();
+    return deps.downloads.start(status.release);
   });
+
+  // A window that opened after the download began asks for the state it missed.
+  ipcMain.handle('beecode:update-download-status', async () => deps.downloads.status());
+
+  // Launch an installer that is already on disk, after a launch that failed.
+  ipcMain.handle('beecode:update-install', async () => deps.downloads.install());
 
   // "What's new": the bundled changelog, cut at the version this install last ran. Both halves
   // are read here — the renderer gets no path it could swap for a different file.

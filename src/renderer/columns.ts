@@ -8,6 +8,14 @@
  *
  * The grid is driven by two custom properties (`--rail-w`, `--panel-w`), so a drag only
  * rewrites a variable instead of rebuilding the layout.
+ *
+ * Two things are decided by the *window* rather than by the user:
+ *
+ *   - a narrow window tucks a side column away by itself (`AUTO_TUCK`) and hands it back
+ *     when there is room again — unless the user collapsed it, which is not undone;
+ *   - the side panel may float over the workspace instead of owning a grid column. Unpinned
+ *     it is a sheet on the right edge that slides away as soon as the user works elsewhere;
+ *     pinned it is the column it has always been. Both are remembered per window.
  */
 
 export interface ColumnLimits {
@@ -25,6 +33,14 @@ const CENTER_FLOOR = 360;
 /** Arrow-key step on a focused grip. */
 const KEY_STEP = 16;
 
+/**
+ * Window widths at which a side column tucks itself away: below `rail` the navigation, below
+ * `panel` the side panel. The conversation keeps its floor either way, so a column that would
+ * be squeezed into unreadability is one click away instead — and comes back on its own when
+ * the window grows again.
+ */
+export const AUTO_TUCK = { rail: 1000, panel: 1160 };
+
 /** The double chevron a column toggle draws. innerHTML, not textContent, so both
  *  directions stay one string and the arrows carry the weight of the other topbar icons. */
 const CHEVRONS = {
@@ -37,6 +53,7 @@ const KEY = {
   panelWidth: 'beecode.panel.width',
   railHidden: 'beecode.rail.hidden',
   panelHidden: 'beecode.panel.hidden',
+  panelPinned: 'beecode.panel.pinned',
 };
 
 export interface ColumnState {
@@ -44,6 +61,8 @@ export interface ColumnState {
   panel: number;
   railHidden: boolean;
   panelHidden: boolean;
+  /** Pinned, the panel owns a grid column; unpinned it floats over the workspace. */
+  panelPinned: boolean;
 }
 
 export interface ColumnElements {
@@ -52,6 +71,10 @@ export interface ColumnElements {
   panelResizer: HTMLElement;
   toggleRail: HTMLButtonElement;
   togglePanel: HTMLButtonElement;
+  /** The panel column itself: a floating panel closes on a click anywhere outside it. */
+  panel: HTMLElement;
+  /** Pin toggle in the panel's tab strip; wired only if present. */
+  panelPin?: HTMLButtonElement;
   /** Edge handles that bring a collapsed column back; wired only if present. */
   revealRail?: HTMLButtonElement;
   revealPanel?: HTMLButtonElement;
@@ -82,11 +105,12 @@ function readWidth(key: string, fallback: number): number {
   }
 }
 
-function readFlag(key: string): boolean {
+function readFlag(key: string, fallback = false): boolean {
   try {
-    return localStorage.getItem(key) === '1';
+    const stored = localStorage.getItem(key);
+    return stored === null ? fallback : stored === '1';
   } catch {
-    return false;
+    return fallback;
   }
 }
 
@@ -104,11 +128,44 @@ export function initColumns(els: ColumnElements): ColumnState {
     panel: readWidth(KEY.panelWidth, DEFAULT_PANEL_WIDTH),
     railHidden: readFlag(KEY.railHidden),
     panelHidden: readFlag(KEY.panelHidden),
+    // Pinned by default: the panel has always been a column, floating is the new option.
+    panelPinned: readFlag(KEY.panelPinned, true),
   };
 
   /** A collapsed column takes no room, so the other side may use the whole window. */
   const railRoom = (): number => (state.railHidden ? 0 : state.rail);
   const panelRoom = (): number => (state.panelHidden ? 0 : state.panel);
+
+  /** A column hidden by the window, not by the user: only such a column comes back by itself. */
+  const auto = { rail: false, panel: false };
+
+  /**
+   * Hide a column because the window is narrow, and hand it back when the window is not. A
+   * column the user collapsed is left alone in both directions; revealing an auto-tucked
+   * column with its edge handle is an explicit choice as well, so it clears the flag.
+   */
+  function tuck(side: 'rail' | 'panel', narrow: boolean): boolean {
+    const hidden = side === 'rail' ? state.railHidden : state.panelHidden;
+    if (narrow && !hidden) {
+      auto[side] = true;
+      if (side === 'rail') state.railHidden = true;
+      else state.panelHidden = true;
+      return true;
+    }
+    if (!narrow && auto[side]) {
+      auto[side] = false;
+      if (side === 'rail') state.railHidden = false;
+      else state.panelHidden = false;
+      return true;
+    }
+    return false;
+  }
+
+  function autoTuck(): void {
+    const width = window.innerWidth;
+    tuck('rail', width < AUTO_TUCK.rail);
+    tuck('panel', width < AUTO_TUCK.panel);
+  }
 
   function clampAll(): void {
     state.rail = clampWidth(state.rail, RAIL_LIMITS, panelRoom(), window.innerWidth);
@@ -120,9 +177,12 @@ export function initColumns(els: ColumnElements): ColumnState {
     els.app.style.setProperty('--panel-w', `${state.panel}px`);
     els.app.classList.toggle('rail-hidden', state.railHidden);
     els.app.classList.toggle('panel-hidden', state.panelHidden);
-    // A grip on a collapsed column would sit on the window edge and drag nothing.
+    // Unpinned, the panel takes no grid column: it floats over the workspace instead.
+    els.app.classList.toggle('panel-float', !state.panelPinned);
+    // A grip on a collapsed column would sit on the window edge and drag nothing, and a
+    // floating panel has no column edge to drag at all.
     els.railResizer.hidden = state.railHidden;
-    els.panelResizer.hidden = state.panelHidden;
+    els.panelResizer.hidden = state.panelHidden || !state.panelPinned;
     els.toggleRail.setAttribute('aria-pressed', String(!state.railHidden));
     els.togglePanel.setAttribute('aria-pressed', String(!state.panelHidden));
 
@@ -135,6 +195,19 @@ export function initColumns(els: ColumnElements): ColumnState {
     // still is: the toggle above just moved out from under the pointer.
     reveal(els.revealRail, state.railHidden, 'Show the navigation column');
     reveal(els.revealPanel, state.panelHidden, 'Show the side panel');
+    pinLabel();
+  }
+
+  /** The pin shows which state the panel is in and what the click switches it to. */
+  function pinLabel(): void {
+    const pin = els.panelPin;
+    if (!pin) return;
+    pin.classList.toggle('unpinned', !state.panelPinned);
+    pin.setAttribute('aria-pressed', state.panelPinned ? 'true' : 'false');
+    pin.title = state.panelPinned
+      ? 'Unpin the side panel: it slides over the chat and hides on a click outside'
+      : 'Pin the side panel open';
+    pin.setAttribute('aria-label', pin.title);
   }
 
   /** Chevron plus title for a column toggle, in the direction the click moves it. */
@@ -159,8 +232,20 @@ export function initColumns(els: ColumnElements): ColumnState {
   }
 
   function setHidden(side: 'rail' | 'panel', hidden: boolean): void {
+    // An explicit choice outlives the window: the next resize must not undo it.
+    auto[side] = false;
     if (side === 'rail') state.railHidden = hidden;
     else state.panelHidden = hidden;
+    apply();
+    remember();
+  }
+
+  /** Pin the panel into the grid again, or let it float over the workspace. */
+  function setPinned(pinned: boolean): void {
+    if (state.panelPinned === pinned) return;
+    state.panelPinned = pinned;
+    // Unpinning is how the panel is asked to slide out in the first place.
+    if (!pinned) state.panelHidden = false;
     apply();
     remember();
   }
@@ -170,6 +255,7 @@ export function initColumns(els: ColumnElements): ColumnState {
     write(KEY.panelWidth, String(state.panel));
     write(KEY.railHidden, state.railHidden ? '1' : '0');
     write(KEY.panelHidden, state.panelHidden ? '1' : '0');
+    write(KEY.panelPinned, state.panelPinned ? '1' : '0');
   }
 
   function setWidth(side: 'rail' | 'panel', next: number): void {
@@ -252,10 +338,30 @@ export function initColumns(els: ColumnElements): ColumnState {
   // A narrower window must not squeeze the conversation out of existence; the stored width
   // is kept, so growing the window again gives the column its room back.
   window.addEventListener('resize', () => {
+    autoTuck();
     clampAll();
     apply();
   });
 
+  // Working anywhere else is what closes a floating panel: it is a temporary surface, not a
+  // column the user has to close by hand. The toggle and the edge handle are exempt, since
+  // they are the two ways of asking for it in the first place.
+  document.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (state.panelPinned || state.panelHidden) return;
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (els.panel.contains(target)) return;
+      if (els.togglePanel.contains(target) || els.revealPanel?.contains(target)) return;
+      setHidden('panel', true);
+    },
+    true,
+  );
+
+  els.panelPin?.addEventListener('click', () => setPinned(!state.panelPinned));
+
+  autoTuck();
   clampAll();
   apply();
   grip('rail');

@@ -78,60 +78,82 @@
                     title="Show or hide the workspace terminal (Ctrl+&#96;)"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.8 17.4 11 12 4.8 6.6"/><path d="M12.6 17.4h6.6"/></svg></button>
             <button type="button" id="toggle-browser" class="btn ghost small" aria-pressed="false"
                     title="Open the internal browser (Ctrl+Shift+B)"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 3.8 9 14 14 0 0 1-3.8 9 14 14 0 0 1-3.8-9A14 14 0 0 1 12 3Z"/></svg></button>
+            <button type="button" id="toggle-split" class="btn ghost small" aria-pressed="false"
+                    title="Split the main area: chat beside the document or browser (Ctrl+Shift+S)"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 5v14"/></svg></button>
             <button type="button" id="open-settings" class="btn ghost small"
                     title="Settings: models, integrations and scheduled runs (Ctrl+,)"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
           </div>
         </header>
 
-        <!-- Main-area tabs: the chat, one rendered document per open tab, and the embedded
-             browser. The pane and the dock sit above the composer, so a page view can never
-             cover the input. The strip stays hidden until there is something to switch to. -->
-        <nav class="view-tabs" id="view-tabs" role="tablist" aria-label="Main area views" hidden></nav>
-        <section class="doc-pane" id="doc-pane" hidden></section>
+        <!-- The workspace body is two columns the user may split: chat on the left and,
+             while a document or the internal browser is open, the stage on the right
+             (renderer/split.ts). Unsplit, `.stage-col` is `display: contents`, so the strip
+             and the pane behave exactly like siblings of the chat column. -->
+        <div class="work-body" id="work-body">
+          <div class="chat-col" id="chat-col">
+            <section class="transcript" id="transcript" aria-live="polite"></section>
 
-        <section class="transcript" id="transcript" aria-live="polite"></section>
+            <div class="question-slot" id="question-slot"></div>
+            <div class="approval-slot" id="approval-slot"></div>
 
-        <!-- Reserves the rectangle the main process paints the sandboxed page view into.
-             The chrome inside is plain renderer DOM; the page never renders here. -->
-        <section class="browser-dock hidden" id="browser-dock" aria-label="Internal browser"></section>
+            <!-- Goal + to-do plan, hidden while the feature is off or nothing is planned. -->
+            <div class="goal-slot" id="goal-slot"></div>
 
-        <div class="question-slot" id="question-slot"></div>
-        <div class="approval-slot" id="approval-slot"></div>
+            <form class="composer" id="composer">
+              <!-- Attachments chips: filled by the renderer, one row per attached file. -->
+              <div class="composer-attachments hidden" id="composer-attachments"></div>
+              <!-- The controls float inside the input box: no extra row in the chat area. -->
+              <div class="composer-box">
+                <textarea
+                  id="input"
+                  rows="1"
+                  placeholder="Describe what to do on the desktop…  (Enter to send, Shift+Enter for a new line)"
+                ></textarea>
+                <div class="composer-tools">
+                  <button type="button" id="attach" class="tool-btn" title="Attach files to this prompt" aria-label="Attach files">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.4 11.1 12.2 20.3a5.9 5.9 0 0 1-8.4-8.4l9.2-9.2a3.9 3.9 0 0 1 5.6 5.6l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>
+                  </button>
+                  <span class="spacer"></span>
+                  <button type="button" id="stop" class="tool-btn danger hidden" title="Stop the running turn" aria-label="Stop">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.6"/></svg>
+                  </button>
+                  <button type="submit" id="send" class="tool-btn primary" title="Send (Enter)" aria-label="Send">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5"/><path d="m5.5 11.5 6.5-6.5 6.5 6.5"/></svg>
+                  </button>
+                </div>
+              </div>
+              <span class="hint" id="composer-hint"></span>
+            </form>
 
-        <!-- Goal + to-do plan, hidden while the feature is off or nothing is planned. -->
-        <div class="goal-slot" id="goal-slot"></div>
-
-        <form class="composer" id="composer">
-          <!-- Attachments chips: filled by the renderer, one row per attached file. -->
-          <div class="composer-attachments hidden" id="composer-attachments"></div>
-          <!-- The controls float inside the input box: no extra row in the chat area. -->
-          <div class="composer-box">
-            <textarea
-              id="input"
-              rows="1"
-              placeholder="Describe what to do on the desktop…  (Enter to send, Shift+Enter for a new line)"
-            ></textarea>
-            <div class="composer-tools">
-              <button type="button" id="attach" class="tool-btn" title="Attach files to this prompt" aria-label="Attach files">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.4 11.1 12.2 20.3a5.9 5.9 0 0 1-8.4-8.4l9.2-9.2a3.9 3.9 0 0 1 5.6 5.6l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>
-              </button>
-              <span class="spacer"></span>
-              <button type="button" id="stop" class="tool-btn danger hidden" title="Stop the running turn" aria-label="Stop">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.6"/></svg>
-              </button>
-              <button type="submit" id="send" class="tool-btn primary" title="Send (Enter)" aria-label="Send">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5"/><path d="m5.5 11.5 6.5-6.5 6.5 6.5"/></svg>
-              </button>
-            </div>
+            <!-- A terminal is a work surface, not session state: it takes the bottom of the chat
+                 column (where there is width for it) and folds away from its own header. -->
+            <section class="drawer hidden" id="drawer" aria-label="Workspace terminal">
+              <div class="drawer-body" id="drawer-body"></div>
+            </section>
           </div>
-          <span class="hint" id="composer-hint"></span>
-        </form>
 
-        <!-- A terminal is a work surface, not session state: it takes the bottom of the chat
-             column (where there is width for it) and folds away from its own header. -->
-        <section class="drawer hidden" id="drawer" aria-label="Workspace terminal">
-          <div class="drawer-body" id="drawer-body"></div>
-        </section>
+          <!-- Drag grip between the two split columns: it only exists while the split is
+               on, so the unsplit column keeps the layout it always had. -->
+          <div class="split-grip" id="split-grip" role="separator" aria-orientation="vertical"
+               aria-label="Resize the chat column" hidden></div>
+
+          <!-- The stage: the main-area strip, the rendered document pane and the internal
+               browser. Split on, it is the right-hand column; split off, its children are
+               laid out as if they still hung directly off the workspace column. -->
+          <section class="stage-col" id="stage-col">
+            <!-- Main-area tabs: the chat, one rendered document per open tab, and the
+                 embedded browser. The pane and the dock sit above the composer, so a page
+                 view can never cover the input. The strip stays hidden until there is
+                 something to switch to. -->
+            <nav class="view-tabs" id="view-tabs" role="tablist" aria-label="Main area views" hidden></nav>
+            <section class="doc-pane" id="doc-pane" hidden></section>
+
+            <!-- Reserves the rectangle the main process paints the sandboxed page view
+                 into; the chrome inside is plain renderer DOM, the page never renders
+                 here. -->
+            <section class="browser-dock hidden" id="browser-dock" aria-label="Internal browser"></section>
+          </section>
+        </div>
       </main>
 
       <aside class="panel" id="panel">
@@ -140,6 +162,10 @@
           <button class="tab" data-panel="activity" role="tab">Activity</button>
           <button class="tab" data-panel="slates" role="tab">Slates</button>
           <button class="tab" data-panel="explorer" role="tab">Files</button>
+          <!-- Unpinned, the panel floats over the workspace and slides away when the user
+               clicks outside it; pinned, it owns a grid column (renderer/columns.ts). -->
+          <button type="button" class="panel-pin" id="panel-pin" aria-pressed="true"
+                  title="Pin the side panel open"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.6 4h4.8l-.9 5.4 3.9 3.1H6.6l3.9-3.1Z"/><path d="M12 12.5V20"/></svg></button>
         </div>
         <div class="panel-body" id="panel-body"></div>
       </aside>

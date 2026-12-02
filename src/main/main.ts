@@ -1,10 +1,12 @@
 import { app, BrowserWindow, dialog, globalShortcut, Menu, nativeImage, nativeTheme, net, protocol, shell, Tray } from 'electron';
 import { WINDOW_BACKGROUND } from '../shared/theme';
-import { UPDATE_CHECK_INTERVAL_MS, RELEASES_PAGE_URL, UPDATE_REPO, formatUpdateSize, updateDownloadUrl, updateNotice } from '../shared/update';
+import { UPDATE_CHECK_INTERVAL_MS, UPDATE_REPO, formatUpdateSize, updateNotice } from '../shared/update';
 import { UpdateChecker, githubJsonFetcher } from './updateCheck';
+import { UpdateDownloader } from './updateDownload';
 import { WindowTheme } from './windowTheme';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { basename, dirname, extname, join, relative, resolve, isAbsolute } from 'node:path';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -71,6 +73,7 @@ const windowTheme = new WindowTheme({
 let slateLiveHost: SlateLiveHost | null = null;
 let tray: Tray | null = null;
 let updates: UpdateChecker;
+let downloads: UpdateDownloader;
 let quitting = false;
 let supervisor: ServiceSupervisor;
 let browserHost: BrowserHost | null = null;
@@ -212,12 +215,37 @@ async function bootstrap(): Promise<void> {
   await windowTheme.load();
   nativeTheme.themeSource = windowTheme.mode;
 
+  // The download is the app's own job: the renderer is sandboxed and its document has no
+  // connect-src, and the installer has to survive the window that asked for it. Every change
+  // is pushed back so the badge can show progress; when the file is complete the installer
+  // is started and the app quits rather than making the installer fight a running copy.
+  downloads = new UpdateDownloader({
+    dir: () => join(app.getPath('userData'), 'updates'),
+    open: async (url) => {
+      const response = await net.fetch(url);
+      if (!response.ok || !response.body) throw new Error(`the download answered ${response.status}`);
+      return response.body;
+    },
+    launch: (file) => {
+      // Detached: the installer owns its own lifetime, and it must outlive this process.
+      const child = spawn(file, [], { detached: true, stdio: 'ignore' });
+      child.unref();
+    },
+    quit: () => app.quit(),
+    openExternal: (url) => void shell.openExternal(url),
+    onChange: (state) => {
+      const win = mainWindow;
+      if (win && !win.isDestroyed()) win.webContents.send('beecode:update-download', state);
+    },
+  });
+
   registerIpc({
     supervisor,
     getWindow: () => mainWindow,
     workspace,
     terminal,
     updates,
+    downloads,
     whatsNew,
     theme: windowTheme,
     browserCommand: (command) => browserHost?.command(command),
@@ -243,6 +271,7 @@ async function bootstrap(): Promise<void> {
     browserCommand: (command) => browserHost?.command(command),
     terminal,
     updates,
+    downloads,
     whatsNew,
     theme: windowTheme,
     restartService: async () => ({ ok: false }),
@@ -500,7 +529,7 @@ async function checkForUpdatesFromMenu(): Promise<void> {
       'Downloading opens the release page in your browser — beeCode does not fetch or run the installer itself.',
     ].join('\n');
     if ((await notifyUpdate(`beeCode ${status.release.version} is available`, detail, ['Download', 'Later'])) === 0) {
-      await shell.openExternal(updateDownloadUrl(status) ?? RELEASES_PAGE_URL);
+      downloads.start(status.release);
     }
     return;
   }
@@ -1132,7 +1161,7 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             badge: Boolean(badge),
             hidden: Boolean(badge && badge.hidden),
             bridge: typeof window.beeCode?.updates?.check === 'function',
-            download: typeof window.beeCode?.updates?.open === 'function',
+            download: typeof window.beeCode?.updates?.download === 'function',
             changelog: typeof window.beeCode?.updates?.whatsNew === 'function',
             whatsNew,
             whatsNewRelease: await (async () => {
@@ -1428,6 +1457,85 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           // A double-click puts the shipped width back.
           grip.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
           out.railReset = await waitFor(() => widthOf('#rail') === 240, 20000);
+          return out;
+        })().catch((err) => ({ error: String(err) })),
+
+        // The two layouts that are not a plain three-column shell: the split main area
+        // (chat beside the page) and the unpinned panel that floats over the workspace.
+        layout: await (async () => {
+          const out = {};
+          const box = (sel) => {
+            const node = document.querySelector(sel);
+            if (!node) return null;
+            const r = node.getBoundingClientRect();
+            return {
+              x: Math.round(r.left), y: Math.round(r.top),
+              w: Math.round(r.width), h: Math.round(r.height),
+            };
+          };
+          const widthOf = (sel) => Math.round(document.querySelector(sel)?.getBoundingClientRect().width ?? -1);
+          const app = document.getElementById('app');
+          const workspace = document.querySelector('.workspace');
+          const centre = () => Math.round(workspace.getBoundingClientRect().width);
+          const settle = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const tabNamed = (name) => Array.from(document.querySelectorAll('.view-tab'))
+            .find((n) => (n.textContent || '').trim() === name);
+          const splitBtn = document.getElementById('toggle-split');
+          const pin = document.getElementById('panel-pin');
+
+          // The split needs a stage: put the internal browser view on screen.
+          if (!tabNamed('Browser')) {
+            document.getElementById('toggle-browser').click();
+            await waitFor(() => Boolean(tabNamed('Browser')), 20000);
+          }
+          tabNamed('Browser')?.click();
+          await settle();
+
+          // Split: chat on the left, the page on the right, both at once.
+          const wideBefore = centre();
+          splitBtn.click();
+          await settle();
+          out.splitOn = workspace.classList.contains('split');
+          const chat = box('#transcript');
+          const stage = box('#browser-dock');
+          const composer = box('#composer');
+          out.splitRects = { chat, stage, composer };
+          out.chatKept = (chat?.w ?? 0) > 0;
+          out.sideBySide = Boolean(chat && stage && stage.x >= chat.x + chat.w - 2);
+          out.stageNarrow = Boolean(stage && wideBefore > 0 && stage.w < wideBefore - 100);
+          out.composerKept = (composer?.h ?? 0) > 0;
+          out.splitStored = localStorage.getItem('beecode.split.on') === '1';
+
+          // Off again: one view at a time, exactly as before the split existed.
+          splitBtn.click();
+          await settle();
+          out.splitOff = !workspace.classList.contains('split');
+          out.splitOffStored = localStorage.getItem('beecode.split.on') === '0';
+          // Off again: the stage is back on top of the chat instead of beside it.
+          out.chatBack = (box('#stage-col')?.y ?? 0) + (box('#stage-col')?.h ?? 0) <= (box('#chat-col')?.y ?? 0) + 1;
+
+          // Unpinned, the panel floats: the chat keeps the width it had…
+          const centrePinned = centre();
+          pin.click();
+          await settle();
+          out.floating = app.classList.contains('panel-float');
+          out.floatWidened = centre() > centrePinned;
+          out.floatShown = widthOf('#panel') > 0;
+          out.pinnedStored = localStorage.getItem('beecode.panel.pinned') === '0';
+          // …and working anywhere else slides it away.
+          document.getElementById('transcript').dispatchEvent(
+            new PointerEvent('pointerdown', { bubbles: true, clientX: 20, clientY: 200 }),
+          );
+          out.closedOnOutsideClick = await waitFor(() => app.classList.contains('panel-hidden'), 20000);
+
+          // Pinned again, the panel is a column and the topbar toggle still reaches it.
+          pin.click();
+          out.pinnedBack = !app.classList.contains('panel-float');
+          document.getElementById('toggle-panel').click();
+          out.panelBack = await waitFor(() => widthOf('#panel') > 0, 20000);
+          // Leave the window on the chat, where the probes that follow expect it.
+          tabNamed('Chat')?.click();
+          await settle();
           return out;
         })().catch((err) => ({ error: String(err) })),
         errors: window.__rendererErrors ?? [],

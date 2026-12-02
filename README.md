@@ -118,9 +118,16 @@ widens that to the whole log. On the first launch after an install or an update 
 dialog appears by itself with the sections newer than the version this install last ran (a
 first install gets its own release alone) — once per version, since the acknowledged version
 is kept in `ui-state.json` rather than in `config.json`. **Check now** repeats the check on
-demand. The check is read-only: no download, no install, no telemetry — it opens the release
-page and you decide. If GitHub cannot be reached the notice says so (and keeps any update it
-already found) rather than claiming you are up to date.
+demand.
+
+Downloading is the app's own job, not the browser's. **Download** streams the published
+installer into `<userData>/updates` in the background — the rest of the app stays usable and
+the badge and this row count the percentage up while it runs — then starts the installer and
+quits, since an installer cannot replace the copy of itself that is still running. An
+installer that already landed is not fetched twice, a download that stops short is discarded
+and offered again, and the check itself stays read-only: no telemetry, and nothing is
+installed without that click. If GitHub cannot be reached the notice says so (and keeps any
+update it already found) rather than claiming you are up to date.
 
 ### Where the key lives
 

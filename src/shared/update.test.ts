@@ -4,6 +4,9 @@ import {
   NOTES_LIMIT,
   RELEASES_PAGE_URL,
   compareVersions,
+  downloadBusy,
+  downloadNotice,
+  downloadPercent,
   evaluateRelease,
   formatUpdateSize,
   isNewerVersion,
@@ -195,4 +198,37 @@ test('the notes read from a release payload are bounded, not sliced mid-word', (
   assert.ok(read.notes.length <= NOTES_LIMIT, `notes ran to ${read.notes.length}`);
   assert.ok(read.notes.endsWith('…'));
   assert.ok(read.notes.startsWith('- note 0\n'));
+});
+
+test('download progress is a percentage only while the total is known', () => {
+  assert.equal(downloadPercent({ state: 'downloading', version: '0.1.4', received: 0, total: 0 }), 0);
+  // A response without a content-length must not read as "complete".
+  assert.equal(downloadPercent({ state: 'downloading', version: '0.1.4', received: 1, total: 0 }), 0);
+  assert.equal(downloadPercent({ state: 'downloading', version: '0.1.4', received: 50, total: 200 }), 25);
+  assert.equal(downloadPercent({ state: 'downloading', version: '0.1.4', received: 300, total: 200 }), 100);
+  assert.equal(downloadPercent({ state: 'idle' }), 0);
+});
+
+test('the download says what it is doing and falls silent when idle', () => {
+  assert.equal(
+    downloadNotice({ state: 'downloading', version: '0.1.4', received: 60, total: 240 }),
+    'Downloading 25%',
+  );
+  assert.equal(
+    downloadNotice({ state: 'downloading', version: '0.1.4', received: 2048, total: 0 }),
+    'Downloading 2 KB',
+  );
+  assert.equal(downloadNotice({ state: 'ready', version: '0.1.4', file: 'a.exe' }), 'Starting the installer…');
+  assert.equal(downloadNotice({ state: 'installing', version: '0.1.4', file: 'a.exe' }), 'Installing…');
+  assert.match(downloadNotice({ state: 'error', version: '0.1.4', message: 'socket closed' }) ?? '', /socket closed/);
+  assert.equal(downloadNotice({ state: 'idle' }), undefined);
+});
+
+test('a download in flight is busy and a second click must not start another', () => {
+  assert.equal(downloadBusy({ state: 'downloading', version: '0.1.4', received: 1, total: 2 }), true);
+  assert.equal(downloadBusy({ state: 'ready', version: '0.1.4', file: 'a.exe' }), true);
+  assert.equal(downloadBusy({ state: 'installing', version: '0.1.4', file: 'a.exe' }), true);
+  // A failure is not busy: the person is meant to be able to try again.
+  assert.equal(downloadBusy({ state: 'error', version: '0.1.4', message: 'x' }), false);
+  assert.equal(downloadBusy({ state: 'idle' }), false);
 });

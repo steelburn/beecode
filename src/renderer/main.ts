@@ -1,6 +1,6 @@
 import type { AppInfo, BeeCodeBridge, ServiceStatusPayload } from '../shared/bridge';
 import type { WhatsNewView } from '../shared/changelog';
-import { updateNotice, type UpdateStatus } from '../shared/update';
+import { updateNotice, type UpdateDownloadState, type UpdateStatus } from '../shared/update';
 import { paintUpdateBadge, renderUpdateSection } from './updateBadge';
 import {
   closeWhatsNew,
@@ -66,6 +66,7 @@ import {
 } from './theme';
 import type { FsChange, ModelCatalog } from '../shared/protocol';
 import { mountMainArea, type MainArea } from './mainArea';
+import { initSplit, type Split } from './split';
 import { groupSessions, workspaceKey } from './sessionGroups';
 import {
   BROWSER_TAB,
@@ -282,6 +283,8 @@ liveSlates: LiveSlates;
   settings: { open: boolean; section: SettingsSection };
   /** What the main process last read about published installers. */
   update: UpdateStatus;
+  /** What the app's own installer download is doing — pushed by the main process. */
+  download: UpdateDownloadState;
   /** The terminal drawer at the bottom of the chat column. */
   terminalOpen: boolean;
   ready: boolean;
@@ -320,6 +323,7 @@ const state: State = {
   settings: { open: false, section: 'general' },
   /** Is there a newer published installer? Painted by `paintUpdates`. */
   update: { state: 'idle' } as UpdateStatus,
+  download: { state: 'idle' } as UpdateDownloadState,
   terminalOpen: false,
   ready: false,
 };
@@ -332,6 +336,10 @@ const els = {
   workspace: document.querySelector('.workspace') as HTMLElement,
   viewTabs: document.getElementById('view-tabs') as HTMLElement,
   docPane: document.getElementById('doc-pane') as HTMLElement,
+  workBody: document.getElementById('work-body') as HTMLElement,
+  splitGrip: document.getElementById('split-grip') as HTMLElement,
+  toggleSplit: document.getElementById('toggle-split') as HTMLButtonElement,
+  panelPin: document.getElementById('panel-pin') as HTMLButtonElement,
   approvalSlot: document.getElementById('approval-slot') as HTMLElement,
   questionSlot: document.getElementById('question-slot') as HTMLElement,
   goalSlot: document.getElementById('goal-slot') as HTMLElement,
@@ -386,6 +394,7 @@ const els = {
 /** Created in `boot()`, before the first render; every reader tolerates "not yet". */
 let dock: BrowserDock | undefined;
 let mainArea: MainArea | undefined;
+let split: Split | undefined;
 /** Whether the host currently has a browser panel on screen, so the tab list can offer it. */
 let browserShown = false;
 /** The dock mode to restore when the user leaves the browser tab. */
@@ -434,7 +443,12 @@ async function boot(): Promise<void> {
   bindTheme();
   dock = mountBrowserDock(els.browserDock, api.browser);
   mainArea = mountMainArea(
-    { workspace: els.workspace, strip: els.viewTabs, pane: els.docPane },
+    {
+      workspace: els.workspace,
+      strip: els.viewTabs,
+      pane: els.docPane,
+      onView: (mode) => split?.apply(mode),
+    },
     {
       activate: activateMainTab,
       openSlate: (id, version) => void openSlate(id, version),
@@ -488,6 +502,20 @@ async function boot(): Promise<void> {
     state.update = status;
     paintUpdates();
   });
+  // The download is the main process's own job: what arrives here is progress, and then the
+  // app leaving so the installer can replace it. The first read covers a download that began
+  // before this window was listening.
+  api.updates.onDownload((download) => {
+    state.download = download;
+    paintUpdates();
+  });
+  void api.updates
+    .downloadState()
+    .then((download) => {
+      state.download = download;
+      paintUpdates();
+    })
+    .catch(() => undefined);
   // The badge is the update's own entry point: rather than firing a download at somebody who
   // only wondered what changed, it opens the release notes with the download one click away.
   els.whatsNewCloseHead.addEventListener('click', closeWhatsNewDialog);
@@ -496,10 +524,9 @@ async function boot(): Promise<void> {
   els.whatsNew.backdrop.addEventListener('click', (event) => {
     if (event.target === els.whatsNew.backdrop) closeWhatsNewDialog();
   });
-  els.updateBadge.addEventListener('click', () => {
-    if (state.update.state === 'available') void openReleaseNotes();
-    else void api.updates.open();
-  });
+  // The badge only exists while an installer can be fetched, so a click always means the
+  // notes: the download is one button away from there, not the badge's own job.
+  els.updateBadge.addEventListener('click', () => void openReleaseNotes());
   void api.updates
     .status()
     .then((status) => {
@@ -730,8 +757,18 @@ function bindUi(): void {
     panelResizer: els.panelResizer,
     toggleRail: els.toggleRail,
     togglePanel: els.togglePanel,
+    panel: els.panel,
+    panelPin: els.panelPin,
     revealRail: els.revealRail,
     revealPanel: els.revealPanel,
+  });
+
+  split = initSplit({
+    workspace: els.workspace,
+    body: els.workBody,
+    grip: els.splitGrip,
+    toggle: els.toggleSplit,
+    dock: els.browserDock,
   });
 
   for (const tab of document.querySelectorAll<HTMLButtonElement>('.panel-tabs .tab')) {
@@ -797,6 +834,10 @@ function bindUi(): void {
     } else if (event.key === '`') {
       event.preventDefault();
       setTerminalOpen(!state.terminalOpen);
+    } else if (event.shiftKey && event.key.toLowerCase() === 's') {
+      // Chat on the left, the document or the browser on the right.
+      event.preventDefault();
+      split?.toggle();
     } else if (event.shiftKey && event.key.toLowerCase() === 'b') {
       // The browser's own shortcut, next to the terminal's Ctrl+`.
       event.preventDefault();
@@ -1395,12 +1436,13 @@ function handleEvent(event: import('../shared/protocol').ServiceEvent): void {
  * badge is the whole of its voice.
  */
 function paintUpdates(): void {
-  paintUpdateBadge(els.updateBadge, state.update);
+  paintUpdateBadge(els.updateBadge, state.update, state.download);
   if (state.settings.open && state.settings.section === 'general') {
     renderUpdateSection(els.settingsBody, state.update, {
       version: state.info?.version ?? '',
       onCheck: () => void checkForUpdates(),
-      onDownload: () => void api.updates.open(),
+      onDownload: () => void api.updates.download(),
+      download: state.download,
       // With an installer waiting, "changes" means that release's notes; otherwise it is what
       // this build already contains.
       onChangelog: () => void (state.update.state === 'available' ? openReleaseNotes() : openChangelog()),
@@ -2325,7 +2367,7 @@ function showWhatsNew(model: WhatsNewModel): void {
   presentWhatsNew(els.whatsNew, model, {
     // The download URL is derived in the main process from the status it fetched; the renderer
     // only asks for it.
-    onDownload: () => void api.updates.open(),
+    onDownload: () => void api.updates.download(),
     onClose: closeWhatsNewDialog,
   });
 }

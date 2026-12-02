@@ -8,7 +8,7 @@ import type {
 } from '../shared/bridge';
 import type { TerminalState } from '../shared/terminal';
 import type { SlateLiveState } from '../shared/slateSandbox';
-import type { UpdateStatus } from '../shared/update';
+import type { UpdateDownloadState, UpdateStatus } from '../shared/update';
 import type { RpcMethod, RpcRequests, ServiceEvent } from '../shared/protocol';
 
 /**
@@ -119,7 +119,17 @@ const bridge: BeeCodeBridge = {
 
     check: () => ipcRenderer.invoke('beecode:update-check', true),
 
-    open: () => ipcRenderer.invoke('beecode:update-open'),
+    download: () => ipcRenderer.invoke('beecode:update-download'),
+
+    downloadState: () => ipcRenderer.invoke('beecode:update-download-status'),
+
+    install: () => ipcRenderer.invoke('beecode:update-install'),
+
+    onDownload: (listener: (state: UpdateDownloadState) => void) => {
+      const handler = (_e: unknown, state: UpdateDownloadState) => listener(state);
+      ipcRenderer.on('beecode:update-download', handler);
+      return () => ipcRenderer.removeListener('beecode:update-download', handler);
+    },
 
     onStatus: (listener: (status: UpdateStatus) => void) => {
       const handler = (_e: unknown, status: UpdateStatus) => listener(status);

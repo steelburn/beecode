@@ -143,6 +143,27 @@ html, body {
 .app.panel-hidden { grid-template-columns: var(--rail-w, 240px) minmax(0, 1fr) 0; }
 .app.panel-hidden .panel { display: none; }
 
+/* Unpinned, the side panel is a sheet over the workspace instead of a column: it takes no
+   grid track, so the conversation keeps the width it had, and it slides away as soon as the
+   user works elsewhere. Pinned (the default) it is the third column it has always been. */
+.app.panel-float { grid-template-columns: var(--rail-w, 240px) minmax(0, 1fr) 0; }
+.app.panel-float.rail-hidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
+.app.panel-float .panel {
+  position: absolute; top: 0; right: 0; bottom: 0;
+  /* Never the whole window, even on a narrow one: something has to stay clickable. */
+  width: min(var(--panel-w, 360px), calc(100% - 96px));
+  z-index: 12;
+  box-shadow: -16px 0 36px rgba(0, 0, 0, 0.38);
+  transition: transform 160ms ease, opacity 160ms ease;
+}
+/* Kept paintable while it is away, so the slide is what the user sees rather than a jump. */
+.app.panel-float.panel-hidden .panel {
+  display: flex;
+  transform: translateX(102%);
+  opacity: 0;
+  pointer-events: none;
+}
+
 .app.rail-hidden.panel-hidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
 
 /* Every shell item keeps its own track. Without this a collapsed column, being
@@ -322,6 +343,112 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
   overflow: hidden;
 }
 
+/* ------------------------------------------------ main area: chat | split | stage */
+/* The body holds the chat column and, beside it, the stage: the main-area strip, the
+   document pane and the internal browser. `renderer/split.ts` puts `split` on the workspace
+   while the split is on *and* a document or the browser is on screen — chat alone has
+   nothing to put beside itself. */
+.work-body {
+  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; min-width: 0;
+}
+.chat-col {
+  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; min-width: 0;
+  /* The chat column, not the window, measures the transcript and the terminal: split on,
+     they sit in half the width. */
+  container-type: inline-size; container-name: chat;
+}
+/* Unsplit, the stage is one block *above* the chat, so the strip, the pane and the dock keep
+   the order and the heights they had as children of the workspace itself. */
+.stage-col {
+  display: flex; flex-direction: column; flex: 0 0 auto; order: -1;
+  min-width: 0; min-height: 0;
+}
+.workspace.view-chat .chat-col { flex: 1 1 auto; }
+.workspace.view-doc .chat-col,
+.workspace.view-browser .chat-col { flex: 0 0 auto; }
+.workspace.view-doc .stage-col,
+.workspace.view-browser .stage-col { flex: 1 1 auto; }
+/* The composer is no longer a sibling of the dock, so nothing has to be reserved for it
+   inside the stage; the chat column below keeps its own height. */
+.stage-col .browser-dock { max-height: none; }
+
+.split-grip { display: none; }
+
+.workspace.split.view-doc .work-body,
+.workspace.split.view-browser .work-body { flex-direction: row; }
+
+.workspace.split.view-doc .chat-col,
+.workspace.split.view-browser .chat-col { flex: 1 1 0; }
+
+.workspace.split.view-doc .stage-col,
+.workspace.split.view-browser .stage-col {
+  order: 0; flex: 0 0 var(--stage-w, 520px);
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+}
+
+/* The grip is the divider as well as the handle, so a split column needs one line, not two. */
+.workspace.split.view-doc .split-grip,
+.workspace.split.view-browser .split-grip {
+  display: block; flex: 0 0 7px; position: relative; cursor: col-resize;
+}
+.split-grip::after {
+  content: ''; position: absolute; inset: 0 3px; border-radius: 3px; background: transparent;
+}
+.split-grip:hover::after,
+.split-grip:focus-visible::after,
+body.dragging-split .split-grip::after { background: var(--amber-dim); }
+body.dragging-split { cursor: col-resize; user-select: none; }
+
+/* Split, the chat stays beside the page it is discussing… */
+.workspace.split.view-browser .transcript { display: flex; }
+/* …and the dock is a column of the stage instead of a strip under the chat. */
+.workspace.split .browser-dock { flex: 1 1 auto; border-top: 0; }
+
+/* The dock can be the whole stage: with the chat beside it the split is the same row — and
+   the chat keeps its transcript, which the document and browser views replace. */
+.workspace.split.split-dock .work-body { flex-direction: row; }
+.workspace.split.split-dock .chat-col { flex: 1 1 0; }
+.workspace.split.split-dock .stage-col {
+  order: 0; flex: 0 0 var(--stage-w, 520px);
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+}
+.workspace.split.split-dock .split-grip {
+  display: block; flex: 0 0 7px; position: relative; cursor: col-resize;
+}
+
+/* A window too narrow for two readable columns falls back to the stacked layout: one view at
+   a time, exactly like a window without a split. */
+@media (max-width: 900px) {
+  .workspace.split.view-doc .work-body,
+  .workspace.split.view-browser .work-body { flex-direction: column; }
+  .workspace.split.view-doc .split-grip,
+  .workspace.split.view-browser .split-grip { display: none; }
+  .workspace.split.view-doc .stage-col,
+  .workspace.split.view-browser .stage-col { order: -1; flex: 1 1 auto; border-left: 0; }
+  .workspace.split.view-doc .chat-col,
+  .workspace.split.view-browser .chat-col { flex: 0 0 auto; }
+  .workspace.split.view-browser .chat-col .transcript { display: none; }
+  .workspace.split.split-dock .work-body { flex-direction: column; }
+  .workspace.split.split-dock .split-grip { display: none; }
+  .workspace.split.split-dock .stage-col { order: -1; flex: 0 0 auto; border-left: 0; }
+  .workspace.split.split-dock .chat-col { flex: 1 1 auto; }
+}
+
+/* A wide chat column gets wider side margins: with both side columns tucked away the text
+   would otherwise run from one edge of the window to the other — terminal output first,
+   since it is monospace and reaches the right edge the quickest. */
+@container chat (min-width: 1080px) {
+  .transcript { padding: 22px 30px 10px; }
+  .composer { padding: 12px 26px 16px; }
+  .drawer { padding: 0 26px 14px; }
+}
+@container chat (min-width: 1460px) {
+  .transcript { padding: 24px 52px 12px; }
+  .composer { padding: 14px 48px 18px; }
+  .drawer { padding: 0 48px 16px; }
+}
 /* First-run setup: covers the chat column until a workspace folder exists. The composer
    behind it is disabled as well — the service refuses workspace-less file and shell work,
    so the UI must not pretend a session can start. */
@@ -640,6 +767,17 @@ body.drag-files-over-composer .composer { background: var(--bg-warn-soft); }
   min-height: 0;
 }
 .panel-tabs { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+/* Pressed means the panel owns its column; raised (amber) means it floats over the chat and
+   slides away on a click outside. */
+.panel-pin {
+  flex: 0 0 auto; margin-left: auto; width: 30px; padding: 0 8px 0 4px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: none; border: 0; border-left: 1px solid var(--line); color: var(--text-faint);
+  cursor: pointer;
+}
+.panel-pin svg { width: 13px; height: 13px; display: block; }
+.panel-pin:hover, .panel-pin:focus-visible { color: var(--text); background: var(--bg-raised); outline: none; }
+.panel-pin.unpinned { color: var(--amber); }
 .tab {
   flex: 1 1 auto; min-width: 0; white-space: nowrap; background: none; border: 0;
   border-bottom: 2px solid transparent; color: var(--text-faint);
@@ -711,7 +849,6 @@ body.drag-files-over-composer .composer { background: var(--bg-warn-soft); }
 ::-webkit-scrollbar-track { background: transparent; }
 
 @media (max-width: 1100px) {
-  .app { grid-template-columns: 200px minmax(0, 1fr) 320px; }
   .examples { grid-template-columns: 1fr; }
 }
 

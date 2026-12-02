@@ -15,6 +15,7 @@ import {
 import { watchStage, type StageWatcher } from './nativeStage';
 import { canSwitchView, type FileView } from './preview';
 import { slateDocFromPath, slateExportName, type SlateDocRef } from './slateDoc';
+import type { MainAreaMode } from './split';
 import {
   docLiveHoldsLive,
   fileDocLiveTarget,
@@ -102,6 +103,8 @@ export interface MainAreaHost {
   workspace: HTMLElement;
   strip: HTMLElement;
   pane: HTMLElement;
+  /** Told which of the three is on screen, so a split main area can follow the strip. */
+  onView?: (mode: MainAreaMode) => void;
 }
 
 export interface MainArea {
@@ -134,6 +137,7 @@ export function mountMainArea(host: MainAreaHost, handlers: MainAreaHandlers): M
       host.workspace.classList.toggle('view-doc', Boolean(doc) || slateActive);
       host.workspace.classList.toggle('view-browser', browserActive);
       host.workspace.classList.toggle('view-chat', !doc && !slateActive && !browserActive);
+      host.onView?.(browserActive ? 'browser' : doc || slateActive ? 'doc' : 'chat');
       host.pane.hidden = !doc && !slateActive;
       if (doc) renderDoc(host.pane, doc, state, view, handlers);
       else if (slateActive) {

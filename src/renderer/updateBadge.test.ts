@@ -45,3 +45,36 @@ test('the settings row names the running version and the published one', () => {
   );
   assert.equal(updateSectionText({ state: 'idle' }, '0.1.3').note, 'beeCode 0.1.3 · updates have not been checked yet');
 });
+
+test('the badge counts the download up and the settings row says what is happening', () => {
+  const badge = { hidden: true, textContent: '', title: '' };
+
+  paintUpdateBadge(badge, available, { state: 'downloading', version: '0.1.4', received: 30, total: 120 });
+  assert.equal(badge.hidden, false);
+  assert.equal(badge.textContent, 'Downloading 25%');
+  assert.match(badge.title, /Downloading 25%/);
+
+  paintUpdateBadge(badge, available, { state: 'installing', version: '0.1.4', file: 'setup.exe' });
+  assert.equal(badge.textContent, 'Installing…');
+
+  const row = updateSectionText(available, '0.1.3', {
+    state: 'downloading',
+    version: '0.1.4',
+    received: 30,
+    total: 120,
+  });
+  assert.equal(row.note, 'beeCode 0.1.3 · Downloading 25%');
+  assert.equal(row.download, 'Downloading…');
+  assert.equal(row.busy, true);
+});
+
+test('a failed download is offered again rather than leaving the row stuck', () => {
+  const row = updateSectionText(available, '0.1.3', {
+    state: 'error',
+    version: '0.1.4',
+    message: 'socket closed',
+  });
+  assert.match(row.note, /socket closed/);
+  assert.equal(row.download, 'Try again');
+  assert.equal(row.busy, undefined);
+});

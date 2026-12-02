@@ -461,6 +461,28 @@ const columnsOk =
   columns.bothPanelBack === true &&
   columns.bothHandlesHidden === true;
 
+// The split main area and the floating side panel: chat and page side by side, the page
+// back at full width when the split is off, and a floated panel that leaves the workspace
+// its width and slides away on a click outside.
+const layout = report.dom?.layout ?? {};
+const layoutOk =
+  layout.splitOn === true &&
+  layout.chatKept === true &&
+  layout.sideBySide === true &&
+  layout.stageNarrow === true &&
+  layout.composerKept === true &&
+  layout.splitStored === true &&
+  layout.splitOff === true &&
+  layout.splitOffStored === true &&
+  layout.chatBack === true &&
+  layout.floating === true &&
+  layout.floatWidened === true &&
+  layout.floatShown === true &&
+  layout.pinnedStored === true &&
+  layout.closedOnOutsideClick === true &&
+  layout.pinnedBack === true &&
+  layout.panelBack === true;
+
 const theme = report.dom?.theme ?? {};
 // One attribute re-points the tokens: the toggle has to cycle through all three modes, land
 // back where it started, and actually change what is painted.
@@ -526,6 +548,7 @@ const ok =
   modelPickerOk &&
   markdownOk &&
   columnsOk &&
+  layoutOk &&
   panelTabsOk &&
   settingsOk &&
   slatesOk &&
@@ -559,6 +582,7 @@ if (!windowBgOk)
 if (!modelPickerOk)
   console.error(`[smoke] model picker check failed: ${JSON.stringify(modelPicker)}`);
 if (!columnsOk) console.error(`[smoke] side column check failed: ${JSON.stringify(columns)}`);
+if (!layoutOk) console.error(`[smoke] layout check failed: ${JSON.stringify(layout)}`);
 if (!slatesOk) console.error(`[smoke] slate check failed: ${JSON.stringify(slates)}`);
 if (!liveSlateOk) console.error(`[smoke] live slate check failed: ${JSON.stringify(liveSlate)}`);
 if (!panelTabsOk)

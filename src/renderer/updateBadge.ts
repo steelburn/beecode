@@ -1,7 +1,10 @@
 import {
+  downloadBusy,
+  downloadNotice,
   formatUpdateSize,
   updateBadgeLabel,
   updateNotice,
+  type UpdateDownloadState,
   type UpdateStatus,
 } from '../shared/update';
 
@@ -10,16 +13,34 @@ export interface UpdateSectionText {
   note: string;
   /** Label for the download button, or undefined when there is nothing to download. */
   download?: string;
+  /** True while the app is busy with the installer: the button must not fire a second time. */
+  busy?: boolean;
 }
 
-export function updateSectionText(status: UpdateStatus, version: string): UpdateSectionText {
+const IDLE: UpdateDownloadState = { state: 'idle' };
+
+export function updateSectionText(
+  status: UpdateStatus,
+  version: string,
+  download: UpdateDownloadState = IDLE,
+): UpdateSectionText {
   const head = `beeCode ${version}`;
+  // A download the app is running itself takes the row over: it is what the person just asked
+  // for, and leaving "0.1.9 is available" underneath would read as if nothing had happened.
+  if (downloadBusy(download)) {
+    return {
+      note: `${head} · ${downloadNotice(download)}`,
+      download: download.state === 'downloading' ? 'Downloading…' : 'Installing…',
+      busy: true,
+    };
+  }
   switch (status.state) {
     case 'available': {
       const size = formatUpdateSize(status.release.asset?.size ?? 0);
+      const failed = download.state === 'error' ? downloadNotice(download) : undefined;
       return {
-        note: `${head} · ${status.release.version} is available${size ? ` (${size})` : ''}`,
-        download: `Download ${status.release.version}`,
+        note: failed ?? `${head} · ${status.release.version} is available${size ? ` (${size})` : ''}`,
+        download: failed ? 'Try again' : `Download ${status.release.version}`,
       };
     }
     case 'current':
@@ -35,23 +56,28 @@ export function updateSectionText(status: UpdateStatus, version: string): Update
 
 /**
  * The rail-foot badge. It exists only while there is something to act on — a permanent
- * "0.1.3" would be a second version number in the chrome for no decision to make. The
- * element is passed in structurally so the hiding rule can be read in a test.
+ * "0.1.3" would be a second version number in the chrome for no reason. The element is passed
+ * in structurally so the hiding rule can be read in a test.
  */
 export function paintUpdateBadge(
   badge: { hidden: boolean; textContent: string | null; title: string },
   status: UpdateStatus,
+  download: UpdateDownloadState = IDLE,
 ): void {
-  const label = updateBadgeLabel(status);
+  // While the installer is being fetched the badge counts up instead of repeating the version:
+  // it is the only place the progress shows without opening Settings.
+  const progress = downloadBusy(download) ? downloadNotice(download) : undefined;
+  const label = progress ?? updateBadgeLabel(status);
   badge.hidden = !label;
   badge.textContent = label ?? '';
-  badge.title = updateNotice(status) ?? 'A newer beeCode installer has been published — click to download';
+  badge.title =
+    downloadNotice(download) ?? updateNotice(status) ?? 'A newer beeCode installer has been published — click to download';
 }
 
 /**
- * Settings → General gets one row about the app itself. Appended after the config form is
- * painted rather than woven into it: this row writes no config, and the form is rebuilt from
- * a draft on every keystroke.
+ * Settings → General gets one row about the app itself. Apart from a manual check it offers the
+ * installer the badge points at, and it is where the download's progress and failures are read:
+ * the badge has room for one word.
  */
 export function renderUpdateSection(
   host: HTMLElement,
@@ -62,10 +88,12 @@ export function renderUpdateSection(
     onDownload: () => void;
     /** Opens the changelog: this build's changes, or the notes of the release on offer. */
     onChangelog: () => void;
+    /** What the app's own download is doing; `idle` for the plain "an update exists" row. */
+    download?: UpdateDownloadState;
   },
 ): void {
   host.querySelector('#settings-updates')?.remove();
-  const text = updateSectionText(status, options.version);
+  const text = updateSectionText(status, options.version, options.download);
 
   const section = document.createElement('section');
   section.id = 'settings-updates';
@@ -89,14 +117,9 @@ export function renderUpdateSection(
   check.type = 'button';
   check.className = 'btn ghost small';
   check.id = 'update-check-now';
-  check.textContent = status.state === 'checking' ? 'Checking…' : 'Check for updates';
-  check.disabled = status.state === 'checking';
+  check.textContent = 'Check now';
   check.addEventListener('click', () => options.onCheck());
 
-  actions.append(check);
-
-  // "What changed" is offered whatever the state is: before installing it is the notes of the
-  // waiting release, after it is the changelog of what is already running.
   const changelog = document.createElement('button');
   changelog.type = 'button';
   changelog.className = 'btn ghost small';
@@ -104,7 +127,7 @@ export function renderUpdateSection(
   changelog.textContent = text.download ? 'View changes' : 'Changelog';
   changelog.addEventListener('click', () => options.onChangelog());
 
-  actions.append(changelog);
+  actions.append(check, changelog);
 
   if (text.download) {
     const download = document.createElement('button');
@@ -112,6 +135,7 @@ export function renderUpdateSection(
     download.className = 'btn small';
     download.id = 'update-download';
     download.textContent = text.download;
+    download.disabled = text.busy === true;
     download.addEventListener('click', () => options.onDownload());
     actions.append(download);
   }

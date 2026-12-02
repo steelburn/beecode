@@ -4,6 +4,48 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **Downloading an update runs in the background, and the installer starts itself.** The
+  Download button handed the release asset to the browser, which left the last step — finding
+  the file and running it — to the user. The main process now streams the installer into
+  `<userData>/updates` while the badge and Settings → General show the percentage, and when the
+  file is complete it launches the installer and quits, so the installer is not fighting a
+  running copy of beeCode. A finished download is kept and reused, a short one is deleted and
+  offered again, and nothing is fetched or run until Download is clicked.
+- **The main area can be split: the chat on the left, the page on the right.** A document or the
+  internal browser used to take the whole workspace, so a page could not be read while the
+  conversation that produced it was still on screen — and with both side columns tucked away the
+  window had nothing to show but one view at a time. `Ctrl+Shift+S` (or the split button in the
+  top bar) now puts the chat and the stage side by side, with a draggable grip between them. The
+  workspace is one flex row — `.chat-col`, the grip, `.stage-col` — and unsplit `.stage-col` is
+  `display: contents`, so the strip, the pane and the dock keep the order and the heights they had
+  as children of the workspace itself and today's layout is untouched. The split engages only when
+  the stage holds something: a document or browser view, or the dock, which now counts as stage
+  content so an open browser can sit beside the chat instead of above it. On/off and the stage
+  width persist (`beecode.split.on`, `beecode.split.width`), the stage is clamped to 300px and the
+  chat to a 360px floor, and a window under 900px falls back to the stacked layout rather than
+  squeezing two unreadable columns. In `src/renderer/split.ts`, covered by `split.test.ts`.
+
+- **The side columns tuck themselves away instead of overflowing a small window.** Tucked columns
+  were a thing the user did; a window that got narrow kept painting a navigation rail and a panel
+  it had no room for, and the chat lost the argument. Each column now carries an `AUTO_TUCK`
+  threshold (rail 1000px, panel 1160px of window width): below it the column tucks itself away,
+  above it it comes back — and a column the *user* collapsed stays collapsed, because a column that
+  auto-tucked is remembered as such. The old `@media (max-width: 1100px)` grid override that hid
+  the rail behind the media query alone is gone, so there is one rule instead of two fighting ones.
+
+- **The right-hand panel slides out and pins.** The panel was a column or nothing, which cost the
+  workspace 320px for the whole session once it had been opened. It is now pinned by default — the
+  column it always was — and unpinning it turns it into a sheet that floats over the workspace and
+  closes on a click anywhere outside it (the panel itself, its tab strip and the handle beside it
+  excepted), so it can be checked and dismissed without moving the layout under the cursor. The pin
+  lives in the panel's tab strip and is remembered (`beecode.panel.pinned`).
+
+- **The chat stops hugging the window edge when the columns are away.** The transcript, the composer
+  and the drawer padded themselves from the window, so with both columns tucked away — or split —
+  the terminal ran from one edge to the other. `.chat-col` is now an inline-size container named
+  `chat` and the padding widens in `@container` steps at 1080px and 1460px of *chat column* width,
+  which is the number that actually decides how much room the text has.
+
 - **A screenshot can be kept, not just looked at.** The two screenshot tools attached the PNG to
   the conversation and nothing else: the model could look at a window or a page, and nobody ended
   up with a file. `desktop_screenshot` and `browser_screenshot` now take an optional `save`

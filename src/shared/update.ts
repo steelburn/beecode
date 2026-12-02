@@ -46,6 +46,52 @@ export type UpdateStatus =
   | { state: 'available'; checkedAt: number; version: string; release: UpdateRelease }
   | { state: 'error'; checkedAt: number; version: string; message: string };
 
+/**
+ * What the app's own download is doing. The published installer used to be handed to the
+ * browser; now it is fetched into the user-data folder by the main process and launched from
+ * there, so "Download" is a background job with progress of its own — this is the state the
+ * badge and the Settings row paint while it runs.
+ */
+export type UpdateDownloadState =
+  | { state: 'idle' }
+  | { state: 'downloading'; version: string; received: number; total: number }
+  | { state: 'ready'; version: string; file: string }
+  | { state: 'installing'; version: string; file: string }
+  | { state: 'error'; version: string; message: string };
+
+/** 0–100 while the total is known, `0` while it is not: a bar that guesses is worse than none. */
+export function downloadPercent(state: UpdateDownloadState): number {
+  if (state.state !== 'downloading' || state.total <= 0) return 0;
+  return Math.min(100, Math.max(0, Math.round((state.received / state.total) * 100)));
+}
+
+/** True while a second click must not start another download or a second installer. */
+export function downloadBusy(state: UpdateDownloadState): boolean {
+  return state.state === 'downloading' || state.state === 'ready' || state.state === 'installing';
+}
+
+/**
+ * One line for the badge and the tooltip, or `undefined` when the download has nothing to
+ * say. `ready` is the moment between a finished download and the installer starting, so it
+ * speaks in the past tense: the file is there, the app is about to leave.
+ */
+export function downloadNotice(state: UpdateDownloadState): string | undefined {
+  switch (state.state) {
+    case 'downloading':
+      return state.total > 0
+        ? `Downloading ${downloadPercent(state)}%`
+        : `Downloading ${formatUpdateSize(state.received)}`;
+    case 'ready':
+      return 'Starting the installer…';
+    case 'installing':
+      return 'Installing…';
+    case 'error':
+      return `The update could not be downloaded — ${state.message}`;
+    default:
+      return undefined;
+  }
+}
+
 export interface ParsedVersion {
   parts: [number, number, number];
   /** Empty for a plain release; a prerelease sorts below the same `parts`. */

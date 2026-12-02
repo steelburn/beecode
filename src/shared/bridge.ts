@@ -2,7 +2,7 @@ import type { BrowserPanelApi } from './browser';
 import type { SlateLiveBounds, SlateLiveState } from './slateSandbox';
 import type { TerminalApi } from './terminal';
 import type { WhatsNewView } from './changelog';
-import type { UpdateStatus } from './update';
+import type { UpdateDownloadState, UpdateStatus } from './update';
 import type { ThemeMode } from './theme';
 import type {
   BeeCodeConfig,
@@ -202,8 +202,18 @@ export interface UpdateApi {
   status(): Promise<UpdateStatus>;
   /** Ask now, ignoring the interval — what a person clicking "check for updates" means. */
   check(): Promise<UpdateStatus>;
-  /** Open the published installer (or the release page) in the default browser. */
-  open(): Promise<void>;
+  /**
+   * Fetch the published installer in the background and run it. The main process streams the
+   * asset into its own folder, reports progress over `onDownload`, then starts the installer
+   * and quits — an installer cannot replace a copy of itself that is still running.
+   */
+  download(): Promise<UpdateDownloadState>;
+  /** The download state the main process holds — for a window that opened mid-download. */
+  downloadState(): Promise<UpdateDownloadState>;
+  /** Run an installer that is already on disk (the retry after a failed launch). */
+  install(): Promise<UpdateDownloadState>;
+  /** The download progressed, finished, or failed. Returns an unsubscribe function. */
+  onDownload(callback: (state: UpdateDownloadState) => void): () => void;
   /** A background check finished — the badge appears without the user doing anything. */
   onStatus(callback: (status: UpdateStatus) => void): void;
   /**
