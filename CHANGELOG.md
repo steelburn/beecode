@@ -2,21 +2,15 @@
 
 All notable changes to beeCode will be documented in this file.
 
+Each release groups its entries under **Added**, **Changed** and **Fixed**. An entry opens
+with a bold sentence naming what changed and then explains why it changed, so a release can
+be read without the code. `[Unreleased]` holds work on `main` that has no release yet.
+
 ## [Unreleased]
 
-- **A gallery collection asks before it seeds a pack.** A collection entry — the pages that
-  "install as a plugin, so there is no single SKILL.md to download" — installed every member it
-  links on one click, and those packs are large: 43 skills for `marketing-skills`, 74 for
-  `static-analysis`. Upstream links also go stale, so the same click could write a silent
-  fraction of what the page advertises. Installing one now resolves the members, verifies each
-  linked `SKILL.md` still answers, and answers with a `confirm` result instead of writing
-  anything; the panel paints that question ("Design pack writes 3 skills (a, b, c) — nothing has
-  been written yet") and only its own Install button repeats the call with `confirm: true`. A
-  pack page keeps the gate even when most of its links are gone, and the prompt says so: live,
-  `dotnet-ai` lists 5 members of which 1 still exists, `aws-skills` 4 of 5. A single skill is
-  unaffected — one click, one file, no question.
-  (`src/service/gallery.ts`, `src/service/service.ts`, `src/renderer/panels.ts`,
-  `src/shared/protocol.ts`; 4 new offline tests plus a live stdio probe.)
+## [0.1.8] - 2026-12-03
+
+### Added
 
 - **The gallery installs npx-shaped entries on our side.** The first cut could only install
   a skill whose `SKILL.md` sat at `<slug>/SKILL.md` in its repo, which is 2 of the 200 listed
@@ -51,84 +45,6 @@ All notable changes to beeCode will be documented in this file.
   `src/renderer/panels.ts`; 13 offline tests over captured fixtures cover the sitemap, both
   page shapes, and the TTL/stale paths.)
 
-- **The session bar drops words instead of overlapping them.** The mode and model fields kept
-  their labels at `flex-shrink: 0` while the field around them was allowed to collapse to
-  nothing, so a tight row shrank the *field* and let its content spill out: "how much it
-  decides" ran into its own "Hands off" picker and "model" printed over the endpoint select
-  beside it. The label is now the first thing to give way — it ellipsizes, then collapses to
-  zero — and the selects shrink down to a still-clickable minimum, so a crowded bar loses a
-  word rather than stacking two over each other. (`src/renderer/styles.css`; the smoke grew a
-  `topbar` gate that narrows the bar to 640px and asserts every field keeps its label and its
-  select inside its own box.)
-
-- **The side panel no longer comes out behind the internal browser.** The page is a
-  `WebContentsView`, painted above the renderer, so an unpinned panel slides *under* it; the
-  dock does give the sheet's strip up (`stageFreeBox` + `floatingSheet`), but only from a
-  rectangle it reports to main, and its watcher compared that report with the *surface*. The
-  sheet neither moves nor resizes the surface, so collapsing the panel and clicking "Show the
-  side panel" left the page at the width it had been given the frame before the sheet arrived
-  — the panel slid out behind it and could not be clicked. The dock now compares the free box
-  it actually reports, so the page narrows while the sheet slides and takes its width back when
-  the sheet tucks away. (`src/renderer/browserDock.ts`; the smoke grew a
-  `browser.sheetReveal` gate that tucks the panel, clicks the handle and asserts the painted
-  rectangle stops at the sheet's edge — the older probes only ever saw a sheet that was already
-  out, which is exactly why this slipped through.)
-
-- **New Session (+) asks where the session starts.** The button no longer creates a session
-  outright: it opens a draft whose folder chip offers the workspace on screen (the default),
-  a workspace opened earlier, or a folder for this session only. Skip the chip and just start
-  typing and the session is created on the first prompt in the currently opened workspace, as
-  before. Ctrl+N takes the same path, and a new session now honours the folder a draft pointed
-  at instead of always using the workspace root. The agent mode and the model picked while the
-  session is still a draft are carried into it instead of being ignored.
-- **A live slate is no longer capped at 200 submissions.** `SLATE_SUBMIT_LIMITS.submissions`
-  is now `0` — a default, not a ceiling — so the in-app sink accepts until it refuses, the
-  same model the packaged archive already used (`--max`, default none). A slate that wants a
-  bound declares `submit.limit`: the page gets a refusal naming it, never a prune, and the
-  declared bound travels into `app.json` so a packaged copy enforces the same number without
-  `--max`. `slateSubmitLabel` puts the bound on the approval card. The live sink is also read
-  through a stat-keyed view now, so a bulk run costs one append per post instead of a full
-  re-read of `submissions.jsonl` — the 200-row stop had been hiding that quadratic cost. The
-  reference host (`scripts/slate-host/mini-app-host.mjs`) follows the same default.
-- **A packaged archive collects in bulk: the fixed 200-row ceiling is gone.** It was a row count
-  the host invented, and it refused real collection long before any real limit. An archive now
-  keeps accepting until the storage itself refuses — a full disk or a broken filesystem answers
-  `507` instead of the `500` that read like a bug, and nothing is stored when it does. `--max=N`
-  is how an operator asks for a ceiling instead; with `--retention` the `429` says it is
-  temporary ("accepts again as rows older than N day(s) age out") and carries `retry: true`.
-  `received_at` gained an index so pruning by age stays cheap past ten thousand rows, and the
-  row count is only consulted when a limit was asked for, so the default path never pays for a
-  `count(*)` per submission. (`src/shared/slateServe.ts` — its test posts 250 submissions
-  through a running host and asserts unbroken numbering, and `--max=3 --retention=30` refuses
-  the fourth with `429`.)
-- **The archive host stops documenting its three gaps and closes them.** A packaged slate's
-  `serve.mjs` now survives a second host, bounds what it keeps, can seal what it keeps, and
-  starts without announcing `node:sqlite` as experimental. Writers: SQLite serialises two
-  hosts inside `--busy-ms`, the insert re-reads `max(n)` instead of trusting the number it
-  computed, and it is retried up to five times — a submission that still cannot be written is
-  answered `503` with `Retry-After: 1` rather than a `500` that drops it. Retention:
-  `--retention=DAYS` and `--keep=N` delete rows on open and after every accepted submission,
-  followed by `VACUUM`, so a forgotten row does not linger in the file's free pages. Privacy:
-  `--encrypt`, with the key from `--key-file` or `SLATE_SERVE_KEY`, seals `fields` with
-  AES-256-GCM while ids, `n` and timestamps stay queryable, and `--export=file.json` is the
-  way back out — the operator's read path, since the archive still never serves submissions
-  over HTTP. Quiet start: the flags are decided *before* the `node:sqlite` import (the warning
-  is printed on the way in, so filtering afterwards would be too late) and the host re-executes
-  itself once with whatever is missing.
-
-- **A promoted slate is now an app of the workspace, not a copy in the tree.** Promotion
-  used to write the current version to a path the caller passed — a snapshot that drifted
-  from the slate as soon as the next version landed. `slate.promote` / `promote_slate` now
-  *move* the slate folder from `.beecode/slates/<session>/<slug>` to
-  `.beecode/apps/<slug>` (`meta.scope: 'workspace'`, plus `promotedAt` / `promotedFrom`),
-  so every session opens the same slate, with its versions, history, live allowlist and
-  form intact. An `<id>` resolves to the session's own draft first and to the app store
-  second, `create_slate` steps around an id an app already holds, and promoting twice is a
-  no-op. Each app carries `app.json` (`beecode.slate.app/v1`) — the manifest the gallery, a
-  reader or another tool can understand without the store — rewritten on every version
-  write (`src/service/slates.ts`, `src/shared/slateApp.ts`). The gallery, the Slates panel and
-  the document tab list both scopes and badge the promoted ones; the Promote action is
-  hidden for an app.
 - **A slate can be packaged into a deployable archive.** `slate.package` / `package_slate`
   writes `<cwd>/.beecode/exports/<slug>-v<n>.zip`: `app.json`, the entry file
   (`index.html` / `document.md` / `data.csv`), every version under `versions/`,
@@ -136,6 +52,7 @@ All notable changes to beeCode will be documented in this file.
   unpacking it into a static host produces a working copy. Nothing live travels (no
   approval, no granted origin, no `slate://` route); `origins` in the manifest is declared
   intent for whoever serves it.
+
 - **Every archive ships `serve.mjs`, the host it needs to be deployable.** A zip full of
   files is not an app: `file://` cannot POST, so a packaged slate with a form used to lose
   the form the moment it left. The archive now carries a host — one file, Node 18+, no
@@ -152,94 +69,6 @@ All notable changes to beeCode will be documented in this file.
   that one call. The writer is a dependency-free ZIP implementation
   (`src/shared/zip.ts`): CRC-32, deflate-or-store, UTF-8 names, central directory and EOCD.
 
-- **The archive's host sinks to SQLite instead of a log.** JSON lines were the right first
-  sink — diffable, appendable, no dependency — and the wrong file to *deploy*: they constrain
-  nothing, cannot answer "how many rows", and need the whole file read to dedupe a retry.
-  `serve.mjs` now writes `submissions.db`, a SQLite file beside `app.json`, through the
-  `node:sqlite` builtin: still nothing to install, but one file to copy and a schema that
-  enforces what the host promised — `UNIQUE (slate_id, submission_id)` (a retry is answered,
-  not counted twice), `UNIQUE (slate_id, n)` (numbering cannot repeat), `fields` as JSON.
-  The `submissions.json` snapshot is imported on first start, so a packaged slate continues
-  where the live one stopped. Node 22 keeps that builtin behind `--experimental-sqlite`, so
-  the host restarts itself once with the flag rather than downgrading the sink; a Node before
-  22.5 — or `--sink=jsonl` — appends JSON lines to `submissions.jsonl` instead, with the same
-  validation and the same numbering. The database, the log and the seed are never served over
-  HTTP. Reading the records needs no host at all: `select n, received_at, fields from
-  submissions order by n;` (`src/shared/slateServe.ts`; the tests read the rows back through
-  `DatabaseSync` and cover the JSON-lines fallback).
-
-- **The way back to a tucked side panel stays clickable over the browser.** A native page
-  is painted above the renderer, so it spanned the whole workspace and covered the collapsed
-  column's edge handle (“Show the side panel”): the handle showed through only where the page
-  happened not to reach, and a click on it drove the page instead of bringing the panel out.
-  Native pages now keep out of the strip a visible edge handle sits in (`chromeStrips` /
-  `chromeFreeBox` in `nativeStage.ts`) — the same rule that keeps them off a floating
-  sheet. The strip is the handle itself, so nothing else gives up space.
-- **A tucked side panel no longer keeps a strip of the browser for itself.** The page gave up
-  the floating sheet's strip by testing the sheet's *resting* position, which is on screen even
-  while the panel is tucked away — so as soon as the panel was unpinned, the browser sat in a
-  narrowed box with 360px of empty workspace beside it, and nothing short of pinning the panel
-  brought the width back. Whether the sheet covers anything is now decided by where it is
-  *drawn* (a tucked sheet stands off the window edge, so it covers nothing), while the strip it
-  claims is still read from where it comes to rest, so the page still reflows once instead of on
-  every frame. Mid-slide the page stays trimmed until the sheet is fully out. Gated in smoke
-  (`sheetTuckedOk`): unpinned and tucked with an open page, the reported rectangle must match the
-  surface exactly — `reserved: 0` (`src/renderer/nativeStage.ts`).
-- **The slide-out side panel is painted over the browser, not behind it.** Unpinning the right
-  panel takes it out of the grid, so it slides *over* the workspace — but the internal browser and
-  the slate live pages are `WebContentsView`s, which the compositor paints above the renderer. The
-  sheet therefore went behind the browser page: nothing in the DOM could lift it (`z-index` does
-  not apply to a native view). The page now gives the sheet's strip up instead: the rectangle
-  reported to the host is the part of the pane the sheet leaves free, keeping the wider side and
-  standing the page down when almost nothing would be left (under 200px, the zero rectangle that
-  detaches the view). It is read from the sheet's resting place rather than the mid-slide
-  transform, so the page reflows once as the sheet comes out instead of on every frame of the
-  animation, and it widens back when the sheet tucks away. Gated in smoke
-  (`sheetOverPageOk`): with the panel floating over an open page, the painted rectangle must not
-  intersect the sheet and must still be at least 200px wide
-  (`src/renderer/nativeStage.ts`, `src/renderer/browserDock.ts`).
-
-- **The input cannot be pushed out of the window by the browser dock.** "Maximized" was a pixel
-  height measured against the dock's *siblings*, which used to include the composer — now the
-  composer lives at the foot of the chat column, so the reserve was measured against the wrong
-  box, and a height measured in one view survived the switch to another (closing a tab, or a
-  view switch, could leave the input 60px below the window edge, unreachable). The reserve is now
-  taken from the workspace, re-applied whenever the view class changes, and — because only layout
-  knows how tall the chat column's floor really is — the dock gives back exactly the pixels the
-  composer spills out of the body. Every dock state is gated on it in smoke
-  (`dockComposerOk`): the input must be inside the window and out of the dock's way in the
-  normal, minimized, restored, maximized, tab-activated, tab-closed, un-maximized and closed
-  states (`src/renderer/browserDock.ts`).
-
-- **The split is even, keeps the chat history, and remembers the width you give it.** The split
-  main area put the stage in a fixed 520px column and, in a document view, hid the transcript in
-  the column beside it — so the left half was a chat without its history, and the right half was
-  sized by a number instead of by the window. The default split is now even: the stage takes
-  `calc(50% - 3.5px)` of the row, so both columns follow the window until the user decides
-  otherwise, and only a width the user has dragged is stored (`beecode.split.width` absent means
-  even, not 520px). Dragging the grip starts from the width on screen instead of from the stored
-  number, so the first drag does not jump, and the remembered width is re-clamped whenever the row
-  itself changes size — tucking or opening a side column fires no window resize, so a
-  `ResizeObserver` on the row does it. A document view keeps the transcript now: the chat history,
-  the input and the goals stay in the left column while the document is read on the right. Covered
-  by `split.test.ts` and the smoke layout probe (`docSplit`, `evenSplit`, `dragWidened`,
-  `dragRemembered`), which now measures the split with both side columns tucked away — the case the
-  split exists for (`src/renderer/split.ts`, `src/renderer/styles.css`).
-
-- **An unpinned side panel can be brought back.** Unpinning slid the panel out of its column
-  and made it a sheet over the workspace, but the sheet was sized against the panel's own grid
-  area — which float mode collapses to zero — so it came out as a 1px hairline at the right
-  edge. The pin lives inside the panel, so once the sheet was away there was nothing left to
-  click and the panel was gone for good. It is now positioned against the window instead of its
-  grid track: 360px wide, hit-testable, and restored by either the topbar toggle or the edge
-  handle. The smoke probe grew a check for a reachable sheet, since "wider than 0" let the
-  hairline through (`src/renderer/styles.css`, `scripts/smoke.mjs`).
-- **A slate tile keeps its buttons inside the card.** The gallery card was 260px wide while its
-  action row — Open, the version picker, Diff, Remove, Promote — is wider than that, so the row
-  spilled across the card border and "Open v3" broke onto two lines. Tiles are now 340px wide,
-  the action rows wrap instead of overflowing, and their buttons and selects never break
-  mid-label, so the promote form and the live Run row stay inside the card at any gallery
-  width (`src/renderer/styles.css`).
 - **A session can be forked, and the fork shows up as a thread of its parent.** A conversation
   that had gone one way could only be continued or abandoned, so asking "what if we had done
   it differently" meant rebuilding the context by hand. The fork button beside a session in the
@@ -252,6 +81,7 @@ All notable changes to beeCode will be documented in this file.
   was deleted surfaces as a thread of its own rather than disappearing. Implemented in
   `src/service/session/SessionManager.ts` (`fork`) and `src/renderer/sessionGroups.ts`
   (`threadSessions`), covered by `sessionGroups.test.ts` and the service e2e test.
+
 - **Downloading an update runs in the background, and the installer starts itself.** The
   Download button handed the release asset to the browser, which left the last step — finding
   the file and running it — to the user. The main process now streams the installer into
@@ -259,6 +89,7 @@ All notable changes to beeCode will be documented in this file.
   file is complete it launches the installer and quits, so the installer is not fighting a
   running copy of beeCode. A finished download is kept and reused, a short one is deleted and
   offered again, and nothing is fetched or run until Download is clicked.
+
 - **The main area can be split: the chat on the left, the page on the right.** A document or the
   internal browser used to take the whole workspace, so a page could not be read while the
   conversation that produced it was still on screen — and with both side columns tucked away the
@@ -273,26 +104,12 @@ All notable changes to beeCode will be documented in this file.
   chat to a 360px floor, and a window under 900px falls back to the stacked layout rather than
   squeezing two unreadable columns. In `src/renderer/split.ts`, covered by `split.test.ts`.
 
-- **The side columns tuck themselves away instead of overflowing a small window.** Tucked columns
-  were a thing the user did; a window that got narrow kept painting a navigation rail and a panel
-  it had no room for, and the chat lost the argument. Each column now carries an `AUTO_TUCK`
-  threshold (rail 1000px, panel 1160px of window width): below it the column tucks itself away,
-  above it it comes back — and a column the *user* collapsed stays collapsed, because a column that
-  auto-tucked is remembered as such. The old `@media (max-width: 1100px)` grid override that hid
-  the rail behind the media query alone is gone, so there is one rule instead of two fighting ones.
-
 - **The right-hand panel slides out and pins.** The panel was a column or nothing, which cost the
   workspace 320px for the whole session once it had been opened. It is now pinned by default — the
   column it always was — and unpinning it turns it into a sheet that floats over the workspace and
   closes on a click anywhere outside it (the panel itself, its tab strip and the handle beside it
   excepted), so it can be checked and dismissed without moving the layout under the cursor. The pin
   lives in the panel's tab strip and is remembered (`beecode.panel.pinned`).
-
-- **The chat stops hugging the window edge when the columns are away.** The transcript, the composer
-  and the drawer padded themselves from the window, so with both columns tucked away — or split —
-  the terminal ran from one edge to the other. `.chat-col` is now an inline-size container named
-  `chat` and the padding widens in `@container` steps at 1080px and 1460px of *chat column* width,
-  which is the number that actually decides how much room the text has.
 
 - **A screenshot can be kept, not just looked at.** The two screenshot tools attached the PNG to
   the conversation and nothing else: the model could look at a window or a page, and nobody ended
@@ -323,6 +140,105 @@ All notable changes to beeCode will be documented in this file.
   palette-less inputs refused by name — because the repo still ships zero runtime dependencies.
   Covered by `src/shared/png.test.ts` and `src/service/tools/redact.test.ts`.
 
+### Changed
+
+- **A gallery collection asks before it seeds a pack.** A collection entry — the pages that
+  "install as a plugin, so there is no single SKILL.md to download" — installed every member it
+  links on one click, and those packs are large: 43 skills for `marketing-skills`, 74 for
+  `static-analysis`. Upstream links also go stale, so the same click could write a silent
+  fraction of what the page advertises. Installing one now resolves the members, verifies each
+  linked `SKILL.md` still answers, and answers with a `confirm` result instead of writing
+  anything; the panel paints that question ("Design pack writes 3 skills (a, b, c) — nothing has
+  been written yet") and only its own Install button repeats the call with `confirm: true`. A
+  pack page keeps the gate even when most of its links are gone, and the prompt says so: live,
+  `dotnet-ai` lists 5 members of which 1 still exists, `aws-skills` 4 of 5. A single skill is
+  unaffected — one click, one file, no question.
+  (`src/service/gallery.ts`, `src/service/service.ts`, `src/renderer/panels.ts`,
+  `src/shared/protocol.ts`; 4 new offline tests plus a live stdio probe.)
+
+- **New Session (+) asks where the session starts.** The button no longer creates a session
+  outright: it opens a draft whose folder chip offers the workspace on screen (the default),
+  a workspace opened earlier, or a folder for this session only. Skip the chip and just start
+  typing and the session is created on the first prompt in the currently opened workspace, as
+  before. Ctrl+N takes the same path, and a new session now honours the folder a draft pointed
+  at instead of always using the workspace root. The agent mode and the model picked while the
+  session is still a draft are carried into it instead of being ignored.
+
+- **A live slate is no longer capped at 200 submissions.** `SLATE_SUBMIT_LIMITS.submissions`
+  is now `0` — a default, not a ceiling — so the in-app sink accepts until it refuses, the
+  same model the packaged archive already used (`--max`, default none). A slate that wants a
+  bound declares `submit.limit`: the page gets a refusal naming it, never a prune, and the
+  declared bound travels into `app.json` so a packaged copy enforces the same number without
+  `--max`. `slateSubmitLabel` puts the bound on the approval card. The live sink is also read
+  through a stat-keyed view now, so a bulk run costs one append per post instead of a full
+  re-read of `submissions.jsonl` — the 200-row stop had been hiding that quadratic cost. The
+  reference host (`scripts/slate-host/mini-app-host.mjs`) follows the same default.
+
+- **A packaged archive collects in bulk: the fixed 200-row ceiling is gone.** It was a row count
+  the host invented, and it refused real collection long before any real limit. An archive now
+  keeps accepting until the storage itself refuses — a full disk or a broken filesystem answers
+  `507` instead of the `500` that read like a bug, and nothing is stored when it does. `--max=N`
+  is how an operator asks for a ceiling instead; with `--retention` the `429` says it is
+  temporary ("accepts again as rows older than N day(s) age out") and carries `retry: true`.
+  `received_at` gained an index so pruning by age stays cheap past ten thousand rows, and the
+  row count is only consulted when a limit was asked for, so the default path never pays for a
+  `count(*)` per submission. (`src/shared/slateServe.ts` — its test posts 250 submissions
+  through a running host and asserts unbroken numbering, and `--max=3 --retention=30` refuses
+  the fourth with `429`.)
+
+- **A promoted slate is now an app of the workspace, not a copy in the tree.** Promotion
+  used to write the current version to a path the caller passed — a snapshot that drifted
+  from the slate as soon as the next version landed. `slate.promote` / `promote_slate` now
+  *move* the slate folder from `.beecode/slates/<session>/<slug>` to
+  `.beecode/apps/<slug>` (`meta.scope: 'workspace'`, plus `promotedAt` / `promotedFrom`),
+  so every session opens the same slate, with its versions, history, live allowlist and
+  form intact. An `<id>` resolves to the session's own draft first and to the app store
+  second, `create_slate` steps around an id an app already holds, and promoting twice is a
+  no-op. Each app carries `app.json` (`beecode.slate.app/v1`) — the manifest the gallery, a
+  reader or another tool can understand without the store — rewritten on every version
+  write (`src/service/slates.ts`, `src/shared/slateApp.ts`). The gallery, the Slates panel and
+  the document tab list both scopes and badge the promoted ones; the Promote action is
+  hidden for an app.
+
+- **The archive's host sinks to SQLite instead of a log.** JSON lines were the right first
+  sink — diffable, appendable, no dependency — and the wrong file to *deploy*: they constrain
+  nothing, cannot answer "how many rows", and need the whole file read to dedupe a retry.
+  `serve.mjs` now writes `submissions.db`, a SQLite file beside `app.json`, through the
+  `node:sqlite` builtin: still nothing to install, but one file to copy and a schema that
+  enforces what the host promised — `UNIQUE (slate_id, submission_id)` (a retry is answered,
+  not counted twice), `UNIQUE (slate_id, n)` (numbering cannot repeat), `fields` as JSON.
+  The `submissions.json` snapshot is imported on first start, so a packaged slate continues
+  where the live one stopped. Node 22 keeps that builtin behind `--experimental-sqlite`, so
+  the host restarts itself once with the flag rather than downgrading the sink; a Node before
+  22.5 — or `--sink=jsonl` — appends JSON lines to `submissions.jsonl` instead, with the same
+  validation and the same numbering. The database, the log and the seed are never served over
+  HTTP. Reading the records needs no host at all: `select n, received_at, fields from
+  submissions order by n;` (`src/shared/slateServe.ts`; the tests read the rows back through
+  `DatabaseSync` and cover the JSON-lines fallback).
+
+- **The split is even, keeps the chat history, and remembers the width you give it.** The split
+  main area put the stage in a fixed 520px column and, in a document view, hid the transcript in
+  the column beside it — so the left half was a chat without its history, and the right half was
+  sized by a number instead of by the window. The default split is now even: the stage takes
+  `calc(50% - 3.5px)` of the row, so both columns follow the window until the user decides
+  otherwise, and only a width the user has dragged is stored (`beecode.split.width` absent means
+  even, not 520px). Dragging the grip starts from the width on screen instead of from the stored
+  number, so the first drag does not jump, and the remembered width is re-clamped whenever the row
+  itself changes size — tucking or opening a side column fires no window resize, so a
+  `ResizeObserver` on the row does it. A document view keeps the transcript now: the chat history,
+  the input and the goals stay in the left column while the document is read on the right. Covered
+  by `split.test.ts` and the smoke layout probe (`docSplit`, `evenSplit`, `dragWidened`,
+  `dragRemembered`), which now measures the split with both side columns tucked away — the case the
+  split exists for (`src/renderer/split.ts`, `src/renderer/styles.css`).
+
+- **The side columns tuck themselves away instead of overflowing a small window.** Tucked columns
+  were a thing the user did; a window that got narrow kept painting a navigation rail and a panel
+  it had no room for, and the chat lost the argument. Each column now carries an `AUTO_TUCK`
+  threshold (rail 1000px, panel 1160px of window width): below it the column tucks itself away,
+  above it it comes back — and a column the *user* collapsed stays collapsed, because a column that
+  auto-tucked is remembered as such. The old `@media (max-width: 1100px)` grid override that hid
+  the rail behind the media query alone is gone, so there is one rule instead of two fighting ones.
+
 - **A screenshot is a mutating tool now.** Both tools carried `mutating: false`: capturing is an
   observation. They also write a PNG, so plan mode — which refuses mutating tools before any
   approval prompt — was the one mode with a write nobody vetted: a plan-only turn could keep
@@ -332,6 +248,113 @@ All notable changes to beeCode will be documented in this file.
   `screenshot` permission rule plus the policy verdict on the save path. `desktop_screenshot` stays in
   `SUBAGENT_TOOL_ALLOWLIST` (a subagent may look at a window), with a comment saying why a mutating
   tool is listed there.
+
+### Fixed
+
+- **The session bar drops words instead of overlapping them.** The mode and model fields kept
+  their labels at `flex-shrink: 0` while the field around them was allowed to collapse to
+  nothing, so a tight row shrank the *field* and let its content spill out: "how much it
+  decides" ran into its own "Hands off" picker and "model" printed over the endpoint select
+  beside it. The label is now the first thing to give way — it ellipsizes, then collapses to
+  zero — and the selects shrink down to a still-clickable minimum, so a crowded bar loses a
+  word rather than stacking two over each other. (`src/renderer/styles.css`; the smoke grew a
+  `topbar` gate that narrows the bar to 640px and asserts every field keeps its label and its
+  select inside its own box.)
+
+- **The side panel no longer comes out behind the internal browser.** The page is a
+  `WebContentsView`, painted above the renderer, so an unpinned panel slides *under* it; the
+  dock does give the sheet's strip up (`stageFreeBox` + `floatingSheet`), but only from a
+  rectangle it reports to main, and its watcher compared that report with the *surface*. The
+  sheet neither moves nor resizes the surface, so collapsing the panel and clicking "Show the
+  side panel" left the page at the width it had been given the frame before the sheet arrived
+  — the panel slid out behind it and could not be clicked. The dock now compares the free box
+  it actually reports, so the page narrows while the sheet slides and takes its width back when
+  the sheet tucks away. (`src/renderer/browserDock.ts`; the smoke grew a
+  `browser.sheetReveal` gate that tucks the panel, clicks the handle and asserts the painted
+  rectangle stops at the sheet's edge — the older probes only ever saw a sheet that was already
+  out, which is exactly why this slipped through.)
+
+- **The archive host stops documenting its three gaps and closes them.** A packaged slate's
+  `serve.mjs` now survives a second host, bounds what it keeps, can seal what it keeps, and
+  starts without announcing `node:sqlite` as experimental. Writers: SQLite serialises two
+  hosts inside `--busy-ms`, the insert re-reads `max(n)` instead of trusting the number it
+  computed, and it is retried up to five times — a submission that still cannot be written is
+  answered `503` with `Retry-After: 1` rather than a `500` that drops it. Retention:
+  `--retention=DAYS` and `--keep=N` delete rows on open and after every accepted submission,
+  followed by `VACUUM`, so a forgotten row does not linger in the file's free pages. Privacy:
+  `--encrypt`, with the key from `--key-file` or `SLATE_SERVE_KEY`, seals `fields` with
+  AES-256-GCM while ids, `n` and timestamps stay queryable, and `--export=file.json` is the
+  way back out — the operator's read path, since the archive still never serves submissions
+  over HTTP. Quiet start: the flags are decided *before* the `node:sqlite` import (the warning
+  is printed on the way in, so filtering afterwards would be too late) and the host re-executes
+  itself once with whatever is missing.
+
+- **The way back to a tucked side panel stays clickable over the browser.** A native page
+  is painted above the renderer, so it spanned the whole workspace and covered the collapsed
+  column's edge handle (“Show the side panel”): the handle showed through only where the page
+  happened not to reach, and a click on it drove the page instead of bringing the panel out.
+  Native pages now keep out of the strip a visible edge handle sits in (`chromeStrips` /
+  `chromeFreeBox` in `nativeStage.ts`) — the same rule that keeps them off a floating
+  sheet. The strip is the handle itself, so nothing else gives up space.
+
+- **A tucked side panel no longer keeps a strip of the browser for itself.** The page gave up
+  the floating sheet's strip by testing the sheet's *resting* position, which is on screen even
+  while the panel is tucked away — so as soon as the panel was unpinned, the browser sat in a
+  narrowed box with 360px of empty workspace beside it, and nothing short of pinning the panel
+  brought the width back. Whether the sheet covers anything is now decided by where it is
+  *drawn* (a tucked sheet stands off the window edge, so it covers nothing), while the strip it
+  claims is still read from where it comes to rest, so the page still reflows once instead of on
+  every frame. Mid-slide the page stays trimmed until the sheet is fully out. Gated in smoke
+  (`sheetTuckedOk`): unpinned and tucked with an open page, the reported rectangle must match the
+  surface exactly — `reserved: 0` (`src/renderer/nativeStage.ts`).
+
+- **The slide-out side panel is painted over the browser, not behind it.** Unpinning the right
+  panel takes it out of the grid, so it slides *over* the workspace — but the internal browser and
+  the slate live pages are `WebContentsView`s, which the compositor paints above the renderer. The
+  sheet therefore went behind the browser page: nothing in the DOM could lift it (`z-index` does
+  not apply to a native view). The page now gives the sheet's strip up instead: the rectangle
+  reported to the host is the part of the pane the sheet leaves free, keeping the wider side and
+  standing the page down when almost nothing would be left (under 200px, the zero rectangle that
+  detaches the view). It is read from the sheet's resting place rather than the mid-slide
+  transform, so the page reflows once as the sheet comes out instead of on every frame of the
+  animation, and it widens back when the sheet tucks away. Gated in smoke
+  (`sheetOverPageOk`): with the panel floating over an open page, the painted rectangle must not
+  intersect the sheet and must still be at least 200px wide
+  (`src/renderer/nativeStage.ts`, `src/renderer/browserDock.ts`).
+
+- **The input cannot be pushed out of the window by the browser dock.** "Maximized" was a pixel
+  height measured against the dock's *siblings*, which used to include the composer — now the
+  composer lives at the foot of the chat column, so the reserve was measured against the wrong
+  box, and a height measured in one view survived the switch to another (closing a tab, or a
+  view switch, could leave the input 60px below the window edge, unreachable). The reserve is now
+  taken from the workspace, re-applied whenever the view class changes, and — because only layout
+  knows how tall the chat column's floor really is — the dock gives back exactly the pixels the
+  composer spills out of the body. Every dock state is gated on it in smoke
+  (`dockComposerOk`): the input must be inside the window and out of the dock's way in the
+  normal, minimized, restored, maximized, tab-activated, tab-closed, un-maximized and closed
+  states (`src/renderer/browserDock.ts`).
+
+- **An unpinned side panel can be brought back.** Unpinning slid the panel out of its column
+  and made it a sheet over the workspace, but the sheet was sized against the panel's own grid
+  area — which float mode collapses to zero — so it came out as a 1px hairline at the right
+  edge. The pin lives inside the panel, so once the sheet was away there was nothing left to
+  click and the panel was gone for good. It is now positioned against the window instead of its
+  grid track: 360px wide, hit-testable, and restored by either the topbar toggle or the edge
+  handle. The smoke probe grew a check for a reachable sheet, since "wider than 0" let the
+  hairline through (`src/renderer/styles.css`, `scripts/smoke.mjs`).
+
+- **A slate tile keeps its buttons inside the card.** The gallery card was 260px wide while its
+  action row — Open, the version picker, Diff, Remove, Promote — is wider than that, so the row
+  spilled across the card border and "Open v3" broke onto two lines. Tiles are now 340px wide,
+  the action rows wrap instead of overflowing, and their buttons and selects never break
+  mid-label, so the promote form and the live Run row stay inside the card at any gallery
+  width (`src/renderer/styles.css`).
+
+- **The chat stops hugging the window edge when the columns are away.** The transcript, the composer
+  and the drawer padded themselves from the window, so with both columns tucked away — or split —
+  the terminal ran from one edge to the other. `.chat-col` is now an inline-size container named
+  `chat` and the padding widens in `@container` steps at 1080px and 1460px of *chat column* width,
+  which is the number that actually decides how much room the text has.
 
 - **The composer no longer goes dead while the agent works.** Sending during a turn used to be
   impossible: `renderBusy` disabled the send button for the whole turn, so the only choices were

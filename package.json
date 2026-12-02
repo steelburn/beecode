@@ -1,10 +1,13 @@
 {
   "name": "beecode",
   "productName": "beeCode",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "beeCode — agentic desktop application with a background agent service, a permissioned desktop-control layer and subagent delegation",
   "license": "MIT",
-  "author": { "name": "Khairulnizam Hasan", "email": "steelburn@gmail.com"},
+  "author": {
+    "name": "Khairulnizam Hasan",
+    "email": "steelburn@gmail.com"
+  },
   "main": "dist/main.js",
   "type": "commonjs",
   "private": true,
