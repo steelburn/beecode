@@ -422,6 +422,15 @@ const sheetOverPageOk =
 // Tucking the sheet away must hand the borrowed strip back: a strip reserved for a panel
 // nobody can see is a permanent hole in the page.
 const sheetTucked = report.browser?.sheetTucked ?? {};
+// Revealing the tucked sheet must shrink the page again, from the report it made while the
+// sheet was away: the sheet does not touch the surface, so only a free-box comparison sees it.
+const sheetReveal = report.browser?.sheetReveal ?? {};
+const sheetRevealOk =
+  sheetReveal.tucked === true &&
+  sheetReveal.floating === true &&
+  sheetReveal.open === true &&
+  sheetReveal.overlapsSurface === true &&
+  sheetReveal.ok === true;
 const sheetTuckedOk =
   sheetTucked.floating === true &&
   sheetTucked.tucked === true &&
@@ -634,6 +643,7 @@ const ok =
   dockBoundsOk &&
   sheetOverPageOk &&
   sheetTuckedOk &&
+  sheetRevealOk &&
   slateLiveBoundsOk &&
   railOk &&
   terminalOk &&
@@ -678,6 +688,8 @@ if (!dockBoundsOk)
   console.error(`[smoke] browser dock bounds check failed: ${JSON.stringify(dockBounds)}`);
 if (!sheetOverPageOk)
   console.error(`[smoke] side sheet over the page check failed: ${JSON.stringify(sheetOverPage)}`);
+if (!sheetRevealOk)
+  console.error(`[smoke] revealed side sheet check failed: ${JSON.stringify(sheetReveal)}`);
 if (!sheetTuckedOk)
   console.error(
     `[smoke] tucked side sheet check failed: ${JSON.stringify(sheetTucked)}`,

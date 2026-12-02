@@ -2113,6 +2113,57 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           Math.abs(tuckStep.surface.x - paintedTucked.x) <= 2,
       };
 
+      // The way back: the handle is clicked and the sheet slides out from under the page. That
+      // rectangle has to be given up from a report made while the sheet was still away — the
+      // sheet neither moves nor resizes the surface, so a watcher that compares the surface
+      // alone never reports again and leaves the page painted over the panel.
+      const revealStep = (await win.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const app = document.getElementById('app');
+        const reveal = document.getElementById('reveal-panel');
+        const round = (r) => (r ? {
+          x: Math.round(r.left), y: Math.round(r.top),
+          width: Math.round(r.width), height: Math.round(r.height),
+        } : null);
+        if (!app || !reveal || reveal.hasAttribute('hidden')) return { missing: true };
+        const tucked = app.classList.contains('panel-hidden');
+        reveal.click();
+        await wait(700);
+        return {
+          tucked,
+          floating: app.classList.contains('panel-float'),
+          hidden: app.classList.contains('panel-hidden'),
+          sheet: round(document.getElementById('panel')?.getBoundingClientRect()),
+          surface: round(document.querySelector('.browser-surface')?.getBoundingClientRect()),
+        };
+      })()`)) as {
+        missing?: boolean;
+        tucked?: boolean;
+        floating?: boolean;
+        hidden?: boolean;
+        sheet?: Rect | null;
+        surface?: Rect | null;
+      };
+      const paintedRevealed = dockHost.boundsNow();
+      browser.sheetReveal = {
+        tucked: revealStep.tucked === true,
+        floating: revealStep.floating === true,
+        open: revealStep.hidden === false,
+        sheet: revealStep.sheet ?? null,
+        surface: revealStep.surface ?? null,
+        painted: paintedRevealed,
+        // The sheet is over the surface again, and the page stopped short of it instead of
+        // being painted over the panel.
+        overlapsSurface: overlapOf(revealStep.surface, revealStep.sheet) > 0,
+        ok:
+          revealStep.tucked === true &&
+          revealStep.floating === true &&
+          revealStep.hidden === false &&
+          overlapOf(revealStep.surface, revealStep.sheet) > 0 &&
+          overlapOf(paintedRevealed, revealStep.sheet) === 0 &&
+          (paintedRevealed.width === 0 || paintedRevealed.width >= 200),
+      };
+
       // Back to a pinned, visible panel for whatever runs next.
       await win.webContents.executeJavaScript(`(async () => {
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));

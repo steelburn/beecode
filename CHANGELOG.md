@@ -4,6 +4,19 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **The side panel no longer comes out behind the internal browser.** The page is a
+  `WebContentsView`, painted above the renderer, so an unpinned panel slides *under* it; the
+  dock does give the sheet's strip up (`stageFreeBox` + `floatingSheet`), but only from a
+  rectangle it reports to main, and its watcher compared that report with the *surface*. The
+  sheet neither moves nor resizes the surface, so collapsing the panel and clicking "Show the
+  side panel" left the page at the width it had been given the frame before the sheet arrived
+  — the panel slid out behind it and could not be clicked. The dock now compares the free box
+  it actually reports, so the page narrows while the sheet slides and takes its width back when
+  the sheet tucks away. (`src/renderer/browserDock.ts`; the smoke grew a
+  `browser.sheetReveal` gate that tucks the panel, clicks the handle and asserts the painted
+  rectangle stops at the sheet's edge — the older probes only ever saw a sheet that was already
+  out, which is exactly why this slipped through.)
+
 - **New Session (+) asks where the session starts.** The button no longer creates a session
   outright: it opens a draft whose folder chip offers the workspace on screen (the default),
   a workspace opened earlier, or a folder for this session only. Skip the chip and just start

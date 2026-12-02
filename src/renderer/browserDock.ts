@@ -4,6 +4,7 @@ import { clear, h } from './dom';
 import { floatingSheet, stageBoundsOf, stageCovered, stageFreeBox,
   chromeStrips,
   chromeFreeBox,
+  type StageBox,
 } from './nativeStage';
 
 /**
@@ -127,13 +128,21 @@ export function mountBrowserDock(host: HTMLElement, api: BrowserPanelApi): Brows
   const isOccluded = (rect: { left: number; top: number; width: number; height: number }): boolean =>
     stageCovered(rect, host);
 
+  /**
+   * The rectangle the page may actually keep: the surface, less every chrome handle that
+   * sits in it and less the strip an unpinned side sheet slides over. Both callers below
+   * read the dock through this, so what is *reported* and what is *compared* cannot drift.
+   */
+  const freeBox = (surfaceRect: DOMRect): StageBox | null =>
+    stageFreeBox(chromeFreeBox(surfaceRect, chromeStrips()), floatingSheet());
+
   /** Report the reserved rectangle to main; only meaningful while the dock is on screen. */
   const sendBounds = (): void => {
     if (!shown) return;
     const frame = surface.getBoundingClientRect();
     // The unpinned side sheet slides over the workspace and this view is painted above the
     // renderer, so the page keeps only the strip the sheet leaves free.
-    const rect = stageFreeBox(chromeFreeBox(frame, chromeStrips()), floatingSheet());
+    const rect = freeBox(frame);
     // Minimized, or covered by an overlay: a zero rect detaches the view. Returning without
     // reporting would leave the page painted on top of the chat — or of the dialog.
     const detached = !rect || frame.width < 1 || frame.height < 1 || isOccluded(rect);
@@ -174,8 +183,19 @@ export function mountBrowserDock(host: HTMLElement, api: BrowserPanelApi): Brows
     frame = 0;
     if (!shown || mode === 'minimized') return;
     frame = requestAnimationFrame(watchGeometry);
-    const rect = surface.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) return;
+    const surfaceRect = surface.getBoundingClientRect();
+    if (surfaceRect.width < 1 || surfaceRect.height < 1) return;
+    // Compare the rectangle the page may *keep*, not the surface it would like to fill. The
+    // side sheet slides over the surface without moving or resizing it, so a comparison
+    // against the surface saw no change and the page stayed at the width it was reported in
+    // the frame before the sheet arrived — painted straight over the panel that just came
+    // out. Reading the free box makes the sheet itself the change that is followed.
+    const rect = freeBox(surfaceRect);
+    if (!rect) {
+      // No strip of the dock is left free: take the page off the window until one is.
+      if (reported.width > 0 || reported.height > 0) scheduleBounds();
+      return;
+    }
     if (isOccluded(rect)) {
       // Detach once; the first frame after the overlay closes brings the page back.
       if (reported.width > 0 || reported.height > 0) scheduleBounds();
