@@ -5,7 +5,13 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { stageBoundsOf, stageCovered, stageFreeBox, watchStage } from './nativeStage';
+import {
+  restingSheetBox,
+  stageBoundsOf,
+  stageCovered,
+  stageFreeBox,
+  watchStage,
+} from './nativeStage';
 
 /** The globals the watcher touches, faked so a frame can be pumped by hand. */
 interface FrameLoop {
@@ -229,4 +235,33 @@ test('a page under the floating side sheet reports only the strip the sheet leav
   } finally {
     dom.restore();
   }
+});
+
+test("a sheet comes to rest where it lands, but only counts while it is in the window", () => {
+  const box = { top: 0, width: 360, height: 800 };
+  // Fully out: rendered exactly where it comes to rest.
+  assert.deepEqual(restingSheetBox({ ...box, left: 1040 }, 1040, 1400), {
+    ...box,
+    left: 1040,
+  });
+  // Mid-slide: still in the window, so the page trims once, to the resting strip.
+  assert.deepEqual(restingSheetBox({ ...box, left: 1200 }, 1040, 1400), {
+    ...box,
+    left: 1040,
+  });
+});
+
+test("a tucked sheet covers nothing, however on-screen its resting place is", () => {
+  // Translated past the right edge. The resting place (1040) is on screen, and reading that
+  // instead of the rendered box is what reserved a strip for a panel nobody could see.
+  assert.equal(restingSheetBox({ left: 1400, top: 0, width: 360, height: 800 }, 1040, 1400), null);
+  // A sliver still inside the window is not tucked yet: the page trims until the slide ends.
+  assert.deepEqual(restingSheetBox({ left: 1380, top: 0, width: 360, height: 800 }, 1040, 1400), {
+    left: 1040,
+    top: 0,
+    width: 360,
+    height: 800,
+  });
+  // Tucked to the left edge.
+  assert.equal(restingSheetBox({ left: -360, top: 0, width: 360, height: 800 }, -360, 1400), null);
 });

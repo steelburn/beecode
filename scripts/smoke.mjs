@@ -419,6 +419,13 @@ const sheetOverPageOk =
   sheetOverPage.overlapsPage === true &&
   sheetOverPage.paintedUnderSheet === 0 &&
   sheetOverPage.ok === true;
+// Tucking the sheet away must hand the borrowed strip back: a strip reserved for a panel
+// nobody can see is a permanent hole in the page.
+const sheetTucked = report.browser?.sheetTucked ?? {};
+const sheetTuckedOk =
+  sheetTucked.floating === true &&
+  sheetTucked.tucked === true &&
+  sheetTucked.ok === true;
 const slateLiveBoundsOk =
   slateLiveBounds.movedTracked === true &&
   slateLiveBounds.coveredStandsDown === true &&
@@ -626,6 +633,7 @@ const ok =
   tabMenuOk &&
   dockBoundsOk &&
   sheetOverPageOk &&
+  sheetTuckedOk &&
   slateLiveBoundsOk &&
   railOk &&
   terminalOk &&
@@ -670,6 +678,10 @@ if (!dockBoundsOk)
   console.error(`[smoke] browser dock bounds check failed: ${JSON.stringify(dockBounds)}`);
 if (!sheetOverPageOk)
   console.error(`[smoke] side sheet over the page check failed: ${JSON.stringify(sheetOverPage)}`);
+if (!sheetTuckedOk)
+  console.error(
+    `[smoke] tucked side sheet check failed: ${JSON.stringify(sheetTucked)}`,
+  );
 if (!slateLiveBoundsOk)
   console.error(`[smoke] slate live bounds check failed: ${JSON.stringify(slateLiveBounds)}`);
 if (!tabsFitOk)

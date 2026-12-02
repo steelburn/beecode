@@ -2046,13 +2046,64 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           overlapOf(paintedUnderSheet, sheetStep.sheet) === 0 &&
           (paintedUnderSheet.width === 0 || paintedUnderSheet.width >= 200),
       };
-      // Back to a pinned panel for whatever runs next.
+      // Tucking the sheet away gives the page its full width back. The strip is borrowed while
+      // the sheet is out, never reserved: a tucked panel stands off the window edge, so nothing
+      // of the page is under it and nothing of the page may be given up for it.
+      const tuckStep = (await win.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const app = document.getElementById('app');
+        const pin = document.getElementById('panel-pin');
+        const toggle = document.getElementById('toggle-panel');
+        const round = (r) => (r ? {
+          x: Math.round(r.left), y: Math.round(r.top),
+          width: Math.round(r.width), height: Math.round(r.height),
+        } : null);
+        if (!app || !pin || !toggle) return { missing: true };
+        if (!app.classList.contains('panel-float')) pin.click();
+        await wait(120);
+        if (!app.classList.contains('panel-hidden')) toggle.click();
+        await wait(700);
+        return {
+          floating: app.classList.contains('panel-float'),
+          tucked: app.classList.contains('panel-hidden'),
+          sheet: round(document.getElementById('panel')?.getBoundingClientRect()),
+          surface: round(document.querySelector('.browser-surface')?.getBoundingClientRect()),
+        };
+      })()`)) as {
+        missing?: boolean;
+        floating?: boolean;
+        tucked?: boolean;
+        sheet?: Rect | null;
+        surface?: Rect | null;
+      };
+      const paintedTucked = dockHost.boundsNow();
+      browser.sheetTucked = {
+        floating: tuckStep.floating === true,
+        tucked: tuckStep.tucked === true,
+        sheet: tuckStep.sheet ?? null,
+        surface: tuckStep.surface ?? null,
+        painted: paintedTucked,
+        // Pixels of the page given up for a panel nobody can see.
+        reserved: tuckStep.surface ? tuckStep.surface.width - paintedTucked.width : null,
+        ok:
+          tuckStep.floating === true &&
+          tuckStep.tucked === true &&
+          !!tuckStep.surface &&
+          tuckStep.surface.width > 0 &&
+          Math.abs(tuckStep.surface.width - paintedTucked.width) <= 2 &&
+          Math.abs(tuckStep.surface.x - paintedTucked.x) <= 2,
+      };
+
+      // Back to a pinned, visible panel for whatever runs next.
       await win.webContents.executeJavaScript(`(async () => {
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         const app = document.getElementById('app');
         const pin = document.getElementById('panel-pin');
+        const toggle = document.getElementById('toggle-panel');
         if (pin && app?.classList.contains('panel-float')) pin.click();
         await wait(150);
+        if (toggle && app?.classList.contains('panel-hidden')) toggle.click();
+        await wait(200);
         return true;
       })()`);
 

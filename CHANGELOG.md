@@ -4,6 +4,16 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **A tucked side panel no longer keeps a strip of the browser for itself.** The page gave up
+  the floating sheet's strip by testing the sheet's *resting* position, which is on screen even
+  while the panel is tucked away — so as soon as the panel was unpinned, the browser sat in a
+  narrowed box with 360px of empty workspace beside it, and nothing short of pinning the panel
+  brought the width back. Whether the sheet covers anything is now decided by where it is
+  *drawn* (a tucked sheet stands off the window edge, so it covers nothing), while the strip it
+  claims is still read from where it comes to rest, so the page still reflows once instead of on
+  every frame. Mid-slide the page stays trimmed until the sheet is fully out. Gated in smoke
+  (`sheetTuckedOk`): unpinned and tucked with an open page, the reported rectangle must match the
+  surface exactly — `reserved: 0` (`src/renderer/nativeStage.ts`).
 - **The slide-out side panel is painted over the browser, not behind it.** Unpinning the right
   panel takes it out of the grid, so it slides *over* the workspace — but the internal browser and
   the slate live pages are `WebContentsView`s, which the compositor paints above the renderer. The

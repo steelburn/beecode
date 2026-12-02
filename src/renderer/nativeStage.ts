@@ -132,10 +132,31 @@ export function floatingSheet(doc: Document = document): SheetBox | null {
   const rect = panel.getBoundingClientRect();
   if (!(rect.width >= 1) || !(rect.height >= 1)) return null;
   const view = doc.defaultView ?? window;
-  const left = rect.left - translateX(style.transform);
-  // Tucked away: the sheet sits off the window edge and covers nothing.
-  if (left >= view.innerWidth || left + rect.width <= 0) return null;
-  return { left, top: rect.top, width: rect.width, height: rect.height };
+  return restingSheetBox(rect, rect.left - translateX(style.transform), view.innerWidth);
+}
+
+/**
+ * Where a sliding sheet stands, or `null` when it stands over nothing.
+ *
+ * Two positions decide this, and they are not the same number. `rendered` is where the panel
+ * is drawn *now*: a tucked sheet is translated past the window edge, so it covers nothing
+ * here even though the place it would come to rest is still on screen. The resting `left`
+ * only says where the strip it takes will be. Testing the resting left for both - which
+ * this did - reported a sheet nobody can see, so the page kept giving up a strip of itself
+ * to a tucked panel, and the strip stayed reserved for as long as the panel was unpinned.
+ */
+export function restingSheetBox(
+  rendered: StageBox,
+  restingLeft: number,
+  innerWidth: number,
+): SheetBox | null {
+  if (rendered.left >= innerWidth || rendered.left + rendered.width <= 0) return null;
+  return {
+    left: restingLeft,
+    top: rendered.top,
+    width: rendered.width,
+    height: rendered.height,
+  };
 }
 
 /** Horizontal offset of a `transform`, so a sliding sheet can be read where it comes to rest. */
