@@ -1259,6 +1259,13 @@ export function renderIntegrations(
       }
     };
 
+    /** One or two skills by name; a whole collection ("installs as a plugin") by its count. */
+    const summary = (names: string[]): string => {
+      if (!names.length) return 'skill';
+      if (names.length <= 3) return names.join(', ');
+      return `${names.length} skills (${names.slice(0, 3).join(', ')}, …)`;
+    };
+
     const install = async (item: GalleryItem): Promise<void> => {
       if (!cb.galleryInstall) return;
       note.textContent = `Installing ${item.name}…`;
@@ -1266,7 +1273,7 @@ export function renderIntegrations(
         const result = await cb.galleryInstall(item.id);
         note.textContent =
           result.kind === 'skill'
-            ? `${item.name}: installed ${result.installed.join(', ') || 'skill'} — see Skills below.`
+            ? `${item.name}: installed ${summary(result.installed)} — see Skills below.`
             : result.kind === 'mcp'
               ? `${item.name}: added MCP server "${result.server}" — see MCP servers below.`
               : `${item.name}: nothing installed — ${result.reason}${result.installCommand ? ` · ${result.installCommand}` : ` · ${result.url}`}`;

@@ -1,0 +1,10 @@
+<!doctype html><html><head>
+<title>Agent Skills — AI Agent Skill by addyosmani | AgenticSkills</title>
+<meta name="description" content="A pack of review, test and refactor skills installed through the plugin marketplace."/>
+<meta property="og:description" content="A pack of review, test and refactor skills installed through the plugin marketplace."/>
+</head><body>
+<pre class="overflow-x-auto rounded-lg bg-zinc-950 p-4"><code>/plugin marketplace add addyosmani/agent-skills</code></pre>
+<pre class="overflow-x-auto rounded-lg bg-zinc-950 p-4"><code>git clone --depth 1 --filter=blob:none --sparse https://github.com/addyosmani/agent-skills /tmp/agenticskills-agent-skills &amp;&amp;
+git -C /tmp/agenticskills-agent-skills sparse-checkout set plugins/agent-skills/skills/code-reviewer &amp;&amp;
+cp -R /tmp/agenticskills-agent-skills/plugins/agent-skills/skills/code-reviewer/. ~/.claude/skills/code-reviewer/</code></pre>
+</body></html>

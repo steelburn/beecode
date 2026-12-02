@@ -790,6 +790,10 @@ export interface GalleryDetail {
   repo?: string;
   /** The command the site prints, e.g. `npx skills add owner/repo@slug`. */
   installCommand?: string;
+  /** The skill folder inside `repo`, taken from the page's own copy recipe. */
+  skillPath?: string;
+  /** Every `SKILL.md` the page links in `repo`: a collection entry lists all of its members. */
+  skillFiles?: string[];
   /** Raw `SKILL.md` of a skill whose upstream repository is known. */
   skillUrl?: string;
   /** A verified server definition, when an MCP page carries one. */

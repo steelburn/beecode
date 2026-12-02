@@ -4,6 +4,24 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **The gallery installs npx-shaped entries on our side.** The first cut could only install
+  a skill whose `SKILL.md` sat at `<slug>/SKILL.md` in its repo, which is 2 of the 200 listed
+  skills: the pages print `npx skills add <owner>/<repo>[@<name>]`, sometimes only a
+  `/plugin marketplace add owner/repo` line, and always a `git clone --sparse` recipe whose
+  `sparse-checkout set` and `cp -R <scratch>/<path>/. <dest>` steps name the folder the skill
+  actually lives in. That folder now decides the raw URL, with a cached repo-tree walk when the
+  page says nothing, and the ordered candidates are tried until one answers. A collection entry
+  — the ones that "install as a plugin, so there is no single SKILL.md to download" — resolves to
+  every member the page links and installs them all in one click, failing soft per file. Live:
+  200/200 skills resolve, up from 2/200. The same reading lifts MCP definitions the pages print
+  without JSON — `claude mcp add [--transport http] <name> <url>` and `npx -y <pkg>`, plus the
+  `"servers"` wrapper VS Code and GitHub use — so 95 of 177 MCP pages install, up from 38. And
+  an `npx` server now actually starts: `npm`, `npx`, `pnpm` and `yarn` are `.cmd` shims on
+  Windows and `spawn` cannot launch one without a shell (`spawn npx ENOENT`), so stdio servers
+  are started through `cmd /s /c` the way the shell tool already did.
+  (`src/service/gallery.ts`, `src/service/executables.ts`, `src/service/mcp/client.ts`,
+  `src/renderer/panels.ts`; 14 new offline tests over three new fixtures.)
+
 - **Settings gains an MCP & Skills gallery backed by agenticskills.io.** Integrations could
   only ever be filled by hand — a server typed in field by field, a skill dropped as a file —
   while the catalog the community actually publishes (200 skills, 177 MCP servers) sat one

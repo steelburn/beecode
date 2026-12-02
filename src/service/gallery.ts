@@ -137,7 +137,12 @@ export function parseMcpSnippet(code: string): GalleryMcpConfig | undefined {
     return undefined;
   }
   if (!isRecord(parsed)) return undefined;
-  const container = isRecord(parsed.mcpServers) ? parsed.mcpServers : parsed;
+  // `mcpServers` is the Claude Desktop wrapper, `servers` the one VS Code and GitHub print.
+  const container = isRecord(parsed.mcpServers)
+    ? parsed.mcpServers
+    : isRecord(parsed.servers)
+      ? parsed.servers
+      : parsed;
   for (const entry of Object.values(container)) {
     if (!isRecord(entry)) continue;
     const url = typeof entry.url === 'string' ? entry.url.trim() : '';
@@ -176,6 +181,168 @@ export function skillMarkdownUrl(repo: string | undefined, slug: string): string
   return `https://raw.githubusercontent.com/${repo}/HEAD/${slug}/SKILL.md`;
 }
 
+/** `owner/repo`, plus the `@name` a recipe pins when it pins one. */
+function splitRepoTarget(target: string): { repo: string; name?: string } | undefined {
+  const match = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)(?:@([A-Za-z0-9_.-]+))?$/.exec(target.trim());
+  if (!match) return undefined;
+  return { repo: match[1], ...(match[2] ? { name: match[2] } : {}) };
+}
+
+/** A path from a page recipe, when it is repo-relative (`skills/foo`, not `/tmp/x/skills/foo`). */
+function repoRelative(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  let path = value.replace(/["'`]/g, '').trim().replace(/\/+$/, '');
+  // The copy step works in a scratch checkout: `/tmp/agenticskills-<slug>/skills/<slug>/. `.
+  const scratch = /(?:^|\/)agenticskills-[^/]+\/(.+)$/.exec(path);
+  if (scratch) path = scratch[1];
+  if (!path || path === '.' || path.startsWith('/') || path.includes('..') || /^[A-Za-z]:/.test(path)) {
+    return undefined;
+  }
+  return path.replace(/^\.\//, '').replace(/\/+$/, '');
+}
+
+/**
+ * How the page says the skill is installed.
+ *
+ * `npx skills add <owner>/<repo>[@<name>]` is the canonical line, but the pages also print a
+ * `/plugin marketplace add <owner>/<repo>` variant and a `git clone --sparse` recipe whose
+ * `sparse-checkout set <path>` and `cp -R <scratch>/<path>/. <dest>` steps name the folder the
+ * skill actually lives in. That folder is the part a plain `<slug>/SKILL.md` guess gets wrong.
+ */
+export interface SkillRecipe {
+  /** The `npx` install line, when the page prints one. */
+  installCommand?: string;
+  /** `owner/repo`, from whichever recipe form the page uses. */
+  repo?: string;
+  /** The skill folder inside the repo, when a recipe names it. */
+  path?: string;
+  /** The skill name the recipe pins (`owner/repo@name`). */
+  name?: string;
+  /** The plugin a collection entry installs (`/plugin install <name>@<marketplace>`). */
+  plugin?: string;
+  /** Every `SKILL.md` the page links inside that repo — a collection links all of its members. */
+  files?: string[];
+}
+
+/**
+ * Raw URLs of the `SKILL.md` files a page links inside `repo`.
+ *
+ * A collection page prints no download recipe, but it does link each member's file; those
+ * links are the install list, and they are cheaper and more precise than a repo tree walk.
+ */
+function linkedSkillFiles(html: string, repo: string): string[] {
+  const escaped = repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const found = new Set<string>();
+  const patterns = [
+    new RegExp(`https://github\\.com/${escaped}/blob/([^"'\\s)]+?/SKILL\\.md)`, 'gi'),
+    new RegExp(`https://raw\\.githubusercontent\\.com/${escaped}/([^"'\\s)]+?/SKILL\\.md)`, 'gi'),
+  ];
+  for (const pattern of patterns) {
+    for (const match of html.matchAll(pattern)) {
+      found.add(`https://raw.githubusercontent.com/${repo}/${match[1]}`);
+    }
+  }
+  return [...found].slice(0, 24);
+}
+
+export function parseSkillRecipe(html: string): SkillRecipe {
+  const all = codeBlocks(html).join('\n');
+  const target = /\bnpx\s+skills\s+add\s+([^\s"'`]+)/.exec(all);
+  const pinned = target ? splitRepoTarget(target[1]) : undefined;
+  const installLine = /\/plugin\s+install\s+[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+/.exec(all)?.[0];
+  const repo =
+    pinned?.repo ??
+    /\/plugin\s+marketplace\s+add\s+([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)/.exec(all)?.[1] ??
+    /github\.com[:/]([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?(?:[\s"'`]|$)/.exec(all)?.[1];
+  const copied = /cp\s+-R\s+(\S+?)\/\.\s/.exec(all)?.[1];
+  const sparse = /sparse-checkout\s+set\s+(\S+)/.exec(all)?.[1];
+  const path = repoRelative(copied) ?? repoRelative(sparse);
+  const plugin = installLine ? /\/plugin\s+install\s+([A-Za-z0-9_.-]+)@/.exec(installLine)?.[1] : undefined;
+  const files = repo ? linkedSkillFiles(html, repo) : [];
+  const installCommand = target?.[0] ?? installLine;
+  return {
+    ...(installCommand ? { installCommand } : {}),
+    ...(repo ? { repo } : {}),
+    ...(path ? { path } : {}),
+    ...(pinned?.name ? { name: pinned.name } : {}),
+    ...(plugin ? { plugin } : {}),
+    ...(files.length ? { files } : {}),
+  };
+}
+
+/**
+ * Raw `SKILL.md` URLs worth trying for one skill, most specific first.
+ *
+ * The folder from the page recipe wins, then the name the recipe pins, then the usual
+ * `<slug>` / `skills/<slug>` layouts, then the repo root. Only the first hit is ever read.
+ */
+export function skillMarkdownUrls(
+  repo: string | undefined,
+  slug: string,
+  options: { path?: string; name?: string } = {},
+): string[] {
+  if (!repo) return [];
+  const paths = [
+    options.path ? `${options.path}/SKILL.md` : undefined,
+    options.name ? `${options.name}/SKILL.md` : undefined,
+    `${slug}/SKILL.md`,
+    `skills/${slug}/SKILL.md`,
+    `.claude/skills/${slug}/SKILL.md`,
+    'SKILL.md',
+  ].filter((value): value is string => Boolean(value));
+  const seen = new Set<string>();
+  return paths
+    .filter((path) => (seen.has(path) ? false : Boolean(seen.add(path))))
+    .map((path) => `https://raw.githubusercontent.com/${repo}/HEAD/${path}`);
+}
+
+/**
+ * A server definition lifted from whatever recipe the page prints, for the entries that carry
+ * no `mcpServers` JSON of their own.
+ *
+ * The site prints three shapes worth reading: a `"servers"` JSON block (the GitHub style), a
+ * `claude mcp add [--transport http] <name> <url>` line for a hosted server, and
+ * `npx -y <pkg>` for a published one.
+ */
+export function mcpFromRecipe(html: string): GalleryMcpConfig | undefined {
+  const blocks = codeBlocks(html);
+  const json = blocks.find((block) => /"(?:mcpServers|servers)"\s*:/.test(block));
+  if (json) {
+    const parsed = parseMcpSnippet(json);
+    if (parsed) return parsed;
+  }
+  for (const block of blocks) {
+    for (const raw of block.split('\n')) {
+      const config = mcpFromCommandLine(raw.trim());
+      if (config) return config;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * `claude mcp add [--transport http] <name> <url|command>` and plain `npx -y <pkg>` lines.
+ *
+ * Only a command that pins `-y`/`--yes` or a scoped package counts: a bare `npx <pkg> setup` is
+ * the vendor's own installer, not the server invocation, and installing one is not something a
+ * gallery click should do.
+ */
+export function mcpFromCommandLine(line: string): GalleryMcpConfig | undefined {
+  const tokens = line.split(/\s+/).filter((token) => token && token !== '\\');
+  const add = tokens.indexOf('mcp');
+  const tail = add >= 0 && tokens[add + 1] === 'add' ? tokens.slice(add + 2) : tokens;
+  const after = tail.includes('--') ? tail.slice(tail.indexOf('--') + 1) : tail;
+  const url = after.find((token) => /^https?:\/\//.test(token));
+  if (url) return { transport: 'http', url: url.replace(/["'`]/g, '') };
+  const index = after.findIndex((token) => token === 'npx' || token === 'npx.cmd');
+  if (index < 0) return undefined;
+  const args = after.slice(index + 1).map((arg) => arg.replace(/["'`]/g, ''));
+  if (!args.length) return undefined;
+  const pinned = args.some((arg) => arg === '-y' || arg === '--yes') || args.some((arg) => /^@[A-Za-z0-9_.-]+\//.test(arg));
+  if (!pinned) return undefined;
+  return { transport: 'stdio', command: after[index], args };
+}
+
 function titleParts(title: string | undefined): { name?: string; author?: string } {
   if (!title) return {};
   const head = title.split('|')[0];
@@ -195,11 +362,9 @@ function summarize(text: string | undefined): string {
 export function parseSkillPage(html: string, item: GalleryItem): Partial<GalleryDetail> {
   const title = pageTitle(html);
   const { name, author } = titleParts(title);
-  const instruction = codeBlocks(html).find((block) => /\bnpx\s+skills\s+add\b/.test(block));
-  const installCommand = instruction
-    ? (/\bnpx\s+skills\s+add\s+[^\s"'`]+/.exec(instruction)?.[0] ?? undefined)
-    : undefined;
-  const repo = repoFromInstallCommand(installCommand);
+  const recipe = parseSkillRecipe(html);
+  const installCommand = recipe.installCommand;
+  const repo = recipe.repo;
   const description =
     metaContent(html, 'og:description') ?? metaContent(html, 'description') ?? '';
   return {
@@ -209,6 +374,8 @@ export function parseSkillPage(html: string, item: GalleryItem): Partial<Gallery
     ...(author ? { author } : {}),
     ...(installCommand ? { installCommand } : {}),
     ...(repo ? { repo } : {}),
+    ...(recipe.path ? { skillPath: recipe.path } : {}),
+    ...(recipe.files?.length ? { skillFiles: recipe.files } : {}),
     ...(skillMarkdownUrl(repo, item.slug) ? { skillUrl: skillMarkdownUrl(repo, item.slug) } : {}),
   };
 }
@@ -219,8 +386,7 @@ export function parseMcpPage(html: string, item: GalleryItem): Partial<GalleryDe
   const { name } = titleParts(title);
   const description =
     metaContent(html, 'og:description') ?? metaContent(html, 'description') ?? '';
-  const snippet = codeBlocks(html).find((block) => /"mcpServers"\s*:/.test(block));
-  const mcp = snippet ? parseMcpSnippet(snippet) : undefined;
+  const mcp = mcpFromRecipe(html);
   return {
     name: name ?? item.name,
     summary: summarize(description),
@@ -242,6 +408,8 @@ export class Gallery {
   private catalog?: { items: GalleryItem[]; fetchedAt: number };
   private pending?: Promise<GalleryItem[]>;
   private readonly details = new Map<string, { at: number; value: GalleryDetail }>();
+  private readonly trees = new Map<string, { at: number; paths: string[] }>();
+  private readonly treeTtlMs = 10 * 60_000;
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
   private readonly catalogTtlMs: number;
@@ -326,6 +494,121 @@ export class Gallery {
     }
     this.details.set(key, { at: this.now(), value });
     return value;
+  }
+
+  /* ------------------------------------------------------------- resolution */
+
+  /** Read a probe URL; `undefined` on any failure, so a miss costs one request and no throw. */
+  private async probe(url: string): Promise<string | undefined> {
+    try {
+      return await this.get(url);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * The raw `SKILL.md` an install can actually read.
+   *
+   * Resolved lazily, on install only: the ordered candidates come from the page's own recipe,
+   * and when none of them answers we ask GitHub for the repo tree and look for the folder that
+   * carries the skill — the layout a plain `<slug>/SKILL.md` guess gets wrong.
+   */
+  async resolveSkillUrls(detail: GalleryDetail): Promise<string[]> {
+    const repo = detail.repo;
+    if (!repo) return [];
+    const files = detail.skillFiles ?? [];
+    // A collection links every member file and its recipe adds them all — no guessing needed.
+    if (files.length > 1) return files;
+    const command = detail.installCommand ?? '';
+    const pinned = /\bnpx\s+skills\s+add\s+([^\s"'`]+)/.exec(command)?.[1];
+    const name = pinned ? splitRepoTarget(pinned)?.name : undefined;
+    const plugin = /\/plugin\s+install\s+([A-Za-z0-9_.-]+)@/.exec(command)?.[1];
+    const candidates = [
+      ...files,
+      ...skillMarkdownUrls(repo, detail.item.slug, {
+        ...(detail.skillPath ? { path: detail.skillPath } : {}),
+        ...(name ? { name } : {}),
+      }),
+    ];
+    for (const url of candidates) {
+      if (await this.probe(url)) return [url];
+    }
+    if (plugin) {
+      const members = await this.skillMembers(repo, plugin);
+      if (members.length) return members;
+    }
+    for (const folder of await this.skillFolders(repo, detail.item.slug)) {
+      const url = `https://raw.githubusercontent.com/${repo}/HEAD/${folder}/SKILL.md`;
+      if (await this.probe(url)) return [url];
+    }
+    return [];
+  }
+
+  /** The first document `resolveSkillUrls` finds, for callers that only need one. */
+  async resolveSkillUrl(detail: GalleryDetail): Promise<string | undefined> {
+    return (await this.resolveSkillUrls(detail))[0];
+  }
+
+  /**
+   * Every path in the repo, cached: the tree API is rate limited (60/h anonymous) while the
+   * answer for a repo barely changes, and one install may need it twice.
+   */
+  private async repoTree(repo: string): Promise<string[]> {
+    const cached = this.trees.get(repo);
+    if (cached && this.now() - cached.at < this.treeTtlMs) return cached.paths;
+    const body = await this.probe(`https://api.github.com/repos/${repo}/git/trees/HEAD?recursive=1`);
+    if (!body) return [];
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      return [];
+    }
+    const entries = isRecord(parsed) && Array.isArray(parsed.tree) ? parsed.tree : [];
+    const paths = entries
+      .map((entry) => (isRecord(entry) && typeof entry.path === 'string' ? entry.path : ''))
+      .filter(Boolean);
+    this.trees.set(repo, { at: this.now(), paths });
+    return paths;
+  }
+
+  /** The repo's skill documents, minus the ones that are test fixtures. */
+  private async skillDocuments(repo: string): Promise<string[]> {
+    return (await this.repoTree(repo)).filter(
+      (path) => path.endsWith('/SKILL.md') && !/\/(tests?|fixtures|__fixtures__)\//.test(path),
+    );
+  }
+
+  /**
+   * Every `SKILL.md` of a plugin, for the collection entries the site ships as a pack: the
+   * page links them one by one, and one that does not is resolved from the repo tree instead.
+   */
+  private async skillMembers(repo: string, plugin: string): Promise<string[]> {
+    const documents = await this.skillDocuments(repo);
+    const wanted = plugin.toLowerCase();
+    const named = documents.filter((path) => path.toLowerCase().split('/').includes(wanted));
+    // `/plugin marketplace add <owner>/<repo>` over a repo that is one pack: the plugin name is
+    // no folder, so the repo's own skills are the pack.
+    const members = named.length ? named : documents.length > 1 ? documents : [];
+    return members.slice(0, 24).map((path) => `https://raw.githubusercontent.com/${repo}/HEAD/${path}`);
+  }
+
+  /** Folders in the repo that carry a `SKILL.md`, best match for `slug` first. */
+  private async skillFolders(repo: string, slug: string): Promise<string[]> {
+    const folders = (await this.skillDocuments(repo)).map((path) => path.slice(0, -'/SKILL.md'.length));
+    const want = slug.toLowerCase();
+    const rank = (folder: string): number => {
+      const base = folder.split('/').pop()?.toLowerCase() ?? '';
+      if (base === want) return 0;
+      if (base.includes(want) || want.includes(base)) return 1;
+      return folders.length === 1 ? 2 : 9;
+    };
+    return folders
+      .map((folder) => [folder, rank(folder)] as [string, number])
+      .filter(([, order]) => order < 9)
+      .sort((a, b) => a[1] - b[1] || a[0].length - b[0].length)
+      .map(([folder]) => folder);
   }
 }
 

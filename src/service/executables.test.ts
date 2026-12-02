@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, test } from 'node:test';
-import { findExecutable, hasExecutable, osInstallDirs, resetExecutableCache, searchDirs } from './executables';
+import { findExecutable, hasExecutable, osInstallDirs, resetExecutableCache, searchDirs, spawnSpec } from './executables';
 
 /**
  * The resolver exists because a packaged app inherits a truncated PATH. These tests pin the
@@ -74,4 +74,18 @@ test('searchDirs puts extras first and only returns existing OS roots', () => {
     const key = process.platform === 'win32' ? osDir.toLowerCase() : osDir;
     assert.ok(seen.has(key), `${osDir} is searchable`);
   }
+});
+
+test('spawnSpec routes a Windows .cmd shim through cmd.exe', () => {
+  const spec = spawnSpec('C:\\Program Files\\nodejs\\npx.cmd', ['-y', 'task-master-ai'], 'win32');
+  assert.match(spec.file, /cmd(\.exe)?$/i);
+  assert.deepEqual(spec.args.slice(0, 3), ['/d', '/s', '/c']);
+  // cmd /s strips the outer pair, leaving the quoted shim path plus its arguments.
+  assert.equal(spec.args[3], '""C:\\Program Files\\nodejs\\npx.cmd" -y task-master-ai"');
+  assert.equal(spec.windowsVerbatimArguments, true);
+});
+
+test('spawnSpec leaves a real executable and a non-Windows command alone', () => {
+  assert.deepEqual(spawnSpec('C:\\tools\\node.exe', ['x'], 'win32'), { file: 'C:\\tools\\node.exe', args: ['x'] });
+  assert.deepEqual(spawnSpec('/usr/bin/npx', ['x'], 'linux'), { file: '/usr/bin/npx', args: ['x'] });
 });

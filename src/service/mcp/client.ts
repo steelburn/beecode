@@ -2,7 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { McpServerConfig } from '../../shared/protocol';
 import type { Logger } from '../logger';
 import { serviceVersion } from '../version';
-import { findExecutable } from '../executables';
+import { findExecutable, spawnSpec } from '../executables';
 import { childEnvironment } from '../python';
 
 /** Protocol revision this client implements. */
@@ -170,10 +170,14 @@ export class McpClient {
 
     // The same lookup the shell tool and the CLI adapters use: a server command may sit in
     // an install root the packaged app's inherited PATH does not carry.
-    const child = spawn(findExecutable(command) ?? command, this.config.args ?? [], {
+    // `npx -y <pkg>` is how most published servers are invoked, and on Windows that shim only
+    // starts through `cmd` — see `spawnSpec`.
+    const spec = spawnSpec(findExecutable(command) ?? command, this.config.args ?? []);
+    const child = spawn(spec.file, spec.args, {
       env: { ...childEnvironment(), ...(this.config.env ?? {}) },
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
+      ...(spec.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
     this.child = child;
 

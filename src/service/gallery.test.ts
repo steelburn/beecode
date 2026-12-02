@@ -7,14 +7,18 @@ import {
   deriveName,
   Gallery,
   galleryUrl,
+  mcpFromCommandLine,
+  mcpFromRecipe,
   parseMcpPage,
   parseMcpSnippet,
   parseSkillPage,
+  parseSkillRecipe,
   parseSitemap,
   skillMarkdownUrl,
+  skillMarkdownUrls,
   type GalleryLog,
 } from './gallery';
-import type { GalleryItem } from '../shared/protocol';
+import type { GalleryDetail, GalleryItem } from '../shared/protocol';
 
 // The test runner bundles into dist-test, so resolve the fixtures from the repo root and
 // fall back to the bundle location.
@@ -225,4 +229,221 @@ test('detail rejects an id it cannot address', async () => {
   const { impl } = stubFetch(() => ({ body: fixture('sitemap.xml') }));
   const gallery = new Gallery(silent, { fetch: impl });
   await assert.rejects(() => gallery.detail('generate-lut'), /unknown gallery id/);
+});
+
+
+/* ----------------------------------------- npx / repo resolution (gallery) */
+
+type Route = { ok: boolean; body?: string };
+
+/** A fetch stub that answers by URL; anything unmatched is a 404, like raw.githubusercontent. */
+function stubRespond(route: (url: string) => Route) {
+  return async (input: unknown): Promise<Response> => {
+    const url =
+      typeof input === 'string' ? input : input instanceof URL ? input.toString() : String((input as Request).url);
+    const answer = route(url);
+    return {
+      ok: answer.ok,
+      status: answer.ok ? 200 : 404,
+      text: async () => answer.body ?? '',
+    } as unknown as Response;
+  };
+}
+
+function detailOf(name: string, kind: 'skill' | 'mcp', slug: string): GalleryDetail {
+  const listed = item(kind, slug);
+  return { item: listed, name: listed.name, summary: '', description: '', ...parseSkillPage(fixture(name), listed) };
+}
+
+test('parseSkillRecipe reads the repo, the pinned name and the folder from one page', () => {
+  const recipe = parseSkillRecipe(fixture('skill-page.html'));
+  assert.equal(recipe.repo, 'kaiyihe699-max/codex-skills');
+  assert.equal(recipe.name, 'generate-lut');
+  assert.equal(recipe.path, 'generate-lut');
+  assert.match(recipe.installCommand ?? '', /^npx skills add kaiyihe699-max\/codex-skills@generate-lut$/);
+});
+
+test('parseSkillRecipe turns the sparse-checkout recipe into the folder the skill lives in', () => {
+  const recipe = parseSkillRecipe(fixture('skill-page-nested.html'));
+  assert.equal(recipe.repo, 'hlibsuslov/telegram-bot-ui');
+  assert.equal(recipe.name, undefined);
+  assert.equal(recipe.path, 'skills/telegram-bot-ui');
+});
+
+test('parseSkillRecipe finds the repo on a page that only prints the plugin recipe', () => {
+  const recipe = parseSkillRecipe(fixture('skill-page-plugin.html'));
+  assert.equal(recipe.repo, 'addyosmani/agent-skills');
+  assert.equal(recipe.installCommand, undefined);
+  assert.equal(recipe.path, 'plugins/agent-skills/skills/code-reviewer');
+});
+
+test('skillMarkdownUrls orders the candidates and drops duplicates', () => {
+  assert.deepEqual(skillMarkdownUrls('owner/repo', 'foo', { path: 'skills/foo', name: 'foo' }), [
+    'https://raw.githubusercontent.com/owner/repo/HEAD/skills/foo/SKILL.md',
+    'https://raw.githubusercontent.com/owner/repo/HEAD/foo/SKILL.md',
+    'https://raw.githubusercontent.com/owner/repo/HEAD/.claude/skills/foo/SKILL.md',
+    'https://raw.githubusercontent.com/owner/repo/HEAD/SKILL.md',
+  ]);
+  assert.deepEqual(skillMarkdownUrls(undefined, 'foo'), []);
+});
+
+test('parseSkillPage keeps the recipe folder, so an install knows where to look', () => {
+  const detail = detailOf('skill-page-nested.html', 'skill', 'telegram-bot-ui');
+  assert.equal(detail.repo, 'hlibsuslov/telegram-bot-ui');
+  assert.equal(detail.skillPath, 'skills/telegram-bot-ui');
+  assert.equal(detail.skillUrl, 'https://raw.githubusercontent.com/hlibsuslov/telegram-bot-ui/HEAD/telegram-bot-ui/SKILL.md');
+});
+
+test('resolveSkillUrl walks the candidates and stops at the first readable SKILL.md', async () => {
+  const detail = detailOf('skill-page-nested.html', 'skill', 'telegram-bot-ui');
+  const seen: string[] = [];
+  const gallery = new Gallery(silent, {
+    fetch: stubRespond((url) => {
+      seen.push(url);
+      return url.endsWith('/HEAD/telegram-bot-ui/SKILL.md') ? { ok: true, body: '# Telegram Bot UI' } : { ok: false };
+    }),
+  });
+  assert.equal(
+    await gallery.resolveSkillUrl(detail),
+    'https://raw.githubusercontent.com/hlibsuslov/telegram-bot-ui/HEAD/telegram-bot-ui/SKILL.md',
+  );
+  assert.deepEqual(seen, [
+    'https://raw.githubusercontent.com/hlibsuslov/telegram-bot-ui/HEAD/skills/telegram-bot-ui/SKILL.md',
+    'https://raw.githubusercontent.com/hlibsuslov/telegram-bot-ui/HEAD/telegram-bot-ui/SKILL.md',
+  ]);
+});
+
+test('resolveSkillUrl asks the repo tree when every guessed path misses', async () => {
+  const detail: GalleryDetail = {
+    item: item('skill', 'code-reviewer'),
+    name: 'Code Reviewer',
+    summary: '',
+    description: '',
+    repo: 'addyosmani/agent-skills',
+    skillPath: 'skills/code-reviewer',
+  };
+  const tree = JSON.stringify({ tree: [{ path: 'README.md' }, { path: 'plugins/agent-skills/skills/code-reviewer/SKILL.md' }] });
+  const gallery = new Gallery(silent, {
+    fetch: stubRespond((url) =>
+      url.startsWith('https://api.github.com/repos/addyosmani/agent-skills/') ||
+      url.endsWith('/HEAD/plugins/agent-skills/skills/code-reviewer/SKILL.md')
+        ? { ok: true, body: url.startsWith('https://api.github.com') ? tree : '# Code Reviewer' }
+        : { ok: false },
+    ),
+  });
+  assert.equal(
+    await gallery.resolveSkillUrl(detail),
+    'https://raw.githubusercontent.com/addyosmani/agent-skills/HEAD/plugins/agent-skills/skills/code-reviewer/SKILL.md',
+  );
+});
+
+test('resolveSkillUrl answers undefined when nothing in the repo matches', async () => {
+  const detail: GalleryDetail = { item: item('skill', 'ghost'), name: 'Ghost', summary: '', description: '', repo: 'nobody/nothing' };
+  const gallery = new Gallery(silent, { fetch: stubRespond(() => ({ ok: false })) });
+  assert.equal(await gallery.resolveSkillUrl(detail), undefined);
+});
+
+test('parseMcpPage lifts a stdio server from an npx recipe when the page carries no JSON', () => {
+  const detail = parseMcpPage(fixture('mcp-page-npx.html'), item('mcp', 'task-master'));
+  assert.deepEqual(detail.mcp, { transport: 'stdio', command: 'npx', args: ['-y', 'task-master-ai'] });
+});
+
+test('mcpFromRecipe refuses a vendor installer recipe', () => {
+  assert.equal(mcpFromRecipe('<pre><code>npx ctx7 setup</code></pre>'), undefined);
+  assert.deepEqual(mcpFromRecipe('<pre><code>npx -y @scope/server --port 1</code></pre>'), {
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', '@scope/server', '--port', '1'],
+  });
+});
+
+test('mcpFromRecipe reads a hosted server from a claude mcp add line', () => {
+  assert.deepEqual(
+    mcpFromCommandLine('claude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp'),
+    { transport: 'http', url: 'https://mcp.atlassian.com/v2/mcp' },
+  );
+  assert.deepEqual(mcpFromCommandLine('claude mcp add taskmaster-ai -- npx -y task-master-ai'), {
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', 'task-master-ai'],
+  });
+  assert.equal(mcpFromCommandLine('claude mcp add --transport http linear-server'), undefined);
+});
+
+test('mcpFromRecipe reads a "servers" JSON block, not just "mcpServers"', () => {
+  const html =
+    '<pre><code>{ "servers": { "github": { "type": "http", "url": "https://api.githubcopilot.com/mcp/" } } }</code></pre>';
+  assert.deepEqual(mcpFromRecipe(html), { transport: 'http', url: 'https://api.githubcopilot.com/mcp/' });
+});
+
+
+test('parseSkillRecipe treats a plugin page as a collection of SKILL.md files', () => {
+  const recipe = parseSkillRecipe(fixture('skill-page-collection.html'));
+  assert.equal(recipe.repo, 'dotnet/skills');
+  assert.equal(recipe.plugin, 'dotnet-ai');
+  assert.match(recipe.installCommand ?? '', /^\/plugin install dotnet-ai@dotnet-agent-skills$/);
+  assert.deepEqual(recipe.files, [
+    'https://raw.githubusercontent.com/dotnet/skills/main/plugins/dotnet-ai/skills/build-dotnet-app/SKILL.md',
+    'https://raw.githubusercontent.com/dotnet/skills/main/plugins/dotnet-ai/skills/test-dotnet-app/SKILL.md',
+  ]);
+});
+
+test('resolveSkillUrls hands back every member of a collection without probing', async () => {
+  const detail = detailOf('skill-page-collection.html', 'skill', 'dotnet-ai');
+  const seen: string[] = [];
+  const gallery = new Gallery(silent, {
+    fetch: stubRespond((url) => {
+      seen.push(url);
+      return { ok: false };
+    }),
+  });
+  assert.deepEqual(await gallery.resolveSkillUrls(detail), detail.skillFiles);
+  assert.deepEqual(seen, []);
+});
+
+test('resolveSkillUrls reads a plugin folder from the repo tree when the page links nothing', async () => {
+  const detail: GalleryDetail = {
+    item: item('skill', 'addy-agent-skills'),
+    name: 'Agent Skills',
+    summary: '',
+    description: '',
+    repo: 'addyosmani/agent-skills',
+    installCommand: '/plugin install agent-skills@addy-agent-skills',
+  };
+  const tree = JSON.stringify({
+    tree: [
+      { path: 'plugins/agent-skills/skills/code-reviewer/SKILL.md' },
+      { path: 'plugins/agent-skills/skills/test-writer/SKILL.md' },
+      { path: 'plugins/other/skills/nope/SKILL.md' },
+      { path: 'tests/fixtures/skills/fake/SKILL.md' },
+    ],
+  });
+  const gallery = new Gallery(silent, {
+    fetch: stubRespond((url) => (url.startsWith('https://api.github.com/') ? { ok: true, body: tree } : { ok: false })),
+  });
+  assert.deepEqual(await gallery.resolveSkillUrls(detail), [
+    'https://raw.githubusercontent.com/addyosmani/agent-skills/HEAD/plugins/agent-skills/skills/code-reviewer/SKILL.md',
+    'https://raw.githubusercontent.com/addyosmani/agent-skills/HEAD/plugins/agent-skills/skills/test-writer/SKILL.md',
+  ]);
+});
+
+test('resolveSkillUrls installs the repo pack when the plugin name is no folder', async () => {
+  const detail: GalleryDetail = {
+    item: item('skill', 'addy-agent-skills'),
+    name: 'Agent Skills',
+    summary: '',
+    description: '',
+    repo: 'addyosmani/agent-skills',
+    installCommand: '/plugin install agent-skills@addy-agent-skills',
+  };
+  const tree = JSON.stringify({
+    tree: [{ path: 'skills/code-reviewer/SKILL.md' }, { path: 'skills/test-writer/SKILL.md' }, { path: 'README.md' }],
+  });
+  const gallery = new Gallery(silent, {
+    fetch: stubRespond((url) => (url.startsWith('https://api.github.com/') ? { ok: true, body: tree } : { ok: false })),
+  });
+  assert.deepEqual(await gallery.resolveSkillUrls(detail), [
+    'https://raw.githubusercontent.com/addyosmani/agent-skills/HEAD/skills/code-reviewer/SKILL.md',
+    'https://raw.githubusercontent.com/addyosmani/agent-skills/HEAD/skills/test-writer/SKILL.md',
+  ]);
 });

@@ -233,3 +233,32 @@ export function findExecutable(name: string, options: FindExecutableOptions = {}
 export function hasExecutable(name: string, options: FindExecutableOptions = {}): boolean {
   return findExecutable(name, options) !== undefined;
 }
+
+export interface SpawnSpec {
+  file: string;
+  args: string[];
+  windowsVerbatimArguments?: boolean;
+}
+
+/**
+ * How to actually start a resolved command.
+ *
+ * `npm`, `npx`, `pnpm` and `yarn` ship as `.cmd` shims on Windows, and neither `spawn` nor
+ * `execFile` can start one without a shell — `spawn npx ENOENT`, or `EINVAL` once the shim was
+ * found. Routing through `cmd /s /c` is what the shell tool does; the extra pair of quotes is
+ * stripped by `cmd` itself, so the rest of the line keeps its own quoting.
+ */
+export function spawnSpec(file: string, args: string[] = [], platform: NodeJS.Platform = process.platform): SpawnSpec {
+  if (platform !== 'win32' || !/\.(cmd|bat)$/i.test(file)) return { file, args };
+  const line = [file, ...args].map(quoteForCmd).join(' ');
+  return {
+    file: process.env.ComSpec || 'cmd.exe',
+    args: ['/d', '/s', '/c', `"${line}"`],
+    windowsVerbatimArguments: true,
+  };
+}
+
+function quoteForCmd(value: string): string {
+  if (!value) return '""';
+  return /[\s"]/.test(value) ? `"${value.replace(/"/g, '\\"')}"` : value;
+}

@@ -916,25 +916,42 @@ export class BeeCodeService {
         });
 
         if (detail.item.kind === 'skill') {
-          // The gallery page names the upstream repo, so the skill is fetched from there
-          // rather than re-assembled from scraped text.
-          if (!detail.skillUrl) return manual('the gallery page does not name an upstream SKILL.md');
-          try {
-            const result = await installSkills({ url: detail.skillUrl });
-            this.log.info('gallery skill installed', {
-              id: detail.item.id,
-              installed: result.installed,
-            });
-            return {
-              kind: 'skill' as const,
-              installed: result.installed,
-              skills: await this.scanSkills(this.skillsCwd(args)),
-            };
-          } catch (error) {
-            const reason = error instanceof Error ? error.message : String(error);
-            this.log.warn('gallery skill install failed', { id: detail.item.id, error: reason });
-            return manual(reason);
+          // The gallery names an upstream repo, so the skill is fetched from there rather than
+          // re-assembled from scraped text. Which folder holds its `SKILL.md` comes from the
+          // page's own recipe (`npx skills add <repo>@<name>` plus its sparse-checkout step):
+          // an `npx`-installed skill is not always laid out as `<slug>/SKILL.md`.
+          // A single skill resolves to one file; a collection entry ("installs as a plugin")
+          // resolves to every member the page lists, exactly what its own recipe copies.
+          const urls = await this.gallery.resolveSkillUrls(detail);
+          if (!urls.length) {
+            return manual(
+              detail.repo
+                ? `no SKILL.md found in ${detail.repo} — run the page's install command instead`
+                : 'the gallery page does not name an upstream SKILL.md',
+            );
           }
+          const installed: string[] = [];
+          for (const url of urls) {
+            try {
+              const result = await installSkills({ url });
+              installed.push(...result.installed);
+            } catch (error) {
+              const reason = error instanceof Error ? error.message : String(error);
+              this.log.warn('gallery skill install failed', { id: detail.item.id, url, error: reason });
+              if (urls.length === 1) return manual(reason);
+            }
+          }
+          if (!installed.length) return manual('the gallery entry names no readable SKILL.md');
+          this.log.info('gallery skill installed', {
+            id: detail.item.id,
+            files: urls.length,
+            installed,
+          });
+          return {
+            kind: 'skill' as const,
+            installed,
+            skills: await this.scanSkills(this.skillsCwd(args)),
+          };
         }
 
         if (!detail.mcp) return manual('the gallery page carries no verified server definition');
