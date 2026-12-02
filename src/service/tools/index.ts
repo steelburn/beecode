@@ -58,7 +58,11 @@ export interface ToolDeps {
   plugins?: { toolDefinitions(reserved: Iterable<string>): ToolDefinition[] };
 }
 
-/** Read-only tools a nested (internal) subagent is allowed to use. */
+/**
+ * Tools a nested (internal) subagent is allowed to use. Nearly all read-only: `desktop_screenshot`
+ * is listed because capturing only observes the window, but it carries `mutating: true` (it writes
+ * the PNG to disk), so plan mode still refuses it even for a subagent.
+ */
 export const SUBAGENT_TOOL_ALLOWLIST = new Set([
   'desktop_list_apps',
   'desktop_list_windows',

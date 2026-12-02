@@ -4,6 +4,8 @@ import { DesktopController, DesktopDeniedError } from '../desktop/controller';
 import type { ElementSelector, WindowInfo } from '../desktop/types';
 import type { PolicyEngine } from '../policy';
 import { errorResult, jsonResult, num, requireStr, str } from './registry';
+import { parseRedaction, REDACT_COLOR_SCHEMA, REDACT_RELATIVE_SCHEMA, REDACT_SCHEMA, redactPng } from './redact';
+import { SAVE_SCHEMA, saveShot, shotVerdict } from './shotFile';
 
 interface DesktopToolDeps {
   controller: DesktopController;
@@ -457,15 +459,59 @@ export function desktopTools(deps: DesktopToolDeps): ToolDefinition[] {
     {
       name: 'desktop_screenshot',
       description:
-        'Capture a PNG of the window itself (PrintWindow with full content) and attach it to the conversation. The pixels are that window even when it is partly covered. If the window cannot be captured — cloaked, minimised, hidden, no area — the call fails with the reason instead of returning a different image.',
-      mutating: false,
+        'Capture a PNG of the window itself (PrintWindow with full content), attach it to the conversation and save ' +
+        'the PNG to disk. The pixels are that window even when it is partly covered. Pass `redact` to mask private ' +
+        'areas — names, addresses, tokens, account numbers — and the mask is applied before the image is attached or ' +
+        'written, so the original pixels never leave the machine. Pass `save` to choose the file or the folder to ' +
+        "keep it in; without it the shot lands in beeCode's own screenshots folder. The reply names the saved path " +
+        'and the image size, so you can quote the file to the user. If the window cannot be captured — cloaked, ' +
+        'minimised, hidden, no area — the call fails with the reason instead of returning a different image.',
+      // The capture only observes, but the PNG is written to disk: plan mode must not shoot.
+      mutating: true,
       group: 'desktop',
-      inputSchema: { type: 'object', properties: TARGET_PROPS, additionalProperties: false },
-      preview: (args, ctx) =>
-        desktopPreview(policy, 'screenshot', args, ctx, (rule) => `Capture screen of ${rule?.name ?? str(args, 'app') ?? 'the desktop'}`),
-      async handler(args) {
+      inputSchema: {
+        type: 'object',
+        properties: {
+          ...TARGET_PROPS,
+          save: SAVE_SCHEMA,
+          redact: REDACT_SCHEMA,
+          redactRelative: REDACT_RELATIVE_SCHEMA,
+          redactColor: REDACT_COLOR_SCHEMA,
+        },
+        additionalProperties: false,
+      },
+      preview: async (args, ctx) => {
+        const base = desktopPreview(policy, 'screenshot', args, ctx, (rule) => `Capture screen of ${rule?.name ?? str(args, 'app') ?? 'the desktop'}`);
+        const verdict = shotVerdict({
+          save: str(args, 'save'),
+          cwd: ctx.cwd,
+          source: 'desktop',
+          label: str(args, 'app'),
+          policy,
+          workspaceRoots: ctx.workspaceRoots,
+        });
+        return {
+          requiresApproval: base.requiresApproval || verdict.requiresApproval || !verdict.allowed,
+          summary: `${base.summary} → ${verdict.path}`,
+          reason: verdict.allowed ? `${base.reason}; saving to ${verdict.path}` : `${base.reason}; ${verdict.reason}`,
+        };
+      },
+      async handler(args, ctx) {
+        const masked = parseRedaction(args);
+        if (!masked.ok) return errorResult(masked.error);
         try {
           const shot = await controller.screenshot(target(args));
+          const redacted = masked.spec ? redactPng(shot.png, masked.spec) : undefined;
+          const png = redacted?.base64 ?? shot.png;
+          const saved = await saveShot({
+            data: png,
+            save: str(args, 'save'),
+            cwd: ctx.cwd,
+            source: 'desktop',
+            label: shot.window.title || str(args, 'app'),
+            policy,
+            workspaceRoots: ctx.workspaceRoots,
+          });
           return {
             content: JSON.stringify({
               captured: true,
@@ -474,8 +520,17 @@ export function desktopTools(deps: DesktopToolDeps): ToolDefinition[] {
               width: shot.width,
               height: shot.height,
               window: describe(shot.window),
+              redacted: redacted
+                ? { areas: redacted.painted, missed: redacted.missed, colour: masked.spec?.color || 'black' }
+                : null,
+              savedTo: saved.ok ? saved.path : null,
+              bytes: saved.ok ? saved.bytes : null,
+              saveError: saved.ok ? null : saved.error,
             }),
-            meta: { images: [{ mime: 'image/png', data: shot.png }] },
+            meta: {
+              images: [{ mime: 'image/png', data: png }],
+              ...(saved.ok ? { saved: saved.path } : {}),
+            },
           };
         } catch (err) {
           return denyPayload(err);

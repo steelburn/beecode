@@ -187,11 +187,13 @@ action to be allowed for that app, exactly like `click` and `invoke`.
 (`agent.workingDir`) plus `allowedRoots`. `writable: false` blocks all writes. Paths are
 resolved before comparison, so `..` escapes are rejected.
 
-The mutating file tools are `fs_write`, `fs_mkdir`, `fs_delete` and `fs_move`. A move is
+The mutating file tools are `fs_write`, `fs_mkdir`, `fs_delete`, `fs_move` and
+`fs_redact_image`. A move is
 evaluated twice — both the source and the destination must pass as writes — and neither end
 may be the workspace root. `fs_delete` refuses the workspace root too and needs
 `recursive: true` before it removes a directory, so a delete of `.` cannot wipe the
-workspace by accident.
+workspace by accident. `fs_redact_image` reads one PNG and writes another, so both ends are
+checked and the source is never overwritten unless the caller names it as the target.
 
 ## Audit trail
 

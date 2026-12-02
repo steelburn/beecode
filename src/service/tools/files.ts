@@ -1,9 +1,10 @@
 import type { Stats } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import type { ToolDefinition } from '../../shared/tools';
 import type { AuditLog } from '../audit';
 import type { PolicyEngine } from '../policy';
+import { parseRedaction, REDACT_COLOR_SCHEMA, REDACT_RELATIVE_SCHEMA, REDACT_SCHEMA, redactPng } from './redact';
 import { errorResult, jsonResult, num, requireStr, str } from './registry';
 
 interface FileToolDeps {
@@ -395,6 +396,89 @@ export function fileTools(deps: FileToolDeps): ToolDefinition[] {
           from: fromChecked.abs,
           to: toChecked.abs,
           kind: info.isDirectory() ? 'directory' : 'file',
+        });
+      },
+    },
+    {
+      name: 'fs_redact_image',
+      description:
+        'Mask parts of an existing PNG — a screenshot saved earlier — by painting solid boxes over the given areas. ' +
+        'The source file is never touched: the result goes to "<name>-redacted.png" beside it, or wherever `save` ' +
+        'points. Use it when the shot was taken without masking, or to produce a clean copy before sharing one. ' +
+        'Only 8-bit, non-interlaced PNGs can be edited; anything else is refused with the reason.',
+      mutating: true,
+      group: 'files',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'PNG to redact.' },
+          redact: REDACT_SCHEMA,
+          redactRelative: REDACT_RELATIVE_SCHEMA,
+          redactColor: REDACT_COLOR_SCHEMA,
+          save: {
+            type: 'string',
+            description: 'Output file or folder (default: next to the source as "<name>-redacted.png").',
+          },
+        },
+        required: ['path', 'redact'],
+        additionalProperties: false,
+      },
+      preview: (args) => ({
+        requiresApproval: true,
+        summary: `Mask ${Array.isArray(args.redact) ? args.redact.length : 0} area(s) of ${String(args.path ?? 'a PNG')}`,
+        reason: 'redacting writes a new image file',
+      }),
+      async handler(args, ctx) {
+        const masked = parseRedaction(args);
+        if (!masked.ok) return errorResult(masked.error);
+        if (!masked.spec) return errorResult('pass at least one redact rectangle — an empty list edits nothing');
+
+        const source = allowPath(policy, resolve(ctx.cwd, requireStr(args, 'path')), false, ctx, audit);
+        if (!source.ok) return errorResult(source.decision.reason, { denied: true });
+        let bytes: Buffer;
+        try {
+          bytes = await readFile(source.abs);
+        } catch (err) {
+          return errorResult(`could not read ${source.abs}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+
+        // Default output sits beside the source, so a redaction never overwrites the evidence.
+        const base = basename(source.abs, extname(source.abs));
+        const requested = (str(args, 'save') ?? '').trim();
+        const out = requested
+          ? resolve(ctx.cwd, requested)
+          : join(dirname(source.abs), `${base}-redacted.png`);
+        const photo = extname(out) ? out : join(out, `${base}-redacted.png`);
+        const target = allowPath(policy, photo, true, ctx, audit);
+        if (!target.ok) return errorResult(target.decision.reason, { denied: true });
+
+        let redacted;
+        try {
+          redacted = redactPng(bytes.toString('base64'), masked.spec);
+        } catch (err) {
+          return errorResult(err instanceof Error ? err.message : String(err));
+        }
+        try {
+          await mkdir(dirname(target.abs), { recursive: true });
+          await writeFile(target.abs, Buffer.from(redacted.base64, 'base64'));
+        } catch (err) {
+          return errorResult(`could not write ${target.abs}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        audit.record({
+          sessionId: ctx.sessionId,
+          action: 'file-write',
+          target: target.abs,
+          outcome: 'allowed',
+          detail: `redacted ${redacted.painted} area(s) of ${redacted.width}x${redacted.height}`,
+        });
+        return jsonResult({
+          source: source.abs,
+          path: target.abs,
+          width: redacted.width,
+          height: redacted.height,
+          areas: redacted.painted,
+          missed: redacted.missed,
+          bytes: Buffer.from(redacted.base64, 'base64').length,
         });
       },
     },

@@ -4,6 +4,45 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **A screenshot can be kept, not just looked at.** The two screenshot tools attached the PNG to
+  the conversation and nothing else: the model could look at a window or a page, and nobody ended
+  up with a file. `desktop_screenshot` and `browser_screenshot` now take an optional `save`
+  argument — a path ending in `.png` is used as the file, anything else is a folder and a
+  timestamped name (`2026-05-12-153000-desktop-notepad.png`) is generated inside it. Without
+  `save` the shot goes to `~/.beecode/screenshots/`, which is beeCode's own state and so needs no
+  approval; an explicit target resolves against the session folder and goes through
+  `PolicyEngine.evaluateFile`, so a save outside the allowed roots is refused with the policy's
+  reason instead of being silently redirected, and a save inside the workspace asks for approval
+  the way `fs_write` does. Both replies now name the file (`savedTo` in the `desktop_*` JSON, a
+  `saved:` line appended to the `browser_*` text), so a later step can quote a path or re-read it
+  instead of capturing the same pixels twice. Covered by `src/service/tools/shotFile.test.ts`.
+
+- **Screenshots can be masked, not just taken.** A capture of a real window is full of things
+  that must not travel — a customer name in a list, a token in a terminal, an address in a title
+  bar. Both screenshot tools now take `redact`: a list of `{x, y, width, height}` boxes (`[x, y,
+  w, h]` also works, and `redactRelative` reads the numbers as fractions of the image) which are
+  painted solid — black unless `redactColor` says otherwise — **before** the PNG is attached to
+  the conversation or written to disk. Masking only the saved file would still hand the model the
+  pixels the user asked to hide, and if masking fails the image is dropped rather than passed on
+  unmasked. Boxes are clipped to the image, and one that lands outside it entirely is reported
+  back (`missed`) so the agent fixes its numbers instead of believing it masked something. For a
+  shot already taken, `fs_redact_image` writes a masked copy (`<name>-redacted.png` beside the
+  source by default) and never overwrites the original; both ends go through the filesystem
+  policy and the new file is audited as a `file-write`. The work happens in `src/shared/png.ts`,
+  a small PNG codec over `node:zlib` — 8-bit non-interlaced only, with 16-bit, interlaced and
+  palette-less inputs refused by name — because the repo still ships zero runtime dependencies.
+  Covered by `src/shared/png.test.ts` and `src/service/tools/redact.test.ts`.
+
+- **A screenshot is a mutating tool now.** Both tools carried `mutating: false`: capturing is an
+  observation. They also write a PNG, so plan mode — which refuses mutating tools before any
+  approval prompt — was the one mode with a write nobody vetted: a plan-only turn could keep
+  capturing into `~/.beecode/screenshots/`, the one destination the file policy lets through without
+  a click. `desktop_screenshot` and `browser_screenshot` are now `mutating: true`, so plan mode
+  refuses them like any other write. Act mode is unchanged: the click still follows the app's
+  `screenshot` permission rule plus the policy verdict on the save path. `desktop_screenshot` stays in
+  `SUBAGENT_TOOL_ALLOWLIST` (a subagent may look at a window), with a comment saying why a mutating
+  tool is listed there.
+
 - **The composer no longer goes dead while the agent works.** Sending during a turn used to be
   impossible: `renderBusy` disabled the send button for the whole turn, so the only choices were
   to wait or press Stop. A message sent while a turn runs now **steers** it. `session.prompt`

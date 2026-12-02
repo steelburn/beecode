@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { defaultPolicy } from '../../shared/defaults';
+import { decodePng, encodePng } from '../../shared/png';
 import type { ToolContext, ToolDefinition, ToolResult } from '../../shared/tools';
 import { AuditLog } from '../audit';
 import { PolicyEngine } from '../policy';
@@ -68,9 +69,9 @@ async function pathExists(path: string): Promise<boolean> {
   }
 }
 
-test('the three filesystem tools are workspace-scoped and mutating', async (t) => {
+test('the four filesystem tools are workspace-scoped and mutating', async (t) => {
   const h = await harness(t);
-  for (const name of ['fs_mkdir', 'fs_delete', 'fs_move']) {
+  for (const name of ['fs_mkdir', 'fs_delete', 'fs_move', 'fs_redact_image']) {
     const tool = h.tools.get(name);
     assert.ok(tool, `${name} is registered`);
     assert.equal(tool.mutating, true);
@@ -172,4 +173,48 @@ test('fs_move refuses a destination outside the workspace', async (t) => {
   assert.equal(data.denied, true);
   assert.match(result.content, /outside the workspace/);
   assert.equal(await pathExists(join(h.workspace, 'keep.txt')), true);
+});
+
+test('fs_redact_image paints the given areas and leaves the source untouched', async (t) => {
+  const h = await harness(t);
+  const original = encodePng({ width: 8, height: 6, channels: 3, data: Buffer.alloc(8 * 6 * 3, 0xff) });
+  const shot = join(h.workspace, 'shot.png');
+  await writeFile(shot, original);
+
+  const { result, data } = await call(h, 'fs_redact_image', { path: 'shot.png', redact: [[0, 0, 4, 4]] });
+  assert.ok(!result.failed, result.content);
+  assert.equal(data.areas, 1);
+  assert.equal(data.missed, 0);
+  const out = String(data.path);
+  assert.match(out, /shot-redacted\.png$/);
+
+  const painted = decodePng(await readFile(out));
+  assert.equal(painted.channels, 3);
+  const at = (x: number, y: number): number[] => {
+    const start = (y * painted.width + x) * 3;
+    return Array.from(painted.data.subarray(start, start + 3));
+  };
+  assert.deepEqual(at(1, 1), [0, 0, 0], "inside the box is painted black");
+  assert.deepEqual(at(5, 5), [255, 255, 255], "outside the box keeps its pixels");
+  assert.equal((await readFile(shot)).equals(original), true, "the source file is byte-identical");
+});
+
+test('fs_redact_image refuses a non-PNG source and a save target outside the workspace', async (t) => {
+  const h = await harness(t);
+  await writeFile(join(h.workspace, 'note.txt'), 'hello');
+
+  const notPng = await call(h, 'fs_redact_image', { path: 'note.txt', redact: [[0, 0, 1, 1]] });
+  assert.equal(notPng.result.failed, true);
+  assert.match(notPng.result.content, /PNG/i);
+
+  const shot = join(h.workspace, 'shot.png');
+  await writeFile(shot, encodePng({ width: 4, height: 4, channels: 3, data: Buffer.alloc(4 * 4 * 3, 0x80) }));
+  const escape = await call(h, 'fs_redact_image', {
+    path: 'shot.png',
+    redact: [[0, 0, 2, 2]],
+    save: join(h.root, 'out.png'),
+  });
+  assert.equal(escape.result.failed, true);
+  assert.equal(await pathExists(join(h.root, 'out.png')), false);
+  assert.equal(await pathExists(join(h.workspace, 'shot-redacted.png')), false);
 });

@@ -78,5 +78,7 @@ export function paths() {
     sessions: join(home, 'sessions'),
     logs: join(home, 'logs'),
     plugins: join(home, 'plugins'),
+    /** Where `desktop_screenshot` and `browser_screenshot` keep their PNGs. */
+    screenshots: join(home, 'screenshots'),
   };
 }

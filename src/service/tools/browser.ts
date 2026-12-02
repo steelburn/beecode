@@ -15,6 +15,9 @@ import type { ToolContext, ToolDefinition, ToolResult } from '../../shared/tools
 import { BrowserController, formatSnapshot } from '../browser/controller';
 import type { PolicyEngine } from '../policy';
 import { errorResult, num, requireStr, str } from './registry';
+import { parseRedaction, REDACT_COLOR_SCHEMA, REDACT_RELATIVE_SCHEMA, REDACT_SCHEMA, redactPng } from './redact';
+import type { RedactionSpec } from './redact';
+import { SAVE_SCHEMA, saveShot, shotVerdict } from './shotFile';
 
 export interface BrowserToolDeps {
   controller: BrowserController;
@@ -82,6 +85,68 @@ export function browserTools(deps: BrowserToolDeps): ToolDefinition[] {
     tool: string,
     params: BrowserExecParams,
   ): Promise<ToolResult> => render(await controller.exec(ctx.sessionId, tool, params));
+
+  /**
+   * Paint the masking rectangles onto the PNG the dock captured, replacing the original.
+   * `meta.screenshot` is what the conversation shows, so masking only the saved file would
+   * still hand the model the pixels the user asked to hide. If masking fails, the image is
+   * dropped rather than passed on unmasked — the caller asked for it to be hidden.
+   */
+  const mask = (result: ToolResult, spec: RedactionSpec): ToolResult => {
+    const shot = typeof result.meta?.screenshot === 'string' ? result.meta.screenshot : '';
+    if (!shot) return result;
+    try {
+      const redacted = redactPng(shot, spec);
+      const { screenshot: _dropped, ...rest } = result.meta ?? {};
+      const missed = redacted.missed ? `, ${redacted.missed} fell outside the image` : '';
+      return {
+        ...result,
+        content:
+          `${result.content}\nmasked ${redacted.painted} area(s)${missed} on ${redacted.width}x${redacted.height} ` +
+          `(${spec.color || 'black'})`,
+        meta: { ...rest, screenshot: `data:image/png;base64,${redacted.base64}`, redacted: redacted.painted },
+      };
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      const { screenshot: _dropped, ...rest } = result.meta ?? {};
+      return {
+        ...result,
+        content: `${result.content}\nthe capture could not be masked (${why}), so it is not shown`,
+        meta: { ...rest, redactError: why },
+      };
+    }
+  };
+
+  const keep = async (
+    result: ToolResult,
+    args: Record<string, unknown>,
+    ctx: ToolContext,
+  ): Promise<ToolResult> => {
+    const dataUrl = typeof result.meta?.screenshot === 'string' ? result.meta.screenshot : '';
+    if (!dataUrl) return result;
+    const saved = await saveShot({
+      data: dataUrl,
+      save: str(args, 'save'),
+      cwd: ctx.cwd,
+      source: 'browser',
+      label: str(args, 'tabId') || 'page',
+      policy,
+      workspaceRoots: ctx.workspaceRoots,
+    });
+    if (!saved.ok) {
+      return {
+        ...result,
+        content: `${result.content}\nshot not saved: ${saved.error}`,
+        meta: { ...result.meta, saveError: saved.error },
+      };
+    }
+    const kilobytes = Math.max(1, Math.round(saved.bytes / 1024));
+    return {
+      ...result,
+      content: `${result.content}\nsaved: ${saved.path} (${kilobytes} KB PNG)`,
+      meta: { ...result.meta, saved: saved.path },
+    };
+  };
 
   return [
     {
@@ -286,20 +351,49 @@ export function browserTools(deps: BrowserToolDeps): ToolDefinition[] {
     },
     {
       name: 'browser_screenshot',
-      description: 'Capture the visible page as a PNG (for canvas or image-heavy pages the text snapshot cannot describe).',
-      mutating: false,
+      description:
+        'Capture the visible page as a PNG (for canvas or image-heavy pages the text snapshot cannot describe), attach ' +
+        'it to the conversation and save the PNG to disk. Pass `redact` to mask private areas — names, addresses, ' +
+        'tokens — and the mask is applied before the image is shown or written, so the original pixels never travel. ' +
+        'Pass `save` to choose the file or the folder; without it the shot lands in beeCode\'s own screenshots folder. ' +
+        'The reply names the saved path — quote it when the user asks for a picture of the page.',
+      // The capture only observes, but the PNG is written to disk: plan mode must not shoot.
+      mutating: true,
       group: 'browser',
       inputSchema: {
         type: 'object',
         properties: {
           tabId: { type: 'string', description: 'Tab to capture (defaults to the active tab).' },
+          save: SAVE_SCHEMA,
+          redact: REDACT_SCHEMA,
+          redactRelative: REDACT_RELATIVE_SCHEMA,
+          redactColor: REDACT_COLOR_SCHEMA,
         },
         additionalProperties: false,
+      },
+      preview: async (args, ctx) => {
+        const verdict = shotVerdict({
+          save: str(args, 'save'),
+          cwd: ctx.cwd,
+          source: 'browser',
+          label: str(args, 'tabId'),
+          policy,
+          workspaceRoots: ctx.workspaceRoots,
+        });
+        return {
+          requiresApproval: verdict.requiresApproval || !verdict.allowed,
+          summary: `Capture the page as a PNG → ${verdict.path}`,
+          reason: verdict.allowed ? `saving to ${verdict.path}` : verdict.reason,
+        };
       },
       async handler(args, ctx) {
         const blocked = unavailable(controller);
         if (blocked) return blocked;
-        return run(ctx, 'browser_screenshot', { action: 'screenshot', tabId: str(args, 'tabId') });
+        const masked = parseRedaction(args);
+        if (!masked.ok) return errorResult(masked.error);
+        const captured = await run(ctx, 'browser_screenshot', { action: 'screenshot', tabId: str(args, 'tabId') });
+        if (captured.failed) return captured;
+        return keep(masked.spec ? mask(captured, masked.spec) : captured, args, ctx);
       },
     },
     {

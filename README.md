@@ -146,11 +146,24 @@ A loopback Base URL (Ollama, LM Studio) may still run keyless.
 | See the desktop | `desktop_list_windows`, `desktop_ui_tree`, `desktop_screenshot` |
 | Start and focus apps | `desktop_launch`, `desktop_focus`, `desktop_close` |
 | Drive a UI | `desktop_invoke`, `desktop_set_value`, `desktop_type`, `desktop_hotkey` |
-| Work with files | `fs_list`, `fs_read`, `fs_write`, `fs_search`, `fs_mkdir`, `fs_delete`, `fs_move` |
+| Work with files | `fs_list`, `fs_read`, `fs_write`, `fs_search`, `fs_mkdir`, `fs_delete`, `fs_move`, `fs_redact_image` |
 | Run allow-listed commands | `shell_run` |
 | Browse the web (sandboxed, AI cursor) | `browser_open`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_key`, `browser_scroll`, `browser_wait`, `browser_tabs`, `browser_screenshot`, `browser_user_agent`, `browser_close` |
 | Delegate | `subagent_delegate`, `agents_list`, `subagent_list`, `subagent_cancel` |
 | Remember | `todo_write` / `todo_read`, `memory_write` / `memory_read`, `ask_user` |
+
+A screenshot can be kept. `desktop_screenshot` (a permitted window) and `browser_screenshot`
+(the internal browser) both attach the PNG to the conversation and write it to disk: pass `save`
+with a file (`shot.png`) or a folder and the shot lands there, otherwise it goes to
+`~/.beecode/screenshots/` under a timestamped name. The reply names the file, so the agent can
+quote a path instead of capturing the same thing twice. A `save` outside the policy's allowed
+roots is refused — the capture itself still succeeds and the refusal is reported next to it.
+Both tools also take `redact`, a list of boxes painted solid over the image **before** it is
+attached or saved, so private rows in a table or a token in a terminal never reach the model or
+the file; `fs_redact_image` does the same to a PNG that is already on disk, writing a
+`-redacted.png` copy beside it and leaving the original alone. Both screenshot tools are
+`mutating`, because a capture writes a file: plan mode refuses them instead of filling the
+screenshots folder while it only plans.
 
 ### Switching tools off
 
