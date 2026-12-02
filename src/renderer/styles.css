@@ -1582,10 +1582,10 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
 .slate-gallery-head h3 { margin: 0 0 4px; font-size: 14px; }
 .slate-gallery-head p { margin: 0 0 14px; color: var(--text-faint); font-size: 12px; }
 .slate-gallery-list {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px;
 }
 .slate-tile {
-  display: flex; flex-direction: column; gap: 8px;
+  display: flex; flex-direction: column; gap: 8px; min-width: 0;
   border: 1px solid var(--line); border-radius: 10px; background: var(--bg-raised);
   padding: 12px;
 }
@@ -1596,8 +1596,16 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
   color: var(--text-faint); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px;
 }
 .slate-tile-meta { margin: 0; color: var(--text-faint); font-size: 12px; }
-.slate-tile-actions { display: flex; align-items: center; gap: 8px; margin-top: auto; }
-.slate-version { font-size: 12px; }
+.slate-tile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+}
+.slate-tile-actions .btn,
+.slate-tile-actions select { flex: 0 0 auto; white-space: nowrap; }
+.slate-version { font-size: 12px; max-width: 150px; }
 .slate-remove { margin-left: auto; }
 .slate-gallery-empty { color: var(--text-faint); font-size: 13px; }
 .slate-gallery-error { color: var(--danger-text); font-size: 13px; }
@@ -1626,6 +1634,7 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
 .slate-row-promote,
 .slate-promote {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 6px 8px;
@@ -2467,7 +2476,7 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
   padding: 5px 7px; resize: vertical; min-height: 30px;
 }
 .slate-live-origins:disabled { opacity: 0.5; }
-.slate-live-actions { display: flex; align-items: center; gap: 8px; }
+.slate-live-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .slate-live-error { color: var(--danger); font-size: 12px; }
 
 /* The rail foot carries one badge, and only while an installer to replace this build exists:

@@ -4,6 +4,12 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **A slate tile keeps its buttons inside the card.** The gallery card was 260px wide while its
+  action row — Open, the version picker, Diff, Remove, Promote — is wider than that, so the row
+  spilled across the card border and "Open v3" broke onto two lines. Tiles are now 340px wide,
+  the action rows wrap instead of overflowing, and their buttons and selects never break
+  mid-label, so the promote form and the live Run row stay inside the card at any gallery
+  width (`src/renderer/styles.css`).
 - **A session can be forked, and the fork shows up as a thread of its parent.** A conversation
   that had gone one way could only be continued or abandoned, so asking "what if we had done
   it differently" meant rebuilding the context by hand. The ⑂ button beside a session in the
