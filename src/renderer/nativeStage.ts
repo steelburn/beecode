@@ -79,6 +79,75 @@ export function stageCovered(rect: StageBox | null | undefined, own: Element | n
 }
 
 /** Watch one native page's box for moves and covers until `stop()`. */
+/** A page narrower than this has nothing left to show: it stands down instead of shrinking. */
+const MIN_FREE_W = 200;
+
+/** A floating side sheet in window coordinates — the strip of workspace a native page must give up. */
+export interface SheetBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * The part of `rect` that a floating side sheet leaves free.
+ *
+ * The right panel, unpinned, is not part of the grid: it slides *over* the workspace. A
+ * `WebContentsView` is painted above the renderer, so a page under the sheet is painted on top
+ * of the sheet — it slides out and nothing of it can be seen or clicked, and no `z-index` can
+ * lift it. The only cure is to give the sheet's strip up from the page side, which is what this
+ * does: keep the wider side, and stand the page down when almost nothing of it would be left.
+ */
+export function stageFreeBox(
+  rect: StageBox | null | undefined,
+  sheet: SheetBox | null,
+): StageBox | null {
+  if (!rect || !sheet) return rect ?? null;
+  const right = rect.left + rect.width;
+  const sheetRight = sheet.left + sheet.width;
+  if (sheetRight <= rect.left || sheet.left >= right) return rect;
+  const overlapY =
+    Math.min(rect.top + rect.height, sheet.top + sheet.height) - Math.max(rect.top, sheet.top);
+  if (!(overlapY > 0)) return rect;
+  const keepLeft = sheet.left - rect.left;
+  const keepRight = right - sheetRight;
+  if (Math.max(keepLeft, keepRight) < MIN_FREE_W) return null;
+  return keepLeft >= keepRight
+    ? { left: rect.left, top: rect.top, width: keepLeft, height: rect.height }
+    : { left: sheetRight, top: rect.top, width: keepRight, height: rect.height };
+}
+
+/**
+ * The unpinned side sheet's resting box, or `null` while it is in the grid, hidden or tucked
+ * away. A sheet caught mid-slide counts as out, at the place it will come to rest: the page
+ * then gives the strip up once, instead of reflowing on every frame of the animation.
+ */
+export function floatingSheet(doc: Document = document): SheetBox | null {
+  if (!doc.querySelector('.app.panel-float')) return null;
+  const panel = doc.getElementById('panel');
+  if (!panel) return null;
+  const style = getComputedStyle(panel);
+  if (style.display === 'none' || style.visibility === 'hidden') return null;
+  const rect = panel.getBoundingClientRect();
+  if (!(rect.width >= 1) || !(rect.height >= 1)) return null;
+  const view = doc.defaultView ?? window;
+  const left = rect.left - translateX(style.transform);
+  // Tucked away: the sheet sits off the window edge and covers nothing.
+  if (left >= view.innerWidth || left + rect.width <= 0) return null;
+  return { left, top: rect.top, width: rect.width, height: rect.height };
+}
+
+/** Horizontal offset of a `transform`, so a sliding sheet can be read where it comes to rest. */
+function translateX(transform: string): number {
+  if (!transform || transform === 'none') return 0;
+  try {
+    return new DOMMatrixReadOnly(transform).m41;
+  } catch {
+    return 0;
+  }
+}
+
 export function watchStage(opts: StageOptions): StageWatcher {
   let frame = 0;
   /** The last rectangle handed to main, keyed so a frame that changes nothing costs nothing. */
@@ -87,7 +156,9 @@ export function watchStage(opts: StageOptions): StageWatcher {
     frame = 0;
     if (opts.hidden?.() === true) return;
     frame = requestAnimationFrame(sample);
-    const rect = opts.rect();
+    // A floating side sheet is painted above this page, not under it, so the page keeps only
+    // the strip the sheet leaves free — or stands down altogether.
+    const rect = stageFreeBox(opts.rect(), floatingSheet());
     const next = stageBoundsOf(rect, stageCovered(rect, opts.own()));
     const key = `${next.x},${next.y},${next.width},${next.height}`;
     if (key === sent) return;

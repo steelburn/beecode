@@ -1,7 +1,7 @@
 import type { BrowserBounds, BrowserPanelApi, BrowserState } from '../shared/browser';
 import { activeTabPosition, middleClickClosesTab, tabLabel, tabsSignature } from './browserTabs';
 import { clear, h } from './dom';
-import { stageBoundsOf, stageCovered } from './nativeStage';
+import { floatingSheet, stageBoundsOf, stageCovered, stageFreeBox } from './nativeStage';
 
 /**
  * The renderer half of the internal browser.
@@ -121,15 +121,19 @@ export function mountBrowserDock(host: HTMLElement, api: BrowserPanelApi): Brows
    * that matters: an overlay that covers the dock covers its centre, while a corner chip
    * (the download note, a toast) does not and must not blank the page.
    */
-  const isOccluded = (rect: DOMRect): boolean => stageCovered(rect, host);
+  const isOccluded = (rect: { left: number; top: number; width: number; height: number }): boolean =>
+    stageCovered(rect, host);
 
   /** Report the reserved rectangle to main; only meaningful while the dock is on screen. */
   const sendBounds = (): void => {
     if (!shown) return;
-    const rect = surface.getBoundingClientRect();
+    const frame = surface.getBoundingClientRect();
+    // The unpinned side sheet slides over the workspace and this view is painted above the
+    // renderer, so the page keeps only the strip the sheet leaves free.
+    const rect = stageFreeBox(frame, floatingSheet());
     // Minimized, or covered by an overlay: a zero rect detaches the view. Returning without
     // reporting would leave the page painted on top of the chat — or of the dialog.
-    const detached = rect.width < 1 || rect.height < 1 || isOccluded(rect);
+    const detached = !rect || frame.width < 1 || frame.height < 1 || isOccluded(rect);
     reported = stageBoundsOf(rect, detached);
     api.setBounds(reported);
   };

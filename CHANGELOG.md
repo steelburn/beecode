@@ -4,6 +4,20 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **The slide-out side panel is painted over the browser, not behind it.** Unpinning the right
+  panel takes it out of the grid, so it slides *over* the workspace — but the internal browser and
+  the slate live pages are `WebContentsView`s, which the compositor paints above the renderer. The
+  sheet therefore went behind the browser page: nothing in the DOM could lift it (`z-index` does
+  not apply to a native view). The page now gives the sheet's strip up instead: the rectangle
+  reported to the host is the part of the pane the sheet leaves free, keeping the wider side and
+  standing the page down when almost nothing would be left (under 200px, the zero rectangle that
+  detaches the view). It is read from the sheet's resting place rather than the mid-slide
+  transform, so the page reflows once as the sheet comes out instead of on every frame of the
+  animation, and it widens back when the sheet tucks away. Gated in smoke
+  (`sheetOverPageOk`): with the panel floating over an open page, the painted rectangle must not
+  intersect the sheet and must still be at least 200px wide
+  (`src/renderer/nativeStage.ts`, `src/renderer/browserDock.ts`).
+
 - **The input cannot be pushed out of the window by the browser dock.** "Maximized" was a pixel
   height measured against the dock's *siblings*, which used to include the composer — now the
   composer lives at the foot of the chat column, so the reserve was measured against the wrong

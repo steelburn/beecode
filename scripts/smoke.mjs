@@ -411,6 +411,14 @@ const dockBoundsOk =
   dockBounds.backAtBase === true &&
   dockBounds.dialogDetached === true &&
   dockBounds.dialogClosedTracked === true;
+// The unpinned side sheet slides over the workspace; the native page must give its strip up
+// rather than paint on top of it (a WebContentsView is drawn above the renderer).
+const sheetOverPage = report.browser?.sheetOverPage ?? {};
+const sheetOverPageOk =
+  sheetOverPage.floating === true &&
+  sheetOverPage.overlapsPage === true &&
+  sheetOverPage.paintedUnderSheet === 0 &&
+  sheetOverPage.ok === true;
 const slateLiveBoundsOk =
   slateLiveBounds.movedTracked === true &&
   slateLiveBounds.coveredStandsDown === true &&
@@ -617,6 +625,7 @@ const ok =
   tabsFitOk &&
   tabMenuOk &&
   dockBoundsOk &&
+  sheetOverPageOk &&
   slateLiveBoundsOk &&
   railOk &&
   terminalOk &&
@@ -659,6 +668,8 @@ if (!tabMenuOk) {
 }
 if (!dockBoundsOk)
   console.error(`[smoke] browser dock bounds check failed: ${JSON.stringify(dockBounds)}`);
+if (!sheetOverPageOk)
+  console.error(`[smoke] side sheet over the page check failed: ${JSON.stringify(sheetOverPage)}`);
 if (!slateLiveBoundsOk)
   console.error(`[smoke] slate live bounds check failed: ${JSON.stringify(slateLiveBounds)}`);
 if (!tabsFitOk)

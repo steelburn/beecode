@@ -5,7 +5,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { stageBoundsOf, stageCovered, watchStage } from './nativeStage';
+import { stageBoundsOf, stageCovered, stageFreeBox, watchStage } from './nativeStage';
 
 /** The globals the watcher touches, faked so a frame can be pumped by hand. */
 interface FrameLoop {
@@ -16,17 +16,34 @@ interface FrameLoop {
   restore(): void;
 }
 
-function frameLoop(): FrameLoop {
+function frameLoop(sheet?: { left: number; top: number; width: number; height: number }): FrameLoop {
   const store = globalThis as unknown as Record<string, unknown>;
   const saved = new Map<string, unknown>([
     ['document', store.document],
     ['requestAnimationFrame', store.requestAnimationFrame],
     ['cancelAnimationFrame', store.cancelAnimationFrame],
+    ['getComputedStyle', store.getComputedStyle],
   ]);
   let next = 1;
   const waiting = new Map<number, () => void>();
   let hit: unknown = null;
-  store.document = { elementFromPoint: () => hit };
+  // Only a test that asks for one gets a floating side sheet to clip the page against.
+  const panel = sheet
+    ? {
+        getBoundingClientRect: () => ({
+          ...sheet,
+          right: sheet.left + sheet.width,
+          bottom: sheet.top + sheet.height,
+        }),
+      }
+    : null;
+  store.getComputedStyle = () => ({ display: 'block', visibility: 'visible', transform: 'none' });
+  store.document = {
+    elementFromPoint: () => hit,
+    querySelector: () => (sheet ? {} : null),
+    getElementById: () => panel,
+    defaultView: { innerWidth: 1400 },
+  };
   store.requestAnimationFrame = (callback: () => void): number => {
     const id = next;
     next += 1;
@@ -159,6 +176,56 @@ test('a pane that left the document ends the watch', () => {
     dom.tick();
     dom.tick();
     assert.deepEqual(seen, ['100']);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('a page gives the floating side sheet its strip up instead of painting over it', () => {
+  const page = { left: 240, top: 60, width: 900, height: 700 };
+  const sheet = { left: 1000, top: 0, width: 360, height: 800 };
+
+  // The sheet slides over the right of the page: the page keeps everything to its left.
+  assert.deepEqual(stageFreeBox(page, sheet), { left: 240, top: 60, width: 760, height: 700 });
+
+  // Beside the page (tucked out, or a wider window) nothing is taken from it.
+  assert.deepEqual(stageFreeBox(page, { ...sheet, left: 1400, width: 200 }), page);
+  // Nor when it does not overlap vertically.
+  assert.deepEqual(stageFreeBox(page, { ...sheet, top: -400, height: 300 }), page);
+  // Pinned: the sheet is a grid column, so no clipping applies.
+  assert.deepEqual(stageFreeBox(page, null), page);
+
+  // A sheet pinned to the left keeps the right-hand part instead.
+  assert.deepEqual(stageFreeBox(page, { left: 0, top: 0, width: 500, height: 800 }), {
+    left: 500,
+    top: 60,
+    width: 640,
+    height: 700,
+  });
+
+  // Covered down to a sliver: nothing worth painting, so the page stands down entirely.
+  assert.equal(stageFreeBox(page, { left: 400, top: 0, width: 900, height: 800 }), null);
+  // And a page that was never there stays absent.
+  assert.equal(stageFreeBox(null, sheet), null);
+});
+
+test('a page under the floating side sheet reports only the strip the sheet leaves free', () => {
+  // The sheet rests at 1040..1400 in a 1400px window. The page underneath gives its right strip
+  // up, because a native view would otherwise be painted on top of the sheet.
+  const dom = frameLoop({ left: 1040, top: 0, width: 360, height: 800 });
+  try {
+    const own = element();
+    const seen: string[] = [];
+    const watcher = watchStage({
+      rect: () => ({ left: 240, top: 60, width: 900, height: 700 }),
+      own: () => own,
+      report: (bounds) => seen.push(`${bounds.x},${bounds.y},${bounds.width},${bounds.height}`),
+    });
+    dom.show(own);
+    watcher.start();
+    dom.tick();
+    assert.deepEqual(seen, ['240,60,800,700']);
+    watcher.stop();
   } finally {
     dom.restore();
   }

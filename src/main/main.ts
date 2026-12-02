@@ -1993,6 +1993,69 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
         dialogClosedTracked: tracksDock(afterDialog),
       };
 
+      // The unpinned side sheet slides *over* the workspace, and this page is painted above the
+      // renderer: the page has to give the sheet's strip up, or the sheet comes out behind the
+      // browser, invisible and impossible to click.
+      const sheetStep = (await win.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const app = document.getElementById('app');
+        const pin = document.getElementById('panel-pin');
+        const toggle = document.getElementById('toggle-panel');
+        if (!app || !pin || !toggle) return { missing: true };
+        const round = (r) => (r ? {
+          x: Math.round(r.left), y: Math.round(r.top),
+          width: Math.round(r.width), height: Math.round(r.height),
+        } : null);
+        // Unpinned, the panel leaves the grid and slides over the workspace.
+        if (!app.classList.contains('panel-float')) pin.click();
+        await wait(90);
+        if (app.classList.contains('panel-hidden')) toggle.click();
+        await wait(460);
+        return {
+          floating: app.classList.contains('panel-float'),
+          sheet: round(document.getElementById('panel')?.getBoundingClientRect()),
+          surface: round(document.querySelector('.browser-surface')?.getBoundingClientRect()),
+        };
+      })()`)) as {
+        missing?: boolean;
+        floating?: boolean;
+        sheet?: { x: number; y: number; width: number; height: number } | null;
+        surface?: { x: number; y: number; width: number; height: number } | null;
+      };
+
+      type Rect = { x: number; y: number; width: number; height: number };
+      const overlapOf = (a?: Rect | null, b?: Rect | null): number => {
+        if (!a || !b || !(a.width > 0) || !(b.width > 0)) return 0;
+        const w = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+        const h = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+        return w > 0 && h > 0 ? w * h : 0;
+      };
+      const paintedUnderSheet = dockHost.boundsNow();
+      browser.sheetOverPage = {
+        floating: sheetStep.floating === true,
+        sheet: sheetStep.sheet ?? null,
+        surface: sheetStep.surface ?? null,
+        painted: paintedUnderSheet,
+        // The sheet must genuinely be over the page, or this gate proves nothing.
+        overlapsPage: overlapOf(sheetStep.surface, sheetStep.sheet) > 0,
+        paintedUnderSheet: overlapOf(paintedUnderSheet, sheetStep.sheet),
+        // The page keeps a usable strip the sheet does not cover — or stands down entirely.
+        ok:
+          sheetStep.floating === true &&
+          overlapOf(sheetStep.surface, sheetStep.sheet) > 0 &&
+          overlapOf(paintedUnderSheet, sheetStep.sheet) === 0 &&
+          (paintedUnderSheet.width === 0 || paintedUnderSheet.width >= 200),
+      };
+      // Back to a pinned panel for whatever runs next.
+      await win.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const app = document.getElementById('app');
+        const pin = document.getElementById('panel-pin');
+        if (pin && app?.classList.contains('panel-float')) pin.click();
+        await wait(150);
+        return true;
+      })()`);
+
       // The same two cases for a live slate page, driven straight at the host: that is the half
       // which decides where the view is painted, and the renderer half is the shared rectangle
       // watcher the dock gate above already exercises. The page cannot stay attached here — the
