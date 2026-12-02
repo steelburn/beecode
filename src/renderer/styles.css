@@ -545,6 +545,8 @@ body.dragging-split { cursor: col-resize; user-select: none; }
 }
 .cwd::before { content: '📁 '; opacity: .65; }
 .cwd:hover, .cwd:focus-visible { color: var(--amber); outline: none; }
+/* A draft's chip opens the workspace menu, so it advertises itself as a menu. */
+.cwd[data-mode='draft']::after { content: ' ▾'; opacity: .6; }
 .topbar-controls {
   display: flex; align-items: center; justify-content: flex-end;
   gap: 10px; flex: 0 1 auto; min-width: 0;
@@ -1394,6 +1396,14 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.workspace-menu-label {
+  padding: 8px 8px 2px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.45;
 }
 
 .workspace-menu-item {

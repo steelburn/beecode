@@ -4,6 +4,13 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **New Session (+) asks where the session starts.** The button no longer creates a session
+  outright: it opens a draft whose folder chip offers the workspace on screen (the default),
+  a workspace opened earlier, or a folder for this session only. Skip the chip and just start
+  typing and the session is created on the first prompt in the currently opened workspace, as
+  before. Ctrl+N takes the same path, and a new session now honours the folder a draft pointed
+  at instead of always using the workspace root. The agent mode and the model picked while the
+  session is still a draft are carried into it instead of being ignored.
 - **A live slate is no longer capped at 200 submissions.** `SLATE_SUBMIT_LIMITS.submissions`
   is now `0` — a default, not a ceiling — so the in-app sink accepts until it refuses, the
   same model the packaged archive already used (`--max`, default none). A slate that wants a

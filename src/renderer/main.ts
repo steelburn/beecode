@@ -67,7 +67,7 @@ import {
 import type { FsChange, ModelCatalog } from '../shared/protocol';
 import { mountMainArea, type MainArea } from './mainArea';
 import { initSplit, type Split } from './split';
-import { groupSessions, threadSessions, workspaceKey } from './sessionGroups';
+import { groupSessions, threadSessions, workspaceKey, workspaceLabel } from './sessionGroups';
 import {
   BROWSER_TAB,
   CHAT_TAB,
@@ -236,6 +236,8 @@ interface State {
   todos: TodoItem[];
   /** Last directory the user picked; new sessions start there. */
   lastCwd?: string;
+  /** Model chosen before the session exists; session.create consumes it. */
+  draftModel?: { presetId: string; modelName?: string };
   entries: TranscriptEntry[];
   /** Absolute paths attached to the next prompt; cleared once it is sent. */
   attachments: string[];
@@ -703,9 +705,14 @@ function bindUi(): void {
     void api.invoke('session.abort', { sessionId: state.current.id });
   });
 
-  els.newSession.addEventListener('click', () => void newSession());
+  els.newSession.addEventListener('click', () => startSessionDraft());
 
-  els.cwd.addEventListener('click', () => void changeWorkingDirectory());
+  els.cwd.addEventListener('click', () => {
+    // A draft has no session yet, so the chip answers "where does it start?" instead of
+    // moving a working directory that does not exist.
+    if (state.current) void changeWorkingDirectory();
+    else toggleSessionWorkspaceMenu();
+  });
 
   els.restart.addEventListener('click', async () => {
     setHint('restarting agent service…');
@@ -715,9 +722,11 @@ function bindUi(): void {
   });
 
   els.modeSelect.addEventListener('change', async () => {
-    if (!state.current) return;
     const mode = els.modeSelect.value as SessionSnapshot['mode'];
     rememberMode(mode);
+    // A draft has no session to retune, but session.create reads rememberedMode(), so the
+    // choice still reaches the session the first prompt creates.
+    if (!state.current) return;
     syncModeHint();
     // A label cannot carry the difference between "asks first" and "does not ask", so
     // say it once, in the line that already explains what the app is doing.
@@ -730,8 +739,14 @@ function bindUi(): void {
   // shows interest in the list (and again after the TTL) rather than on every render.
   els.modelSelect.addEventListener('pointerdown', () => void loadModelCatalog());
   els.modelSelect.addEventListener('change', async () => {
-    if (!state.current) return;
     const choice = parseModelValue(els.modelSelect.value);
+    if (!state.current) {
+      // Nothing to retune yet: keep the pick for the session the first prompt creates.
+      state.draftModel = choice;
+      const picked = labelForValue(modelPickerGroups(), els.modelSelect.value);
+      setHint(`${picked ?? choice.modelName ?? choice.presetId} will answer this new session.`);
+      return;
+    }
     try {
       // The service re-runs the loop against the newly picked model and answers with the
       // summary, so the rail and the top bar agree without a second round trip.
@@ -813,7 +828,8 @@ function bindUi(): void {
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
       event.preventDefault();
-      void newSession();
+      // Same as the + button: point the session somewhere, or just start typing.
+      startSessionDraft();
       return;
     }
     // Esc closes whatever the top layer is — the dialog first, then the drawer.
@@ -855,12 +871,83 @@ async function newSession(): Promise<void> {
     paintWorkspaceGate();
     return;
   }
-  // A new session starts in the workspace; a per-session directory change stays opt-in.
-  const cwd = state.workspace.root;
-  const snapshot = await api.invoke('session.create', { cwd, mode: rememberedMode() });
+  // A draft can point the session at another folder before it exists — the folder chip
+  // seeds `lastCwd`; without one it starts in the workspace the window is open on.
+  const cwd = state.lastCwd || state.workspace.root;
+  const draft = state.draftModel;
+  state.draftModel = undefined;
+  const snapshot = await api.invoke('session.create', {
+    cwd,
+    mode: rememberedMode(),
+    ...(draft ? { model: draft.presetId } : {}),
+  });
   state.sessions = await api.invoke('session.list', {});
   await openSession(snapshot.id);
+  if (draft?.modelName) {
+    // The picker can point inside a preset; create only carries the preset itself.
+    const summary = await api.invoke('session.setModel', {
+      sessionId: snapshot.id,
+      model: draft.presetId,
+      modelName: draft.modelName,
+    });
+    const opened = state.current;
+    if (opened) {
+      opened.model = summary.model;
+      opened.modelName = summary.modelName;
+      selectCurrentModel();
+    }
+  }
   els.input.focus();
+}
+
+/**
+ * Put the window in "new session" state without creating the session yet.
+ *
+ * The + button lands here instead of opening a session immediately: which folder the new
+ * session works in is a decision (the workspace on screen, a folder opened earlier, or a
+ * folder for this session only) and the draft is where it can be made. Skipping it costs
+ * nothing — the first prompt creates the session in the workspace the window is open on
+ * (sendPrompt → newSession), which is exactly what the draft advertises.
+ */
+function startSessionDraft(): void {
+  // Nothing to draft until there is a folder to work in: the gate is the only action.
+  if (!state.workspace?.configured) {
+    paintWorkspaceGate();
+    return;
+  }
+  // The picker is what the user sees, so the draft carries its current value into the
+  // session the first prompt creates (session.create takes a preset id, nothing more).
+  const picked = els.modelSelect.value;
+  state.draftModel = picked ? parseModelValue(picked) : undefined;
+  state.current = undefined;
+  state.entries = [];
+  state.goal = undefined;
+  state.todos = [];
+  state.approval = undefined;
+  clearQuestion();
+  setAttachments([]);
+  // "Just start typing" means the workspace on screen: a folder the last session was moved
+  // to must not leak into the draft. The chip menu seeds `lastCwd` again on demand.
+  state.lastCwd = undefined;
+  // Slate state belongs to the session that produced it, so the gallery goes with it.
+  state.slates = [];
+  state.slateError = undefined;
+  state.liveSlates = {};
+  applyLiveSlates(els.docPane, []);
+  if (state.panel === 'slates') renderPanels();
+  // The explorer follows the session; a draft shows the folder the session will start in.
+  if (state.panel === 'explorer') void openExplorer(state.workspace.root);
+  renderSessions();
+  renderHeader();
+  renderTranscript(false);
+  renderApproval();
+  renderQuestion();
+  renderGoalPanel();
+  renderBusy();
+  els.input.focus();
+  setHint(
+    `New session in ${workspaceLabel(state.workspace.root)} — click the folder above to change the workspace, or just start typing.`,
+  );
 }
 
 /**
@@ -875,7 +962,10 @@ async function changeWorkingDirectory(): Promise<void> {
   if (!picked) return;
   if (!state.current) {
     state.lastCwd = picked;
-    setHint(`New sessions will start in ${picked}`);
+    // The folder chip is the only place the pending folder shows, so repaint it.
+    renderHeader();
+    els.input.focus();
+    setHint(`New session will start in ${picked} — just start typing.`);
     return;
   }
   try {
@@ -1497,10 +1587,13 @@ function renderStatus(): void {
 function renderHeader(): void {
   const session = state.current;
   els.title.textContent = session?.title ?? 'New session';
-  els.cwd.textContent = session?.cwd || state.workspace?.root || 'no workspace folder';
+  els.cwd.textContent = session?.cwd || state.lastCwd || state.workspace?.root || 'no workspace folder';
+  // With a draft the chip opens the workspace menu instead of moving the working directory
+  // of a session that does not exist yet.
+  els.cwd.dataset.mode = session ? 'session' : 'draft';
   els.cwd.title = session
     ? `Working directory: ${session.cwd} — click to change it for this session`
-    : 'No session yet — click to choose the working directory for the next session';
+    : 'New session — click to start it in another workspace, or just start typing';
   if (session?.mode) {
     // Whatever mode this session is in is the one the next session should start in.
     rememberMode(session.mode);
@@ -1535,7 +1628,10 @@ function modelPickerGroups(): ModelGroup[] {
  */
 function selectCurrentModel(groups: ModelGroup[] = modelPickerGroups()): void {
   const session = state.current;
-  const value = session?.model ? modelValue({ presetId: session.model, modelName: session.modelName }) : undefined;
+  const choice = session?.model
+    ? { presetId: session.model, modelName: session.modelName }
+    : state.draftModel;
+  const value = choice ? modelValue(choice) : undefined;
   if (value && groups.some((group) => group.options.some((option) => option.value === value))) {
     els.modelSelect.value = value;
   } else if (value) {
@@ -2686,6 +2782,8 @@ function paintWorkspaceGate(): void {
 async function applyWorkspace(path: string): Promise<void> {
   try {
     state.workspace = await api.invoke('workspace.set', { path });
+    // A folder picked for the previous workspace must not leak into the session started here.
+    state.lastCwd = undefined;
     // Document tabs are rooted in the old folder, so they no longer describe the workspace.
     state.docs = emptyDocTabs(state.docs.theme);
     renderMainArea();
@@ -3073,9 +3171,16 @@ function toggleWorkspaceMenu(): void {
     ),
   );
   // Anchor the menu to the button it came from: the topbar layout is free to change.
-  const button = document.getElementById('workspace-btn');
-  if (button) {
-    const rect = button.getBoundingClientRect();
+  mountPopup(menu, document.getElementById('workspace-btn'));
+}
+
+/**
+ * Mount a popup underneath the control it belongs to and dismiss it on the first click
+ * outside. Menus are appended to the app root so the topbar cannot clip them.
+ */
+function mountPopup(menu: HTMLElement, anchor: Element | null): void {
+  if (anchor) {
+    const rect = anchor.getBoundingClientRect();
     menu.style.top = `${Math.round(rect.bottom + 6)}px`;
     menu.style.left = `${Math.round(Math.min(rect.left, window.innerWidth - 320))}px`;
   }
@@ -3089,6 +3194,86 @@ function toggleWorkspaceMenu(): void {
     };
     document.addEventListener('click', close, true);
   }, 0);
+}
+
+/**
+ * Where the session that is about to be created starts, offered from the folder chip.
+ *
+ * The first row is what the composer does anyway (the workspace the window is open on), so
+ * the menu doubles as an explanation of the default; the rows below are the ways to point
+ * the session somewhere else. A workspace switch is heavier than a folder pick — it re-roots
+ * the explorer, the documents and the gate — which is why the two are separate rows.
+ */
+function toggleSessionWorkspaceMenu(): void {
+  const existing = document.getElementById('session-workspace-menu');
+  if (existing) {
+    existing.remove();
+    return;
+  }
+  const root = state.workspace?.root ?? '';
+  const menu = h('div', { class: 'workspace-menu', id: 'session-workspace-menu' });
+  menu.append(h('div', { class: 'workspace-menu-title', text: 'This session starts in' }));
+
+  const here = h('button', { class: 'workspace-menu-item active', type: 'button' });
+  here.append(
+    h('span', {
+      class: 'workspace-menu-name',
+      text: `This workspace · ${workspaceLabel(root)}`,
+    }),
+    h('span', { class: 'workspace-menu-path', text: root || 'no folder yet' }),
+  );
+  here.addEventListener('click', () => {
+    menu.remove();
+    state.lastCwd = undefined;
+    renderHeader();
+    els.input.focus();
+    setHint(`New session will start in ${workspaceLabel(root)} — just start typing.`);
+  });
+  menu.append(here);
+
+  menu.append(h('div', { class: 'workspace-menu-label', text: 'Other workspaces' }));
+  const others = (state.workspace?.recent ?? []).filter((path) => path !== root);
+  for (const path of others) {
+    const item = h('button', { class: 'workspace-menu-item', type: 'button' });
+    item.append(
+      h('span', { class: 'workspace-menu-name', text: workspaceLabel(path) }),
+      h('span', { class: 'workspace-menu-path', text: path }),
+    );
+    // Switching the workspace opens the session there, which is what was asked for.
+    item.addEventListener('click', () => {
+      menu.remove();
+      void applyWorkspace(path);
+    });
+    menu.append(item);
+  }
+  if (!others.length) {
+    menu.append(
+      h('div', { class: 'workspace-menu-empty', text: 'No other workspace opened yet' }),
+    );
+  }
+
+  const otherWorkspace = h('button', { class: 'workspace-menu-item action', type: 'button' });
+  otherWorkspace.append(
+    h('span', { class: 'workspace-menu-name', text: 'Open another folder as workspace…' }),
+  );
+  otherWorkspace.addEventListener('click', () => {
+    menu.remove();
+    void workspaceActions.choose();
+  });
+  menu.append(otherWorkspace);
+
+  // The lighter option: the session works in that folder while the workspace stays put.
+  const sessionFolder = h('button', { class: 'workspace-menu-item action', type: 'button' });
+  sessionFolder.append(
+    h('span', { class: 'workspace-menu-name', text: 'Use another folder for this session…' }),
+  );
+  sessionFolder.addEventListener('click', () => {
+    menu.remove();
+    void changeWorkingDirectory();
+  });
+  menu.append(sessionFolder);
+
+  mountPopup(menu, els.cwd);
 }
 
 function scrollToBottom(): void {
