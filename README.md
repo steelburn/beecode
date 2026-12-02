@@ -407,6 +407,27 @@ allow-list, so the runtime the app just installed never has to be whitelisted by
 | `act` | supervised execution; policy decides what needs a prompt |
 | `autonomous` | no prompts, still fully bounded by the policy |
 
+## Sessions and forks
+
+Every conversation is a **session** in the rail: a folder, a mode, a model, an optional goal
+and a to-do list, plus its transcript. Sessions are persisted per id under
+`~/.beecode/sessions/`, so they survive a restart; the 50 most recently used stay live in
+memory and older ones are reloaded from disk on demand. `BEECODE_HOME` moves that folder
+elsewhere.
+
+The `⑂` button on a session row **forks** it — a new session that starts from a copy of the
+parent's transcript, goal and to-dos, with folder, mode and model inherited, while the parent
+carries on with its own copy. Approvals are *not* inherited: a fork asks again before it
+touches anything, because a fork is a new grant rather than an extension of the old one.
+
+A fork appears **as a thread under its parent** in the rail, indented one level per
+generation, and opens straight away so you continue from the context you already built.
+Nesting wins over recency — the newest fork still renders under its parent instead of
+jumping to the top. Titles say where they came from: `alpha`, then `alpha (fork)`,
+`alpha (fork 2)`, `alpha (fork 3)` for further branches of that same session. Forking a fork
+keeps the same marker and simply nests one level deeper; the indent, not the title, shows the
+generation. Delete a parent and its forks become threads of their own.
+
 ## Subagents
 
 `subagent_delegate` hands a self-contained task to:
@@ -473,5 +494,6 @@ src/
   testable; a native macOS/Linux driver can implement the same `DesktopDriver` interface.
 * UI Automation is not available for every app (Electron/Chromium apps expose a reduced
   tree) — use `desktop_screenshot` with a vision model in that case.
-* Sessions are in memory (bounded to 50); the durable record is the audit log, the
+* The 50 most recently used sessions stay live in memory; each transcript is also persisted
+  under `~/.beecode/sessions/`, alongside the durable records that are the audit log, the
   workspace memory notes and `~/.beecode/config.json`.

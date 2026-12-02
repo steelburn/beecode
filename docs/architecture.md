@@ -147,6 +147,10 @@ a fork whose parent was deleted starts a thread of its own. Titles are derived, 
 `<parent> (fork)`, then `<parent> (fork 2)` when that one is taken, and a fork of a fork
 replaces the marker rather than stacking it.
 
+In the renderer the `⑂` button on a rail row invokes `session.fork` (allow-listed in
+`src/shared/bridge.ts`) and opens the returned snapshot, so you land in the branch instead
+of the session you clicked from.
+
 ## Files preview and the workspace terminal
 
 Two renderer surfaces reach outside the sandbox in a narrow, explicit way.

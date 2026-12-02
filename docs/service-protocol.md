@@ -44,6 +44,7 @@ curl -s -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:4870/events
 | `service.shutdown` | `{}` | `{ stopping: true }` |
 | `session.list` | `{}` | `SessionSummary[]` |
 | `session.create` | `{ title?, cwd?, mode?, model?, parentSessionId? }` | `SessionSnapshot` |
+| `session.fork` | `{ sessionId }` | `SessionSnapshot` |
 | `session.get` | `{ sessionId }` | `SessionSnapshot` |
 | `session.delete` | `{ sessionId }` | `{ deleted: true }` |
 | `session.prompt` | `{ sessionId, text, attachments?, delivery? }` | `{ accepted: boolean, steered: boolean }` |
@@ -112,6 +113,29 @@ running does: `steer` (and `auto`, the default) folds it into that turn at the n
 and answers `steered: true`; `queue` waits and starts a turn of its own. A steer that arrives
 after the turn's last step is re-queued instead of dropped, and the folded message shows up in
 the transcript as a `user` entry tagged `steering: true`.
+
+### Forking a session
+
+`session.fork` **branches** a conversation instead of continuing it. The result is an
+ordinary top-level session — listed by `session.list`, persisted, runnable — that starts from
+a deep copy of the parent's transcript, `messages`, `usage`, goal and to-do list; folder,
+workspace, mode and model come across too. **Approvals do not**: a fork is a fresh grant, so
+every prompt the parent answered is asked again.
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"session.fork","params":{"sessionId":"s_m3x…"}}
+```
+
+The fork reports `forkOf` (the parent's id) on its `SessionSummary` and `SessionSnapshot`;
+the parent itself is untouched — same transcript, same `entryId`s, same `updatedAt`. Titles
+are derived rather than copied: `<parent> (fork)`, then `<parent> (fork 2)` when another
+branch of that parent already holds `(fork)`, then `(fork 3)`, and so on. Forking a fork
+replaces the marker instead of stacking it — generation is carried by `forkOf`, never by a
+second ` (fork)` in the title.
+
+`forkOf` is deliberately **separate from `parentSessionId`**: the latter is the subagent link,
+whose child sessions live in memory only, while a fork is an ordinary persisted session.
+Deleting a parent does not delete its forks — they become thread roots.
 
 ### Knowledge folders
 
