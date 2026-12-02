@@ -1,6 +1,6 @@
 import { accessSync, constants, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { basename, delimiter, isAbsolute, join, resolve } from 'node:path';
 
 /**
  * One lookup path for every executable beeCode starts.
@@ -172,11 +172,13 @@ function windowsExtensions(): string[] {
 /** The names a bare command is tried under, in order. */
 function candidateNames(name: string): string[] {
   if (process.platform !== 'win32') return [name];
+  const extensions = windowsExtensions();
   const lower = name.toLowerCase();
-  const names = [name];
-  if (windowsExtensions().some((ext) => lower.endsWith(ext))) return names;
-  for (const ext of windowsExtensions()) names.push(name + ext);
-  return names;
+  if (extensions.some((ext) => lower.endsWith(ext))) return [name];
+  // Never the bare name: `CreateProcess` needs a PATHEXT suffix, and node's own install root
+  // ships the Unix shims `npx`/`npm` right next to `npx.cmd`. Trying `npx` first resolved that
+  // extensionless script, so starting an MCP server died with `spawn C:\...\nodexx\npx ENOENT`.
+  return extensions.map((ext) => name + ext);
 }
 
 function isExecutableFile(file: string): boolean {
@@ -185,7 +187,8 @@ function isExecutableFile(file: string): boolean {
   } catch {
     return false;
   }
-  if (process.platform === 'win32') return true;
+  // Same rule for an explicitly passed path: an extensionless file is not startable here.
+  if (process.platform === 'win32') return basename(file).includes('.');
   try {
     accessSync(file, constants.X_OK);
     return true;

@@ -57,6 +57,17 @@ test('ignores directories and unknown names', () => {
   assert.equal(findExecutable('   '), undefined);
 });
 
+test('prefers the Windows shim over an extensionless Unix shim', () => {
+  // nvm4w / the node install root ship `npx` (a shell script) beside `npx.cmd`; resolving the
+  // bare name made `spawn` fail with ENOENT before the .cmd shim was ever tried.
+  const dir = tempDir();
+  stub(dir, 'beecode-shim');
+  stub(dir, 'beecode-shim.cmd');
+  const found = findExecutable('beecode-shim', { extraDirs: [dir] });
+  const expected = process.platform === 'win32' ? 'beecode-shim.cmd' : 'beecode-shim';
+  assert.equal(found?.toLowerCase(), join(dir, expected).toLowerCase());
+});
+
 test('resolves an absolute path when one is passed', () => {
   const dir = tempDir();
   const file = stub(dir, process.platform === 'win32' ? 'beecode-abs.exe' : 'beecode-abs');

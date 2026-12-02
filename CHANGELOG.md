@@ -8,6 +8,20 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Fixed
+
+- **`npx`-shaped MCP servers start on Windows again.** 0.1.8 taught the stdio transport to
+  launch a `.cmd` shim through `cmd /s /c`, but the resolver that finds the shim still tried the
+  bare command name first — and the node install root ships the *Unix* scripts `npx` and `npm`
+  right next to `npx.cmd`. Since every regular file counts as executable on Windows,
+  `findExecutable("npx")` returned that extensionless shell script, which `CreateProcess` cannot
+  start, so installing an MCP server from the gallery died with `failed to start "npx": spawn
+  ... ENOENT`. An extensionless candidate is no longer considered on Windows and an explicitly
+  passed path without a `PATHEXT` suffix is rejected, so the `.cmd` shim is what gets resolved
+  (and then wrapped). `npx`, `npm` and `node` under an nvm-for-Windows root all resolve to the
+  runnable file. (`src/service/executables.ts`; 1 new offline test.)
+
+
 ## [0.1.8] - 2026-12-03
 
 ### Added
