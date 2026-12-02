@@ -4,6 +4,8 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-02
+
 - **The split is even, keeps the chat history, and remembers the width you give it.** The split
   main area put the stage in a fixed 520px column and, in a document view, hid the transcript in
   the column beside it — so the left half was a chat without its history, and the right half was
