@@ -57,7 +57,9 @@ export const SLATE_SERVE_SCRIPT: string = `#!/usr/bin/env node
  *
  * Two hosts may open the same archive. SQLite serialises their writes inside busy_timeout,
  * and when it still refuses, the submission is answered with a 503 and a Retry-After instead
- * of a 500 that loses it. --retention and --keep decide how much is kept; --encrypt keeps the
+ * of a 500 that loses it. Nothing caps how much it collects: --max is opt-in, and the real
+ * ceiling is the store, reported as a 507 instead of a 500 that looks like a bug. --retention
+ * and --keep decide how much is kept; --encrypt keeps the
  * answers unreadable to whoever has only the folder, and --export writes them back out.
  *
  */
@@ -76,8 +78,13 @@ const DB_FILE = 'submissions.db';
 const JSONL_FILE = 'submissions.jsonl';
 const SEED_FILE = 'submissions.json';
 
-/** How many submissions an archive accepts before it stops, matching the live host. */
-const MAX_CEILING = 200;
+/**
+ * How many submissions an archive accepts before it stops. Zero — the default — means it keeps
+ * collecting until the store itself refuses: a full disk, a broken filesystem, SQLite's own
+ * 281 TB ceiling. A row count invented by the host would stop real bulk collection long before
+ * any of that, so a limit is something an operator asks for with --max.
+ */
+const DEFAULT_MAX = 0;
 
 /** How long SQLite itself waits for the write lock before it answers SQLITE_BUSY. */
 const DEFAULT_BUSY_MS = 4000;
@@ -141,6 +148,7 @@ function printUsage() {
   console.log('  --busy-ms  ms SQLite waits for a concurrent writer (default ' + DEFAULT_BUSY_MS + ')');
   console.log('  --retention=DAYS  forget submissions older than DAYS (default: keep all)');
   console.log('  --keep=N  keep only the newest N submissions (default: keep all)');
+  console.log('  --max=N  stop accepting after N stored submissions (default: no limit)');
   console.log('  --encrypt  encrypt the answers at rest (needs --key-file or SLATE_SERVE_KEY)');
   console.log('  --key-file=PATH  file holding the encryption key, or a passphrase');
   console.log('  --export=PATH  write every submission, decrypted, to PATH as JSON and exit');
@@ -156,6 +164,7 @@ function parseArgs(argv) {
     busyMs: DEFAULT_BUSY_MS,
     retentionDays: 0,
     keep: 0,
+    max: DEFAULT_MAX,
     encrypt: false,
     keyFile: '',
     exportFile: '',
@@ -198,6 +207,11 @@ function parseArgs(argv) {
     } else if (name === '--keep') {
       options.keep = Number(take());
       if (!Number.isInteger(options.keep) || options.keep <= 0) fail('--keep needs a whole number of submissions');
+    } else if (name === '--max') {
+      options.max = Number(take());
+      if (!Number.isInteger(options.max) || options.max <= 0) {
+        fail('--max needs a whole number of submissions (omit it to keep collecting)');
+      }
     } else if (name === '--encrypt') {
       options.encrypt = true;
     } else if (name === '--key-file') {
@@ -320,6 +334,16 @@ function pageCsp(manifest) {
     "form-action 'none'; " +
     "object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
   );
+}
+
+/**
+ * Exhaustion of the store itself — SQLITE_FULL, or the ENOSPC that produced it. This is the
+ * hard cap an archive really has; the host can only report it honestly.
+ */
+function isStorageFull(error) {
+  if (!error) return false;
+  if (error.errcode === 13 || error.errstr === 'SQLITE_FULL') return true;
+  return /SQLITE_FULL|database or disk is full|ENOSPC|no space left/i.test(String(error.message || ''));
 }
 
 function json(res, status, body, extra) {
@@ -543,6 +567,9 @@ function openSqliteSink(sqlite, file, slateId, records, options, cipher) {
   const list = db.prepare(
     'SELECT n, submission_id, received_at, slate_version, fields FROM submissions WHERE slate_id = ? ORDER BY n'
   );
+  // received_at is what --retention prunes on; n is already indexed by its UNIQUE constraint.
+  db.exec('CREATE INDEX IF NOT EXISTS submissions_received ON submissions (slate_id, received_at)');
+
   const byAge = db.prepare('DELETE FROM submissions WHERE slate_id = ? AND received_at < ?');
   const byNumber = db.prepare(
     'DELETE FROM submissions WHERE slate_id = ? AND n <= (SELECT COALESCE(MAX(n), 0) AS high FROM submissions WHERE slate_id = ?) - ?'
@@ -833,10 +860,19 @@ async function handleSubmit(req, res, sink, schema, slateId) {
     return;
   }
 
-  if (sink.total() >= MAX_CEILING) {
+  // Only counted when a limit was asked for. A count(*) on every submission is work nobody
+  // requested, and the default is to keep counting until the store fails.
+  if (options.max > 0 && sink.total() >= options.max) {
     json(res, 429, {
       ok: false,
-      error: 'this archive stopped accepting submissions at ' + MAX_CEILING,
+      error:
+        'this archive stopped accepting submissions at ' +
+        options.max +
+        (options.retentionDays > 0
+          ? ' — it accepts again as rows older than ' + options.retentionDays + ' day(s) age out'
+          : ' — prune, raise --max, or start a new archive to collect more'),
+      limit: options.max,
+      retry: options.retentionDays > 0,
     });
     return;
   }
@@ -855,6 +891,16 @@ async function handleSubmit(req, res, sink, schema, slateId) {
     if (error && error.code === 'SLATE_WRITER_CONFLICT') {
       log('refused ' + id + ' — ' + error.message);
       json(res, 503, { ok: false, error: error.message, retry: true }, { 'retry-after': '1' });
+      return;
+    }
+    // The ceiling that is not ours. A 500 would look like a bug and invite the same submission
+    // again, and silence would lose it; 507 says the host is out of room and nothing was stored.
+    if (isStorageFull(error)) {
+      log('refused a submission — the store is full: ' + (error && error.message));
+      json(res, 507, {
+        ok: false,
+        error: 'the archive cannot store more submissions: the disk holding submissions.db is full',
+      });
       return;
     }
     throw error;

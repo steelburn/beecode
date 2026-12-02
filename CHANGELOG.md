@@ -4,6 +4,17 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **A packaged archive collects in bulk: the fixed 200-row ceiling is gone.** It was a row count
+  the host invented, and it refused real collection long before any real limit. An archive now
+  keeps accepting until the storage itself refuses — a full disk or a broken filesystem answers
+  `507` instead of the `500` that read like a bug, and nothing is stored when it does. `--max=N`
+  is how an operator asks for a ceiling instead; with `--retention` the `429` says it is
+  temporary ("accepts again as rows older than N day(s) age out") and carries `retry: true`.
+  `received_at` gained an index so pruning by age stays cheap past ten thousand rows, and the
+  row count is only consulted when a limit was asked for, so the default path never pays for a
+  `count(*)` per submission. (`src/shared/slateServe.ts` — its test posts 250 submissions
+  through a running host and asserts unbroken numbering, and `--max=3 --retention=30` refuses
+  the fourth with `429`.)
 - **The archive host stops documenting its three gaps and closes them.** A packaged slate's
   `serve.mjs` now survives a second host, bounds what it keeps, can seal what it keeps, and
   starts without announcing `node:sqlite` as experimental. Writers: SQLite serialises two
@@ -45,7 +56,7 @@ All notable changes to beeCode will be documented in this file.
   dependencies — that serves the folder it sits in (`node serve.mjs`, `127.0.0.1:8080` by
   default, `--port` / `--host`) and answers the same `POST <any path>/submit` the in-app
   host answers, validating with the same rules and keeping them in `submissions.db` beside
-  `app.json` (idempotent on `submissionId`, 200-row ceiling, numbering seeded from the
+  `app.json` (idempotent on `submissionId`, numbering seeded from the
   packaged snapshot). It sends the manifest allowlist as a `Content-Security-Policy`, so a
   live slate keeps the origins it was authored against instead of silently gaining the
   network, refuses non-JSON bodies (415) and foreign origins (403) so a cross-site form

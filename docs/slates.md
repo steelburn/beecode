@@ -644,7 +644,7 @@ One route, one payload, identical to the live host:
 | Wrong type | `415` — a cross-site `<form>` posts urlencoded, so JSON is the only accepted body |
 | Foreign origin | `403` — an `Origin` that is not this host is not this page |
 | Replayed | the same `submissionId` returns the **existing** row instead of appending a second one |
-| Ceiling | `429` at 200 rows: refused, never pruned |
+| Ceiling | none of its own: the store decides, and a full disk answers `507`. `--max=N` opts into a `429` — refused, never pruned |
 | Never | anything beyond ok/errors — no method names, no state, no autocompletion of what the page may ask for |
 
 The page posts to `location.pathname + '/submit'` — **relative**, one path deeper than the
@@ -669,7 +669,7 @@ nowhere.
    builtin, so a deployable archive still asks nobody to install anything. One row per
    submission: `slate_id`, `slate_version`, `n`, `submission_id`, `received_at`, `fields` as
    JSON; unique on `submission_id` (a retry is answered, not counted twice) and on
-   `(slate_id, n)` (numbering cannot repeat), ceiling at 200. `submissions.json` — the
+   `(slate_id, n)` (numbering cannot repeat). Nothing caps the count by default: an archive keeps collecting until the storage itself refuses, and that refusal is a `507` rather than the `500` that looked like a bug. `--max=N` is how an operator asks for a ceiling, and `received_at` is indexed so pruning by age stays cheap past ten thousand rows. `submissions.json` — the
    snapshot the store handed the packager — seeds it on first start, so a packaged slate
    continues where the live one stopped instead of restarting at `n=1`.
    A Node older than 22.5, or `--sink=jsonl`, appends JSON lines to `submissions.jsonl`
@@ -750,6 +750,10 @@ contract has exactly one implementation.
   `--busy-ms`, the insert re-reads `max(n)` and retries five times, and a submission that
   still cannot be written is answered `503` with `Retry-After: 1`. A queue would be kinder to
   a burst than a client-side retry; the archive has none.
+- **Throughput.** Every accepted submission is its own transaction with `synchronous=FULL`, so it
+  costs an fsync: tens per second on a spinning disk, not thousands. Right for a form, wrong for
+  an import — a bulk load belongs in SQLite directly (`insert` the rows, and the host picks
+  numbering up from `max(n)`), not through HTTP.
 - **Encryption covers `fields`, and is opt-in.** `--encrypt` seals the answers with
   AES-256-GCM, while ids, `n` and timestamps stay readable so the file stays queryable. A
   database written before `--encrypt` was switched on stays in plaintext until it is exported

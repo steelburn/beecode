@@ -530,6 +530,76 @@ test('--encrypt keeps the answers unreadable on disk, and --export is the way ba
   await rm(dir, { recursive: true, force: true });
 });
 
+test('an archive collects in bulk: no row count of its own stops it', async () => {
+  const dir = await unpack(liveManifest(), { 'index.html': '<!doctype html><h1>hours</h1>' });
+  const server = await start(dir);
+  // More than the host used to accept and quit at, which is the point: nothing but the store
+  // itself decides when an archive is full.
+  const total = 250;
+  const numbers: number[] = [];
+  try {
+    const posted: Array<Promise<Response>> = [];
+    for (let index = 1; index <= total; index += 1) {
+      posted.push(
+        fetch(`${server.base}/submit`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ submissionId: `bulk-${index}`, fields: { hours: index } }),
+        })
+      );
+    }
+    for (const answer of await Promise.all(posted)) {
+      assert.equal(answer.status, 200, 'every submission is stored');
+      numbers.push(((await answer.json()) as { n: number }).n);
+    }
+  } finally {
+    await server.stop();
+  }
+  assert.equal(numbers.length, total);
+  assert.deepEqual(
+    numbers.sort((left, right) => left - right),
+    Array.from({ length: total }, (_, index) => index + 1),
+    'numbering runs unbroken past the old ceiling'
+  );
+  const stored = rows(dir);
+  assert.equal(stored.length, total);
+  assert.equal(stored[total - 1]!.n, total);
+  await rm(dir, { recursive: true, force: true });
+});
+
+test('--max is how a limit is asked for, and retention says it is temporary', async () => {
+  const dir = await unpack(liveManifest(), { 'index.html': '<!doctype html><h1>hours</h1>' });
+  const help = await runToExit(dir, ['--help']);
+  assert.equal(help.code, 0);
+  assert.match(help.out, /--max=N/, 'the limit an operator can set is documented');
+
+  const server = await start(dir, ['--max=3', '--retention=30']);
+  try {
+    for (let index = 1; index <= 3; index += 1) {
+      const accepted = await fetch(`${server.base}/submit`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ submissionId: `capped-${index}`, fields: { hours: index } }),
+      });
+      assert.equal(accepted.status, 200);
+    }
+    const refused = await fetch(`${server.base}/submit`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ submissionId: 'capped-4', fields: { hours: 4 } }),
+    });
+    assert.equal(refused.status, 429);
+    const body = (await refused.json()) as { error: string; limit: number; retry: boolean };
+    assert.equal(body.limit, 3);
+    assert.equal(body.retry, true, 'with retention on, the refusal is not permanent');
+    assert.match(body.error, /age out/, 'and it says what will free a slot');
+  } finally {
+    await server.stop();
+  }
+  assert.equal(rows(dir).length, 3, 'the refused submission is not stored');
+  await rm(dir, { recursive: true, force: true });
+});
+
 test('the json-lines sink prunes by rewriting the file it appends to', async () => {
   const dir = await unpack(liveManifest(), {
     'index.html': '<!doctype html><h1>hours</h1>',

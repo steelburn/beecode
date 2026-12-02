@@ -163,6 +163,7 @@ export function slateArchiveReadme(manifest: SlateAppManifest): string {
     `- Anything the form sends is kept in \`${SLATE_SINK_DB}\`, a SQLite file beside \`app.json\`: nothing to install, and any SQLite client can read it. A Node without \`node:sqlite\` (before 22.5) appends JSON lines to \`${SLATE_SINK_JSONL}\` instead, and \`--sink=jsonl\` asks for that on purpose. The host decides its \`node:sqlite\` flags before importing and re-executes itself once with what is missing, so the experimental warning stays off stderr.`,
     `- Nothing outside this folder is reachable, and \`${SLATE_SINK_DB}\` is never served over HTTP: publishing the folder does not publish what people sent.`,
     '- `--retention=DAYS` and `--keep=N` delete what is too old or too much, `--encrypt` (with `--key-file` or `SLATE_SERVE_KEY`) seals the answers with AES-256-GCM, and `--export=out.json` writes every submission back out, decrypted: the only read path, because an archive never serves its submissions.',
+    '- There is no submission limit of its own: it keeps accepting until the store refuses — a full disk answers `507` and nothing is lost. `--max=N` asks for a cap deliberately, and with `--retention` the refusal says when it lifts.',
     '',
     '## What is inside',
     '',
