@@ -336,7 +336,8 @@ const browserTabOk =
 
 // The session rail rolls sessions up per workspace: two sample folders have to produce two
 // headers, only the open workspace expanded, and the label/count of each header filled in.
-// A sample fork among them has to render as a thread directly under its parent.
+// A sample fork among them has to render as a thread directly under its parent, and its fork
+// button has to draw the branch glyph rather than a placeholder character.
 const rail = report.dom?.rail ?? {};
 const railOk =
   rail.groups === 2 &&
@@ -346,6 +347,7 @@ const railOk =
   rail.expandedItems === 3 &&
   rail.forks === 1 &&
   rail.forkAfterParent === 1 &&
+  rail.forkIcons === rail.expandedItems &&
   rail.collapsedBodies === 1;
 
 // The update surface: the badge exists and is hidden while nothing newer is published, and

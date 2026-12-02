@@ -51,7 +51,7 @@ import { activeDoc, SLATE_TAB } from './docTabs';
 import { docLiveHoldsLive, fileDocLiveTarget, slateDocLiveTarget } from './slateDocLive';
 import type { SlateLiveState } from '../shared/slateSandbox';
 import { initColumns } from './columns';
-import { clear, formatJsonForDisplay, h, renderMarkdown } from './dom';
+import { clear, formatJsonForDisplay, h, renderMarkdown, svgIcon, type IconNode } from './dom';
 import { mountBrowserDock, type BrowserDock, type DockMode } from './browserDock';
 import { renderExplorer, type ExplorerState } from './explorer';
 import { changeTouchesFolder, sameListing } from './fsChange';
@@ -1596,6 +1596,19 @@ function toggleWorkspaceGroup(key: string, collapsed: boolean): void {
   renderSessions();
 }
 
+/**
+ * Fork glyph: a parent node on the left and two children on the right, the lower one reached by
+ * a curve that turns out of the parent's line — the same shape the rail draws as the indent.
+ */
+const FORK_GLYPH = {
+  paths: ['M7 6H17', 'M9 6V13Q9 17 13 17H17'],
+  nodes: [
+    [4.5, 6],
+    [19.5, 6],
+    [19.5, 17],
+  ] as IconNode[],
+};
+
 /** One row of the rail: title, workspace path, live status and its delete button. */
 function sessionItem(session: SessionSummary, depth = 0): HTMLElement {
   // The live status wins over the one the list was loaded with: several sessions can run.
@@ -1626,17 +1639,21 @@ function sessionItem(session: SessionSummary, depth = 0): HTMLElement {
       title: session.goal?.text ?? '',
     }),
     // A fork of this conversation; it shows up in the rail as a thread of this session.
-    h('button', {
-      class: 's-fork',
-      text: '⑂',
-      title: 'Fork session (branch a copy of this conversation)',
-      on: {
-        click: (event: Event) => {
-          event.stopPropagation();
-          void forkSession(session.id);
+    h(
+      'button',
+      {
+        class: 's-fork',
+        title: 'Fork session (branch a copy of this conversation)',
+        'aria-label': 'Fork session (branch a copy of this conversation)',
+        on: {
+          click: (event: Event) => {
+            event.stopPropagation();
+            void forkSession(session.id);
+          },
         },
       },
-    }),
+      svgIcon(FORK_GLYPH),
+    ),
     h('button', {
       class: 's-del',
       text: '✕',
@@ -1744,6 +1761,11 @@ window.__renderRailSample = (): Record<string, number> => {
     // The fork is a thread of its parent: indented one level and right below it.
     forks: visible.filter((item) => item.classList.contains('fork')).length,
     forkAfterParent: forkAt >= 0 && forkAt === parentAt + 1 ? 1 : 0,
+    // The button draws the branch glyph — three donut nodes over two lines — not a text rune.
+    forkIcons: visible.filter((item) => {
+      const glyph = item.querySelector('.s-fork svg');
+      return glyph ? glyph.childElementCount >= 4 : false;
+    }).length,
     collapsedBodies: els.sessionList.querySelectorAll('.session-group-body[hidden]').length,
   };
   state.sessions = saved;

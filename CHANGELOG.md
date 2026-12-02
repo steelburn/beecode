@@ -37,7 +37,7 @@ All notable changes to beeCode will be documented in this file.
   width (`src/renderer/styles.css`).
 - **A session can be forked, and the fork shows up as a thread of its parent.** A conversation
   that had gone one way could only be continued or abandoned, so asking "what if we had done
-  it differently" meant rebuilding the context by hand. The ⑂ button beside a session in the
+  it differently" meant rebuilding the context by hand. The fork button beside a session in the
   rail branches it: `session.fork` copies the parent's transcript and LLM messages into a
   new persisted session carrying `forkOf`, inherits its folder, mode, model, goal and to-do list,
   and takes a title derived from the parent — `(fork)`, then `(fork 2)`, `(fork 3)` for the

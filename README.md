@@ -415,10 +415,11 @@ and a to-do list, plus its transcript. Sessions are persisted per id under
 memory and older ones are reloaded from disk on demand. `BEECODE_HOME` moves that folder
 elsewhere.
 
-The `⑂` button on a session row **forks** it — a new session that starts from a copy of the
-parent's transcript, goal and to-dos, with folder, mode and model inherited, while the parent
-carries on with its own copy. Approvals are *not* inherited: a fork asks again before it
-touches anything, because a fork is a new grant rather than an extension of the old one.
+The fork button on a session row — a branch glyph, one node fanning out to two — **forks** it: a
+new session that starts from a copy of the parent's transcript, goal and to-dos, with folder,
+mode and model inherited, while the parent carries on with its own copy. Approvals are *not*
+inherited: a fork asks again before it touches anything, because a fork is a new grant rather
+than an extension of the old one.
 
 A fork appears **as a thread under its parent** in the rail, indented one level per
 generation, and opens straight away so you continue from the context you already built.

@@ -44,6 +44,38 @@ export function clear(node: HTMLElement): void {
   while (node.firstChild) node.removeChild(node.firstChild);
 }
 
+/** A node of an icon: the centre of a donut on the icon's 24x24 grid. */
+export type IconNode = readonly [x: number, y: number];
+
+/**
+ * Inline SVG glyph on a 24x24 grid, stroked in `currentColor` so it takes the colour of the
+ * button it sits in. `nodes` are donuts — stroked circles with a hole — which is what makes a
+ * branch glyph read as three connected points instead of a plain line.
+ */
+export function svgIcon(spec: { paths?: readonly string[]; nodes?: readonly IconNode[] }): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg' as const;
+  const svg = document.createElementNS(ns, 'svg') as SVGSVGElement;
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const d of spec.paths ?? []) {
+    const path = document.createElementNS(ns, 'path') as SVGPathElement;
+    path.setAttribute('d', d);
+    svg.append(path);
+  }
+  for (const [cx, cy] of spec.nodes ?? []) {
+    const node = document.createElementNS(ns, 'circle') as SVGCircleElement;
+    node.setAttribute('cx', String(cx));
+    node.setAttribute('cy', String(cy));
+    // r + stroke-width / 2 is the outer edge, so the ring is exactly as thick as a line.
+    node.setAttribute('r', '2.5');
+    svg.append(node);
+  }
+  return svg;
+}
+
 export function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')

@@ -324,9 +324,10 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .session-item .s-del { opacity: 0; color: var(--text-faint); border: 0; background: none; cursor: pointer; }
 .session-item:hover .s-del { opacity: 1; }
 .session-item .s-del:hover { color: var(--red); }
-.session-item .s-fork { opacity: 0; color: var(--text-faint); border: 0; background: none; cursor: pointer; }
+.session-item .s-fork { opacity: 0; color: var(--text-faint); border: 0; background: none; cursor: pointer; line-height: 0; padding: 0 3px; }
 .session-item:hover .s-fork { opacity: 1; }
 .session-item .s-fork:hover { color: var(--accent); }
+.session-item .s-fork svg { width: 14px; height: 14px; display: block; }
 /* A fork reads as a branch of its parent: one indent level per fork generation. */
 .session-item.fork { border-left: 2px solid var(--line); }
 .session-item.fork-1 { margin-left: 10px; }
