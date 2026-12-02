@@ -332,7 +332,7 @@ export function slateTools(deps: SlateToolDeps): ToolDefinition[] {
     {
       name: 'package_slate',
       description:
-        'Package a slate version into a deployable archive: a .zip in the workspace export folder holding a manifest, the entry file, every version, the form submissions and `serve.mjs` — a dependency-free host that serves the folder and accepts the page\'s form posts (node serve.mjs, localhost:8080). The unpacked folder runs as-is; it can also be served by any static host, where a declared form has nothing to post to. Writes the archive; it never changes the slate.',
+        'Package a slate version into a deployable archive: a .zip in the workspace export folder holding a manifest, the entry file, every version, the form submissions and `serve.mjs` — a dependency-free host that serves the folder, answers the page\'s form posts and keeps them in a SQLite `submissions.db` (node serve.mjs, localhost:8080; --sink=jsonl for JSON lines instead). The unpacked folder runs as-is; a plain static host serves the page but collects nothing. Writes the archive; it never changes the slate.',
       mutating: true,
       group: 'slate',
       preview: (args, ctx) => {
@@ -378,7 +378,7 @@ export function slateTools(deps: SlateToolDeps): ToolDefinition[] {
             path: archive.path,
             bytes: archive.bytes,
             files: archive.files,
-            note: 'The archive unpacks into a folder that can be served as a static site; the slate is unchanged.',
+            note: 'The archive unpacks into a folder that `node serve.mjs` runs, submissions included; the slate is unchanged.',
           });
         } catch (err) {
           return errorResult(message(err));

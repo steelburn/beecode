@@ -1,7 +1,13 @@
 import type { SlateKind } from './protocol';
 import type { SlateRecipeStep } from './slateRecipe';
 import type { SlateSubmitSchema } from './slateSubmit';
-import { SLATE_SERVE_NAME, SLATE_SERVE_SCRIPT } from './slateServe';
+import {
+  SLATE_SEED_JSON,
+  SLATE_SERVE_NAME,
+  SLATE_SERVE_SCRIPT,
+  SLATE_SINK_DB,
+  SLATE_SINK_JSONL,
+} from './slateServe';
 
 /**
  * A promoted slate is an app of the workspace, and an app has a manifest: what it is,
@@ -151,10 +157,11 @@ export function slateArchiveReadme(manifest: SlateAppManifest): string {
     '',
     '## Serve it',
     '',
-    `\`${SLATE_SERVE_NAME}\` is a host for exactly this folder: one file, no dependencies, Node 18+. \`node ${SLATE_SERVE_NAME}\` serves it on http://127.0.0.1:8080/, and \`--port\` / \`--host\` move that.`,
+    `\`${SLATE_SERVE_NAME}\` is a host for exactly this folder: one file, no dependencies, Node 22.5+. \`node ${SLATE_SERVE_NAME}\` serves it on http://127.0.0.1:8080/, and \`--port\` / \`--host\` move that.`,
     '',
     "- It sends the manifest origins as a `Content-Security-Policy`, so a live slate keeps the allowlist it was authored against instead of silently gaining the whole network.",
-    "- Nothing outside this folder is reachable, and `submissions.jsonl` is never served over HTTP: publishing the folder does not publish what people sent.",
+    `- Anything the form sends is kept in \`${SLATE_SINK_DB}\`, a SQLite file beside \`app.json\`: nothing to install, and any SQLite client can read it. A Node without \`node:sqlite\` (before 22.5) appends JSON lines to \`${SLATE_SINK_JSONL}\` instead, and \`--sink=jsonl\` asks for that on purpose. Node still prints one \`ExperimentalWarning\` for \`node:sqlite\` at start; it is noise, not a failure.`,
+    `- Nothing outside this folder is reachable, and \`${SLATE_SINK_DB}\` is never served over HTTP: publishing the folder does not publish what people sent.`,
     '',
     '## What is inside',
     '',
@@ -169,7 +176,9 @@ export function slateArchiveReadme(manifest: SlateAppManifest): string {
       '',
       '## Submissions',
       '',
-      `The page declares a form (${count} field${count === 1 ? '' : 's'}). Under \`${SLATE_SERVE_NAME}\` its posts carry \`{ submissionId, fields }\` to \`POST /submit\` — the request the beeCode host answers — and land in \`submissions.jsonl\` beside \`app.json\`.`,
+      `The page declares a form (${count} field${count === 1 ? '' : 's'}). Under \`${SLATE_SERVE_NAME}\` its posts carry \`{ submissionId, fields }\` to \`POST /submit\` — the request the beeCode host answers — are validated field by field and land in \`${SLATE_SINK_DB}\`.`,
+      '',
+      `A row per submission: \`n\`, \`submission_id\`, \`received_at\` and \`fields\` as JSON. \`${SLATE_SEED_JSON}\` — what the slate collected while it was live — is imported on first start, so numbering continues instead of restarting.`,
       '',
       'On a plain static host that form has nowhere to post: you would have to answer `POST /submit` yourself, or the results are lost.',
     );
@@ -189,9 +198,9 @@ export function slateArchiveReadme(manifest: SlateAppManifest): string {
 
 /**
  * The archive layout: `<id>/` holds the manifest, the entry file, every version, the
- * submissions the live pages sent (if any), the host the archive runs on and the readme.
- * Names are relative to the
- * archive root, so unzipping produces one tidy folder.
+ * submissions the live pages sent (if any, as `submissions.json` — the seed the host
+ * imports into its SQLite sink on first start), the host and the readme. Names are
+ * relative to the archive root, so unzipping produces one tidy folder.
  */
 export function slateArchivePlan(input: {
   manifest: SlateAppManifest;

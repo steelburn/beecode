@@ -332,7 +332,7 @@ What follows from the move:
   index.html | document.md | data.csv       the entry: the version's bytes, byte for byte
   versions/001-<slug>.md                    every version, so nothing is lost on the way out
   submissions.json                          the frozen submission log, when there are any
-  serve.mjs                                 the host: static serving plus POST /submit
+  serve.mjs                                 the host: serving, POST /submit, and the db it writes
   README.md                                 what this folder is, and how to run it
 ```
 
@@ -346,8 +346,8 @@ Design notes:
 * **Nothing live travels.** No approval, no `slate://` route, no origin the author granted:
   `origins` in the manifest is declared *intent*, which `serve.mjs` turns into CSP headers —
   the recipient still decides whether to run it. Submissions travel as a frozen snapshot,
-  and the host appended to it continues the log in `submissions.jsonl`.
-* **The archive carries its own host.** `serve.mjs` (one file, Node 18+, no dependencies)
+  which the host imports into `submissions.db` on first start, so numbering continues.
+* **The archive carries its own host.** `serve.mjs` (one file, Node 22.5+, no dependencies)
   is what makes "deployable" mean something: static serving, the declared allowlist as a
   `Content-Security-Policy`, and the same `POST /submit` the live host answers. A slate with
   a form deployed to a static host keeps the form and loses the answers; this does not.
@@ -607,7 +607,8 @@ the first travels.
 The bundle in *Packaging — a deployable archive* is this section, implemented: `app.json` in
 place of the sketched `slate.json`, the entry named for its kind, every version under
 `versions/`, `submissions.json` when the slate took submissions, and `serve.mjs` — the host,
-in one dependency-free file.
+in one dependency-free file that keeps what the form sends in a `submissions.db` it creates
+beside `app.json`.
 
 | File | Contents |
 | --- | --- |
@@ -615,7 +616,7 @@ in one dependency-free file.
 | `index.html` / `document.md` / `data.csv` | the version's bytes, byte for byte |
 | `versions/001-<slug>.md` | every version, so nothing is lost on the way out |
 | `submissions.json` | the frozen log, present only when the slate received any |
-| `serve.mjs` | static serving, the slate CSP, and `POST /submit` |
+| `serve.mjs` | static serving, the slate CSP, `POST /submit`, and the `submissions.db` it creates on the first post |
 
 `origins` travels as **declared intent**, and `serve.mjs` makes it enforceable: the manifest's
 allowlist becomes a `Content-Security-Policy` response header, so a packaged live slate keeps
@@ -655,11 +656,23 @@ nowhere.
    relies on `<form action="…">` does nothing — that is the rule, not a bug.
 4. **Validates with the same rules as `validateSlateSubmission`** — unknown keys rejected,
    values never coerced, `required` enforced, `select` closed, `maxLength` capped at 4000.
-5. **Appends to `submissions.jsonl`** — unique on `submissionId`, ceiling at 200, and it seeds
-   the numbering from `submissions.json` on the first post, so a packaged slate continues
-   where the live one stopped.
-6. **Never serves `submissions.jsonl` or `submissions.json` over HTTP.** Publishing the folder
-   does not publish what people sent; read them from disk.
+5. **Keeps every accepted submission in `submissions.db`** — SQLite through the `node:sqlite`
+   builtin, so a deployable archive still asks nobody to install anything. One row per
+   submission: `slate_id`, `slate_version`, `n`, `submission_id`, `received_at`, `fields` as
+   JSON; unique on `submission_id` (a retry is answered, not counted twice) and on
+   `(slate_id, n)` (numbering cannot repeat), ceiling at 200. `submissions.json` — the
+   snapshot the store handed the packager — seeds it on first start, so a packaged slate
+   continues where the live one stopped instead of restarting at `n=1`.
+   A Node older than 22.5, or `--sink=jsonl`, appends JSON lines to `submissions.jsonl`
+   instead: same validation, same numbering, dumber file.
+6. **Never serves `submissions.db`, `submissions.jsonl` or `submissions.json` over HTTP.**
+   Publishing the folder does not publish what people sent; read them from disk.
+
+The records are a plain SQLite file, so reading them needs no host at all:
+
+```sql
+select n, received_at, fields from submissions order by n;
+```
 7. **Binds `127.0.0.1` by default.** `--host 0.0.0.0` exists and warns, because binding wider
    is the moment the tier changes.
 
@@ -674,20 +687,21 @@ nowhere.
 
 ### The reference host
 
-`serve.mjs` is the shipped minimum: a JSONL sink, no auth, no reads over HTTP.
-`scripts/slate-host/mini-app-host.mjs` is the fuller reference for a deployment that outgrows
-it — the same route and contract, validating with the app's own compiled validator, persisting
-to **SQLite** via `node:sqlite` (a Node builtin, so still no dependency) or to JSONL with
-`--sink=jsonl`, and exposing `GET /submissions` only when a `--token` is configured.
+`serve.mjs` and `scripts/slate-host/mini-app-host.mjs` are now the same shape: both serve the
+folder with the CSP from `app.json`, both validate with the same rules, both sink to SQLite
+through `node:sqlite` (or JSONL with `--sink=jsonl`). What the reference adds is what a
+*deployment* has and an archive does not: the app's own compiled validator instead of a
+re-read manifest, several apps in one folder, and `GET /submissions` behind a `--token`.
 
 ```
 npm run build
 node scripts/slate-host/mini-app-host.mjs scripts/slate-host/example --sink=sqlite
 ```
 
-SQLite appears there because a hosted app is a different artifact from an in-app slate. The
-app's own sink — and the archive's — stays `submissions.jsonl`: append-only, diffable, and
-written while the user is watching the page.
+Inside beeCode a live slate still writes `submissions.jsonl` in the slate store: append-only,
+diffable, and written while the user watches the page. The archive is the artifact that
+leaves the machine, and there a database is the better file — one file to copy, queryable
+without the host, and constrained instead of "well-formed if nobody crashed".
 
 ### The tier change to be deliberate about
 
@@ -704,6 +718,13 @@ contract has exactly one implementation.
 - **No identity.** `submissionId` dedupes retries, not people — any client can post as anyone.
 - **One page, one folder.** No routing, no uploads, no multi-page app. A slate that needs those
   needs a real deployment.
+- **One writer per archive.** `node:sqlite` serialises inside one process; two hosts sharing a
+  `submissions.db` are serialised by SQLite itself (`busy_timeout` 2s), and a third writing
+  while both are busy gets a `SQLITE_BUSY` the host does not retry.
+- **The database is unencrypted and unpruned.** Whatever a form collects sits in plain SQLite
+  next to the page; there is no retention policy, and the 200-row ceiling is the only cap.
+- **`node:sqlite` is still marked experimental**, so a host start can print one
+  `ExperimentalWarning` on stderr. It is noise, not a failure — `--sink=jsonl` avoids it.
 
 ## Renderer
 

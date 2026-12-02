@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { slateArchivePlan, type SlateAppManifest } from './slateApp';
 import { SLATE_SERVE_NAME, SLATE_SERVE_SCRIPT } from './slateServe';
@@ -76,8 +77,8 @@ async function unpack(manifest: SlateAppManifest, files: Record<string, string>)
 }
 
 /** Start the archive's host and wait until it says which port it took. */
-async function start(dir: string): Promise<Running> {
-  const child = spawn(process.execPath, [join(dir, SLATE_SERVE_NAME), '--port', '0'], {
+async function start(dir: string, args: string[] = []): Promise<Running> {
+  const child = spawn(process.execPath, [join(dir, SLATE_SERVE_NAME), '--port', '0', ...args], {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let out = '';
@@ -216,23 +217,39 @@ test('the packaged host serves the folder and answers the form post', async () =
     });
     assert.equal(notJson.status, 415);
 
-    const records = (await readFile(join(dir, 'submissions.jsonl'), 'utf8')).trim().split('\n');
-    assert.equal(records.length, 4, 'the two seeded records plus the two accepted posts');
-    const last = JSON.parse(records[3] as string) as {
-      n: number;
-      id: string;
-      at: string;
-      version: number;
-      fields: unknown;
-    };
-    assert.deepEqual(last, {
-      n: 4,
-      id: last.id,
-      at: last.at,
-      version: 2,
-      fields: { hours: 7 },
-    });
-    assert.match(String(last.id), /\S/, 'a post without an id still gets one');
+    // The sink is SQLite: the records shipped in submissions.json plus the two posts, in
+    // one file — and that file is the operator's, so it is never served.
+    assert.equal((await fetch(`${server.base}/submissions.db`)).status, 404, 'the records are not public');
+    const db = new DatabaseSync(join(dir, 'submissions.db'));
+    try {
+      const rows = db
+        .prepare(`SELECT slate_id, slate_version, n, submission_id, received_at, fields FROM submissions ORDER BY n`)
+        .all() as {
+        slate_id: string;
+        slate_version: number;
+        n: number;
+        submission_id: string;
+        received_at: string;
+        fields: string;
+      }[];
+      assert.equal(rows.length, 4, 'the two seeded records plus the two accepted posts');
+      assert.deepEqual(
+        rows.map((row) => row.n),
+        [1, 2, 3, 4],
+        'numbering continues past the seed instead of restarting'
+      );
+      assert.equal(rows[2]?.submission_id, 'post-1', 'the client id is the idempotency key');
+      const last = rows[3]!;
+      assert.notEqual(last.submission_id, 'post-1');
+      assert.match(last.submission_id, /\S/, 'a post without an id still gets one');
+      assert.equal(last.slate_version, 2, 'the packaged version stamps the record');
+      assert.deepEqual(JSON.parse(last.fields) as unknown, { hours: 7 });
+      assert.match(last.received_at, /^\d{4}-\d{2}-\d{2}T/);
+      assert.equal(rows[0]!.slate_id, last.slate_id, 'one archive, one slate id');
+      assert.equal(rows[0]!.slate_id, liveManifest().id);
+    } finally {
+      db.close();
+    }
   } finally {
     await server.stop();
     await rm(dir, { recursive: true, force: true });
@@ -259,6 +276,42 @@ test('a slate without a form serves read-only, and refuses what it cannot answer
 
     const put = await fetch(`${server.base}/document.md`, { method: 'PUT', body: 'x' });
     assert.equal(put.status, 405);
+  } finally {
+    await server.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a node without node:sqlite keeps working on the json-lines sink', async () => {
+  const dir = await unpack(liveManifest(), {
+    'index.html': '<!doctype html><h1>hours</h1>',
+    'submissions.json': JSON.stringify([{ n: 1, id: 'seed-1', at: AT, version: 1, fields: { hours: 4 } }]),
+  });
+  const server = await start(dir, ['--sink=jsonl']);
+  try {
+    const accepted = await fetch(`${server.base}/submit`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ submissionId: 'post-1', fields: { hours: 6 } }),
+    });
+    assert.equal(accepted.status, 200);
+    assert.deepEqual(await accepted.json(), { ok: true, submissionId: 'post-1', n: 2 });
+
+    const lines = (await readFile(join(dir, 'submissions.jsonl'), 'utf8')).trim().split('\n');
+    assert.equal(lines.length, 2, 'the seed plus the accepted post');
+    const record = JSON.parse(lines[1] as string) as {
+      n: number;
+      id: string;
+      at: string;
+      version: number;
+      fields: unknown;
+    };
+    assert.equal(record.n, 2, 'the seed numbering carries over');
+    assert.equal(record.id, 'post-1');
+    assert.equal(record.version, 2);
+    assert.deepEqual(record.fields, { hours: 6 });
+    assert.match(record.at, /^\d{4}-\d{2}-\d{2}T/);
+    await assert.rejects(readFile(join(dir, 'submissions.db')), 'the fallback writes no database');
   } finally {
     await server.stop();
     await rm(dir, { recursive: true, force: true });

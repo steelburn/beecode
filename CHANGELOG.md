@@ -29,16 +29,32 @@ All notable changes to beeCode will be documented in this file.
   the form the moment it left. The archive now carries a host — one file, Node 18+, no
   dependencies — that serves the folder it sits in (`node serve.mjs`, `127.0.0.1:8080` by
   default, `--port` / `--host`) and answers the same `POST <any path>/submit` the in-app
-  host answers, validating with the same rules and appending to `submissions.jsonl` beside
+  host answers, validating with the same rules and keeping them in `submissions.db` beside
   `app.json` (idempotent on `submissionId`, 200-row ceiling, numbering seeded from the
   packaged snapshot). It sends the manifest allowlist as a `Content-Security-Policy`, so a
   live slate keeps the origins it was authored against instead of silently gaining the
   network, refuses non-JSON bodies (415) and foreign origins (403) so a cross-site form
-  cannot post, never serves the submission log over HTTP, and reaches nothing outside its
+  cannot post, never serves the submission database over HTTP, and reaches nothing outside its
   own folder (`src/shared/slateServe.ts`, tested by unpacking an archive and posting to it). Version can be pinned, the store is never touched, and the
   Slates panel, the gallery card and the document tab all offer Package / Download through
   that one call. The writer is a dependency-free ZIP implementation
   (`src/shared/zip.ts`): CRC-32, deflate-or-store, UTF-8 names, central directory and EOCD.
+
+- **The archive's host sinks to SQLite instead of a log.** JSON lines were the right first
+  sink — diffable, appendable, no dependency — and the wrong file to *deploy*: they constrain
+  nothing, cannot answer "how many rows", and need the whole file read to dedupe a retry.
+  `serve.mjs` now writes `submissions.db`, a SQLite file beside `app.json`, through the
+  `node:sqlite` builtin: still nothing to install, but one file to copy and a schema that
+  enforces what the host promised — `UNIQUE (slate_id, submission_id)` (a retry is answered,
+  not counted twice), `UNIQUE (slate_id, n)` (numbering cannot repeat), `fields` as JSON.
+  The `submissions.json` snapshot is imported on first start, so a packaged slate continues
+  where the live one stopped. Node 22 keeps that builtin behind `--experimental-sqlite`, so
+  the host restarts itself once with the flag rather than downgrading the sink; a Node before
+  22.5 — or `--sink=jsonl` — appends JSON lines to `submissions.jsonl` instead, with the same
+  validation and the same numbering. The database, the log and the seed are never served over
+  HTTP. Reading the records needs no host at all: `select n, received_at, fields from
+  submissions order by n;` (`src/shared/slateServe.ts`; the tests read the rows back through
+  `DatabaseSync` and cover the JSON-lines fallback).
 
 - **The way back to a tucked side panel stays clickable over the browser.** A native page
   is painted above the renderer, so it spanned the whole workspace and covered the collapsed
