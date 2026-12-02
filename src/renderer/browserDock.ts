@@ -340,19 +340,48 @@ export function mountBrowserDock(host: HTMLElement, api: BrowserPanelApi): Brows
   };
 
   /**
-   * How tall "maximized" is: the workspace column minus the siblings the dock must not cover
-   * (the approval slot and the composer). The transcript above it is `flex: 1`, so it gives
-   * up exactly that space.
+   * How tall "maximized" is: the workspace minus what the dock must not cover. The composer
+   * is no longer a sibling of the dock — it sits at the foot of the chat column — so the
+   * reserve is taken from the workspace instead of from the dock's own parent. The number
+   * is only valid for the view it was measured in, hence the class observer below.
    */
   const maximizedHeight = (): number => {
-    const parent = host.parentElement;
-    if (!parent) return window.innerHeight - CHROME_RESERVE;
-    const siblings = Array.from(parent.children);
-    const below = siblings.slice(siblings.indexOf(host) + 1);
-    const gap = Number.parseFloat(getComputedStyle(parent).rowGap) || 0;
-    const used =
-      below.reduce((sum, el) => sum + el.getBoundingClientRect().height, 0) + gap * below.length;
-    return parent.clientHeight - used;
+    const workspace = host.closest('.workspace');
+    if (!workspace) return window.innerHeight - CHROME_RESERVE;
+    const body = workspace.querySelector<HTMLElement>('.work-body');
+    const composer = workspace.querySelector<HTMLElement>('.composer');
+    // Whatever the chat column keeps for itself — at least the input — stays uncovered. The
+    // body, not the workspace: the header above it is never part of the dock's room.
+    const reserve = Math.round(composer?.getBoundingClientRect().height ?? CHROME_RESERVE) + 12;
+    const height = body?.clientHeight ?? workspace.clientHeight;
+    // Split: the stage has a column of its own, so it fills that and touches nothing else.
+    const room = workspace.classList.contains('split')
+      ? host.parentElement?.clientHeight ?? height
+      : height;
+    return Math.max(0, room - reserve);
+  };
+
+  /**
+   * A maximized height has to leave the input its place, and only layout knows how much the
+   * column needs (the transcript keeps a minimum of its own). So set the height, measure how
+   * far the composer spills out of the body, and give the dock back exactly that much. A
+   * stale or optimistic number used to push the composer past the window edge, where it
+   * cannot be reached.
+   */
+  const fitMaximized = (): void => {
+    host.style.height = `${maximizedHeight()}px`;
+    const workspace = host.closest('.workspace');
+    if (!workspace || workspace.classList.contains('split')) return;
+    const composer = workspace.querySelector<HTMLElement>('.composer');
+    const body = workspace.querySelector<HTMLElement>('.work-body');
+    if (!composer || !body) return;
+    // The composer is the anchor, not the column: the column may fit while the transcript's
+    // own floor still pushes the input past its bottom edge.
+    const spill = composer.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom;
+    if (spill > 0) {
+      const height = Math.max(0, (Number.parseFloat(host.style.height) || 0) - Math.ceil(spill));
+      host.style.height = `${height}px`;
+    }
   };
 
   /**
@@ -372,7 +401,7 @@ export function mountBrowserDock(host: HTMLElement, api: BrowserPanelApi): Brows
     if (mode === 'minimized') host.style.height = '';
     // Never claim more than the column can spare: a floor of MIN_HEIGHT pushed the
     // composer out of view on a short window instead of shrinking the dock.
-    else if (mode === 'maximized') host.style.height = `${Math.max(0, maximizedHeight())}px`;
+    else if (mode === 'maximized') fitMaximized();
     else host.style.height = normalHeight > 0 ? `${normalHeight}px` : '';
 
     const minimized = mode === 'minimized';
@@ -399,11 +428,22 @@ export function mountBrowserDock(host: HTMLElement, api: BrowserPanelApi): Brows
     api.command({ kind: 'close-all' });
   });
 
+  // A view switch (chat / slates / browser) hands the dock a different share of the column.
+  // A maximized height measured in the old view is stale by then, and one that is too tall
+  // squeezes the chat column past the window edge — the composer leaves the window with it.
+  const workspaceEl = host.closest('.workspace');
+  const viewObserver = new MutationObserver(() => {
+    if (mode !== 'maximized') return;
+    fitMaximized();
+    scheduleBounds();
+  });
+  if (workspaceEl) viewObserver.observe(workspaceEl, { attributes: true, attributeFilter: ['class'] });
+
   const observer = new ResizeObserver(() => scheduleBounds());
   observer.observe(surface);
   const onWindowResize = (): void => {
     // A maximized dock has to grow with the column it fills.
-    if (mode === 'maximized') host.style.height = `${Math.max(MIN_HEIGHT, maximizedHeight())}px`;
+    if (mode === 'maximized') fitMaximized();
     scheduleBounds();
   };
   window.addEventListener('resize', onWindowResize);
@@ -454,6 +494,7 @@ export function mountBrowserDock(host: HTMLElement, api: BrowserPanelApi): Brows
       window.removeEventListener('resize', onWindowResize);
       window.removeEventListener('focus', onWindowFocus);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      viewObserver.disconnect();
       onPointerUp();
     },
   };

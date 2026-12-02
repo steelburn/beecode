@@ -1506,6 +1506,77 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           out.composerKept = (composer?.h ?? 0) > 0;
           out.splitStored = localStorage.getItem('beecode.split.on') === '1';
 
+          // Geometry of the chat column: the history has to *share* it with the input and the
+          // goals, not push them past its bottom edge (where .workspace clips them).
+          const colBox = box('#chat-col');
+          const inCol = (sel) => {
+            const b = box(sel);
+            if (!b || !colBox) return null;
+            return {
+              box: b,
+              inside: b.y >= colBox.y - 1 && b.y + b.h <= colBox.y + colBox.h + 1,
+              inViewport: b.y + b.h <= window.innerHeight + 1,
+            };
+          };
+          const goalSlot = document.getElementById('goal-slot');
+          // A real goal card is rendered into this slot by the plan; synthesise one so the
+          // stacking can be measured without a live run.
+          if (goalSlot) goalSlot.innerHTML = '<div style="height:90px">probe goal</div>';
+          await settle();
+          out.colStack = {
+            col: colBox,
+            transcript: inCol('#transcript'),
+            goal: inCol('#goal-slot'),
+            composer: inCol('#composer'),
+            composerPinned: (() => {
+              const c = inCol('#composer');
+              return Boolean(c && colBox && Math.abs(c.box.y + c.box.h - (colBox.y + colBox.h)) <= 2);
+            })(),
+            transcriptScrolls: (() => {
+              const t = document.getElementById('transcript');
+              return t ? t.scrollHeight > t.clientHeight + 4 : null;
+            })(),
+            window: window.innerHeight,
+          };
+          if (goalSlot) goalSlot.innerHTML = '';
+          await settle();
+
+          // A real conversation is long and usually has a plan: stress both, because that is
+          // the shape where a non-scrolling transcript pushes the input out of the column.
+          const transcriptEl = document.getElementById('transcript');
+          const filler = document.createElement('div');
+          filler.id = 'probe-filler';
+          filler.style.flex = '0 0 auto';
+          for (let i = 0; i < 40; i += 1) {
+            const row = document.createElement('div');
+            row.className = 'msg';
+            row.style.height = '90px';
+            row.textContent = 'probe row ' + i;
+            filler.append(row);
+          }
+          transcriptEl?.append(filler);
+          if (goalSlot) goalSlot.innerHTML = '<div style="height:320px">probe goal</div>';
+          await settle();
+          out.colStress = {
+            col: box('#chat-col'),
+            transcript: inCol('#transcript'),
+            goal: inCol('#goal-slot'),
+            composer: inCol('#composer'),
+            transcriptScrolls: (() => {
+              const t = document.getElementById('transcript');
+              return t ? { scroll: t.scrollHeight > t.clientHeight + 4, h: Math.round(t.clientHeight) } : null;
+            })(),
+            composerPinned: (() => {
+              const c = inCol('#composer');
+              const col = box('#chat-col');
+              return Boolean(c && col && Math.abs(c.box.y + c.box.h - (col.y + col.h)) <= 2);
+            })(),
+            height: window.innerHeight,
+          };
+          filler.remove();
+          if (goalSlot) goalSlot.innerHTML = '';
+          await settle();
+
           // The chat keeps its history beside a document, with the input and the goals under
           // it: the left column is the conversation that produced the document on the right.
           // The document view is asserted on the class the main area sets for it — opening a

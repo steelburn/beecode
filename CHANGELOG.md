@@ -4,7 +4,17 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
-## [0.1.8] - 2026-12-02
+- **The input cannot be pushed out of the window by the browser dock.** "Maximized" was a pixel
+  height measured against the dock's *siblings*, which used to include the composer — now the
+  composer lives at the foot of the chat column, so the reserve was measured against the wrong
+  box, and a height measured in one view survived the switch to another (closing a tab, or a
+  view switch, could leave the input 60px below the window edge, unreachable). The reserve is now
+  taken from the workspace, re-applied whenever the view class changes, and — because only layout
+  knows how tall the chat column's floor really is — the dock gives back exactly the pixels the
+  composer spills out of the body. Every dock state is gated on it in smoke
+  (`dockComposerOk`): the input must be inside the window and out of the dock's way in the
+  normal, minimized, restored, maximized, tab-activated, tab-closed, un-maximized and closed
+  states (`src/renderer/browserDock.ts`).
 
 - **The split is even, keeps the chat history, and remembers the width you give it.** The split
   main area put the stage in a fixed 520px column and, in a document view, hid the transcript in

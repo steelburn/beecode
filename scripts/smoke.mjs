@@ -555,6 +555,36 @@ const modelPickerOk =
   modelPicker.groups === modelPicker.labels?.length &&
   (modelPicker.groups === 0 || modelPicker.options >= modelPicker.groups);
 
+// The prompt is the one control the user cannot do without: whatever the dock is doing —
+// minimized, maximized, or just after a tab closed — it has to stay inside the window and
+// out of the dock's way.
+const dockControlStates = Object.values(report.browser?.controls ?? {}).filter(
+  (state) => state && typeof state === 'object' && state.composer,
+);
+const dockComposerOk =
+  dockControlStates.length > 0 &&
+  dockControlStates.every(
+    (state) => state.composer.visible === true && state.composer.overlapsDock === false,
+  );
+
+// Split: the history, the plan and the input share one column, and the input stays pinned to
+// the foot of it however long the history is and however tall the plan gets.
+const colStack = report.dom?.layout?.colStack ?? null;
+const colStress = report.dom?.layout?.colStress ?? null;
+const insideOk = (entry) => entry?.inside === true && entry?.inViewport === true;
+const splitColumnOk =
+  Boolean(colStack) &&
+  Boolean(colStress) &&
+  insideOk(colStack.transcript) &&
+  insideOk(colStack.goal) &&
+  insideOk(colStack.composer) &&
+  colStack.composerPinned === true &&
+  insideOk(colStress.transcript) &&
+  insideOk(colStress.goal) &&
+  insideOk(colStress.composer) &&
+  colStress.composerPinned === true &&
+  colStress.transcriptScrolls?.scroll === true;
+
 const ok =
   report.serviceReady === true &&
   report.dom?.bridge === true &&
@@ -576,6 +606,8 @@ const ok =
   pluginsOk &&
   composerOk &&
   composerUiOk &&
+  dockComposerOk &&
+  splitColumnOk &&
   silentOk &&
   downloadOk &&
   previewOk &&
