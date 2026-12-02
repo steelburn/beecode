@@ -71,3 +71,47 @@ export function groupSessions(sessions: SessionSummary[], currentRoot?: string):
     return latest(right).localeCompare(latest(left));
   });
 }
+
+/** One rail row: a session and how deep it sits inside its fork thread. */
+export interface SessionThreadRow {
+  session: SessionSummary;
+  /** 0 for the session that starts a thread, 1 for a direct fork of it, and so on. */
+  depth: number;
+}
+
+/**
+ * Roll a group's flat session list up into threads: a fork follows the session it was forked
+ * from and renders one level in, so a branch reads as a branch. A fork whose parent is gone
+ * (deleted, or filed under another workspace) starts a thread of its own instead of hiding.
+ */
+export function threadSessions(sessions: SessionSummary[]): SessionThreadRow[] {
+  const ids = new Set(sessions.map((session) => session.id));
+  const forks = new Map<string, SessionSummary[]>();
+  const roots: SessionSummary[] = [];
+  for (const session of sessions) {
+    const parent =
+      session.forkOf && session.forkOf !== session.id && ids.has(session.forkOf)
+        ? session.forkOf
+        : undefined;
+    if (!parent) {
+      roots.push(session);
+      continue;
+    }
+    const list = forks.get(parent) ?? [];
+    list.push(session);
+    forks.set(parent, list);
+  }
+  const rows: SessionThreadRow[] = [];
+  const seen = new Set<string>();
+  const walk = (session: SessionSummary, depth: number): void => {
+    // A cycle (two sessions forked from each other) must not loop.
+    if (seen.has(session.id)) return;
+    seen.add(session.id);
+    rows.push({ session, depth });
+    for (const child of forks.get(session.id) ?? []) walk(child, depth + 1);
+  };
+  for (const root of roots) walk(root, 0);
+  // Whatever is left is part of a fork cycle; show it rather than lose it.
+  for (const session of sessions) walk(session, 0);
+  return rows;
+}

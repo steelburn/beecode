@@ -76,6 +76,8 @@ export interface SessionState {
   usage: { inputTokens: number; outputTokens: number };
   parentSessionId?: string;
   depth: number;
+  /** Session this one was forked from; unlike a subagent child, a fork is a session of its own. */
+  forkOf?: string;
   /** Tool names auto-approved for the rest of this session ("allow for session"). */
   autoApprovedTools: Set<string>;
   pendingApproval?: ApprovalRequest;
@@ -574,6 +576,7 @@ export function summarizeSession(session: SessionState): SessionSummary {
     updatedAt: session.updatedAt,
     messageCount: session.entries.filter((e) => e.role === 'user' || e.role === 'assistant').length,
     parentSessionId: session.parentSessionId,
+    forkOf: session.forkOf,
   };
 }
 

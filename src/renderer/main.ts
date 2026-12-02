@@ -67,7 +67,7 @@ import {
 import type { FsChange, ModelCatalog } from '../shared/protocol';
 import { mountMainArea, type MainArea } from './mainArea';
 import { initSplit, type Split } from './split';
-import { groupSessions, workspaceKey } from './sessionGroups';
+import { groupSessions, threadSessions, workspaceKey } from './sessionGroups';
 import {
   BROWSER_TAB,
   CHAT_TAB,
@@ -1597,14 +1597,14 @@ function toggleWorkspaceGroup(key: string, collapsed: boolean): void {
 }
 
 /** One row of the rail: title, workspace path, live status and its delete button. */
-function sessionItem(session: SessionSummary): HTMLElement {
+function sessionItem(session: SessionSummary, depth = 0): HTMLElement {
   // The live status wins over the one the list was loaded with: several sessions can run.
   const live = state.statuses[session.id] ?? session.status;
   const unread = state.unread.has(session.id) && session.id !== state.current?.id;
   const item = h(
     'div',
     {
-      class: `session-item${session.id === state.current?.id ? ' active' : ''}${live === 'idle' ? '' : ' busy'}`,
+      class: `session-item${depth ? ` fork fork-${Math.min(depth, 3)}` : ''}${session.id === state.current?.id ? ' active' : ''}${live === 'idle' ? '' : ' busy'}`,
       on: { click: () => void openSession(session.id) },
       title: session.cwd,
     },
@@ -1624,6 +1624,18 @@ function sessionItem(session: SessionSummary): HTMLElement {
       class: 's-meta',
       text: session.goal?.text || (session.status === 'idle' ? '' : session.status),
       title: session.goal?.text ?? '',
+    }),
+    // A fork of this conversation; it shows up in the rail as a thread of this session.
+    h('button', {
+      class: 's-fork',
+      text: '⑂',
+      title: 'Fork session (branch a copy of this conversation)',
+      on: {
+        click: (event: Event) => {
+          event.stopPropagation();
+          void forkSession(session.id);
+        },
+      },
     }),
     h('button', {
       class: 's-del',
@@ -1676,7 +1688,7 @@ function renderSessions(currentRoot: string | undefined = state.workspace?.root)
     const body = h('div', { class: 'session-group-body' });
     body.hidden = isCollapsed;
     if (!isCollapsed) {
-      for (const session of group.sessions) body.append(sessionItem(session));
+      for (const row of threadSessions(group.sessions)) body.append(sessionItem(row.session, row.depth));
     }
     els.sessionList.append(h('div', { class: 'session-group' }, head, body));
   }
@@ -1704,25 +1716,56 @@ window.__renderRailSample = (): Record<string, number> => {
   });
   state.sessions = [
     sample('smoke-open-1', 'D:\\smoke\\open'),
+    // A fork of the first session, dated newest: it has to render as a thread directly
+    // under its parent, indented, instead of jumping to the top of the list.
+    {
+      ...sample('smoke-fork', 'D:\\smoke\\open'),
+      forkOf: 'smoke-open-1',
+      updatedAt: '2999-01-01T00:00:00.000Z',
+    },
     sample('smoke-open-2', 'D:\\smoke\\open'),
     sample('smoke-closed', 'D:\\smoke\\closed'),
   ];
   renderSessions('D:\\smoke\\open');
   const groups = [...els.sessionList.querySelectorAll('.session-group')];
   const heads = groups.map((group) => group.querySelector('.session-group-head'));
+  // Only the open workspace's sessions are on screen; the other group is collapsed.
+  const visible = [...els.sessionList.querySelectorAll('.session-group-body:not([hidden]) .session-item')];
+  const forkAt = visible.findIndex((item) => item.classList.contains('fork-1'));
+  const parentAt = visible.findIndex(
+    (item) => (item.querySelector('.s-title')?.textContent ?? '') === 'smoke-open-1',
+  );
   const result: Record<string, number> = {
     groups: groups.length,
     headers: heads.length,
     currentHeaders: heads.filter((head) => head?.classList.contains('current')).length,
     labels: heads.filter((head) => (head?.querySelector('.sg-label')?.textContent ?? '').length > 0).length,
-    // Only the open workspace's sessions are on screen; the other group is collapsed.
-    expandedItems: els.sessionList.querySelectorAll('.session-group-body:not([hidden]) .session-item').length,
+    expandedItems: visible.length,
+    // The fork is a thread of its parent: indented one level and right below it.
+    forks: visible.filter((item) => item.classList.contains('fork')).length,
+    forkAfterParent: forkAt >= 0 && forkAt === parentAt + 1 ? 1 : 0,
     collapsedBodies: els.sessionList.querySelectorAll('.session-group-body[hidden]').length,
   };
   state.sessions = saved;
   renderSessions();
   return result;
 };
+
+/**
+ * Branch a conversation into a session of its own and open it, so the user starts from the
+ * context they already built up. The fork lands in the rail as a thread of its parent.
+ */
+async function forkSession(sessionId: string): Promise<void> {
+  try {
+    const forked = await api.invoke('session.fork', { sessionId });
+    state.sessions = await api.invoke('session.list', {});
+    await openSession(forked.id);
+    renderSessions();
+    setHint(`Forked as "${forked.title}"`);
+  } catch (err) {
+    setHint(`Could not fork the session: ${(err as Error).message}`);
+  }
+}
 
 async function deleteSession(sessionId: string): Promise<void> {
   await api.invoke('session.delete', { sessionId });

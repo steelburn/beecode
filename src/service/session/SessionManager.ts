@@ -95,6 +95,7 @@ export class SessionManager {
       messages: Array.isArray(record.messages) ? record.messages : [],
       usage: record.usage ?? { inputTokens: 0, outputTokens: 0 },
       parentSessionId: record.parentSessionId,
+      forkOf: record.forkOf,
       depth: 0,
       steering: [],
       autoApprovedTools: new Set(),
@@ -160,6 +161,8 @@ export class SessionManager {
     model?: string;
     parentSessionId?: string;
     depth?: number;
+    /** Session this one branches from; fork() sets it and copies the transcript across. */
+    forkOf?: string;
   } = {}): SessionState {
     const config = this.deps.config();
     const now = new Date().toISOString();
@@ -179,6 +182,7 @@ export class SessionManager {
       usage: { inputTokens: 0, outputTokens: 0 },
       parentSessionId: opts.parentSessionId,
       depth: opts.depth ?? 0,
+      forkOf: opts.forkOf,
       steering: [],
       autoApprovedTools: new Set(),
       busy: false,
@@ -188,6 +192,67 @@ export class SessionManager {
     this.deps.emit({ type: 'session.snapshot', payload: this.snap(session) });
     this.persist(session, true);
     return session;
+  }
+
+  /**
+   * Branch a session: a new top-level session that starts from a copy of the parent
+   * transcript, so the conversation can be taken a different way without losing the
+   * original. The fork is a session in its own right — listed, persisted, runnable — and
+   * carries `forkOf`, which is what the rail threads it under its parent by.
+   */
+  async fork(id: string, opts: { title?: string } = {}): Promise<SessionState> {
+    // A history entry of a previous run lives on disk until something opens it.
+    await this.open(id);
+    const parent = this.get(id);
+    const session = this.create({
+      title: opts.title?.trim() || this.forkTitle(parent, await this.siblingTitles(parent.id)),
+      cwd: parent.cwd,
+      workspace: parent.workspace,
+      mode: parent.mode,
+      model: parent.model,
+      forkOf: parent.id,
+    });
+    // A deep and JSON-faithful copy: the parent keeps streaming into its own transcript
+    // while the fork takes its first prompt. Approvals do not carry over (a fork is a new
+    // grant), the plan does (the fork continues the same work instead of restarting it).
+    session.modelName = parent.modelName;
+    session.entries = copyJson(parent.entries);
+    session.messages = copyJson(parent.messages);
+    session.usage = { ...parent.usage };
+    const goal = this.deps.goals.read(parent.id);
+    if (goal) this.deps.goals.restore(session.id, { ...goal });
+    const todos = this.deps.todos.read(parent.id);
+    if (todos.length) this.deps.todos.restore(session.id, copyJson(todos));
+    session.updatedAt = new Date().toISOString();
+    this.deps.emit({ type: 'session.snapshot', payload: this.snap(session) });
+    this.persist(session, true);
+    return session;
+  }
+
+  /** Titles already used by forks of one session, in memory and on disk. */
+  private async siblingTitles(parentId: string): Promise<Set<string>> {
+    const all = [...this.list()];
+    const stored = this.deps.store ? await this.deps.store.summaries() : [];
+    for (const summary of stored) all.push(summary);
+    return new Set(all.filter((s) => s.forkOf === parentId).map((s) => s.title));
+  }
+
+  /**
+   * Title for a fork: the parent's own title plus a fork marker, numbered when that title
+   * is taken, so two branches of one conversation stay apart in the rail. A fork of a fork
+   * replaces the marker instead of stacking it.
+   */
+  private forkTitle(parent: SessionState, taken: Set<string>): string {
+    const base = parent.title.replace(/\s*\(fork( \d+)?\)$/, '');
+    const pick = (n: number): string => {
+      const suffix = n > 1 ? ` (fork ${n})` : ' (fork)';
+      return `${base.slice(0, 80 - suffix.length)}${suffix}`;
+    };
+    if (!taken.has(pick(1))) return pick(1);
+    for (let n = 2; n < 100; n += 1) {
+      if (!taken.has(pick(n))) return pick(n);
+    }
+    return pick(100);
   }
 
   get(id: string): SessionState {
@@ -421,4 +486,9 @@ export class SessionManager {
       if (victim) this.sessions.delete(victim.id);
     }
   }
+}
+
+/** Deep copy through JSON: transcripts, messages and to-dos are exactly the JSON we persist. */
+function copyJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
 }

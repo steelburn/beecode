@@ -132,6 +132,21 @@ and audits each spawn.
 
 Depth > 2 is refused, and a subagent's toolset contains no delegating tools.
 
+## Forking a session
+
+`session.fork` branches a conversation instead of continuing it. `SessionManager.fork` copies
+the parent's transcript, LLM messages, usage, goal and to-do list into a new session, which is
+an ordinary one afterwards — listed, persisted, runnable. Approvals do not come across: a fork
+is a new grant, so the tools it may use are asked for again.
+
+The link is `forkOf` on `SessionSummary`, left deliberately separate from `parentSessionId`:
+that one is the *subagent* link, whose child sessions are in-memory only and never persisted.
+A fork is persisted, so its `forkOf` is what the rail threads it by — `threadSessions` in
+`src/renderer/sessionGroups.ts` walks parents first and indents one level per generation, and
+a fork whose parent was deleted starts a thread of its own. Titles are derived, not inherited:
+`<parent> (fork)`, then `<parent> (fork 2)` when that one is taken, and a fork of a fork
+replaces the marker rather than stacking it.
+
 ## Files preview and the workspace terminal
 
 Two renderer surfaces reach outside the sandbox in a narrow, explicit way.

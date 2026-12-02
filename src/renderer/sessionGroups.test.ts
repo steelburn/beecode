@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { SessionSummary } from '../shared/protocol';
-import { groupSessions, workspaceKey, workspaceLabel, workspaceOf } from './sessionGroups';
+import {
+  groupSessions,
+  threadSessions,
+  workspaceKey,
+  workspaceLabel,
+  workspaceOf,
+} from './sessionGroups';
 
 function session(id: string, workspace: string, updatedAt: string, cwd = workspace): SessionSummary {
   return {
@@ -59,6 +65,40 @@ test('workspaces that differ only in case are one group', () => {
   ]);
   assert.equal(groups.length, 1);
   assert.equal(groups[0].sessions.length, 2);
+});
+
+test('a fork is threaded under the session it was forked from', () => {
+  const rows = threadSessions([
+    session('parent', 'D:\\work\\alpha', '2026-03-01T10:00:00.000Z'),
+    { ...session('fork1', 'D:\\work\\alpha', '2026-03-02T10:00:00.000Z'), forkOf: 'parent' },
+    { ...session('fork2', 'D:\\work\\alpha', '2026-03-03T10:00:00.000Z'), forkOf: 'fork1' },
+  ]);
+  assert.deepEqual(
+    rows.map((row) => [row.session.id, row.depth]),
+    [
+      ['parent', 0],
+      ['fork1', 1],
+      ['fork2', 2],
+    ],
+  );
+});
+
+test('a fork whose parent is gone still gets its own row', () => {
+  const rows = threadSessions([
+    { ...session('orphan', 'D:\\work\\alpha', '2026-03-01T10:00:00.000Z'), forkOf: 'deleted' },
+  ]);
+  assert.deepEqual(
+    rows.map((row) => [row.session.id, row.depth]),
+    [['orphan', 0]],
+  );
+});
+
+test('two sessions forked from each other are shown once each', () => {
+  const rows = threadSessions([
+    { ...session('a', 'D:\\work\\alpha', '2026-03-01T10:00:00.000Z'), forkOf: 'b' },
+    { ...session('b', 'D:\\work\\alpha', '2026-03-02T10:00:00.000Z'), forkOf: 'a' },
+  ]);
+  assert.deepEqual(rows.map((row) => row.session.id).sort(), ['a', 'b']);
 });
 
 test('a session without a workspace keeps its own group', () => {

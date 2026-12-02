@@ -390,6 +390,24 @@ test('background service answers JSON-RPC over loopback HTTP', async () => {
     const bogus = await rpc('session.setCwd', { sessionId: created.id, cwd: join(home, 'does-not-exist') });
     assert.ok(bogus.error, 'a missing working directory must be rejected');
 
+    // Forking branches the conversation: a new session carrying the parent's transcript,
+    // titled after it and pointing back at it — which is what threads it under the parent.
+    const forked = (await rpc('session.fork', { sessionId: created.id })).result as {
+      id: string;
+      title: string;
+      forkOf?: string;
+    };
+    assert.notEqual(forked.id, created.id);
+    assert.equal(forked.forkOf, created.id);
+    assert.equal(forked.title, 'e2e (fork)');
+    const secondFork = (await rpc('session.fork', { sessionId: created.id })).result as {
+      id: string;
+      title: string;
+    };
+    assert.equal(secondFork.title, 'e2e (fork 2)', 'a second fork of one session is numbered');
+    assert.equal((await rpc('session.delete', { sessionId: forked.id })).error, undefined);
+    assert.equal((await rpc('session.delete', { sessionId: secondFork.id })).error, undefined);
+
     const sessions = (await rpc('session.list')).result as Array<{ id: string }>;
     assert.ok(sessions.some((s) => s.id === created.id));
 

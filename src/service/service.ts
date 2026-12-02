@@ -581,6 +581,13 @@ export class BeeCodeService {
         // A history entry that is not in memory is loaded from disk on demand.
         return this.sessions.open(this.requireString(args, 'sessionId'));
 
+      case 'session.fork': {
+        const forked = await this.sessions.fork(this.requireString(args, 'sessionId'), {
+          title: typeof args.title === 'string' ? args.title : undefined,
+        });
+        return this.sessions.snapshot(forked.id);
+      }
+
       case 'session.delete':
         this.sessions.delete(this.requireString(args, 'sessionId'));
         return { deleted: true };

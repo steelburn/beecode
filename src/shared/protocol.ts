@@ -135,6 +135,11 @@ export interface SessionSummary {
   updatedAt: string;
   messageCount: number;
   parentSessionId?: string;
+  /**
+   * Session this one was forked from. A fork is an ordinary session of its own; this link
+   * is what the rail threads it under its parent by, and what marks its title.
+   */
+  forkOf?: string;
   /** Stated objective, when the goal/to-do feature is on. */
   goal?: SessionGoal;
 }
@@ -1011,6 +1016,11 @@ export interface RpcRequests {
     result: SessionSnapshot;
   };
   'session.get': { params: { sessionId: string }; result: SessionSnapshot };
+  /**
+   * Branch a session: a new session seeded with a copy of its transcript and titled after
+   * it. The result carries `forkOf`, which threads it under the parent in the rail.
+   */
+  'session.fork': { params: { sessionId: string; title?: string }; result: SessionSnapshot };
   'session.delete': { params: { sessionId: string }; result: { deleted: true } };
   'session.prompt': { params: PromptArgs; result: { accepted: boolean; steered: boolean } };
   'session.abort': { params: { sessionId: string }; result: { aborted: boolean } };

@@ -4,6 +4,18 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **A session can be forked, and the fork shows up as a thread of its parent.** A conversation
+  that had gone one way could only be continued or abandoned, so asking "what if we had done
+  it differently" meant rebuilding the context by hand. The ⑂ button beside a session in the
+  rail branches it: `session.fork` copies the parent's transcript and LLM messages into a
+  new persisted session carrying `forkOf`, inherits its folder, mode, model, goal and to-do list,
+  and takes a title derived from the parent — `(fork)`, then `(fork 2)`, `(fork 3)` for the
+  next branches of the same session, while a fork of a fork replaces the marker instead of
+  stacking it. Approvals do not come across, because a fork is a new grant. The rail threads
+  the fork under the session it came from, one indent per generation, and a fork whose parent
+  was deleted surfaces as a thread of its own rather than disappearing. Implemented in
+  `src/service/session/SessionManager.ts` (`fork`) and `src/renderer/sessionGroups.ts`
+  (`threadSessions`), covered by `sessionGroups.test.ts` and the service e2e test.
 - **Downloading an update runs in the background, and the installer starts itself.** The
   Download button handed the release asset to the browser, which left the last step — finding
   the file and running it — to the user. The main process now streams the installer into

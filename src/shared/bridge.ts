@@ -104,6 +104,7 @@ export const RENDERER_METHODS: RpcMethod[] = [
   'service.shutdown',
   'session.list',
   'session.create',
+  'session.fork',
   'session.get',
   'session.delete',
   'session.prompt',
