@@ -51,7 +51,10 @@ export function slateDocLiveTarget(
   if (view !== 'rendered') return undefined;
   const doc = slateDocFromPath(path);
   if (!doc || doc.ext !== 'html') return undefined;
-  if (!options.sessionId || doc.session !== options.sessionId) return undefined;
+  // A promoted slate is an app of the workspace: it belongs to no session, so any session
+  // that can see it may host it. A draft is only hosted in the session that owns its folder.
+  if (!options.sessionId) return undefined;
+  if (doc.session && doc.session !== options.sessionId) return undefined;
   const summary = options.slates.find((slate) => slate.id === doc.id);
   if (!summary) return undefined;
   return {

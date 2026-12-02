@@ -1,6 +1,9 @@
-import { appendFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { existsSync } from 'node:fs';
+import { appendFile, cp, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { SLATE_LIMITS } from '../shared/protocol';
+import { slateAppManifest, slateArchivePlan, slateEntryName } from '../shared/slateApp';
+import { zipArchive } from '../shared/zip';
 import { canSlateGoLive, normaliseSlateOrigins } from '../shared/slateSandbox';
 import { normaliseSlateRecipe, type SlateRecipeStep } from '../shared/slateRecipe';
 import {
@@ -30,6 +33,12 @@ import {
 export type SlateKind = 'markdown' | 'html' | 'csv';
 
 export const SLATE_KINDS: readonly SlateKind[] = ['markdown', 'html', 'csv'];
+
+/**
+ * Where a slate lives. A draft belongs to the session that wrote it and goes away with the
+ * session; a promoted slate is an app of the workspace, and every session can open it.
+ */
+export type SlateScope = 'session' | 'workspace';
 
 const EXTENSION: Record<SlateKind, string> = { markdown: 'md', html: 'html', csv: 'csv' };
 
@@ -62,6 +71,12 @@ export interface SlateMeta {
   origins?: string[];
   /** True when the live host may run this slate's scripts; html only. */
   live?: boolean;
+  /** Where the folder lives. Absent on a draft written before promotion existed. */
+  scope?: SlateScope;
+  /** When the slate left its session (workspace apps only). */
+  promotedAt?: string;
+  /** The session it was promoted from, so the gallery can say where it came from. */
+  promotedFrom?: string;
 }
 
 export interface SlateLocation {
@@ -94,6 +109,21 @@ export const MAX_SLATE_VERSIONS = SLATE_LIMITS.versions;
 export const MAX_SLATES_PER_SESSION = SLATE_LIMITS.slates;
 
 const MAX_ID_LENGTH = 64;
+
+/**
+ * Move a slate folder between the session store and the app store. `rename` is atomic on
+ * one volume; across volumes it fails with EXDEV, so the fallback copies and then removes
+ * the source. A slate is never left in both stores.
+ */
+async function moveDir(from: string, to: string): Promise<void> {
+  try {
+    await rename(from, to);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+    await cp(from, to, { recursive: true });
+    await rm(from, { recursive: true, force: true });
+  }
+}
 
 function isWithin(root: string, candidate: string): boolean {
   const rel = relative(root, candidate);
@@ -184,13 +214,59 @@ export class SlateStore {
     return join(this.root(location.cwd), safeSegment(location.sessionId, 'session'));
   }
 
+  /** `<cwd>/.beecode/apps` — promoted slates: the apps of the workspace. */
+  appsRoot(cwd: string): string {
+    if (!cwd) throw new Error('no workspace folder is selected — a slate lives in the workspace');
+    return join(cwd, '.beecode', 'apps');
+  }
+
+  /** `<cwd>/.beecode/exports` — packaged archives, outside both stores. */
+  exportsRoot(cwd: string): string {
+    if (!cwd) throw new Error('no workspace folder is selected — a slate lives in the workspace');
+    return join(cwd, '.beecode', 'exports');
+  }
+
+  /** `<cwd>/.beecode/apps/<id>`, refusing an id that would escape the app store. */
+  appDir(cwd: string, id: string): string {
+    const appsRoot = this.appsRoot(cwd);
+    const dir = join(appsRoot, assertSlateId(id));
+    if (!isWithin(appsRoot, dir)) {
+      throw new Error(`refusing slate id "${id}": it resolves outside the app folder`);
+    }
+    return dir;
+  }
+
+  /** True when `<id>` is a promoted slate: an app of the workspace, not of the session. */
+  isWorkspaceApp(cwd: string, id: string): boolean {
+    try {
+      return existsSync(join(this.appDir(cwd, id), 'meta.json'));
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Where a slate id lives. The session's own draft wins, so a session keeps editing what
+   * it wrote; otherwise the workspace app answers, which is what makes a promoted slate
+   * openable from every session. An id in neither store resolves to the session folder, so
+   * the caller's "unknown slate" error names the store it looked in.
+   */
   slateDir(location: SlateLocation & { id: string }): string {
     const sessionRoot = this.sessionRoot(location);
     const dir = join(sessionRoot, assertSlateId(location.id));
     if (!isWithin(sessionRoot, dir)) {
       throw new Error(`refusing slate id "${location.id}": it resolves outside the session folder`);
     }
-    return dir;
+    if (existsSync(join(dir, 'meta.json'))) return dir;
+    const app = this.appDir(location.cwd, location.id);
+    return existsSync(join(app, 'meta.json')) ? app : dir;
+  }
+
+  /** The scope a slate id resolves to — where its folder is, not a permission. */
+  scopeOf(location: SlateLocation & { id: string }): SlateScope {
+    return this.slateDir(location) === this.appDir(location.cwd, location.id)
+      ? 'workspace'
+      : 'session';
   }
 
   /**
@@ -215,8 +291,8 @@ export class SlateStore {
     const kind = normaliseKind(input.kind);
     assertSize(input.content);
     const submit = normaliseSlateSubmit(input.submit);
-    if (submit && kind !== "html") {
-      throw new Error('a ' + kind + ' slate cannot take a form — only html slates have script to submit from');
+    if (submit && kind !== 'html') {
+      throw new Error(`a ${kind} slate cannot take a form — only html slates have script to submit from`);
     }
     const title = input.title.trim() || 'Untitled slate';
     const sessionRoot = this.sessionRoot(input);
@@ -227,7 +303,9 @@ export class SlateStore {
         `this session already holds ${existing} slates — the limit is ${MAX_SLATES_PER_SESSION}; remove one with slate.remove before creating another`,
       );
     }
-    const id = await this.freeId(sessionRoot, slateIdFrom(title));
+    // An app of the workspace keeps its id across sessions, so a new draft must not take
+    // an id that would resolve to the app instead of the draft it is writing.
+    const id = await this.freeId(sessionRoot, slateIdFrom(title), this.appsRoot(input.cwd));
     const dir = join(sessionRoot, id);
     await mkdir(dir, { recursive: true });
     const now = new Date().toISOString();
@@ -282,8 +360,8 @@ export class SlateStore {
     // withdraws it, an object replaces it — the same shape `recipe` uses.
     const carried = meta.versions.find((version) => version.n === meta.current)?.submit;
     const submit = input.submit === undefined ? carried : normaliseSlateSubmit(input.submit);
-    if (submit && meta.kind !== "html") {
-      throw new Error('a ' + meta.kind + ' slate cannot take a form — only html slates have script to submit from');
+    if (submit && meta.kind !== 'html') {
+      throw new Error(`a ${meta.kind} slate cannot take a form — only html slates have script to submit from`);
     }
     meta.versions.push({
       n,
@@ -367,16 +445,29 @@ export class SlateStore {
     return parsed;
   }
 
-  /** Every slate in the session, oldest first. Folders without meta.json are skipped. */
+  /**
+   * Every slate the session can open: the workspace's apps first, because they are the
+   * durable ones, then the session's own drafts — each group oldest first. A draft whose
+   * id an app already holds is dropped rather than listed twice: `slateDir` resolves that
+   * id to the draft, and the list must not offer a second entry that cannot open.
+   */
   async list(location: SlateLocation): Promise<SlateMeta[]> {
-    const sessionRoot = this.sessionRoot(location);
-    const names = await readdir(sessionRoot).catch(() => [] as string[]);
+    const apps = await this.readMetas(this.appsRoot(location.cwd), 'workspace');
+    const drafts = await this.readMetas(this.sessionRoot(location), 'session');
+    const drafted = new Set(drafts.map((meta) => meta.id));
+    return [...apps.filter((meta) => !drafted.has(meta.id)), ...drafts];
+  }
+
+  /** Every slate folder under `root`, oldest first, stamped with the scope it lives in. */
+  private async readMetas(root: string, scope: SlateScope): Promise<SlateMeta[]> {
+    const names = await readdir(root).catch(() => [] as string[]);
     const metas: SlateMeta[] = [];
     for (const name of names) {
       try {
-        metas.push(await this.meta({ ...location, id: name }));
+        const raw = await readFile(join(root, name, 'meta.json'), 'utf8');
+        metas.push({ ...(JSON.parse(raw) as SlateMeta), scope });
       } catch {
-        // A stray folder in the session root is not a slate.
+        // A stray folder, or a torn meta.json, is not a slate.
       }
     }
     return metas.sort(
@@ -395,8 +486,11 @@ export class SlateStore {
   }
 
   /** `sales-q3`, then `sales-q3-2`, … so two slates may share a title. */
-  private async freeId(sessionRoot: string, base: string): Promise<string> {
+  private async freeId(sessionRoot: string, base: string, ...alsoTaken: string[]): Promise<string> {
     const taken = new Set(await readdir(sessionRoot).catch(() => [] as string[]));
+    for (const root of alsoTaken) {
+      for (const name of await readdir(root).catch(() => [] as string[])) taken.add(name);
+    }
     if (!taken.has(base)) return base;
     for (let i = 2; i < 100; i += 1) {
       const candidate = `${base}-${i}`;
@@ -432,21 +526,96 @@ export class SlateStore {
   }
 
   /**
-   * Writes one version into the real workspace tree, so the document outlives the
-   * conversation. The slate folder stays the source of truth and keeps its history; the
-   * promoted copy is a plain file the user can commit.
+   * Promote a slate: the folder leaves the session and becomes an app of the workspace,
+   * which is what makes the document outlive the conversation and reach every session.
+   * Versions, history and the live allowlist travel with the move; the id is kept unless
+   * the app store already holds it. Promoting an app again changes nothing.
    */
   async promote(
-    input: SlateLocation & { id: string; path: string; version?: number },
-  ): Promise<{ path: string; version: number }> {
-    const target = resolve(input.cwd, input.path);
-    if (!isWithin(input.cwd, target)) {
-      throw new Error(`refusing to promote outside the workspace: ${input.path}`);
+    input: SlateLocation & { id: string; version?: number },
+  ): Promise<{ meta: SlateMeta; dir: string; version: number; movedFrom?: string }> {
+    const meta = await this.meta(input);
+    const version = input.version ?? meta.current;
+    if (!meta.versions.some((candidate) => candidate.n === version)) {
+      throw new Error(`slate "${meta.id}" has no version ${version}`);
     }
+    const source = this.slateDir(input);
+    if (this.isWorkspaceApp(input.cwd, meta.id)) {
+      return { meta: { ...meta, scope: 'workspace' }, dir: source, version };
+    }
+    const appsRoot = this.appsRoot(input.cwd);
+    await mkdir(appsRoot, { recursive: true });
+    const id = await this.freeId(appsRoot, meta.id);
+    const dir = join(appsRoot, id);
+    await moveDir(source, dir);
+    const promoted: SlateMeta = {
+      ...meta,
+      id,
+      scope: 'workspace',
+      promotedAt: new Date().toISOString(),
+      promotedFrom: input.sessionId,
+    };
+    await this.writeMeta(dir, promoted);
+    return { meta: promoted, dir, version, movedFrom: source };
+  }
+
+  /**
+   * Package one version — the current one unless pinned — into a deployable archive: a zip
+   * holding the manifest, the entry file, every version and the submissions, so the
+   * unpacked folder can be served by anything that speaks HTTP. The archive lands in the
+   * workspace's export folder: it is an artifact, never part of the store.
+   */
+  async package(
+    input: SlateLocation & { id: string; version?: number },
+  ): Promise<{
+    id: string;
+    title: string;
+    version: number;
+    path: string;
+    bytes: number;
+    files: string[];
+  }> {
     const slate = await this.read(input);
-    await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, slate.content, 'utf8');
-    return { path: target, version: slate.version.n };
+    const meta = slate.meta;
+    const dir = this.slateDir(input);
+    const packagedAt = new Date().toISOString();
+    const manifest = slateAppManifest(
+      { ...meta, versions: meta.versions },
+      { version: slate.version.n, entry: slateEntryName(meta.kind), packagedAt },
+    );
+    if (slate.version.submit) manifest.submit = slate.version.submit;
+    if (slate.version.recipe) manifest.recipe = slate.version.recipe;
+    const versions: { file: string; content: string }[] = [];
+    for (const info of meta.versions) {
+      const versionFile = join(dir, info.file);
+      if (!isWithin(dir, versionFile)) {
+        throw new Error(`slate "${meta.id}" version ${info.n} points outside its folder`);
+      }
+      versions.push({ file: info.file, content: await readFile(versionFile, 'utf8') });
+    }
+    const submissions = await this.readSubmissions(dir);
+    const plan = slateArchivePlan({
+      manifest,
+      entryContent: slate.content,
+      versions,
+      submissions: submissions.length ? `${JSON.stringify(submissions, null, 2)}\n` : undefined,
+    });
+    const archive = zipArchive(
+      plan.files.map((entry) => ({ name: entry.name, data: Buffer.from(entry.data, 'utf8') })),
+      new Date(packagedAt),
+    );
+    const exportsRoot = this.exportsRoot(input.cwd);
+    await mkdir(exportsRoot, { recursive: true });
+    const target = join(exportsRoot, `${meta.id}-v${slate.version.n}.zip`);
+    await writeFile(target, archive.buffer);
+    return {
+      id: meta.id,
+      title: meta.title,
+      version: slate.version.n,
+      path: target,
+      bytes: archive.buffer.byteLength,
+      files: plan.names,
+    };
   }
 
   /**
@@ -566,7 +735,22 @@ export class SlateStore {
     return out;
   }
 
+  /**
+   * meta.json is the store's own record. An app of the workspace also gets an app.json —
+   * the manifest a reader (or another tool) can understand without knowing this store.
+   */
   private async writeMeta(dir: string, meta: SlateMeta): Promise<void> {
     await writeFile(join(dir, 'meta.json'), `${JSON.stringify(meta, null, 2)}\n`, 'utf8');
+    if (meta.scope === 'workspace') {
+      const current = meta.versions.find((version) => version.n === meta.current);
+      const manifest = slateAppManifest(meta, {
+        // The manifest describes the folder it sits in, where versions lie flat, so the
+        // entry is the version file itself; an archive flattens it to the root entry.
+        entry: current ? current.file : slateEntryName(meta.kind),
+      });
+      await writeFile(join(dir, 'app.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+    } else {
+      await rm(join(dir, 'app.json'), { force: true });
+    }
   }
 }

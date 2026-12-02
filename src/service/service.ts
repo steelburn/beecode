@@ -836,22 +836,59 @@ export class BeeCodeService {
         return diffSlateText(from, to, older.content, newer.content);
       }
 
+      /**
+       * Promotion lifts a slate out of its session: the folder moves into the workspace's
+       * app store, and from then on every session can open it as an app. The write lands
+       * in the workspace, so it answers to the same policy as any other write.
+       */
       case 'slate.promote': {
         const location = this.slateLocation(args);
-        // A promote writes into the real tree, so the RPC answers to the same policy as the
-        // tool: the UI must not be able to save a file a read-only workspace refuses.
-        const target = resolve(location.cwd, this.requireString(args, 'path'));
-        const decision = this.policy.evaluateFile(target, true, this.workspaceRoots());
+        const appsRoot = this.slates.appsRoot(location.cwd);
+        const decision = this.policy.evaluateFile(appsRoot, true, this.workspaceRoots());
         if (!decision.allowed) {
-          throw new Error(decision.reason ?? `policy refuses to write ${target}`);
+          throw new Error(decision.reason ?? `policy refuses to write ${appsRoot}`);
         }
         const promoted = await this.slates.promote({
           ...location,
           id: this.requireString(args, 'id'),
-          path: this.requireString(args, 'path'),
           version: typeof args.version === 'number' ? args.version : undefined,
         });
-        return { path: promoted.path, version: promoted.version };
+        this.log.info('slate promoted', {
+          id: promoted.meta.id,
+          appPath: promoted.dir,
+          from: promoted.movedFrom,
+        });
+        return {
+          slate: this.slateSummary(location, promoted.meta),
+          appPath: promoted.dir,
+          version: promoted.version,
+        };
+      }
+
+      /**
+       * Packaging writes a deployable archive of one version into the workspace's export
+       * folder. It is a write like any other, so the policy decides — and the archive is
+       * outside the store, so packaging never changes the slate it came from.
+       */
+      case 'slate.package': {
+        const location = this.slateLocation(args);
+        const exportsRoot = this.slates.exportsRoot(location.cwd);
+        const decision = this.policy.evaluateFile(exportsRoot, true, this.workspaceRoots());
+        if (!decision.allowed) {
+          throw new Error(decision.reason ?? `policy refuses to write ${exportsRoot}`);
+        }
+        const packaged = await this.slates.package({
+          ...location,
+          id: this.requireString(args, 'id'),
+          version: typeof args.version === 'number' ? args.version : undefined,
+        });
+        this.log.info('slate packaged', {
+          id: packaged.id,
+          version: packaged.version,
+          path: packaged.path,
+          bytes: packaged.bytes,
+        });
+        return packaged;
       }
 
       case 'skill.list':
@@ -1356,11 +1393,18 @@ export class BeeCodeService {
     return { cwd: this.skillsCwd(args), sessionId };
   }
 
-  /** The wire shape: a store meta plus the absolute path of every version file. */
+  /**
+   * The wire shape: a store meta plus the absolute path of every version file. The scope
+   * says whether the slate is still this session's draft or an app of the workspace, which
+   * is what the gallery badges and what "promote" refuses to repeat.
+   */
   private slateSummary(location: SlateLocation, meta: SlateMeta): SlateSummary {
     const dir = this.slates.slateDir({ ...location, id: meta.id });
+    const scope = meta.scope ?? this.slates.scopeOf({ ...location, id: meta.id });
     return {
       ...meta,
+      scope,
+      appPath: scope === 'workspace' ? dir : undefined,
       versions: meta.versions.map((version) => ({ ...version, path: join(dir, version.file) })),
     };
   }

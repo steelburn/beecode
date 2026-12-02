@@ -37,6 +37,21 @@ test('a folder and file name that disagree are not a version', () => {
   assert.equal(slateDocFromPath(`/${at.join('/')}/002-other.md`), undefined);
 });
 
+test('a promoted slate decodes from the workspace app store, with no session', () => {
+  const promoted = ['w', '.beecode', 'apps', 'sales-q3'];
+  assert.deepEqual(slateDocFromPath('/' + promoted.concat('003-sales-q3.html').join('/')), {
+    session: '',
+    id: 'sales-q3',
+    version: 3,
+    ext: 'html',
+  });
+  // The slug still has to match the folder it sits in.
+  assert.equal(slateDocFromPath('/' + promoted.concat('001-other.html').join('/')), undefined);
+  // Only the two stores hold slate versions; an export is an artifact.
+  const exported = ['w', '.beecode', 'exports', 'sales-q3'];
+  assert.equal(slateDocFromPath('/' + exported.concat('001-sales-q3.html').join('/')), undefined);
+});
+
 test('a prefix shorter than three digits is not a version', () => {
   assert.equal(slateDocFromPath(`/${at.join('/')}/2-sales-q3.md`), undefined);
   assert.equal(slateDocFromPath(`/${at.join('/')}/sales-q3.md`), undefined);

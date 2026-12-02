@@ -1,0 +1,200 @@
+import type { SlateKind } from './protocol';
+import type { SlateRecipeStep } from './slateRecipe';
+import type { SlateSubmitSchema } from './slateSubmit';
+
+/**
+ * A promoted slate is an app of the workspace, and an app has a manifest: what it is,
+ * which version its entry file holds and which files it ships. The same manifest is
+ * written next to a promoted slate (`app.json`) and into every archive, so the unpacked
+ * copy explains itself without the app that produced it.
+ */
+
+export const SLATE_APP_SCHEMA = 'beecode.slate.app/v1';
+
+/**
+ * The file a packaged slate opens. It is named for what it is rather than for its version,
+ * because an archive is an artifact and not the store: the version number is in the
+ * manifest, where a reader expects to find it.
+ */
+export function slateEntryName(kind: SlateKind): string {
+  if (kind === 'html') return 'index.html';
+  return kind === 'markdown' ? 'document.md' : 'data.csv';
+}
+
+/** The stable name of a version file inside an archive (`versions/003-plan.html`). */
+export function slateVersionArchiveName(file: string): string {
+  return `versions/${file}`;
+}
+
+export interface SlateAppVersion {
+  n: number;
+  file: string;
+  bytes: number;
+  createdAt: string;
+  /** The form this version accepts, when it has one. */
+  submit?: SlateSubmitSchema;
+  /** What the version was built from — references only. */
+  recipe?: SlateRecipeStep[];
+}
+
+/** What a manifest needs from the store, so the builder does not depend on the store. */
+export interface SlateManifestSource {
+  id: string;
+  title: string;
+  kind: SlateKind;
+  current: number;
+  createdAt: string;
+  updatedAt: string;
+  promotedAt?: string;
+  live?: boolean;
+  origins?: string[];
+  versions: SlateAppVersion[];
+}
+
+export interface SlateAppManifest {
+  schema: typeof SLATE_APP_SCHEMA;
+  id: string;
+  title: string;
+  kind: SlateKind;
+  /** The version the entry file holds. */
+  version: number;
+  /** Entry file, relative to the app folder. */
+  entry: string;
+  createdAt: string;
+  updatedAt: string;
+  /** Set for a workspace app: when it left its session. */
+  promotedAt?: string;
+  /** Scripts may run, and which origins they may reach. */
+  live: boolean;
+  origins: string[];
+  versions: SlateAppVersion[];
+  /** Set inside an archive: when the archive was written. */
+  packagedAt?: string;
+  /** The entry version's form and recipe, when it has them. */
+  submit?: SlateSubmitSchema;
+  recipe?: SlateRecipeStep[];
+}
+
+export interface SlateManifestOptions {
+  /** Version the manifest describes; defaults to the slate's current one. */
+  version?: number;
+  /** Entry file name, relative to the app folder. */
+  entry: string;
+  /** Stamp of the packaging run — present only inside an archive. */
+  packagedAt?: string;
+}
+
+/** Build the manifest for one version of a slate. */
+export function slateAppManifest(
+  source: SlateManifestSource,
+  options: SlateManifestOptions,
+): SlateAppManifest {
+  const version = options.version ?? source.current;
+  const picked = source.versions.find((candidate) => candidate.n === version);
+  if (!picked) throw new Error(`slate "${source.id}" has no version ${version}`);
+  // The form and the recipe belong to the version the entry file holds, so an unpacked
+  // copy still knows what it accepts and where it came from.
+  const carriable = {
+    ...(picked.submit ? { submit: picked.submit } : {}),
+    ...(picked.recipe?.length ? { recipe: [...picked.recipe] } : {}),
+  };
+  const manifest: SlateAppManifest = {
+    schema: SLATE_APP_SCHEMA,
+    id: source.id,
+    title: source.title,
+    kind: source.kind,
+    version: picked.n,
+    entry: options.entry,
+    createdAt: source.createdAt,
+    updatedAt: source.updatedAt,
+    live: source.live === true,
+    origins: [...(source.origins ?? [])],
+    // Per-version facts only: the form and the recipe are stated once, below, for the
+    // version the entry file holds — repeating them per version would bloat every archive.
+    versions: source.versions.map((info) => ({
+      n: info.n,
+      file: info.file,
+      bytes: info.bytes,
+      createdAt: info.createdAt,
+    })),
+  };
+  if (source.promotedAt) manifest.promotedAt = source.promotedAt;
+  if (options.packagedAt) manifest.packagedAt = options.packagedAt;
+  Object.assign(manifest, carriable);
+  return manifest;
+}
+
+/** One file in the archive, before the ZIP writer turns it into bytes. */
+export interface SlateArchiveFile {
+  name: string;
+  data: string;
+}
+
+export interface SlateArchivePlan {
+  /** Every file, in the order it should be written. */
+  files: SlateArchiveFile[];
+  /** The names to report to the user, without the folder prefix. */
+  names: string[];
+}
+
+/** What an unpacked slate is and how to open or serve it. */
+export function slateArchiveReadme(manifest: SlateAppManifest): string {
+  const lines = [
+    `# ${manifest.title}`,
+    '',
+    `A beeCode slate, packaged as a deployable app. Version ${manifest.version} of \`${manifest.id}\`.`,
+    '',
+    '## Open it',
+    '',
+    `- Double-click \`${manifest.entry}\` — it is a plain ${manifest.kind === 'html' ? 'page' : manifest.kind === 'markdown' ? 'Markdown document' : 'CSV table'} with no build step.`,
+    `- Or serve the folder: \`npx serve .\` and open the printed URL.`,
+    '',
+    '## What is inside',
+    '',
+    '- `app.json` — the manifest: id, kind, version, every version file, and what the app may reach.',
+    `- \`${manifest.entry}\` — the packaged version.`,
+    '- `versions/` — the full history, oldest first.',
+  ];
+  if (manifest.live) {
+    lines.push(
+      '',
+      '## Live scripts',
+      '',
+      `This slate runs its own scripts. It may reach: ${manifest.origins.length ? manifest.origins.join(', ') : 'nothing'}.`,
+      'The beeCode app hosts it in a sandbox with that allowlist; a plain browser gives it no sandbox, so only serve this copy to people you trust.',
+    );
+  }
+  lines.push('', `Packaged ${manifest.packagedAt ?? manifest.updatedAt} by beeCode.`, '');
+  return lines.join('\n');
+}
+
+/**
+ * The archive layout: `<id>/` holds the manifest, the entry file, every version, the
+ * submissions the live pages sent (if any) and the readme. Names are relative to the
+ * archive root, so unzipping produces one tidy folder.
+ */
+export function slateArchivePlan(input: {
+  manifest: SlateAppManifest;
+  entryContent: string;
+  versions: { file: string; content: string }[];
+  /** Serialised submissions, when the slate ever received any. */
+  submissions?: string;
+}): SlateArchivePlan {
+  const { manifest } = input;
+  const folder = manifest.id;
+  const files: SlateArchiveFile[] = [
+    { name: `${folder}/app.json`, data: `${JSON.stringify(manifest, null, 2)}\n` },
+    { name: `${folder}/${manifest.entry}`, data: input.entryContent },
+  ];
+  for (const version of input.versions) {
+    files.push({
+      name: `${folder}/${slateVersionArchiveName(version.file)}`,
+      data: version.content,
+    });
+  }
+  if (input.submissions) {
+    files.push({ name: `${folder}/submissions.json`, data: input.submissions });
+  }
+  files.push({ name: `${folder}/README.md`, data: slateArchiveReadme(manifest) });
+  return { files, names: files.map((file) => file.name) };
+}

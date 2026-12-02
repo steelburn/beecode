@@ -27,7 +27,6 @@ import { DESKTOP_ACTIONS } from '../shared/protocol';
 import { describeSchedule, formatMoment } from '../shared/schedule';
 import type { DirectoryPickerOptions, InstalledApp } from '../shared/bridge';
 import { clear, h } from './dom';
-import { defaultSlatePath } from './slateTarget';
 
 export interface PanelCallbacks {
   savePolicy(next: PolicyDocument): Promise<void>;
@@ -76,8 +75,10 @@ export interface PanelCallbacks {
   openSlate?(id: string, version?: number): void;
   /** Delete a slate and everything it versions (`slate.remove`). */
   removeSlate?(id: string): Promise<void>;
-  /** Write one version into the workspace tree as a real file (`slate.promote`). */
-  promoteSlate?(id: string, version: number, path: string): Promise<void>;
+  /** Promote a draft into an app of the workspace (`slate.promote`). */
+  promoteSlate?(id: string, version: number): Promise<void>;
+  /** Write one version into a deployable archive (`slate.package`). */
+  packageSlate?(id: string, version: number): Promise<void>;
   /** Drop a folder from the recents, or clear the active root (`workspace.forget`). */
   forgetWorkspace?(path: string): Promise<void>;
 }
@@ -2685,7 +2686,7 @@ export function renderSlates(
   section.append(
     h('p', {
       class: 'hint',
-      text: 'Documents the agent wrote in this conversation. They are kept in .beecode/slates — outside the workspace tree — until one is promoted to a real file.',
+      text: 'Documents the agent wrote in this conversation. A draft lives in .beecode/slates with its session; promote it and it becomes an app of the workspace, in .beecode/apps, that every session can open.',
     }),
   );
   if (error) section.append(h('p', { class: 'hint error', text: error }));
@@ -2725,27 +2726,44 @@ export function renderSlates(
         remove.addEventListener('click', () => void callbacks.removeSlate?.(slate.id));
         row.append(remove);
       }
-      // Promote asks for its target in place: the panel never guesses where a file goes.
+      // A promoted slate is already an app of the workspace, so only a draft offers the move.
       let promoteForm: HTMLElement | undefined;
-      if (callbacks.promoteSlate) {
+      if (callbacks.promoteSlate && slate.scope !== 'workspace') {
         const promote = h('button', {
           type: 'button',
           class: 'btn ghost small',
           text: 'Promote…',
-          title: 'Write the selected version into the workspace tree as a real file',
+          title: 'Turn this slate into an app of the workspace, where every session can open it',
         });
         promoteForm = h('div', { class: 'slate-row-promote hidden' });
-        const target = h('input', { type: 'text', placeholder: 'docs/plan.md' }) as HTMLInputElement;
-        target.value = defaultSlatePath(slate);
-        target.setAttribute('aria-label', `File to write ${slate.title} to`);
-        const write = h('button', { type: 'button', class: 'btn small', text: 'Write file' });
+        const write = h('button', {
+          type: 'button',
+          class: 'btn small',
+          text: 'Promote to workspace',
+        });
         write.addEventListener('click', () => {
-          const path = target.value.trim();
-          if (path) void callbacks.promoteSlate?.(slate.id, Number(picker.value), path);
+          promoteForm?.classList.add('hidden');
+          void callbacks.promoteSlate?.(slate.id, Number(picker.value));
         });
         promote.addEventListener('click', () => promoteForm?.classList.toggle('hidden'));
-        promoteForm.append(target, write);
+        promoteForm.append(
+          h('p', {
+            class: 'hint',
+            text: 'Moves every version into .beecode/apps: the slate outlives this session.',
+          }),
+          write,
+        );
         row.append(promote);
+      }
+      if (callbacks.packageSlate) {
+        const pack = h('button', {
+          type: 'button',
+          class: 'btn ghost small',
+          text: 'Package .zip',
+          title: 'Write the selected version into a deployable archive in .beecode/exports',
+        });
+        pack.addEventListener('click', () => void callbacks.packageSlate?.(slate.id, Number(picker.value)));
+        row.append(pack);
       }
       list.append(row);
       if (promoteForm) list.append(promoteForm);

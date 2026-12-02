@@ -809,3 +809,181 @@ test('a slate without a form takes no submissions at all', async () => {
     await rm(cwd, { recursive: true, force: true });
   }
 });
+test('promoting files a slate as an app of the workspace', async () => {
+  const cwd = await workspace();
+  try {
+    const store = new SlateStore();
+    const draft = await store.create({
+      cwd,
+      sessionId: 'session-1',
+      title: 'Report',
+      kind: 'markdown',
+      content: '# one',
+    });
+    const promoted = await store.promote({ cwd, sessionId: 'session-1', id: draft.id });
+    assert.equal(promoted.meta.id, draft.id);
+    assert.equal(promoted.meta.scope, 'workspace');
+    assert.equal(promoted.meta.promotedFrom, 'session-1');
+    assert.ok(promoted.meta.promotedAt);
+    assert.equal(promoted.dir, join(cwd, '.beecode', 'apps', 'report'));
+    // promotion is a move, not a copy: the session stops holding the draft
+    await assert.rejects(() =>
+      readFile(join(cwd, '.beecode', 'slates', 'session-1', 'report', 'meta.json'), 'utf8'),
+    );
+    // the app explains itself without the app that wrote it
+    const manifest = JSON.parse(await readFile(join(promoted.dir, 'app.json'), 'utf8'));
+    assert.equal(manifest.schema, 'beecode.slate.app/v1');
+    assert.equal(manifest.id, 'report');
+    assert.equal(manifest.title, 'Report');
+    assert.equal(manifest.entry, '001-report.md');
+    assert.equal(manifest.version, 1);
+    // another session opens the app, and sees it in its own list
+    const other = { cwd, sessionId: 'session-2' };
+    assert.equal(store.scopeOf({ ...other, id: 'report' }), 'workspace');
+    const read = await store.read({ ...other, id: 'report' });
+    assert.equal(read.content, '# one');
+    assert.equal(read.meta.scope, 'workspace');
+    assert.deepEqual(
+      (await store.list(other)).map((meta) => meta.id),
+      ['report'],
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test('a promoted slate keeps its id, so a new draft steps around it', async () => {
+  const cwd = await workspace();
+  try {
+    const store = new SlateStore();
+    const draft = await store.create({
+      cwd,
+      sessionId: 'session-1',
+      title: 'Report',
+      kind: 'markdown',
+      content: '# one',
+    });
+    const first = await store.promote({ cwd, sessionId: 'session-1', id: draft.id });
+    // promoting again is a no-op rather than a second app or a new stamp
+    const again = await store.promote({ cwd, sessionId: 'session-1', id: draft.id });
+    assert.equal(again.meta.id, first.meta.id);
+    assert.equal(again.meta.promotedAt, first.meta.promotedAt);
+    assert.equal(again.dir, first.dir);
+    // a draft with the same title would take an id that resolves to the app
+    const second = await store.create({
+      cwd,
+      sessionId: 'session-1',
+      title: 'Report',
+      kind: 'markdown',
+      content: '# two',
+    });
+    assert.equal(second.id, 'report-2');
+    assert.equal(store.scopeOf({ cwd, sessionId: 'session-1', id: 'report' }), 'workspace');
+    assert.equal(store.scopeOf({ cwd, sessionId: 'session-1', id: 'report-2' }), 'session');
+    assert.deepEqual(
+      (await store.list({ cwd, sessionId: 'session-1' })).map((meta) => meta.id),
+      ['report', 'report-2'],
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test('an update after promotion keeps the app manifest in step', async () => {
+  const cwd = await workspace();
+  try {
+    const store = new SlateStore();
+    const draft = await store.create({
+      cwd,
+      sessionId: 'session-1',
+      title: 'Report',
+      kind: 'markdown',
+      content: '# one',
+    });
+    const promoted = await store.promote({ cwd, sessionId: 'session-1', id: draft.id });
+    const updated = await store.update({
+      cwd,
+      sessionId: 'session-2',
+      id: 'report',
+      content: '# two',
+    });
+    assert.equal(updated.scope, 'workspace');
+    assert.equal(updated.current, 2);
+    const manifest = JSON.parse(await readFile(join(promoted.dir, 'app.json'), 'utf8'));
+    assert.equal(manifest.version, 2);
+    assert.equal(manifest.entry, '002-report.md');
+    const files = await readdir(promoted.dir);
+    assert.deepEqual(
+      files.filter((name) => name.endsWith('.md')).sort(),
+      ['001-report.md', '002-report.md'],
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test('packaging writes a deployable archive outside both stores', async () => {
+  const cwd = await workspace();
+  try {
+    const store = new SlateStore();
+    await store.create({
+      cwd,
+      sessionId: 'session-1',
+      title: 'Report',
+      kind: 'markdown',
+      content: '# one',
+    });
+    await store.update({ cwd, sessionId: 'session-1', id: 'report', content: '# two' });
+    const archive = await store.package({ cwd, sessionId: 'session-1', id: 'report' });
+    assert.equal(archive.version, 2);
+    assert.equal(archive.path, join(cwd, '.beecode', 'exports', 'report-v2.zip'));
+    // every entry sits under one folder, so unpacking does not litter the target
+    assert.deepEqual(archive.files, [
+      'report/app.json',
+      'report/document.md',
+      'report/versions/001-report.md',
+      'report/versions/002-report.md',
+      'report/README.md',
+    ]);
+    const bytes = await readFile(archive.path);
+    assert.equal(archive.bytes, bytes.length);
+    assert.equal(bytes.subarray(0, 2).toString('latin1'), 'PK');
+    // an archive is an artifact: the store still holds exactly one slate
+    assert.equal((await store.list({ cwd, sessionId: 'session-1' })).length, 1);
+    // pinning an earlier version packages that version's entry file
+    const pinned = await store.package({ cwd, sessionId: 'session-1', id: 'report', version: 1 });
+    assert.equal(pinned.version, 1);
+    assert.equal(pinned.path, join(cwd, '.beecode', 'exports', 'report-v1.zip'));
+    await assert.rejects(
+      () => store.package({ cwd, sessionId: 'session-1', id: 'report', version: 9 }),
+      /no version 9/,
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test('a packaged form slate carries its submissions', async () => {
+  const cwd = await workspace();
+  try {
+    const { store, meta } = await htmlWithForm(cwd);
+    await store.submit({
+      cwd,
+      sessionId: 'session-1',
+      id: meta.id,
+      version: 1,
+      submissionId: 'k1',
+      payload: { fields: { hours: 3 } },
+    });
+    const archive = await store.package({ cwd, sessionId: 'session-1', id: meta.id });
+    assert.deepEqual(archive.files, [
+      'hours/app.json',
+      'hours/index.html',
+      'hours/versions/001-hours.html',
+      'hours/submissions.json',
+      'hours/README.md',
+    ]);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});

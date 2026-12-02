@@ -14,7 +14,10 @@
  */
 
 export interface SlateDocRef {
-  /** Session folder the slate belongs to. */
+  /**
+   * Session folder the slate belongs to — empty for a workspace app, which belongs to no
+   * session: `<cwd>/.beecode/apps/<id>/NNN-<id>.html` carries no session in its path.
+   */
   session: string;
   /** Slate slug, the same id `meta.json` records. */
   id: string;
@@ -39,11 +42,18 @@ export function slateDocFromPath(path: string): SlateDocRef | undefined {
   const parts = path.split(/[\\/]+/).filter(Boolean);
   if (parts.length < 5) return undefined;
   const file = parts[parts.length - 1];
+  // Two layouts hold a slate version: a session draft (`.beecode/slates/<session>/<id>`)
+  // and a promoted app (`.beecode/apps/<id>`), which has no session folder to name — so
+  // the folder above the id says which layout this is.
+  const apps = parts[parts.length - 3] === 'apps';
+  const session = apps ? '' : parts[parts.length - 3];
+  if (apps) {
+    if (parts[parts.length - 4] !== '.beecode') return undefined;
+  } else if (parts[parts.length - 4] !== 'slates' || parts[parts.length - 5] !== '.beecode') {
+    return undefined;
+  }
   const id = parts[parts.length - 2];
-  const session = parts[parts.length - 3];
-  if (parts[parts.length - 4] !== 'slates') return undefined;
-  if (parts[parts.length - 5] !== '.beecode') return undefined;
-  if (!SLUG.test(id) || !session) return undefined;
+  if (!SLUG.test(id) || (!session && !apps)) return undefined;
   const match = VERSION_FILE.exec(file);
   if (!match) return undefined;
   const [, digits, slug, ext] = match;

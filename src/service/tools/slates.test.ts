@@ -172,55 +172,118 @@ test('one approval card per slate: create asks, update does not, both stay mutat
   }
 });
 
-test('promote_slate writes the current version into the workspace and keeps the slate', async () => {
+test('promote_slate files the slate as an app of the workspace', async () => {
   const cwd = await workspace();
   try {
     const { call, tool } = harness(cwd);
     await call('create_slate', { title: 'Sales Q3', kind: 'markdown', content: 'one\n' });
     await call('update_slate', { id: 'sales-q3', content: 'two\n' });
 
-    const result = await call('promote_slate', { id: 'sales-q3', path: 'docs/sales-q3.md' });
+    const result = await call('promote_slate', { id: 'sales-q3' });
     assert.equal(result.failed, undefined, result.content);
-    assert.equal(await readFile(join(cwd, 'docs', 'sales-q3.md'), 'utf8'), 'two\n');
+    const payload = JSON.parse(result.content) as { action: string; version: number; appPath: string };
+    assert.equal(payload.action, 'promoted');
+    assert.equal(payload.version, 2);
+    assert.equal(payload.appPath, join(cwd, '.beecode', 'apps', 'sales-q3'));
 
-    // Pinning an earlier version promotes that one instead.
-    await call('promote_slate', { id: 'sales-q3', path: 'docs/sales-q3-v1.md', version: 1 });
-    assert.equal(await readFile(join(cwd, 'docs', 'sales-q3-v1.md'), 'utf8'), 'one\n');
+    // The app keeps every version and gains the manifest that describes it.
+    const appDir = join(cwd, '.beecode', 'apps', 'sales-q3');
+    assert.equal(await readFile(join(appDir, '002-sales-q3.md'), 'utf8'), 'two\n');
+    assert.equal(await readFile(join(appDir, '001-sales-q3.md'), 'utf8'), 'one\n');
+    const manifest = JSON.parse(await readFile(join(appDir, 'app.json'), 'utf8')) as {
+      version: number;
+      entry: string;
+    };
+    assert.equal(manifest.version, 2);
+    assert.equal(manifest.entry, '002-sales-q3.md');
 
-    // The slate folder is untouched: promotion copies, it does not move.
-    await access(join(cwd, '.beecode', 'slates', 'session-1', 'sales-q3', 'meta.json'));
+    // Promotion moves the slate: the session holds no copy any more.
+    await assert.rejects(() =>
+      readFile(join(cwd, '.beecode', 'slates', 'session-1', 'sales-q3', 'meta.json'), 'utf8'),
+    );
+    // Another session opens the app by the id it kept.
+    const opened = await new SlateStore().read({ cwd, sessionId: 'session-2', id: 'sales-q3' });
+    assert.equal(opened.content, 'two\n');
 
-    const ctx: ToolContext = {
+    const preview = await tool('promote_slate').preview?.({ id: 'sales-q3' }, {
       sessionId: 'session-1',
       cwd,
-      mode: 'ask',
+      mode: 'act',
       workspaceRoots: [cwd],
       signal: new AbortController().signal,
       depth: 0,
-    };
-    const preview = await tool('promote_slate').preview?.(
-      { id: 'sales-q3', path: 'docs/sales-q3.md' },
-      ctx,
-    );
-    assert.equal(preview?.requiresApproval, true, 'the copy lands outside the slate folder');
+    } as ToolContext);
+    assert.equal(preview?.requiresApproval, true);
+    assert.match(preview?.summary ?? '', /sales-q3/);
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
 });
 
-test('promote_slate refuses a target outside the workspace and obeys a read-only policy', async () => {
+test('promote_slate obeys a read-only policy', async () => {
   const cwd = await workspace();
   try {
     const { call } = harness(cwd);
     await call('create_slate', { title: 'Sales Q3', kind: 'markdown', content: 'one\n' });
 
-    const outside = await call('promote_slate', { id: 'sales-q3', path: '../escape.md' });
-    assert.equal(outside.failed, true);
-    assert.match(outside.content, /outside the workspace/);
+    const readOnly = harness(cwd, false);
+    const denied = await readOnly.call('promote_slate', { id: 'sales-q3' });
+    assert.equal(denied.failed, true);
+    assert.match(denied.content, /policy denies/);
+    // The slate is untouched where it stands.
+    assert.ok(await readFile(join(cwd, '.beecode', 'slates', 'session-1', 'sales-q3', 'meta.json'), 'utf8'));
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test('package_slate writes a deployable archive of the current version', async () => {
+  const cwd = await workspace();
+  try {
+    const { call, tool } = harness(cwd);
+    await call('create_slate', { title: 'Sales Q3', kind: 'markdown', content: 'one\n' });
+    await call('update_slate', { id: 'sales-q3', content: 'two\n' });
+    await call('promote_slate', { id: 'sales-q3' });
+
+    const result = await call('package_slate', { id: 'sales-q3' });
+    assert.equal(result.failed, undefined, result.content);
+    const payload = JSON.parse(result.content) as {
+      action: string;
+      version: number;
+      path: string;
+      files: string[];
+    };
+    assert.equal(payload.action, 'packaged');
+    assert.equal(payload.version, 2);
+    assert.equal(payload.path, join(cwd, '.beecode', 'exports', 'sales-q3-v2.zip'));
+    assert.deepEqual(payload.files, [
+      'sales-q3/app.json',
+      'sales-q3/document.md',
+      'sales-q3/versions/001-sales-q3.md',
+      'sales-q3/versions/002-sales-q3.md',
+      'sales-q3/README.md',
+    ]);
+    assert.equal((await readFile(payload.path)).subarray(0, 2).toString('latin1'), 'PK');
+    // Packaging is read-only towards the store: the app is still there.
+    assert.ok(await readFile(join(cwd, '.beecode', 'apps', 'sales-q3', 'meta.json'), 'utf8'));
+
+    // Pinning an earlier version packages that one.
+    const pinned = await call('package_slate', { id: 'sales-q3', version: 1 });
+    assert.match(pinned.content, /sales-q3-v1\.zip/);
+
+    const preview = await tool('package_slate').preview?.({ id: 'sales-q3' }, {
+      sessionId: 'session-1',
+      cwd,
+      mode: 'act',
+      workspaceRoots: [cwd],
+      signal: new AbortController().signal,
+      depth: 0,
+    } as ToolContext);
+    assert.equal(preview?.requiresApproval, true);
 
     const readOnly = harness(cwd, false);
-    const denied = await readOnly.call('promote_slate', { id: 'sales-q3', path: 'docs/x.md' });
-    assert.equal(denied.failed, true, 'policy owns the real tree, unlike the slate folder');
+    const denied = await readOnly.call('package_slate', { id: 'sales-q3' });
+    assert.equal(denied.failed, true);
     assert.match(denied.content, /policy denies/);
   } finally {
     await rm(cwd, { recursive: true, force: true });

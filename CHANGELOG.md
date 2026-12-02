@@ -4,6 +4,30 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **A promoted slate is now an app of the workspace, not a copy in the tree.** Promotion
+  used to write the current version to a path the caller passed — a snapshot that drifted
+  from the slate as soon as the next version landed. `slate.promote` / `promote_slate` now
+  *move* the slate folder from `.beecode/slates/<session>/<slug>` to
+  `.beecode/apps/<slug>` (`meta.scope: 'workspace'`, plus `promotedAt` / `promotedFrom`),
+  so every session opens the same slate, with its versions, history, live allowlist and
+  form intact. An `<id>` resolves to the session's own draft first and to the app store
+  second, `create_slate` steps around an id an app already holds, and promoting twice is a
+  no-op. Each app carries `app.json` (`beecode.slate.app/v1`) — the manifest the gallery, a
+  reader or another tool can understand without the store — rewritten on every version
+  write (`src/service/slates.ts`, `src/shared/slateApp.ts`). The gallery, the Slates panel and
+  the document tab list both scopes and badge the promoted ones; the Promote action is
+  hidden for an app.
+- **A slate can be packaged into a deployable archive.** `slate.package` / `package_slate`
+  writes `<cwd>/.beecode/exports/<slug>-v<n>.zip`: `app.json`, the entry file
+  (`index.html` / `document.md` / `data.csv`), every version under `versions/`,
+  `submissions.json` when the slate has submissions, and a `README.md` — one folder, so
+  unpacking it into a static host produces a working copy. Nothing live travels (no
+  approval, no granted origin, no `slate://` route); `origins` in the manifest is declared
+  intent for whoever serves it. Version can be pinned, the store is never touched, and the
+  Slates panel, the gallery card and the document tab all offer Package / Download through
+  that one call. The writer is a dependency-free ZIP implementation
+  (`src/shared/zip.ts`): CRC-32, deflate-or-store, UTF-8 names, central directory and EOCD.
+
 - **The way back to a tucked side panel stays clickable over the browser.** A native page
   is painted above the renderer, so it spanned the whole workspace and covered the collapsed
   column's edge handle (“Show the side panel”): the handle showed through only where the page

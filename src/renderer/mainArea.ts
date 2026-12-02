@@ -70,8 +70,10 @@ diffSlate(id: string, from: number, to: number): Promise<SlateDiff>;
   runFileLive(path: string, text: string, origins: string[], bounds: SlateLiveBounds): void;
   boundsSlateLive(bounds: SlateLiveBounds): void;
   stopSlateLive(): void;
-  /** Write one slate version into the workspace tree as a real file. */
-  promoteSlate(id: string, version: number, path: string): void;
+  /** Promote a draft slate into an app of the workspace. */
+  promoteSlate(id: string, version: number): void;
+  /** Write one slate version into a deployable archive. */
+  packageSlate(id: string, version: number): void;
   /** Put a document tab's text on the clipboard. */
   copyDoc(path: string): void;
   /** Save a document tab's text to a path the user picks. */
@@ -551,7 +553,9 @@ function docLiveBar(
 }
 
 /**
- * Copy and Download, for a slate version: the two ways to get the document out of the app.
+ * Copy, Download and Package, for a slate version: the three ways to get the document out
+ * of the app. Copy and Download hand over the file the tab already holds; Package asks the
+ * service for a deployable archive, which is the form you hand to someone else.
  * Shown on slate tabs only — the store's own version number is what makes a download name
  * meaningful, and a plain document already has the file it came from.
  */
@@ -569,6 +573,9 @@ function slateDocActions(
     action('Copy', `Copy ${tab.name} to the clipboard`, () => handlers.copyDoc(tab.path)),
     action('Download…', `Save ${slateExportName(slate)} to a folder you pick`, () =>
       handlers.downloadDoc(tab.path),
+    ),
+    action('Package .zip', `Write v${slate.version} into a deployable archive`, () =>
+      handlers.packageSlate(slate.id, slate.version),
     ),
   );
 }

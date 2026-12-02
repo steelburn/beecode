@@ -454,7 +454,8 @@ async function boot(): Promise<void> {
       openSlate: (id, version) => void openSlate(id, version),
       diffSlate,
       removeSlate: (id) => void removeSlate(id),
-      promoteSlate: (id, version, path) => void promoteSlate(id, version, path),
+      promoteSlate: (id, version) => void promoteSlate(id, version),
+      packageSlate: (id, version) => void packageSlate(id, version),
       setSlateLive: async (id, enabled, origins, named) => {
         // A document tab names the session it belongs to; a tile in the Slates tab means the
         // session on screen.
@@ -1025,24 +1026,48 @@ async function openSlate(id: string, version?: number): Promise<void> {
   }
 }
 
-/** Delete a slate and close any tab that was showing one of its versions. */
 /**
- * Write one slate version into the workspace tree as an ordinary file. The copy is what the
- * user commits or keeps editing; the slate folder stays the source of truth and keeps its
- * history. The service applies the same file policy a tool write would.
+ * Promotion, from the UI: the slate stops being this session's draft and becomes an app of
+ * the workspace. The list is re-read because the slate changes scope — and, if the app
+ * store already held its id, its id too — while cards and tabs still key on it.
  */
-async function promoteSlate(id: string, version: number, path: string): Promise<void> {
+async function promoteSlate(id: string, version: number): Promise<void> {
   const sessionId = state.current?.id;
   if (!sessionId) return;
+  const title = state.slates.find((candidate) => candidate.id === id)?.title ?? id;
   try {
-    const promoted = await api.invoke('slate.promote', { id, sessionId, version, path });
-    const title = state.slates.find((candidate) => candidate.id === id)?.title ?? id;
-    setHint(`Promoted ${title} v${promoted.version} to ${promoted.path} — open it from the file tree.`);
+    const promoted = await api.invoke('slate.promote', { id, sessionId, version });
+    setHint(
+      `Promoted ${title} to a workspace app (${promoted.slate.id}) — every session can open it.`,
+    );
+    await loadSlates(sessionId);
+    renderPanels();
+    renderMainArea();
   } catch (error) {
     setHint(`Could not promote the slate: ${(error as Error).message}`);
   }
 }
 
+/**
+ * Package one version into a deployable archive. The service writes the zip into the
+ * workspace's export folder and answers with where it landed; the archive is the user's to
+ * unzip, host or commit, and packaging leaves the slate untouched.
+ */
+async function packageSlate(id: string, version: number): Promise<void> {
+  const sessionId = state.current?.id;
+  if (!sessionId) return;
+  const title = state.slates.find((candidate) => candidate.id === id)?.title ?? id;
+  try {
+    const packaged = await api.invoke('slate.package', { id, sessionId, version });
+    setHint(
+      `Packaged ${title} v${packaged.version} — ${packaged.files.length} files, ${Math.max(1, Math.round(packaged.bytes / 1024))} KB → ${packaged.path}`,
+    );
+  } catch (error) {
+    setHint(`Could not package the slate: ${(error as Error).message}`);
+  }
+}
+
+/** Delete a slate and close any tab that was showing one of its versions. */
 async function removeSlate(id: string): Promise<void> {
   const sessionId = state.current?.id;
   if (!sessionId) return;
@@ -2320,7 +2345,8 @@ function renderPanels(): void {
     openSlate: (id: string, version?: number) => void openSlate(id, version),
     diffSlate,
     removeSlate: (id: string) => removeSlate(id),
-    promoteSlate: (id: string, version: number, path: string) => promoteSlate(id, version, path),
+    promoteSlate: (id: string, version: number) => promoteSlate(id, version),
+    packageSlate: (id: string, version: number) => packageSlate(id, version),
     copyToKnowledge: (path: string) => void copyFileToKnowledge(path),
     saveSchedule: async (input: ScheduleInput) => {
       const saved = await api.invoke('scheduler.save', input);

@@ -1,8 +1,9 @@
 # Slates
 
 > **Status: phases 1–3, Tier B (live slates and form submissions) and references-only recipes implemented** — the store,
-> the four slate tools,
-> the transcript card, the SLATE_TAB gallery, the Slates panel, promote, the document tab's
+> the six slate tools,
+> the transcript card, the SLATE_TAB gallery, the Slates panel, promote to a workspace app,
+> packaging into a deployable archive, the document tab's
 > Copy / Download / Preview ⇄ Code — and the same live host running *inside* the Preview of a
 > slate tab, not only over the gallery pane — and the pipeline: a long fenced `html` / `svg` block is
 > auto-promoted out of the transcript (`src/shared/slateFence.ts`, `src/service/slatePromote.ts`),
@@ -173,13 +174,23 @@ Two rules follow, and both are load-bearing:
 ## Storage and versioning
 
 ```
-<cwd>/.beecode/slates/<sessionId>/<slug>/
-  meta.json        { id, title, kind, current: 3, versions: [...], createdAt, updatedAt,
-                     recipe? }
+<cwd>/.beecode/slates/<sessionId>/<slug>/     a draft: the session's own slate
+  meta.json        { scope: 'session', id, title, kind, current: 3, versions: [...],
+                     createdAt, updatedAt, recipe? }
   001-<slug>.md
   002-<slug>.md
-  003-<slug>.md
+
+<cwd>/.beecode/apps/<slug>/                   a promoted slate: an app of the workspace
+  meta.json        { scope: 'workspace', ..., promotedAt, promotedFrom }
+  app.json         the manifest (see *Promotion — a draft becomes an app*)
+  001-<slug>.md
+  002-<slug>.md
+
+<cwd>/.beecode/exports/<slug>-v<n>.zip        a packaged archive (see *Packaging*)
 ```
+
+Two stores, not two copies: a draft becomes an app by *moving*, so `<slug>` names exactly
+one folder and no lookup has to decide between a stale copy and a live one.
 
 `recipe` is optional: it records the tool calls that produced a version, which is what
 makes a snapshot refreshable while the document itself never holds a connection
@@ -201,9 +212,9 @@ makes a snapshot refreshable while the document itself never holds a connection
   `create_slate`.
 * `.beecode/` is already skipped by recursive `fs.search`, so slates never pollute search
   results — no change needed there.
-* **Promote to project** writes the current version into the real tree, for when the user
-  actually wants to keep the document. The slate folder stays the source of truth until
-  then.
+* **Promote** moves the slate folder into the workspace app store, for when the document
+  should outlive the conversation (see *Promotion — a draft becomes an app*). Until then the
+  session folder is the only copy.
 
 ### Identity — id, slug, and an immutable kind
 
@@ -267,6 +278,86 @@ Consequence to state in review: with file writes disabled, `create_slate` still 
 `promote_slate` fails with the policy reason. The asymmetry is intended and is covered by a
 test (see *Testing*).
 
+## Promotion — a draft becomes an app of the workspace
+
+A slate starts as a draft owned by one session. Promotion is the moment it stops being
+that: `promote_slate` / `slate.promote` **moves** the folder from
+`.beecode/slates/<session>/<slug>` to `.beecode/apps/<slug>` — a rename (with a
+copy-then-remove fallback for a cross-device store), never a copy, so a half-promoted slate
+cannot exist and there is never a second source of truth.
+
+| Fact | Before | After |
+| --- | --- | --- |
+| `meta.scope` | `'session'` | `'workspace'` |
+| Who can open it | the session that wrote it | every session in the workspace |
+| Where it lives | `.beecode/slates/<session>/<slug>` | `.beecode/apps/<slug>` |
+| Stamps | — | `promotedAt`, `promotedFrom` (the session it left) |
+
+What follows from the move:
+
+* **Resolution order.** An `<id>` resolves to the session's own draft first, then to the
+  app store. A session that drafts `report` keeps editing its draft even when an app of
+  that name exists; every other session gets the app. An id in neither store resolves to
+  the session folder, so "unknown slate" still reads as "unknown slate".
+* **Ids are reserved.** `create_slate` steps the id (`report-2`) when the base id already
+  names an app, so a new draft can never shadow one.
+* **Idempotent.** Promoting an app again returns the same folder and the same
+  `promotedAt`; it is neither an error nor a new version.
+* **Everything travels.** Versions, history, `live` and `origins` move with the folder.
+  Editing an app afterwards appends a version exactly as before; the only difference is
+  who can find it, and packaging works the same on both scopes.
+* **The manifest keeps up.** Every store write on an app also writes
+  `.beecode/apps/<slug>/app.json` — `beecode.slate.app/v1`: id, title, kind, the version
+  the entry file holds, that entry file, the version list, `live`/`origins`, and the entry
+  version's `submit` and `recipe` (they belong to the version the entry holds, so they are
+  stated once, not per version). Because `writeMeta()` writes both files, the manifest can
+  never point at a version the folder does not hold.
+* **Policy.** The store's exemption covers `.beecode/slates`; `.beecode/apps` is a real
+  write in the workspace, so `promote_slate` is `mutating: true`, asks for approval and
+  refuses outright under a read-only policy.
+* **The UI shows one list.** Promoted apps appear in the SLATE_TAB gallery, the Slates
+  panel and the document tab with a "workspace app" badge, and the Promote action is
+  hidden for them because there is nothing left to promote. `slateDocFromPath` decodes both
+  layouts, so a tab opened from an app path (`.beecode/apps/<slug>/001-<slug>.html`) keeps
+  the same Copy / Download / Package controls, with an empty session.
+
+## Packaging — a deployable archive
+
+`package_slate` / `slate.package` turns one slate version into
+`<cwd>/.beecode/exports/<slug>-v<n>.zip`:
+
+```
+<slug>/
+  app.json                                  the same manifest, plus packagedAt
+  index.html | document.md | data.csv       the entry: the version's bytes, byte for byte
+  versions/001-<slug>.md                    every version, so nothing is lost on the way out
+  submissions.json                          the frozen submission log, when there are any
+  README.md                                 what this folder is and how to serve it
+```
+
+Design notes:
+
+* **The entry is named for what it is** (`index.html`, `document.md`, `data.csv`), because
+  the version belongs in the manifest where a reader looks for it; `versions/` keeps the
+  store's own names so a version can be traced back to the app it came from.
+* **Everything sits under one folder**, so unpacking does not litter the target — the zip
+  is meant to be dropped into a static host as-is.
+* **Nothing live travels.** No approval, no origin allowlist the author granted, no
+  `slate://` route: `origins` in the manifest is declared *intent* for whoever serves the
+  archive, and the server (or its user) decides what to grant. Submissions travel as a
+  frozen snapshot — data the author already has, not a sink a deployed copy can append to.
+* **It is an artifact, not a store.** The archive is written outside both stores, so
+  packaging changes no slate, and a failed packaging leaves no half-app behind.
+* **A version can be pinned** with `version`: that version's bytes are the entry and that
+  version is what the manifest names, while the store keeps its current pointer.
+* **The writer is `src/shared/zip.ts`** — CRC-32, deflate-or-store, UTF-8 names, central
+  directory and EOCD, no dependency, so the service can package without a build step. The
+  store pipes the `slateArchivePlan()` files through it and reports the archive-relative
+  names back to the caller.
+* **Download is the same call.** The Slates panel, the gallery card and the document tab
+  offer Package / Download; all three go through `slate.package`, so the model and the user
+  get the same bytes.
+
 ## Security model — the decision that matters
 
 Agent-authored HTML must **never** be mounted into the renderer. The renderer is the
@@ -289,7 +380,7 @@ in depth, not the only guard, because the renderer document runs under a CSP wit
 
 ## Protocol
 
-Types and four keys in `src/shared/protocol.ts`, beside the existing `skill.*` /
+Types and five keys in `src/shared/protocol.ts`, beside the existing `skill.*` /
 `knowledge.*` entries (which is where the `{ params, result }` shape comes from):
 
 ```ts
@@ -297,7 +388,10 @@ Types and four keys in `src/shared/protocol.ts`, beside the existing `skill.*` /
 'slate.list':    { params: { sessionId?: string }; result: { slates: SlateSummary[] } };
 'slate.read':    { params: { id: string; version?: number }; result: Slate };
 'slate.remove':  { params: { id: string }; result: { slates: SlateSummary[] } };
-'slate.promote': { params: { id: string; path: string }; result: { path: string } };
+'slate.promote': { params: { id: string; version?: number };
+                  result: { slate: SlateSummary; appPath: string; version: number } };
+'slate.package': { params: { id: string; version?: number };
+                  result: { path: string; version: number; bytes: number; files: string[] } };
 
 // ServiceEvent
 | { type: 'slate.update'; payload: SlateSummary }
@@ -321,6 +415,8 @@ next to `skillTools(...)`:
 ```ts
 create_slate { title, kind: 'markdown' | 'html' | 'csv', content, origins?, submit? }
 update_slate { id, content, submit? }   // appends a version; kind is fixed
+promote_slate { id, version? }          // moves the slate into .beecode/apps
+package_slate { id, version? }          // writes .beecode/exports/<slug>-v<n>.zip
 slate_submissions { id, since? }        // read-only: what a form posted back
 
 `submit` declares the form a live `html` slate accepts (see *Form submissions — one
@@ -329,9 +425,10 @@ with `null`, the same shape `recipe` uses. `slate_submissions` is read-only and 
 belongs in `SUBAGENT_TOOL_ALLOWLIST` if subagents ever get the slate group.
 ```
 
-Both are `mutating: true`. `create_slate` returns the new id and version so the model can
-follow up with `update_slate` instead of re-emitting the whole document through
-`write_file`.
+The four write tools are `mutating: true`. `create_slate` returns the new id and version so
+the model can follow up with `update_slate` instead of re-emitting the whole document
+through `write_file`; `promote_slate` and `package_slate` return the path they wrote, so
+the model can name it without guessing.
 
 `'slate'` also joins `WORKSPACE_GROUPS` in `src/service/tools/registry.ts`. That set is
 what *refuses* a tool when no workspace root is configured (resolving a relative path
@@ -499,6 +596,13 @@ the first travels.
 | **Document** — `html`, `kind`, declared `origins`, `submit` schema, recipe refs | yes | it is a file plus a small sidecar |
 | **Approval and origin allowlist** | no | it belongs to the machine that approved it; a shared app must never inherit the author's allowlist |
 | **Submission sink** — the `slate://` route and `submissions.jsonl` | no | app-local state, next to the conversation that produced it |
+
+### What `slate.package` writes today
+
+The archive described in *Packaging — a deployable archive* is the implemented form of this
+section: `app.json` in place of the sketched `slate.json`, the entry named for its kind,
+every version under `versions/`, and `submissions.json` when the slate took submissions.
+The sketch below is kept for the `slateSubmit.mjs` client the bundle eventually needs.
 
 ### The bundle
 

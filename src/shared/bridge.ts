@@ -151,6 +151,7 @@ export const RENDERER_METHODS: RpcMethod[] = [
   'slate.read',
   'slate.remove',
   'slate.promote',
+  'slate.package',
   'slate.diff',
   'slate.live',
   'plugin.list',

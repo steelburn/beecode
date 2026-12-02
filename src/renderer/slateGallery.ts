@@ -4,7 +4,6 @@ import { renderSlateDiff, renderSlateDiffError } from './slateDiffView';
 import { liveSlateLabel } from './slateLive';
 import { clear, h } from './dom';
 import { watchStage, type StageWatcher } from './nativeStage';
-import { defaultSlatePath } from './slateTarget';
 import { parseSlateOrigins } from './slateDocLive';
 import type { SlateLiveBounds, SlateLiveState } from '../shared/slateSandbox';
 
@@ -28,8 +27,10 @@ export interface SlateGalleryHandlers {
   /** Open one version in a tab; without a version the current one is opened. */
   openSlate(id: string, version?: number): void;
   removeSlate(id: string): void;
-  /** Write one version into the workspace tree as a real file (`slate.promote`). */
-  promoteSlate(id: string, version: number, path: string): void;
+  /** Promote a draft into an app of the workspace (`slate.promote`). */
+  promoteSlate(id: string, version: number): void;
+  /** Write one version into a deployable archive (`slate.package`). */
+  packageSlate(id: string, version: number): void;
   /** Grant or withdraw execution for a slate, and set the origins it may call. */
   setSlateLive(id: string, enabled: boolean, origins: string[]): Promise<void>;
   /** Run one version in the sandboxed view that covers this pane. */
@@ -210,19 +211,13 @@ function slateTile(slate: SlateSummary, handlers: SlateGalleryHandlers): HTMLEle
   actions.append(remove);
 
   /**
-   * Promote is the only action that writes outside the slate folder, so it asks for the
-   * path in place — the gallery never picks a target on the user's behalf.
+   * Promote is the move from a draft to an app: the store owns the target, so the only
+   * choice left is which version the app starts from.
    */
-  const promote = h('button', {
-    type: 'button',
-    class: 'btn ghost small',
-    text: 'Promote…',
-    title: 'Write one version into the workspace tree as a real file',
-  });
-  const promoteForm = h('div', { class: 'slate-promote hidden' });
   const which = h('select', {
     class: 'slate-promote-version',
-    title: 'Which version to write',
+    title: 'Which version the app starts from',
+    'aria-label': `Version of ${slate.title}`,
   }) as HTMLSelectElement;
   for (const version of [...slate.versions].reverse()) {
     which.append(
@@ -233,17 +228,40 @@ function slateTile(slate: SlateSummary, handlers: SlateGalleryHandlers): HTMLEle
     );
   }
   which.value = String(slate.current);
-  const target = h('input', { type: 'text', placeholder: 'docs/plan.md' }) as HTMLInputElement;
-  target.value = defaultSlatePath(slate);
-  target.setAttribute('aria-label', `File to write ${slate.title} to`);
-  const write = h('button', { type: 'button', class: 'btn small', text: 'Write file' });
-  write.addEventListener('click', () => {
-    const path = target.value.trim();
-    if (path) handlers.promoteSlate(slate.id, Number(which.value), path);
+  const promote = h('button', {
+    type: 'button',
+    class: 'btn ghost small',
+    text: 'Promote…',
+    title: 'Turn this slate into an app of the workspace, where every session can open it',
+  });
+  const promoteForm = h(
+    'div',
+    { class: 'slate-promote hidden' },
+    h('p', {
+      class: 'hint',
+      text: 'Moves every version into .beecode/apps: the slate outlives this session and stops being a draft.',
+    }),
+    h('button', { type: 'button', class: 'btn small', text: 'Promote to workspace' }),
+  );
+  promoteForm.lastElementChild?.addEventListener('click', () => {
+    promoteForm.classList.add('hidden');
+    handlers.promoteSlate(slate.id, Number(which.value));
   });
   promote.addEventListener('click', () => promoteForm.classList.toggle('hidden'));
-  promoteForm.append(which, target, write);
-  actions.append(promote);
+  if (slate.scope !== 'workspace') actions.append(promote);
+
+  /**
+   * Package is the deployable half: the same slate as a zip that unzips into a folder any
+   * static host can serve. It reads the version picked above, so an archive can be pinned.
+   */
+  const pack = h('button', {
+    type: 'button',
+    class: 'btn ghost small',
+    text: 'Package .zip',
+    title: 'Write this version into a deployable archive in .beecode/exports',
+  });
+  pack.addEventListener('click', () => handlers.packageSlate(slate.id, Number(which.value)));
+  actions.append(which, pack);
 
   return h(
     'article',
@@ -253,13 +271,20 @@ function slateTile(slate: SlateSummary, handlers: SlateGalleryHandlers): HTMLEle
       { class: 'slate-tile-head' },
       h('h4', { text: slate.title }),
       h('span', { class: 'slate-tile-kind', text: slate.kind }),
+      slate.scope === 'workspace'
+        ? h('span', {
+            class: 'slate-tile-scope',
+            text: 'workspace app',
+            title: slate.appPath ?? 'promoted slate — every session can open it',
+          })
+        : null,
     ),
     h('p', {
       class: 'slate-tile-meta',
       text: `v${slate.current} of ${versions} · ${current ? formatBytes(current.bytes) : 'empty'} · updated ${formatWhen(slate.updatedAt)}`,
     }),
     actions,
-    promoteForm,
+    slate.scope === 'workspace' ? null : promoteForm,
   );
 }
 

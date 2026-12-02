@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { ToolContext, ToolDefinition, ToolResult } from '../../shared/tools';
 import type { PolicyEngine } from '../policy';
 import { SLATE_KINDS, type SlateMeta, type SlateStore } from '../slates';
@@ -278,17 +278,17 @@ export function slateTools(deps: SlateToolDeps): ToolDefinition[] {
     {
       name: 'promote_slate',
       description:
-        'Write a slate into the workspace tree as a real file, for when the document should outlive the conversation. The slate keeps its history; the promoted copy is an ordinary file the user can commit.',
+        'Promote a slate into an app of the workspace, for when the document should outlive this conversation: the slate leaves the session and every session can open it from then on. Versions, history and the live allowlist travel with it, and the promoted app can be packaged into a deployable archive.',
       mutating: true,
       group: 'slate',
       preview: (args, ctx) => {
-        const target = resolve(ctx.cwd, requireStr(args, 'path'));
+        const target = join(ctx.cwd, '.beecode', 'apps', str(args, 'id') ?? '');
         const decision = deps.policy.evaluateFile(target, true, ctx.workspaceRoots);
         return {
           requiresApproval: true,
-          summary: `Promote slate "${str(args, 'id') ?? ''}" to ${target}`,
+          summary: `Promote slate "${str(args, 'id') ?? ''}" to a workspace app`,
           reason: decision.allowed
-            ? 'the copy lands in the workspace tree, outside the slate folder'
+            ? 'the slate folder moves into the workspace app store, where every session can open it'
             : decision.reason,
         };
       },
@@ -296,33 +296,89 @@ export function slateTools(deps: SlateToolDeps): ToolDefinition[] {
         type: 'object',
         properties: {
           id: { type: 'string', description: 'Slate id returned by create_slate or update_slate.' },
-          path: {
-            type: 'string',
-            description: 'Target file path relative to the workspace root. Parent folders are created.',
+          version: {
+            type: 'number',
+            description: 'Version to promote as the current one; defaults to the current version.',
           },
-          version: { type: 'number', description: 'Version to write; defaults to the current one.' },
         },
-        required: ['id', 'path'],
+        required: ['id'],
       },
       handler: async (args, ctx) => {
         try {
-          const relative = requireStr(args, 'path');
-          const decision = deps.policy.evaluateFile(resolve(ctx.cwd, relative), true, ctx.workspaceRoots);
+          const appsRoot = join(ctx.cwd, '.beecode', 'apps');
+          const decision = deps.policy.evaluateFile(appsRoot, true, ctx.workspaceRoots);
           if (!decision.allowed) {
-            return errorResult(`policy denies writing ${relative}: ${decision.reason}`);
+            return errorResult(`policy denies writing the workspace app store: ${decision.reason}`);
           }
           const promoted = await deps.store.promote({
             cwd: ctx.cwd,
             sessionId: ctx.sessionId,
             id: requireStr(args, 'id'),
-            path: relative,
             version: typeof args.version === 'number' ? args.version : undefined,
           });
           return jsonResult({
             action: 'promoted',
-            path: promoted.path,
+            id: promoted.meta.id,
+            appPath: promoted.dir,
             version: promoted.version,
-            note: 'The slate still exists; the promoted file is a copy the user can commit or keep editing.',
+            scope: 'workspace',
+            note: 'The slate is now an app of the workspace: it outlives this session and every session can open it.',
+          });
+        } catch (err) {
+          return errorResult(message(err));
+        }
+      },
+    },
+    {
+      name: 'package_slate',
+      description:
+        'Package a slate version into a deployable archive: a .zip in the workspace export folder holding a manifest, the entry file, every version and the form submissions, so the unpacked folder can be served as a static site. Writes the archive; it never changes the slate.',
+      mutating: true,
+      group: 'slate',
+      preview: (args, ctx) => {
+        const target = join(ctx.cwd, '.beecode', 'exports', `${str(args, 'id') ?? ''}-v*.zip`);
+        const decision = deps.policy.evaluateFile(target, true, ctx.workspaceRoots);
+        return {
+          requiresApproval: true,
+          summary: `Package slate "${str(args, 'id') ?? ''}" into a deployable archive`,
+          reason: decision.allowed
+            ? 'the archive is written into .beecode/exports in the workspace'
+            : `policy denies writing the export folder: ${decision.reason}`,
+        };
+      },
+      inputSchema: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Slate id returned by create_slate or update_slate.' },
+          version: {
+            type: 'number',
+            description: 'Version to package; defaults to the current version.',
+          },
+        },
+        required: ['id'],
+      },
+      handler: async (args, ctx) => {
+        try {
+          const exportsRoot = join(ctx.cwd, '.beecode', 'exports');
+          const decision = deps.policy.evaluateFile(exportsRoot, true, ctx.workspaceRoots);
+          if (!decision.allowed) {
+            return errorResult(`policy denies writing the workspace export folder: ${decision.reason}`);
+          }
+          const archive = await deps.store.package({
+            cwd: ctx.cwd,
+            sessionId: ctx.sessionId,
+            id: String(args.id ?? ''),
+            ...(typeof args.version === 'number' ? { version: args.version } : {}),
+          });
+          return jsonResult({
+            action: 'packaged',
+            id: archive.id,
+            title: archive.title,
+            version: archive.version,
+            path: archive.path,
+            bytes: archive.bytes,
+            files: archive.files,
+            note: 'The archive unpacks into a folder that can be served as a static site; the slate is unchanged.',
           });
         } catch (err) {
           return errorResult(message(err));

@@ -948,6 +948,34 @@ export interface SlateSummary {
   origins?: string[];
   /** True when the sandboxed live host may run this slate's own scripts (Tier B). */
   live?: boolean;
+  /**
+   * Where the slate lives: `session` while it is a draft the agent is still writing,
+   * `workspace` once it was promoted into an app every session can open.
+   */
+  scope?: SlateScope;
+  /** When it left its session (workspace apps only). */
+  promotedAt?: string;
+  /** Absolute folder of a workspace app; absent for a session draft. */
+  appPath?: string;
+}
+
+/**
+ * A slate is written for one session and may be promoted into an app of the workspace.
+ * The scope says which of the two it is — it is a location, not a permission.
+ */
+export type SlateScope = 'session' | 'workspace';
+
+/** What `slate.package` wrote: the archive, where it landed and what it holds. */
+export interface SlatePackage {
+  id: string;
+  title: string;
+  /** The version the archive's entry file holds. */
+  version: number;
+  /** Absolute path of the .zip. */
+  path: string;
+  bytes: number;
+  /** Archive-relative file names, in the order they were written. */
+  files: string[];
 }
 
 /** One rendered version, as `slate.read` returns it. */
@@ -1104,9 +1132,21 @@ export interface RpcRequests {
     params: { id: string; version?: number; cwd?: string; sessionId?: string };
     result: { slates: SlateSummary[]; removedSlate?: boolean; removedVersion?: number };
   };
+  /**
+   * Promote a slate to an app of the workspace: the folder moves out of the session into
+   * the workspace's app store, so it survives the session and every session can open it.
+   */
   'slate.promote': {
-    params: { id: string; path: string; version?: number; cwd?: string; sessionId?: string };
-    result: { path: string; version: number };
+    params: { id: string; version?: number; cwd?: string; sessionId?: string };
+    result: { slate: SlateSummary; appPath: string; version: number };
+  };
+  /**
+   * Package one version into a deployable archive (a zip with the manifest, the entry
+   * file, every version and the submissions) and return where it was written.
+   */
+  'slate.package': {
+    params: { id: string; version?: number; cwd?: string; sessionId?: string };
+    result: SlatePackage;
   };
 }
 

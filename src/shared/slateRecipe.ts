@@ -58,6 +58,7 @@ const WRITE_TOOLS = new Set([
   'create_slate',
   'update_slate',
   'promote_slate',
+  'package_slate',
   'refresh_slate',
   'apply_patch',
 ]);
