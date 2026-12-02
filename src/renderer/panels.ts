@@ -65,7 +65,7 @@ export interface PanelCallbacks {
   /** Read one gallery entry (its description, install command and server definition). */
   galleryDetail?(id: string): Promise<GalleryDetail>;
   /** Install a gallery entry: a skill folder, or an MCP server added to the config. */
-  galleryInstall?(id: string): Promise<GalleryInstallResult>;
+  galleryInstall?(id: string, confirm?: boolean): Promise<GalleryInstallResult>;
   /** Enable or disable a plugin; the service rebuilds the tool catalogue. */
   togglePlugin?(id: string, enabled: boolean): Promise<void>;
   /** Probe the CLI catalogue (`agents.detect`). */
@@ -1189,6 +1189,13 @@ export function renderIntegrations(
       class: 'sub',
       text: 'Loads the catalog from agenticskills.io when you ask for it — nothing is fetched up front.',
     });
+    // A collection install asks first, and this row is the answer: it is the only place
+    // `confirm` is set, which keeps one click on a gallery row from writing a whole pack.
+    const confirmRow = h('div', { class: 'row', style: 'display:none;gap:8px;margin:6px 0' });
+    const clearConfirm = (): void => {
+      confirmRow.hidden = true;
+      confirmRow.replaceChildren();
+    };
     const results = h('div', {});
     let items: GalleryItem[] = [];
     let loaded = false;
@@ -1266,11 +1273,55 @@ export function renderIntegrations(
       return `${names.length} skills (${names.slice(0, 3).join(', ')}, …)`;
     };
 
-    const install = async (item: GalleryItem): Promise<void> => {
+    /**
+     * Paint the question a collection install needs. Nothing has been fetched or written at this
+     * point; only the button in this row repeats the call, with `confirm: true`.
+     */
+    const askConfirm = (
+      item: GalleryItem,
+      count: number,
+      files: string[],
+      declared: number,
+    ): void => {
+      clearConfirm();
+      confirmRow.hidden = false;
+      confirmRow.append(
+        h('span', { class: 'sub', text: galleryCollectionPrompt(item.name, count, files, declared) }),
+        h('button', {
+          class: 'btn small',
+          text: `Install ${count} skill${count === 1 ? '' : 's'}`,
+          on: {
+            click: () => {
+              clearConfirm();
+              void install(item, true);
+            },
+          },
+        }),
+        h('button', {
+          class: 'btn small',
+          text: 'Cancel',
+          on: {
+            click: () => {
+              clearConfirm();
+              note.textContent = `${item.name}: cancelled — nothing was written.`;
+            },
+          },
+        }),
+      );
+    };
+
+    const install = async (item: GalleryItem, confirmed = false): Promise<void> => {
       if (!cb.galleryInstall) return;
+      clearConfirm();
       note.textContent = `Installing ${item.name}…`;
       try {
-        const result = await cb.galleryInstall(item.id);
+        const result = await cb.galleryInstall(item.id, confirmed);
+        if (result.kind === 'confirm') {
+          // The entry is a collection that would seed ~/.beecode/skills with several skills.
+          note.textContent = `${item.name}: not installed yet.`;
+          askConfirm(item, result.count, result.files, result.declared);
+          return;
+        }
         note.textContent =
           result.kind === 'skill'
             ? `${item.name}: installed ${summary(result.installed)} — see Skills below.`
@@ -1319,6 +1370,7 @@ export function renderIntegrations(
         h('button', { class: 'btn small', text: 'Load gallery', on: { click: () => void load() } }),
       ),
       note,
+      confirmRow,
       results,
     );
   }
@@ -1332,6 +1384,35 @@ export function renderIntegrations(
  * The service owns the writing and answers with the re-scanned list, so the card never has
  * to guess which roots were read.
  */
+/** `skills/web-design/SKILL.md` → `web-design`, for naming what a collection writes. */
+function gallerySkillName(file: string): string {
+  const parts = file.split('/');
+  return parts.length >= 2 ? (parts[parts.length - 2] ?? file) : file;
+}
+
+/**
+ * The question a collection install asks before anything is written.
+ *
+ * Kept pure and exported so the wording is testable without a DOM: the point of the gate is that
+ * the user sees *how many* skills land and which ones, not just "install".
+ */
+export function galleryCollectionPrompt(
+  name: string,
+  count: number,
+  files: string[],
+  declared: number = count,
+): string {
+  const names = files.map(gallerySkillName);
+  const shown = names.length <= 3 ? names.join(', ') : `${names.slice(0, 3).join(', ')}, …`;
+  // A pack page links members its repo may have moved away; say so rather than quietly
+  // installing a fraction of what the entry advertises.
+  const stale =
+    declared > count
+      ? ` ${declared - count} of the ${declared} members it lists are gone from the repo.`
+      : '';
+  return `${name} writes ${count} skill${count === 1 ? '' : 's'} (${shown}) — nothing has been written yet.${stale}`;
+}
+
 function renderSkillsCard(skills: SkillInfo[], cb: PanelCallbacks): HTMLElement {
   const card = h('div', { class: 'card skill-drop', style: 'margin-top:18px' });
   const note = h('p', { class: 'sub skill-drop-note' });

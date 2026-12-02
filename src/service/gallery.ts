@@ -21,6 +21,8 @@ const CATALOG_TTL_MS = 30 * 60_000;
 const DETAIL_TTL_MS = 30 * 60_000;
 const FETCH_TIMEOUT_MS = 8_000;
 const MAX_DETAILS = 200;
+/** Verified-URL answers kept around, so a `SKILL.md` probe survives the confirm round trip. */
+const MAX_REACHABLE = 400;
 const USER_AGENT = 'beeCode-gallery/1.0 (+https://github.com/steelburn/beecode)';
 
 export interface GalleryOptions {
@@ -402,6 +404,34 @@ function splitId(id: string): { kind: GalleryKind; slug: string } | undefined {
   return { kind: match[1] as GalleryKind, slug: match[2] };
 }
 
+/**
+ * `skills/web-design/SKILL.md` for a raw URL, so a confirmation can name the files it would
+ * write without repeating the long `raw.githubusercontent.com/<repo>/HEAD/` prefix.
+ */
+export function skillFileLabel(url: string): string {
+  const match = /^https?:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[^/]+\/(.+)$/.exec(url);
+  return match?.[1] ?? url;
+}
+
+/**
+ * The gate in front of a collection install.
+ *
+ * A plugin pack writes every member in one go, so a single click on a gallery row must not seed a
+ * dozen skills. `undefined` means "go ahead"; otherwise these are the files the caller has to
+ * confirm, and the service writes nothing until it does.
+ */
+export function collectionGate(
+  urls: string[],
+  confirmed: boolean,
+  declared: number = urls.length,
+): { count: number; files: string[]; declared: number } | undefined {
+  if (confirmed) return undefined;
+  // A pack page stays a pack even when only one of its members still exists upstream, so the
+  // page's own member count decides as well as the files that resolved.
+  if (declared < 2 && urls.length < 2) return undefined;
+  return { count: urls.length, files: urls.map(skillFileLabel), declared };
+}
+
 /* ------------------------------------------------------------------- client */
 
 export class Gallery {
@@ -409,6 +439,8 @@ export class Gallery {
   private pending?: Promise<GalleryItem[]>;
   private readonly details = new Map<string, { at: number; value: GalleryDetail }>();
   private readonly trees = new Map<string, { at: number; paths: string[] }>();
+  /** Whether a `SKILL.md` answers, cached: confirming a collection probes the same files twice. */
+  private readonly verified = new Map<string, { at: number; ok: boolean }>();
   private readonly treeTtlMs = 10 * 60_000;
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
@@ -507,6 +539,19 @@ export class Gallery {
     }
   }
 
+  /** Whether a URL answers, remembered for the detail TTL so a second pass costs no requests. */
+  private async reachable(url: string): Promise<boolean> {
+    const cached = this.verified.get(url);
+    if (cached && this.now() - cached.at < this.detailTtlMs) return cached.ok;
+    const ok = (await this.probe(url)) !== undefined;
+    if (this.verified.size >= MAX_REACHABLE) {
+      const oldest = [...this.verified.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+      if (oldest) this.verified.delete(oldest[0]);
+    }
+    this.verified.set(url, { at: this.now(), ok });
+    return ok;
+  }
+
   /**
    * The raw `SKILL.md` an install can actually read.
    *
@@ -518,8 +563,13 @@ export class Gallery {
     const repo = detail.repo;
     if (!repo) return [];
     const files = detail.skillFiles ?? [];
-    // A collection links every member file and its recipe adds them all — no guessing needed.
-    if (files.length > 1) return files;
+    // A collection links every member file and its recipe adds them all, so no guessing is
+    // needed — but each link is verified: a pack page keeps pointing at files its repo has since
+    // moved, and the confirmation in front of this install must count what will really land.
+    if (files.length > 1) {
+      const answers = await Promise.all(files.map((url) => this.reachable(url)));
+      return files.filter((_, index) => answers[index]);
+    }
     const command = detail.installCommand ?? '';
     const pinned = /\bnpx\s+skills\s+add\s+([^\s"'`]+)/.exec(command)?.[1];
     const name = pinned ? splitRepoTarget(pinned)?.name : undefined;

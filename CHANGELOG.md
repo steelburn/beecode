@@ -4,6 +4,20 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **A gallery collection asks before it seeds a pack.** A collection entry — the pages that
+  "install as a plugin, so there is no single SKILL.md to download" — installed every member it
+  links on one click, and those packs are large: 43 skills for `marketing-skills`, 74 for
+  `static-analysis`. Upstream links also go stale, so the same click could write a silent
+  fraction of what the page advertises. Installing one now resolves the members, verifies each
+  linked `SKILL.md` still answers, and answers with a `confirm` result instead of writing
+  anything; the panel paints that question ("Design pack writes 3 skills (a, b, c) — nothing has
+  been written yet") and only its own Install button repeats the call with `confirm: true`. A
+  pack page keeps the gate even when most of its links are gone, and the prompt says so: live,
+  `dotnet-ai` lists 5 members of which 1 still exists, `aws-skills` 4 of 5. A single skill is
+  unaffected — one click, one file, no question.
+  (`src/service/gallery.ts`, `src/service/service.ts`, `src/renderer/panels.ts`,
+  `src/shared/protocol.ts`; 4 new offline tests plus a live stdio probe.)
+
 - **The gallery installs npx-shaped entries on our side.** The first cut could only install
   a skill whose `SKILL.md` sat at `<slug>/SKILL.md` in its repo, which is 2 of the 200 listed
   skills: the pages print `npx skills add <owner>/<repo>[@<name>]`, sometimes only a

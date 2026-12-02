@@ -47,7 +47,7 @@ import { SlateStore, type SlateLocation, type SlateMeta } from './slates';
 import { promoteFences } from './slatePromote';
 import { diffSlateText } from '../shared/slateDiff';
 import { installSkills } from './skills/install';
-import { Gallery } from './gallery';
+import { Gallery, collectionGate } from './gallery';
 import { readZip } from './skills/zip';
 import { installPlugins } from './plugins/install';
 import { createLogger, readJsonFile, writeJsonFile, type Logger } from './logger';
@@ -929,6 +929,22 @@ export class BeeCodeService {
                 ? `no SKILL.md found in ${detail.repo} — run the page's install command instead`
                 : 'the gallery page does not name an upstream SKILL.md',
             );
+          }
+          // A collection writes a whole pack at once, so one click is not an install: the
+          // caller repeats the call with `confirm: true`, and until it does nothing is fetched
+          // and nothing is written.
+          const gate = collectionGate(urls, args.confirm === true, detail.skillFiles?.length ?? 0);
+          if (gate) {
+            this.log.info('gallery collection needs confirmation', {
+              id: detail.item.id,
+              files: gate.count,
+            });
+            return {
+              kind: 'confirm' as const,
+              count: gate.count,
+              files: gate.files,
+              declared: gate.declared,
+            };
           }
           const installed: string[] = [];
           for (const url of urls) {

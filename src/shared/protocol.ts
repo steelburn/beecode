@@ -804,11 +804,15 @@ export interface GalleryDetail {
  * What an install did: a skill was written under `<home>/skills`, an MCP server was added to
  * the config and started, or the entry has no machine-readable definition — in which case the
  * caller gets the site link and the command the site prints, and nothing is written.
+ *
+ * `confirm` is the collection gate: the entry would write several skills at once, so nothing was
+ * written and the caller has to ask again with `confirm: true` before anything lands.
  */
 export type GalleryInstallResult =
   | { kind: 'skill'; installed: string[]; skills: SkillInfo[] }
   | { kind: 'mcp'; server: string; servers: McpServerStatus[] }
-  | { kind: 'manual'; reason: string; url: string; installCommand?: string };
+  | { kind: 'manual'; reason: string; url: string; installCommand?: string }
+  | { kind: 'confirm'; count: number; files: string[]; declared: number };
 
 
 /** Answer to `skill.remove`: what went away and what is left. */
@@ -1104,7 +1108,10 @@ export interface RpcRequests {
     result: GalleryListResult;
   };
   'gallery.detail': { params: { id: string }; result: GalleryDetail };
-  'gallery.install': { params: { id: string; cwd?: string }; result: GalleryInstallResult };
+  'gallery.install': {
+    params: { id: string; cwd?: string; confirm?: boolean };
+    result: GalleryInstallResult;
+  };
   'skill.remove': { params: { name: string; cwd?: string }; result: SkillRemoveResult };
   'skill.promote': {
     params: { name: string; cwd?: string; overwrite?: boolean };

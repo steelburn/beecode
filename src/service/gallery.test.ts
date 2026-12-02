@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
+  collectionGate,
   decodeEntities,
   deriveName,
   Gallery,
@@ -14,6 +15,7 @@ import {
   parseSkillPage,
   parseSkillRecipe,
   parseSitemap,
+  skillFileLabel,
   skillMarkdownUrl,
   skillMarkdownUrls,
   type GalleryLog,
@@ -388,17 +390,18 @@ test('parseSkillRecipe treats a plugin page as a collection of SKILL.md files', 
   ]);
 });
 
-test('resolveSkillUrls hands back every member of a collection without probing', async () => {
+test('resolveSkillUrls verifies every member of a collection and drops a stale link', async () => {
   const detail = detailOf('skill-page-collection.html', 'skill', 'dotnet-ai');
   const seen: string[] = [];
   const gallery = new Gallery(silent, {
     fetch: stubRespond((url) => {
       seen.push(url);
-      return { ok: false };
+      // The page still links a member the repo has moved away: it must not be counted.
+      return { ok: !url.includes('test-dotnet-app') };
     }),
   });
-  assert.deepEqual(await gallery.resolveSkillUrls(detail), detail.skillFiles);
-  assert.deepEqual(seen, []);
+  assert.deepEqual(await gallery.resolveSkillUrls(detail), [detail.skillFiles?.[0]]);
+  assert.deepEqual(seen, detail.skillFiles);
 });
 
 test('resolveSkillUrls reads a plugin folder from the repo tree when the page links nothing', async () => {
@@ -446,4 +449,50 @@ test('resolveSkillUrls installs the repo pack when the plugin name is no folder'
     'https://raw.githubusercontent.com/addyosmani/agent-skills/HEAD/skills/code-reviewer/SKILL.md',
     'https://raw.githubusercontent.com/addyosmani/agent-skills/HEAD/skills/test-writer/SKILL.md',
   ]);
+});
+
+test('collectionGate asks before a pack is written and waves a single skill through', () => {
+  const files = [
+    'https://raw.githubusercontent.com/o/r/HEAD/skills/a/SKILL.md',
+    'https://raw.githubusercontent.com/o/r/HEAD/skills/b/SKILL.md',
+  ];
+  assert.deepEqual(collectionGate(files, false), {
+    count: 2,
+    files: ['skills/a/SKILL.md', 'skills/b/SKILL.md'],
+    declared: 2,
+  });
+  // Already confirmed, or only one file: nothing to ask about.
+  assert.equal(collectionGate(files, true), undefined);
+  assert.equal(collectionGate([files[0]!], false), undefined);
+  assert.equal(collectionGate([], false), undefined);
+  // A pack page whose members mostly went away is still a pack: the page count gates too.
+  assert.deepEqual(collectionGate([files[0]!], false, 5), {
+    count: 1,
+    files: ['skills/a/SKILL.md'],
+    declared: 5,
+  });
+});
+
+test('collectionGate names the members a confirmed collection would write', async () => {
+  const detail = detailOf('skill-page-collection.html', 'skill', 'dotnet-ai');
+  const gallery = new Gallery(silent, {
+    fetch: stubRespond(() => ({ ok: true, body: '# skill' })),
+  });
+  const urls = await gallery.resolveSkillUrls(detail);
+  const gate = collectionGate(urls, false, detail.skillFiles?.length ?? 0);
+  assert.equal(gate?.count, 2);
+  assert.equal(gate?.declared, 2);
+  assert.deepEqual(gate?.files, [
+    'plugins/dotnet-ai/skills/build-dotnet-app/SKILL.md',
+    'plugins/dotnet-ai/skills/test-dotnet-app/SKILL.md',
+  ]);
+  assert.equal(collectionGate(urls, true), undefined);
+});
+
+test('skillFileLabel keeps a url that is not a raw GitHub file as it is', () => {
+  assert.equal(
+    skillFileLabel('https://raw.githubusercontent.com/o/r/HEAD/skills/web-design/SKILL.md'),
+    'skills/web-design/SKILL.md',
+  );
+  assert.equal(skillFileLabel('https://example.com/SKILL.md'), 'https://example.com/SKILL.md');
 });

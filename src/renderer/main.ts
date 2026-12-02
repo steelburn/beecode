@@ -2335,8 +2335,14 @@ function renderPanels(): void {
     galleryList: (input: { query?: string; kind?: GalleryKind }) =>
       api.invoke('gallery.list', input),
     galleryDetail: (id: string) => api.invoke('gallery.detail', { id }),
-    galleryInstall: async (id: string) => {
-      const result = await api.invoke('gallery.install', { id, cwd: state.workspace?.root });
+    galleryInstall: async (id: string, confirm?: boolean) => {
+      const result = await api.invoke('gallery.install', {
+        id,
+        cwd: state.workspace?.root,
+        ...(confirm ? { confirm: true } : {}),
+      });
+      // A collection asks for confirmation and writes nothing, so there is nothing to re-read.
+      if (result.kind === 'confirm') return result;
       // An MCP install rewrites the config, so re-read the servers and the config together.
       const [mcp, config] = await Promise.all([
         api.invoke('mcp.list', {}),
