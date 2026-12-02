@@ -4,6 +4,16 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **Light mode is readable again wherever a surface floats over the page.** The workspace
+  switcher kept a fixed dark card while the light palette turned its text dark, so the folder
+  list came out dark on dark; a floating menu now takes `--bg-menu` / `--shadow-menu`, which the
+  light block re-points to a white card and a softer shadow. Two nearby leaks went with it: the
+  dark palette’s `--sheen*` elevation alphas were self-referential (`--sheen: var(--sheen)`),
+  which made every one of them invalid at computed-value time — no hairlines, no badge fills — and
+  the settings drawer’s input boxes were hard-coded dark in both schemes. The smoke `theme` probe
+  now samples a menu in each scheme, so a surface that forgets the tokens fails the gate instead
+  of showing up in a screenshot.
+
 - **The release notes in the update dialog end on a whole line.** A long GitHub body was cut at a
   flat 2,000 characters, so the notes stopped mid-word ("…probes every"); `releaseNotes` in
   `src/shared/update.ts` now takes the last line that reads as *finished* — terminal punctuation,

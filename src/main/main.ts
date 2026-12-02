@@ -691,10 +691,23 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
         theme: await (async () => {
           const root = document.documentElement;
           const toggle = document.getElementById('theme-toggle');
+          // A floating surface has to follow the same attribute: sample a menu while the
+          // scheme is on, so a card that kept the dark palette fails here instead of in a
+          // screenshot nobody can read.
+          const menuSurface = () => {
+            const probe = document.createElement('div');
+            probe.className = 'workspace-menu';
+            probe.style.visibility = 'hidden';
+            document.body.append(probe);
+            const bg = window.getComputedStyle(probe).backgroundColor;
+            probe.remove();
+            return bg;
+          };
           const snap = () => ({
             mode: root.dataset.themeMode || '',
             theme: root.dataset.theme || '',
             bg: window.getComputedStyle(document.body).backgroundColor,
+            menu: menuSurface(),
           });
           const start = snap();
           const after = [];
@@ -710,6 +723,9 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             cycle: after.length === 3 && after[2].mode === start.mode,
             schemes: Array.from(new Set([start.theme].concat(after.map((s) => s.theme)))).sort(),
             repainted: new Set([start.bg].concat(after.map((s) => s.bg))).size > 1,
+            surfaces: [start]
+              .concat(after)
+              .map((s) => ({ theme: s.theme, bg: s.bg, menu: s.menu })),
           };
         })(),
         // The picker: one group per configured provider, and a title that says what is on.

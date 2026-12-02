@@ -11,6 +11,11 @@
   --bg-code-deep: #080b10;
   --code-head: #1b1f27;
   --panel: #141922;
+  /* A floating menu is a panel lifted off the page: it needs its own surface in both
+     schemes, or a dark card inherits the dark text of the light palette and nothing
+     on it is readable. */
+  --bg-menu: rgba(24, 26, 32, 0.98);
+  --shadow-menu: 0 12px 32px rgba(0, 0, 0, 0.45);
   --line: #222a36;
   --line-soft: #1a212b;
   --border: #2a2f3a;
@@ -42,11 +47,11 @@
   --scroll-thumb: #1e2733;
   --scroll-thumb-hover: #2a3644;
   /* Elevation is drawn as a hairline of light on a dark surface; on paper it is a shadow. */
-  --sheen: var(--sheen);
-  --sheen-strong: var(--sheen-strong);
-  --sheen-soft: var(--sheen-soft);
-  --sheen-faint: var(--sheen-faint);
-  --sheen-ghost: var(--sheen-ghost);
+  --sheen: rgba(255, 255, 255, 0.07);
+  --sheen-strong: rgba(255, 255, 255, 0.11);
+  --sheen-soft: rgba(255, 255, 255, 0.05);
+  --sheen-faint: rgba(255, 255, 255, 0.035);
+  --sheen-ghost: rgba(255, 255, 255, 0.02);
   --radius: 10px;
   --mono: ui-monospace, SFMono-Regular, 'Cascadia Mono', Menlo, Consolas, monospace;
   --sans: -apple-system, 'Segoe UI Variable Text', 'Segoe UI', Roboto, sans-serif;
@@ -71,6 +76,8 @@
   --bg-code-deep: #edf1f7;
   --code-head: #e9eef6;
   --panel: #f6f8fb;
+  --bg-menu: rgba(255, 255, 255, 0.98);
+  --shadow-menu: 0 12px 32px rgba(15, 23, 42, 0.16);
   --line: #d7dee8;
   --line-soft: #e6ebf2;
   --border: #dce3ec;
@@ -1220,8 +1227,8 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
   padding: 6px;
   border: 1px solid var(--sheen-strong);
   border-radius: 10px;
-  background: rgba(24, 26, 32, 0.98);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  background: var(--bg-menu);
+  box-shadow: var(--shadow-menu);
 }
 
 .workspace-menu-title {

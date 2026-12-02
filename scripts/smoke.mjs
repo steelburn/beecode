@@ -454,6 +454,25 @@ const themeOk =
   theme.repainted === true &&
   theme.schemes?.length === 2;
 
+// The tokens re-point floating surfaces too: a menu that kept its dark card while the page
+// went to paper leaves dark text on a dark card - unreadable, and invisible to the check
+// above. Both backgrounds must land on the same side of mid-grey in every scheme.
+const luminance = (color) => {
+  const match = /rgba?\(([^)]+)\)/.exec(String(color || ''));
+  if (!match) return null;
+  const [r, g, b] = match[1].split(',').map((part) => Number(part.trim()) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const surfaceOk =
+  Array.isArray(theme.surfaces) &&
+  theme.surfaces.length > 0 &&
+  theme.surfaces.every((surface) => {
+    const page = luminance(surface.bg);
+    const menu = luminance(surface.menu);
+    if (page === null || menu === null) return false;
+    return (page > 0.5) === (menu > 0.5);
+  });
+
 const modelPicker = report.dom?.modelPicker ?? {};
 // The picker must exist, offer every configured provider as its own group, and say what is
 // selected — a select with no title is one the user cannot read.
@@ -468,6 +487,7 @@ const ok =
   report.dom?.bridge === true &&
   report.dom?.errors?.length === 0 &&
   themeOk &&
+  surfaceOk &&
   modelPickerOk &&
   markdownOk &&
   columnsOk &&
@@ -494,6 +514,8 @@ const ok =
   terminalOk &&
   updatesOk;
 if (!themeOk) console.error(`[smoke] colour scheme check failed: ${JSON.stringify(theme)}`);
+if (!surfaceOk)
+  console.error(`[smoke] floating surface check failed: ${JSON.stringify(theme.surfaces)}`);
 if (!modelPickerOk)
   console.error(`[smoke] model picker check failed: ${JSON.stringify(modelPicker)}`);
 if (!columnsOk) console.error(`[smoke] side column check failed: ${JSON.stringify(columns)}`);
