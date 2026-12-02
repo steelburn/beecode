@@ -332,7 +332,7 @@ What follows from the move:
   index.html | document.md | data.csv       the entry: the version's bytes, byte for byte
   versions/001-<slug>.md                    every version, so nothing is lost on the way out
   submissions.json                          the frozen submission log, when there are any
-  serve.mjs                                 the host: serving, POST /submit, and the db it writes
+  serve.mjs                                 the host: serving, POST /submit, the db it writes, and what bounds it
   README.md                                 what this folder is, and how to run it
 ```
 
@@ -341,6 +341,15 @@ Design notes:
 * **The entry is named for what it is** (`index.html`, `document.md`, `data.csv`), because
   the version belongs in the manifest where a reader looks for it; `versions/` keeps the
   store's own names so a version can be traced back to the app it came from.
+* **The host is quiet, and two of it can run.** `node:sqlite` is experimental: some Nodes only
+  import it behind a flag, and all of them announce it on stderr. So `serve.mjs` decides its
+  flags *before* the import and re-executes itself once with what is missing. Two hosts may
+  open the same archive — SQLite serialises the writes, the insert re-reads `max(n)`, and a
+  submission that still cannot be written is answered `503` with a `Retry-After`.
+* **Keeping is a decision, not a default.** `--retention=DAYS` and `--keep=N` delete rows (and
+  `VACUUM`, so a forgotten row is not left in the file's free pages); `--encrypt` with
+  `--key-file` or `SLATE_SERVE_KEY` seals `fields` with AES-256-GCM; `--export=file.json` is
+  the way back out. All of them are off unless asked for.
 * **Everything sits under one folder**, so unpacking does not litter the target — the zip
   is meant to be dropped into a static host as-is.
 * **Nothing live travels.** No approval, no `slate://` route, no origin the author granted:
@@ -666,15 +675,32 @@ nowhere.
    A Node older than 22.5, or `--sink=jsonl`, appends JSON lines to `submissions.jsonl`
    instead: same validation, same numbering, dumber file.
 6. **Never serves `submissions.db`, `submissions.jsonl` or `submissions.json` over HTTP.**
-   Publishing the folder does not publish what people sent; read them from disk.
+   Publishing the folder does not publish what people sent: read them from disk, or with
+   `--export`, which also decrypts.
+7. **Binds `127.0.0.1` by default.** `--host 0.0.0.0` exists and warns, because binding wider
+   is the moment the tier changes.
+8. **Decides its flags before importing `node:sqlite`.** Some Nodes only import it behind
+   `--experimental-sqlite`, and every Node that has it announces an `ExperimentalWarning` —
+   printed on the way in, so filtering it afterwards would be too late. The host re-executes
+   itself once with whatever is missing, which is why a start prints the host's own log and
+   nothing else.
+9. **Survives a second host on the same archive.** Two `serve.mjs` instances may serve one
+   folder: SQLite serialises them inside `--busy-ms` (default 4000), the insert re-reads
+   `max(n)` instead of trusting the number it computed, and it is retried up to five times. A
+   submission that still cannot be written is answered `503` with `Retry-After: 1`, never a
+   `500` that drops it.
+10. **Bounds what it keeps, and can keep it sealed.** `--retention=DAYS` and `--keep=N` delete
+    rows on open and after every accepted submission, then `VACUUM` — a forgotten row does not
+    linger in the file's free pages. `--encrypt`, with the key from `--key-file` or
+    `SLATE_SERVE_KEY`, seals `fields` with AES-256-GCM, and `--export=file.json` writes every
+    submission back out, decrypted. That export is the operator's read path: the archive still
+    never serves submissions over HTTP.
 
 The records are a plain SQLite file, so reading them needs no host at all:
 
 ```sql
 select n, received_at, fields from submissions order by n;
 ```
-7. **Binds `127.0.0.1` by default.** `--host 0.0.0.0` exists and warns, because binding wider
-   is the moment the tier changes.
 
 ### What a host must not implement
 
@@ -687,11 +713,13 @@ select n, received_at, fields from submissions order by n;
 
 ### The reference host
 
-`serve.mjs` and `scripts/slate-host/mini-app-host.mjs` are now the same shape: both serve the
-folder with the CSP from `app.json`, both validate with the same rules, both sink to SQLite
-through `node:sqlite` (or JSONL with `--sink=jsonl`). What the reference adds is what a
-*deployment* has and an archive does not: the app's own compiled validator instead of a
+`serve.mjs` and `scripts/slate-host/mini-app-host.mjs` share a shape but are not the same file
+twice. Both serve the folder with the CSP from `app.json`, both validate with the same rules,
+both sink to SQLite through `node:sqlite` (or JSONL with `--sink=jsonl`). The archive host is
+the one with retention, encryption, `--export`, writer retries and a `503` on conflict; the
+reference is the one a *deployment* wants — the app's own compiled validator instead of a
 re-read manifest, several apps in one folder, and `GET /submissions` behind a `--token`.
+Neither has identity.
 
 ```
 npm run build
@@ -718,13 +746,17 @@ contract has exactly one implementation.
 - **No identity.** `submissionId` dedupes retries, not people — any client can post as anyone.
 - **One page, one folder.** No routing, no uploads, no multi-page app. A slate that needs those
   needs a real deployment.
-- **One writer per archive.** `node:sqlite` serialises inside one process; two hosts sharing a
-  `submissions.db` are serialised by SQLite itself (`busy_timeout` 2s), and a third writing
-  while both are busy gets a `SQLITE_BUSY` the host does not retry.
-- **The database is unencrypted and unpruned.** Whatever a form collects sits in plain SQLite
-  next to the page; there is no retention policy, and the 200-row ceiling is the only cap.
-- **`node:sqlite` is still marked experimental**, so a host start can print one
-  `ExperimentalWarning` on stderr. It is noise, not a failure — `--sink=jsonl` avoids it.
+- **A writer conflict is answered, not queued.** SQLite serialises two hosts inside
+  `--busy-ms`, the insert re-reads `max(n)` and retries five times, and a submission that
+  still cannot be written is answered `503` with `Retry-After: 1`. A queue would be kinder to
+  a burst than a client-side retry; the archive has none.
+- **Encryption covers `fields`, and is opt-in.** `--encrypt` seals the answers with
+  AES-256-GCM, while ids, `n` and timestamps stay readable so the file stays queryable. A
+  database written before `--encrypt` was switched on stays in plaintext until it is exported
+  and re-imported, and the key is the operator's to keep: lose the file, lose the answers.
+- **Retention deletes; it does not archive.** `--retention` and `--keep` are irreversible and
+  the ceiling of 200 still applies on top. Pruning `VACUUM`s the file so a forgotten row does
+  not linger in free pages, but a backup taken before the sweep still holds it.
 
 ## Renderer
 

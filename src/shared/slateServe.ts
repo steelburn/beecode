@@ -35,6 +35,9 @@ export const SLATE_SERVE_SCRIPT: string = `#!/usr/bin/env node
  *   node serve.mjs --port 3000
  *   node serve.mjs --host 0.0.0.0     reachable from other machines — read the warning
  *   node serve.mjs --sink=jsonl       skip SQLite
+ *   node serve.mjs --retention=30     forget submissions older than 30 days
+ *   node serve.mjs --encrypt --key-file=../key.txt   encrypt the answers at rest
+ *   node serve.mjs --export=out.json  write every submission, decrypted, then exit
  *
  * Why this file exists: a folder cannot POST. A packaged slate keeps the form the live
  * version had, so something has to answer POST <any path>/submit — the same path, the same
@@ -46,14 +49,22 @@ export const SLATE_SERVE_SCRIPT: string = `#!/usr/bin/env node
  *
  *   sqlite3 submissions.db 'select n, received_at, fields from submissions order by n'
  *
- * Node 22 keeps node:sqlite behind --experimental-sqlite, so a first run on Node 22
- * restarts itself once with that flag. A Node with no node:sqlite at all (before 22.5)
- * falls back to JSON lines in submissions.jsonl: same validation, same numbering.
+ * node:sqlite is experimental: on some Nodes it only imports behind --experimental-sqlite,
+ * and on every Node that has it, importing prints an ExperimentalWarning. Rather than start
+ * noisy, the host re-executes itself once with the flags that keep it quiet — so what lands
+ * on stderr is this file's own logging and nothing else. A Node with no node:sqlite at all
+ * (before 22.5) falls back to JSON lines in submissions.jsonl: same validation, same numbering.
+ *
+ * Two hosts may open the same archive. SQLite serialises their writes inside busy_timeout,
+ * and when it still refuses, the submission is answered with a 503 and a Retry-After instead
+ * of a 500 that loses it. --retention and --keep decide how much is kept; --encrypt keeps the
+ * answers unreadable to whoever has only the folder, and --export writes them back out.
+ *
  */
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID, scryptSync } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { appendFile, readFile, stat } from 'node:fs/promises';
+import { appendFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -67,6 +78,15 @@ const SEED_FILE = 'submissions.json';
 
 /** How many submissions an archive accepts before it stops, matching the live host. */
 const MAX_CEILING = 200;
+
+/** How long SQLite itself waits for the write lock before it answers SQLITE_BUSY. */
+const DEFAULT_BUSY_MS = 4000;
+
+/** How many times an insert is retried when another host holds the write lock. */
+const WRITE_ATTEMPTS = 5;
+
+/** Marks an encrypted fields column, so a plaintext row from an earlier copy still reads. */
+const ENC_PREFIX = 'enc1:';
 
 /** The largest body accepted, and the largest field value, matching the live host. */
 const MAX_BODY = 64 * 1024;
@@ -113,17 +133,33 @@ function fail(message) {
 }
 
 function printUsage() {
-  console.log('usage: node serve.mjs [--port=N] [--host=H] [--sink=sqlite|jsonl]');
+  console.log('usage: node serve.mjs [--port=N] [--host=H] [--sink=sqlite|jsonl] [--retention=DAYS] [--keep=N]');
   console.log('');
   console.log('  --port   port to listen on (default 8080, 0 picks a free one)');
   console.log('  --host   interface to bind (default 127.0.0.1)');
   console.log('  --sink   submission sink: sqlite (default) or jsonl');
+  console.log('  --busy-ms  ms SQLite waits for a concurrent writer (default ' + DEFAULT_BUSY_MS + ')');
+  console.log('  --retention=DAYS  forget submissions older than DAYS (default: keep all)');
+  console.log('  --keep=N  keep only the newest N submissions (default: keep all)');
+  console.log('  --encrypt  encrypt the answers at rest (needs --key-file or SLATE_SERVE_KEY)');
+  console.log('  --key-file=PATH  file holding the encryption key, or a passphrase');
+  console.log('  --export=PATH  write every submission, decrypted, to PATH as JSON and exit');
   console.log('');
   console.log('Serves this folder, answering POST <path>/submit into ' + DB_FILE + '.');
 }
 
 function parseArgs(argv) {
-  const options = { port: 8080, host: '127.0.0.1', sink: 'sqlite' };
+  const options = {
+    port: 8080,
+    host: '127.0.0.1',
+    sink: 'sqlite',
+    busyMs: DEFAULT_BUSY_MS,
+    retentionDays: 0,
+    keep: 0,
+    encrypt: false,
+    keyFile: '',
+    exportFile: '',
+  };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '-h' || arg === '--help') {
@@ -133,22 +169,41 @@ function parseArgs(argv) {
     const split = arg.split('=');
     const name = split[0];
     const inline = split.length > 1 ? split.slice(1).join('=') : undefined;
-    const value = () => {
+    const take = () => {
       if (inline !== undefined) return inline;
       index += 1;
-      if (index >= argv.length) fail(name + ' needs a value');
       return argv[index];
     };
     if (name === '--port') {
-      const port = Number(value());
-      if (!Number.isInteger(port) || port < 0 || port > 65535) fail('--port must be 0-65535');
-      options.port = port;
+      options.port = Number(take());
+      if (!Number.isInteger(options.port) || options.port < 0 || options.port > 65535) {
+        fail('--port needs a whole number between 0 and 65535');
+      }
     } else if (name === '--host') {
-      options.host = value();
+      options.host = take();
     } else if (name === '--sink') {
-      const sink = value();
-      if (sink !== 'sqlite' && sink !== 'jsonl') fail('--sink must be sqlite or jsonl');
+      const sink = take();
+      if (sink !== 'sqlite' && sink !== 'jsonl') fail('--sink is sqlite or jsonl');
       options.sink = sink;
+    } else if (name === '--busy-ms') {
+      options.busyMs = Number(take());
+      if (!Number.isInteger(options.busyMs) || options.busyMs < 0) {
+        fail('--busy-ms needs a whole number of milliseconds');
+      }
+    } else if (name === '--retention') {
+      options.retentionDays = Number(take());
+      if (!Number.isFinite(options.retentionDays) || options.retentionDays <= 0) {
+        fail('--retention needs a number of days');
+      }
+    } else if (name === '--keep') {
+      options.keep = Number(take());
+      if (!Number.isInteger(options.keep) || options.keep <= 0) fail('--keep needs a whole number of submissions');
+    } else if (name === '--encrypt') {
+      options.encrypt = true;
+    } else if (name === '--key-file') {
+      options.keyFile = String(take());
+    } else if (name === '--export') {
+      options.exportFile = String(take());
     } else {
       fail('unknown option ' + arg + ' (try --help)');
     }
@@ -326,23 +381,35 @@ async function loadSqlite() {
   }
 }
 
+const RESTARTED = process.env.SLATE_SERVE_NO_FLAG_RETRY === '1';
+
 /**
- * Node 22 keeps node:sqlite behind --experimental-sqlite. Restarting once with the flag is
- * better than downgrading the archive's sink for the rest of its life; a Node older than
- * 22.5 has no node:sqlite at all, so there the flag would only be an error.
+ * The flags this Node needs before node:sqlite imports, and before it keeps quiet about being
+ * experimental. Deciding this *before* the import is the point: the warning is printed on the
+ * way in, so suppressing it afterwards would be too late.
+ *
+ * A Node with no node:sqlite at all (before 22.5) gets no flags — none would conjure the
+ * module, and the caller falls back to JSON lines instead.
  */
-function flagRetryAvailable() {
-  if (process.env.SLATE_SERVE_NO_FLAG_RETRY === '1') return false;
-  if (process.execArgv.indexOf('--experimental-sqlite') !== -1) return false;
+function sqliteFlags(execArgv) {
+  if (RESTARTED) return [];
   const version = process.versions.node.split('.');
   const major = Number(version[0]);
   const minor = Number(version[1]);
-  return major === 22 && minor >= 5;
+  if (!(major > 22 || (major === 22 && minor >= 5))) return [];
+  const needsFlag = !(major > 23 || (major === 23 && minor >= 4));
+  const quiet = execArgv.some(
+    (arg) => arg === '--no-warnings' || (arg.indexOf('--disable-warning=') === 0 && arg.indexOf('ExperimentalWarning') !== -1)
+  );
+  const flags = [];
+  if (needsFlag && execArgv.indexOf('--experimental-sqlite') === -1) flags.push('--experimental-sqlite');
+  if (!quiet) flags.push('--disable-warning=ExperimentalWarning');
+  return flags;
 }
 
-function restartWithFlag() {
-  log('node:sqlite is behind --experimental-sqlite on ' + process.version + ' — restarting with it');
-  const child = spawn(process.execPath, ['--experimental-sqlite'].concat(process.argv.slice(1)), {
+function restartWithFlags(flags) {
+  log('restarting once with ' + flags.join(' ') + ' — node:sqlite is experimental');
+  const child = spawn(process.execPath, flags.concat(process.argv.slice(1)), {
     stdio: 'inherit',
     env: Object.assign({}, process.env, { SLATE_SERVE_NO_FLAG_RETRY: '1' }),
   });
@@ -351,13 +418,95 @@ function restartWithFlag() {
       try {
         child.kill(signal);
       } catch {
-        /* already gone */
+        /* the child is already gone */
       }
     });
   }
-  child.on('exit', (code, signal) => process.exit(signal ? 0 : code === null ? 1 : code));
-  // This process is only a supervisor now: it must not bind the port itself.
+  child.on('exit', (code, signal) => {
+    if (signal) process.kill(process.pid, signal);
+    else process.exit(code === null ? 1 : code);
+  });
+  // This process now exists only to forward signals and the child's exit code.
   return new Promise(() => {});
+}
+
+/* ------------------------------------------------------- the key, retention, retries */
+
+/**
+ * The key that keeps answers unreadable to whoever has only the folder. A file of exactly 32
+ * bytes is the key itself; anything else is a passphrase, stretched with scrypt and the slate
+ * id as salt so the same file opens the archive later with no extra state to keep.
+ */
+async function loadCipher(options, slateId) {
+  if (!options.encrypt) return undefined;
+  let secret = process.env.SLATE_SERVE_KEY || '';
+  if (options.keyFile) {
+    try {
+      secret = await readFile(resolve(ROOT, options.keyFile), 'utf8');
+    } catch {
+      fail('--key-file ' + options.keyFile + ' cannot be read');
+    }
+  }
+  secret = String(secret).trim();
+  if (!secret) fail('--encrypt needs --key-file=PATH or SLATE_SERVE_KEY');
+  const key = Buffer.byteLength(secret) === 32 ? Buffer.from(secret) : scryptSync(secret, 'beecode-slate:' + slateId, 32);
+  return {
+    seal: (fields) => {
+      const iv = randomBytes(12);
+      const engine = createCipheriv('aes-256-gcm', key, iv);
+      const sealed = Buffer.concat([engine.update(JSON.stringify(fields), 'utf8'), engine.final()]);
+      return ENC_PREFIX + [iv.toString('base64'), engine.getAuthTag().toString('base64'), sealed.toString('base64')].join('.');
+    },
+    open: (stored) => {
+      const text = String(stored);
+      // A seed, or a row written before --encrypt was switched on, is still plain JSON.
+      if (text.indexOf(ENC_PREFIX) !== 0) return JSON.parse(text);
+      const parts = text.slice(ENC_PREFIX.length).split('.');
+      if (parts.length !== 3) fail('a submission in this archive is encrypted in a format this host does not know');
+      try {
+        const engine = createDecipheriv('aes-256-gcm', key, Buffer.from(parts[0], 'base64'));
+        engine.setAuthTag(Buffer.from(parts[1], 'base64'));
+        const opened = Buffer.concat([engine.update(Buffer.from(parts[2], 'base64')), engine.final()]);
+        return JSON.parse(opened.toString('utf8'));
+      } catch {
+        fail('the key does not open the submissions in this archive — wrong passphrase?');
+      }
+    },
+  };
+}
+
+/** How much an archive decided to keep, in words, for the log. */
+function describeRetention(options) {
+  const parts = [];
+  if (options.retentionDays) parts.push('the last ' + options.retentionDays + ' day(s)');
+  if (options.keep) parts.push('the newest ' + options.keep);
+  return parts.join(' and ');
+}
+
+/** The oldest timestamp a retention window still keeps, as an ISO string. */
+function retentionCutoff(days) {
+  return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+}
+
+function delay(ms) {
+  return new Promise((done) => setTimeout(done, ms));
+}
+
+/**
+ * Whether SQLite's answer to a concurrent writer is worth another attempt: a database another
+ * host has locked, or an n another host took between this one reading it and writing it.
+ */
+function retriable(error) {
+  const text = String((error && error.message) || error);
+  if (error && (error.errcode === 5 || error.errcode === 6)) return true;
+  return /SQLITE_BUSY|SQLITE_LOCKED|is locked|UNIQUE constraint failed/.test(text);
+}
+
+function writerConflict(cause) {
+  const error = new Error('another host is writing this archive — retry the submission');
+  error.code = 'SLATE_WRITER_CONFLICT';
+  error.cause = cause;
+  return error;
 }
 
 const SCHEMA_SQL =
@@ -372,12 +521,14 @@ const SCHEMA_SQL =
   'UNIQUE (slate_id, submission_id), ' +
   'UNIQUE (slate_id, n))';
 
-function openSqliteSink(sqlite, file, slateId, records) {
+function openSqliteSink(sqlite, file, slateId, records, options, cipher) {
   const db = new sqlite.DatabaseSync(file);
   // The default rollback journal keeps everything in one file, so copying submissions.db
   // copies the records — a WAL sidecar would quietly hold the newest ones back.
-  db.exec('PRAGMA busy_timeout = 2000');
+  db.exec('PRAGMA busy_timeout = ' + Math.round(options.busyMs));
   db.exec(SCHEMA_SQL);
+  const seal = (fields) => (cipher ? cipher.seal(fields) : JSON.stringify(fields));
+  const open = (stored) => (cipher ? cipher.open(stored) : JSON.parse(String(stored)));
   const insert = db.prepare(
     'INSERT INTO submissions (slate_id, slate_version, n, submission_id, received_at, fields) ' +
       'VALUES (?, ?, ?, ?, ?, ?)'
@@ -388,18 +539,41 @@ function openSqliteSink(sqlite, file, slateId, records) {
   );
   const count = db.prepare('SELECT COUNT(*) AS total FROM submissions WHERE slate_id = ?');
   const find = db.prepare('SELECT n FROM submissions WHERE slate_id = ? AND submission_id = ?');
-  const highest = db.prepare('SELECT COALESCE(MAX(n), 0) + 1 AS n FROM submissions WHERE slate_id = ?');
+  const highest = db.prepare('SELECT COALESCE(MAX(n), 0) AS n FROM submissions WHERE slate_id = ?');
+  const list = db.prepare(
+    'SELECT n, submission_id, received_at, slate_version, fields FROM submissions WHERE slate_id = ? ORDER BY n'
+  );
+  const byAge = db.prepare('DELETE FROM submissions WHERE slate_id = ? AND received_at < ?');
+  const byNumber = db.prepare(
+    'DELETE FROM submissions WHERE slate_id = ? AND n <= (SELECT COALESCE(MAX(n), 0) AS high FROM submissions WHERE slate_id = ?) - ?'
+  );
+
+  // Pruning is a delete, not a filter: the rows leave the file, so a copy taken later cannot
+  // still hold what --retention said to forget.
+  function prune() {
+    if (!options.retentionDays && !options.keep) return;
+    let removed = 0;
+    if (options.retentionDays) {
+      removed += Number(byAge.run(slateId, retentionCutoff(options.retentionDays)).changes) || 0;
+    }
+    if (options.keep) {
+      removed += Number(byNumber.run(slateId, slateId, options.keep).changes) || 0;
+    }
+    if (!removed) return;
+    log('pruned ' + removed + ' submission(s), keeping ' + describeRetention(options));
+    try {
+      // A deleted row is gone, but its bytes can sit in the file's free pages: VACUUM is what
+      // makes --retention mean forgotten rather than merely unlisted.
+      db.exec('VACUUM');
+    } catch {
+      /* another host is mid-write — the rows are gone even if the file is not compacted */
+    }
+  }
 
   for (const record of records) {
-    insertOnce.run(
-      slateId,
-      record.version,
-      record.n,
-      record.id,
-      record.at,
-      JSON.stringify(record.fields)
-    );
+    insertOnce.run(slateId, record.version, record.n, record.id, record.at, seal(record.fields));
   }
+  prune();
 
   let next = Number(highest.get(slateId).n) || 1;
   return {
@@ -410,12 +584,32 @@ function openSqliteSink(sqlite, file, slateId, records) {
       const row = find.get(slateId, id);
       return row ? { n: Number(row.n) } : undefined;
     },
-    add: (entry) => {
-      const n = next;
-      next += 1;
-      insert.run(slateId, entry.version, n, entry.id, entry.at, JSON.stringify(entry.fields));
-      return n;
+    add: async (entry) => {
+      let attempt = 0;
+      for (;;) {
+        attempt += 1;
+        // Recomputed rather than remembered: another host may have taken the n we had in mind
+        // while this request was in flight, and n is unique per slate in the schema.
+        const n = Math.max(next, (Number(highest.get(slateId).n) || 0) + 1);
+        try {
+          insert.run(slateId, entry.version, n, entry.id, entry.at, seal(entry.fields));
+          next = n + 1;
+          prune();
+          return n;
+        } catch (error) {
+          if (!retriable(error) || attempt >= WRITE_ATTEMPTS) throw writerConflict(error);
+          await delay(25 * attempt);
+        }
+      }
     },
+    all: () =>
+      list.all(slateId).map((row) => ({
+        n: Number(row.n),
+        id: row.submission_id,
+        at: row.received_at,
+        version: Number(row.slate_version),
+        fields: open(row.fields),
+      })),
     close: () => {
       try {
         db.close();
@@ -426,65 +620,125 @@ function openSqliteSink(sqlite, file, slateId, records) {
   };
 }
 
-async function openJsonlSink(file, records) {
+async function openJsonlSink(file, records, options, cipher) {
   let existing = '';
   try {
     existing = await readFile(file, 'utf8');
   } catch {
     /* first start on this sink */
   }
+  // JSON lines hold the fields as they came from the page — an object — unless the archive is
+  // encrypted, in which case the sealed text takes its place. Both shapes read back the same.
+  const seal = (fields) => (cipher ? cipher.seal(fields) : fields);
+  const open = (stored) => (typeof stored === 'string' ? (cipher ? cipher.open(stored) : JSON.parse(stored)) : stored);
+  let entries = [];
   const known = new Map();
+  const remember = (entry) => {
+    entries.push(entry);
+    known.set(entry.id, entry.n);
+  };
   for (const line of existing.split('\\n')) {
     if (!line.trim()) continue;
     try {
       const parsed = JSON.parse(line);
-      if (parsed && typeof parsed.id === 'string') known.set(parsed.id, Number(parsed.n));
+      if (!parsed || typeof parsed.id !== 'string' || !Number.isFinite(parsed.n)) continue;
+      remember({
+        n: Number(parsed.n),
+        id: parsed.id,
+        at: typeof parsed.at === 'string' ? parsed.at : new Date().toISOString(),
+        version: Number(parsed.version) || 1,
+        fields: open(parsed.fields),
+        stored: parsed.fields,
+      });
     } catch {
-      /* a half-written line from a killed process is skipped, not fatal */
+      /* a torn line is not a submission */
     }
   }
-  const pending = [];
+  // The seed has never been in this file, so it is written now: the log then holds everything
+  // the archive knows, which is what makes copying submissions.jsonl a complete backup.
+  const seeded = [];
   for (const record of records) {
     if (known.has(record.id)) continue;
-    known.set(record.id, record.n);
-    pending.push(
-      JSON.stringify({ n: record.n, id: record.id, at: record.at, version: record.version, fields: record.fields })
-    );
+    const stored = seal(record.fields);
+    remember({
+      n: record.n,
+      id: record.id,
+      at: record.at,
+      version: record.version,
+      fields: record.fields,
+      stored: stored,
+    });
+    seeded.push(JSON.stringify({ n: record.n, id: record.id, at: record.at, version: record.version, fields: stored }));
   }
-  if (pending.length > 0) await appendFile(file, pending.join('\\n') + '\\n');
+  if (seeded.length) await appendFile(file, seeded.join('\\n') + '\\n');
+  entries.sort((left, right) => left.n - right.n);
   let next = 1;
-  for (const n of known.values()) if (Number.isFinite(n) && n >= next) next = n + 1;
+  for (const entry of entries) if (entry.n >= next) next = entry.n + 1;
+
+  // Retention has to rewrite this file rather than filter a query. Seeds from submissions.json
+  // were never written here, so pruning them is only bookkeeping.
+  async function prune() {
+    if (!options.retentionDays && !options.keep) return;
+    const cutoff = options.retentionDays ? retentionCutoff(options.retentionDays) : '';
+    const drop = options.keep ? entries.length - options.keep : 0;
+    const kept = [];
+    let removed = 0;
+    entries.forEach((entry, index) => {
+      const tooOld = cutoff !== '' && String(entry.at) < cutoff;
+      if (tooOld || index < drop) {
+        known.delete(entry.id);
+        removed += 1;
+        return;
+      }
+      kept.push(entry);
+    });
+    if (!removed) return;
+    entries = kept;
+    const lines = kept
+      .filter((entry) => entry.stored !== undefined)
+      .map((entry) => JSON.stringify({ n: entry.n, id: entry.id, at: entry.at, version: entry.version, fields: entry.stored }));
+    await writeFile(file, lines.length ? lines.join('\\n') + '\\n' : '');
+    log('pruned ' + removed + ' submission(s), keeping ' + describeRetention(options));
+  }
+  await prune();
+
   return {
     kind: 'jsonl',
     file: file,
-    total: () => known.size,
+    total: () => entries.length,
     find: (id) => (known.has(id) ? { n: known.get(id) } : undefined),
     add: async (entry) => {
       const n = next;
       next += 1;
+      const stored = seal(entry.fields);
       await appendFile(
         file,
-        JSON.stringify({ n: n, id: entry.id, at: entry.at, version: entry.version, fields: entry.fields }) + '\\n'
+        JSON.stringify({ n: n, id: entry.id, at: entry.at, version: entry.version, fields: stored }) + '\\n'
       );
-      known.set(entry.id, n);
+      remember({ n: n, id: entry.id, at: entry.at, version: entry.version, fields: entry.fields, stored: stored });
+      await prune();
       return n;
     },
+    all: () =>
+      entries.map((entry) => ({ n: entry.n, id: entry.id, at: entry.at, version: entry.version, fields: entry.fields })),
     close: () => {},
   };
 }
 
 async function openSink(args, slateId) {
   const records = await readSeed();
+  const cipher = await loadCipher(args, slateId);
   if (args.sink !== 'jsonl') {
+    const flags = sqliteFlags(process.execArgv);
+    // Decided before the import: an ExperimentalWarning is printed on the way in.
+    if (flags.length) return restartWithFlags(flags);
     const sqlite = await loadSqlite();
-    if (sqlite) return openSqliteSink(sqlite, join(ROOT, DB_FILE), slateId, records);
-    if (flagRetryAvailable()) return restartWithFlag();
+    if (sqlite) return openSqliteSink(sqlite, join(ROOT, DB_FILE), slateId, records, args, cipher);
     log('node:sqlite is unavailable in ' + process.version + ' — falling back to ' + JSONL_FILE);
   }
-  return openJsonlSink(join(ROOT, JSONL_FILE), records);
+  return openJsonlSink(join(ROOT, JSONL_FILE), records, args, cipher);
 }
 
-/** Where a URL points inside the folder, or undefined when it points anywhere else. */
 function resolveTarget(pathname, entry) {
   let clean;
   try {
@@ -593,7 +847,18 @@ async function handleSubmit(req, res, sink, schema, slateId) {
     version: Number.isFinite(payload.version) ? Number(payload.version) : manifest.version,
     fields: posted,
   };
-  const n = await sink.add(entry);
+  let n;
+  try {
+    n = await sink.add(entry);
+  } catch (error) {
+    // A conflict is the one failure a client must retry, and it must not look like a bug.
+    if (error && error.code === 'SLATE_WRITER_CONFLICT') {
+      log('refused ' + id + ' — ' + error.message);
+      json(res, 503, { ok: false, error: error.message, retry: true }, { 'retry-after': '1' });
+      return;
+    }
+    throw error;
+  }
   log('accepted n=' + n + ' id=' + id + ' into ' + sink.file);
   json(res, 200, { ok: true, submissionId: id, n: n });
 }
@@ -699,6 +964,22 @@ function startServing(manifest, schema, sink, options) {
 const options = parseArgs(process.argv.slice(2));
 const manifest = await readManifest();
 const schema = readSchema(manifest);
+
+// --export is the operator's way out: every submission leaves as JSON, decrypted, and the
+// process stops. Nothing is served, because a published archive never serves its submissions.
+if (options.exportFile) {
+  const sink = await openSink(options, manifest.id);
+  const records = sink.all();
+  sink.close();
+  const target = resolve(ROOT, options.exportFile);
+  if (target.indexOf(ROOT + sep) === 0) {
+    log('warning  the export lands inside the served folder — move it out of ' + ROOT);
+  }
+  await writeFile(target, JSON.stringify(records, null, 2) + '\\n');
+  log('exported ' + records.length + ' submission(s) to ' + target);
+  process.exit(0);
+}
+
 const sink = await openSink(options, manifest.id);
 startServing(manifest, schema, sink, options);
 `;

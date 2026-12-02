@@ -54,7 +54,10 @@ try {
 }
 
 console.log(`[test] running ${outputs.length} test file(s)`);
-const child = spawn(process.execPath, ['--test', ...outputs], { stdio: 'inherit', cwd: root });
+const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--test', ...outputs], {
+  stdio: 'inherit',
+  cwd: root,
+});
 child.on('error', (err) => {
   console.error('[test] failed to start node --test:', err);
   process.exit(1);

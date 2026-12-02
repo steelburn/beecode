@@ -4,6 +4,21 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **The archive host stops documenting its three gaps and closes them.** A packaged slate's
+  `serve.mjs` now survives a second host, bounds what it keeps, can seal what it keeps, and
+  starts without announcing `node:sqlite` as experimental. Writers: SQLite serialises two
+  hosts inside `--busy-ms`, the insert re-reads `max(n)` instead of trusting the number it
+  computed, and it is retried up to five times — a submission that still cannot be written is
+  answered `503` with `Retry-After: 1` rather than a `500` that drops it. Retention:
+  `--retention=DAYS` and `--keep=N` delete rows on open and after every accepted submission,
+  followed by `VACUUM`, so a forgotten row does not linger in the file's free pages. Privacy:
+  `--encrypt`, with the key from `--key-file` or `SLATE_SERVE_KEY`, seals `fields` with
+  AES-256-GCM while ids, `n` and timestamps stay queryable, and `--export=file.json` is the
+  way back out — the operator's read path, since the archive still never serves submissions
+  over HTTP. Quiet start: the flags are decided *before* the `node:sqlite` import (the warning
+  is printed on the way in, so filtering afterwards would be too late) and the host re-executes
+  itself once with whatever is missing.
+
 - **A promoted slate is now an app of the workspace, not a copy in the tree.** Promotion
   used to write the current version to a path the caller passed — a snapshot that drifted
   from the slate as soon as the next version landed. `slate.promote` / `promote_slate` now

@@ -63,6 +63,8 @@ function documentManifest(): SlateAppManifest {
 
 interface Running {
   base: string;
+  /** Everything the host wrote to stderr — where node:sqlite would have announced itself. */
+  stderr: () => string;
   stop: () => Promise<void>;
 }
 
@@ -103,6 +105,7 @@ async function start(dir: string, args: string[] = []): Promise<Running> {
   return {
     base,
     // Windows keeps the folder busy until the child is gone, so stop() waits for it.
+    stderr: () => err,
     stop: async () => {
       if (child.exitCode !== null) return;
       const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
@@ -336,4 +339,217 @@ test('every archive carries the host, and the readme says how to run it', async 
   const host = plan.files.find((file) => file.name === 'hours/serve.mjs');
   assert.equal(host?.data, SLATE_SERVE_SCRIPT);
   assert.match(plan.names.join(' '), /hours\/serve\.mjs/);
+});
+/** Run the host to completion — the `--export` path — instead of leaving it serving. */
+async function runToExit(dir: string, args: string[]): Promise<{ code: number | null; out: string; err: string }> {
+  const child = spawn(process.execPath, [join(dir, SLATE_SERVE_NAME), ...args], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: dir,
+  });
+  let out = '';
+  let err = '';
+  child.stdout.on('data', (chunk: Buffer) => {
+    out += String(chunk);
+  });
+  child.stderr.on('data', (chunk: Buffer) => {
+    err += String(chunk);
+  });
+  const code = await new Promise<number | null>((done) => child.once('exit', (value) => done(value)));
+  return { code, out, err };
+}
+
+/** What the archive's database actually holds, read the way an operator would read it. */
+function rows(dir: string): Array<{ n: number; id: string; fields: string }> {
+  const db = new DatabaseSync(join(dir, 'submissions.db'));
+  try {
+    const found = db.prepare('SELECT n, submission_id AS id, fields FROM submissions ORDER BY n').all();
+    return (found as unknown as Array<{ n: number; id: string; fields: string }>).map((row) => ({
+      n: Number(row.n),
+      id: String(row.id),
+      fields: String(row.fields),
+    }));
+  } finally {
+    db.close();
+  }
+}
+
+const LONG_AGO = new Date(Date.now() - 90 * 86_400_000).toISOString();
+const RECENTLY = new Date(Date.now() - 5 * 86_400_000).toISOString();
+
+test('a first start is quiet: node:sqlite imports without the experimental warning', async () => {
+  const dir = await unpack(liveManifest(), { 'index.html': '<!doctype html><h1>hours</h1>' });
+  const server = await start(dir);
+  try {
+    const accepted = await fetch(`${server.base}/submit`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ submissionId: 'quiet-1', fields: { hours: 5 } }),
+    });
+    assert.equal(accepted.status, 200);
+    // The warning is printed on the import, so it can only be prevented beforehand — which is
+    // why the host re-executes itself instead of trying to filter its own stderr.
+    assert.doesNotMatch(server.stderr(), /ExperimentalWarning/);
+  } finally {
+    await server.stop();
+  }
+  assert.equal(rows(dir).length, 1);
+  await rm(dir, { recursive: true, force: true });
+});
+
+test('two hosts share one archive without losing or renumbering a submission', async () => {
+  const dir = await unpack(liveManifest(), { 'index.html': '<!doctype html><h1>hours</h1>' });
+  const first = await start(dir);
+  const second = await start(dir);
+  const numbers: number[] = [];
+  try {
+    const posted: Array<Promise<Response>> = [];
+    for (let index = 1; index <= 3; index += 1) {
+      posted.push(
+        fetch(`${first.base}/submit`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ submissionId: `a-${index}`, fields: { hours: index } }),
+        }),
+        fetch(`${second.base}/submit`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ submissionId: `b-${index}`, fields: { hours: index } }),
+        })
+      );
+    }
+    for (const answer of await Promise.all(posted)) {
+      assert.equal(answer.status, 200);
+      numbers.push(((await answer.json()) as { n: number }).n);
+    }
+  } finally {
+    await first.stop();
+    await second.stop();
+  }
+  // Six submissions, six numbers: the two hosts serialise through SQLite and re-read n rather
+  // than trusting the number they computed before the other one wrote.
+  assert.deepEqual(numbers.sort((left, right) => left - right), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(
+    rows(dir)
+      .map((row) => row.id)
+      .sort(),
+    ['a-1', 'a-2', 'a-3', 'b-1', 'b-2', 'b-3']
+  );
+  await rm(dir, { recursive: true, force: true });
+});
+
+test('--retention forgets what is too old, and the numbering moves on', async () => {
+  const dir = await unpack(liveManifest(), {
+    'index.html': '<!doctype html><h1>hours</h1>',
+    'submissions.json': JSON.stringify([
+      { n: 1, id: 'too-old', at: LONG_AGO, version: 1, fields: { hours: 1 } },
+      { n: 2, id: 'still-here', at: RECENTLY, version: 1, fields: { hours: 2 } },
+    ]),
+  });
+  const server = await start(dir, ['--retention=30']);
+  try {
+    const accepted = await fetch(`${server.base}/submit`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ submissionId: 'after-the-sweep', fields: { hours: 7 } }),
+    });
+    assert.equal(accepted.status, 200);
+    assert.equal(((await accepted.json()) as { n: number }).n, 3);
+  } finally {
+    await server.stop();
+  }
+  assert.deepEqual(
+    rows(dir).map((row) => row.id),
+    ['still-here', 'after-the-sweep']
+  );
+  await rm(dir, { recursive: true, force: true });
+});
+
+test('--keep bounds the archive to its newest submissions', async () => {
+  const dir = await unpack(liveManifest(), {
+    'index.html': '<!doctype html><h1>hours</h1>',
+    'submissions.json': JSON.stringify([1, 2, 3].map((n) => ({ n, id: `seed-${n}`, at: RECENTLY, version: 1, fields: { hours: n } }))),
+  });
+  const server = await start(dir, ['--keep=2']);
+  try {
+    const accepted = await fetch(`${server.base}/submit`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ submissionId: 'one-more', fields: { hours: 9 } }),
+    });
+    assert.equal(accepted.status, 200);
+    assert.equal(((await accepted.json()) as { n: number }).n, 4);
+  } finally {
+    await server.stop();
+  }
+  // Two rows, not three: the sweep runs on open and after every accepted submission, so the
+  // archive never briefly holds more than --keep allowed.
+  assert.deepEqual(
+    rows(dir).map((row) => row.id),
+    ['seed-3', 'one-more']
+  );
+  await rm(dir, { recursive: true, force: true });
+});
+
+test('--encrypt keeps the answers unreadable on disk, and --export is the way back', async () => {
+  const dir = await unpack(liveManifest(), { 'index.html': '<!doctype html><h1>hours</h1>' });
+  await writeFile(join(dir, 'key.txt'), 'correct horse battery staple\n');
+  await writeFile(join(dir, 'other.txt'), 'a different passphrase\n');
+  const server = await start(dir, ['--encrypt', '--key-file=key.txt']);
+  try {
+    const accepted = await fetch(`${server.base}/submit`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ submissionId: 'sealed-1', fields: { hours: 7 } }),
+    });
+    assert.equal(accepted.status, 200);
+  } finally {
+    await server.stop();
+  }
+
+  const stored = rows(dir);
+  assert.equal(stored.length, 1);
+  assert.match(stored[0].fields, /^enc1:/);
+  assert.doesNotMatch(stored[0].fields, /hours/);
+
+  const exported = await runToExit(dir, ['--encrypt', '--key-file=key.txt', '--export=out.json']);
+  assert.equal(exported.code, 0);
+  const records = JSON.parse(await readFile(join(dir, 'out.json'), 'utf8')) as Array<{
+    n: number;
+    id: string;
+    fields: { hours: number };
+  }>;
+  assert.deepEqual(
+    records.map((record) => ({ n: record.n, id: record.id, fields: record.fields })),
+    [{ n: 1, id: 'sealed-1', fields: { hours: 7 } }]
+  );
+
+  // A wrong key is a wrong key: the export stops rather than writing garbage.
+  const refused = await runToExit(dir, ['--encrypt', '--key-file=other.txt', '--export=wrong.json']);
+  assert.equal(refused.code, 1);
+  assert.match(refused.err, /does not open the submissions/);
+  await rm(dir, { recursive: true, force: true });
+});
+
+test('the json-lines sink prunes by rewriting the file it appends to', async () => {
+  const dir = await unpack(liveManifest(), {
+    'index.html': '<!doctype html><h1>hours</h1>',
+    'submissions.json': JSON.stringify([1, 2, 3].map((n) => ({ n, id: `seed-${n}`, at: RECENTLY, version: 1, fields: { hours: n } }))),
+  });
+  const server = await start(dir, ['--sink=jsonl', '--keep=1']);
+  try {
+    const accepted = await fetch(`${server.base}/submit`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ submissionId: 'jsonl-new', fields: { hours: 4 } }),
+    });
+    assert.equal(accepted.status, 200);
+    assert.equal(((await accepted.json()) as { n: number }).n, 4);
+  } finally {
+    await server.stop();
+  }
+  const lines = (await readFile(join(dir, 'submissions.jsonl'), 'utf8')).split('\n').filter((line) => line.trim());
+  assert.equal(lines.length, 1);
+  const kept = JSON.parse(lines[0]) as { id: string; n: number; fields: { hours: number } };
+  assert.deepEqual({ id: kept.id, n: kept.n, fields: kept.fields }, { id: 'jsonl-new', n: 4, fields: { hours: 4 } });
+  await rm(dir, { recursive: true, force: true });
 });
