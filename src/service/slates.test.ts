@@ -989,3 +989,70 @@ test('a packaged form slate carries its submissions', async () => {
     await rm(cwd, { recursive: true, force: true });
   }
 });
+
+test('a live slate collects past the old 200-row ceiling', async () => {
+  const cwd = await workspace();
+  try {
+    const { store, meta } = await htmlWithForm(cwd);
+    for (let i = 1; i <= 260; i += 1) {
+      const result = await store.submit({
+        cwd,
+        sessionId: 'session-1',
+        id: meta.id,
+        version: 1,
+        submissionId: `bulk-${i}`,
+        payload: { fields: { hours: i } },
+      });
+      assert.equal(result.ok, true, `submission ${i} was refused`);
+      assert.equal(result.ok === true && result.submission.n, i);
+    }
+    const all = await store.submissions({ cwd, sessionId: 'session-1', id: meta.id });
+    assert.equal(all.length, 260);
+    assert.equal(all[259].fields.hours, 260);
+    assert.deepEqual(
+      all.slice(0, 3).map((entry) => entry.n),
+      [1, 2, 3],
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test('a declared limit refuses past it, and a replay is answered rather than counted', async () => {
+  const cwd = await workspace();
+  try {
+    const store = new SlateStore();
+    const meta = await store.create({
+      cwd,
+      sessionId: 'session-1',
+      title: 'Capped hours',
+      kind: 'html',
+      content: '<form id="f"></form>',
+      submit: { ...form, limit: 2 },
+    });
+    const post = (submissionId: string, hours: number) =>
+      store.submit({
+        cwd,
+        sessionId: 'session-1',
+        id: meta.id,
+        version: 1,
+        submissionId,
+        payload: { fields: { hours } },
+      });
+
+    assert.equal((await post('a', 1)).ok, true);
+    assert.equal((await post('b', 2)).ok, true);
+
+    const refused = await post('c', 3);
+    assert.equal(refused.ok, false);
+    assert.match(JSON.stringify(refused), /at most 2/);
+
+    // The replay comes back from the store: at the ceiling, idempotency still wins.
+    const replay = await post('a', 1);
+    assert.equal(replay.ok, true);
+    assert.equal(replay.ok === true && replay.submission.n, 1);
+    assert.equal((await store.submissions({ cwd, sessionId: 'session-1', id: meta.id })).length, 2);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});

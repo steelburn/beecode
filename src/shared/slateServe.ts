@@ -82,7 +82,8 @@ const SEED_FILE = 'submissions.json';
  * How many submissions an archive accepts before it stops. Zero — the default — means it keeps
  * collecting until the store itself refuses: a full disk, a broken filesystem, SQLite's own
  * 281 TB ceiling. A row count invented by the host would stop real bulk collection long before
- * any of that, so a limit is something an operator asks for with --max.
+ * any of that, so a limit is something an operator asks for with --max — or the slate asks for
+ * itself with submit.limit, which is adopted unless --max overrides it.
  */
 const DEFAULT_MAX = 0;
 
@@ -1009,6 +1010,12 @@ function startServing(manifest, schema, sink, options) {
 
 const options = parseArgs(process.argv.slice(2));
 const manifest = await readManifest();
+  // A slate that declared a ceiling on itself keeps it once packaged, unless the operator
+  // overrides it with --max. No declaration means no limit, exactly like the live store.
+  const declaredMax = Number(manifest?.submit?.limit);
+  if (!(options.max > 0) && Number.isInteger(declaredMax) && declaredMax > 0) {
+    options.max = declaredMax;
+  }
 const schema = readSchema(manifest);
 
 // --export is the operator's way out: every submission leaves as JSON, decrypted, and the

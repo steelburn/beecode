@@ -4,6 +4,15 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **A live slate is no longer capped at 200 submissions.** `SLATE_SUBMIT_LIMITS.submissions`
+  is now `0` — a default, not a ceiling — so the in-app sink accepts until it refuses, the
+  same model the packaged archive already used (`--max`, default none). A slate that wants a
+  bound declares `submit.limit`: the page gets a refusal naming it, never a prune, and the
+  declared bound travels into `app.json` so a packaged copy enforces the same number without
+  `--max`. `slateSubmitLabel` puts the bound on the approval card. The live sink is also read
+  through a stat-keyed view now, so a bulk run costs one append per post instead of a full
+  re-read of `submissions.jsonl` — the 200-row stop had been hiding that quadratic cost. The
+  reference host (`scripts/slate-host/mini-app-host.mjs`) follows the same default.
 - **A packaged archive collects in bulk: the fixed 200-row ceiling is gone.** It was a row count
   the host invented, and it refused real collection long before any real limit. An archive now
   keeps accepting until the storage itself refuses — a full disk or a broken filesystem answers

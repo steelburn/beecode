@@ -579,10 +579,16 @@ the app**, which is what makes it usable as a form without running any server:
   (`version.submit`, normalised by `normaliseSlateSubmit` in `src/shared/slateSubmit.ts`).
   It is what the approval card prints ("may send form results back to the app") and what
   the sink validates with. A submission is checked against the schema of the version it
-  came from, so updating the form cannot move the ground under a rendered page.
-- **Sink.** `<slate folder>/submissions.jsonl`, append-only, one JSON object per line,
-  capped at 200 per slate (a refusal, never a prune). A replayed `submissionId` returns
-  the row that already exists instead of appending a second one.
+  came from, so updating the form cannot move the ground under a rendered page. A version
+  may also declare `submit.limit`, an opt-in ceiling it promises to whoever fills the form
+  in — absent, the store is the only bound there is.
+- **Sink.** `<slate folder>/submissions.jsonl`, append-only, one JSON object per line. No
+  ceiling by default: a live slate accepts until the store refuses, the same model the
+  packaged archive host uses (`--max`, default none). A declared `submit.limit` is answered
+  to the page as a refusal naming the bound — never a prune of what was already accepted.
+  A replayed `submissionId` returns the row that already exists instead of appending a
+  second one, and the log is read through a stat-keyed view, so a bulk run costs one append
+  per post rather than one full re-read of the file.
 
 The answer is `{ ok: true, n }` or `{ ok: false, errors: [{ field, message }] }` and
 nothing else. It is deliberately **not** an RPC: the moment a page can name a method,
@@ -758,8 +764,9 @@ contract has exactly one implementation.
   AES-256-GCM, while ids, `n` and timestamps stay readable so the file stays queryable. A
   database written before `--encrypt` was switched on stays in plaintext until it is exported
   and re-imported, and the key is the operator's to keep: lose the file, lose the answers.
-- **Retention deletes; it does not archive.** `--retention` and `--keep` are irreversible and
-  the ceiling of 200 still applies on top. Pruning `VACUUM`s the file so a forgotten row does
+- **Retention deletes; it does not archive.** `--retention` and `--keep` are irreversible, and
+  a bound still applies on top of them — `submit.limit` declared by the app, or `--max`
+  passed by the operator, or nothing at all. Pruning `VACUUM`s the file so a forgotten row does
   not linger in free pages, but a backup taken before the sweep still holds it.
 
 ## Renderer

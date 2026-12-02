@@ -102,3 +102,27 @@ test('a submission that is not shaped like one is refused before any field is re
   assert.equal(validateSlateSubmission(schema, { values: {} }).ok, false);
   assert.equal(validateSlateSubmission(schema, []).ok, false);
 });
+
+test('a ceiling is opt-in: absent and 0 both mean collect until the store refuses', () => {
+  const plain = normaliseSlateSubmit({ fields: [{ name: 'a', type: 'text' }] });
+  assert.ok(plain);
+  assert.equal(plain.limit, undefined);
+  const zero = normaliseSlateSubmit({ fields: [{ name: 'a', type: 'text' }], limit: 0 });
+  assert.equal(zero?.limit, undefined);
+
+  const capped = normaliseSlateSubmit({ fields: [{ name: 'a', type: 'text' }], limit: 3 });
+  assert.ok(capped);
+  assert.equal(capped.limit, 3);
+  assert.equal(
+    slateSubmitLabel(capped),
+    'may send form results back to the app (1 field), at most 3 submissions',
+  );
+
+  for (const bad of [2.5, '3', -1, Number.NaN]) {
+    assert.throws(
+      () => normaliseSlateSubmit({ fields: [{ name: 'a' }], limit: bad }),
+      /whole number/,
+      `limit ${String(bad)} was accepted`,
+    );
+  }
+});

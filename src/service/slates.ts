@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
-import { appendFile, cp, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import type { Stats } from 'node:fs';
+import { appendFile, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { SLATE_LIMITS } from '../shared/protocol';
 import { slateAppManifest, slateArchivePlan, slateEntryName } from '../shared/slateApp';
@@ -196,6 +197,14 @@ function versionFile(n: number, id: string, kind: SlateKind): string {
 
 /** The sink: one JSON object per line, appended in arrival order. */
 const SUBMISSIONS_FILE = 'submissions.jsonl';
+
+/**
+ * A warm view of each live sink, so a bulk run costs one append per post instead of one
+ * full re-read of the log. Keyed by directory and validated by size + mtime, so an outside
+ * edit is picked up rather than served stale. The live store is the app's own directory, so
+ * a second concurrent writer is not a case this has to survive.
+ */
+const submissionViews = new Map<string, { size: number; mtimeMs: number; entries: SlateSubmission[] }>();
 
 const rejectSubmission = (message: string): { ok: false; errors: SlateSubmitError[] } => ({
   ok: false,
@@ -681,15 +690,20 @@ export class SlateStore {
     const checked = validateSlateSubmission(version.submit, input.payload);
     if (!checked.ok) return checked;
 
-    const existing = await this.readSubmissions(this.slateDir(input));
+    const dir = this.slateDir(input);
+    const existing = await this.readCachedSubmissions(dir);
     const already = existing.find((entry) => entry.id === submissionId);
     // Replayed post (a double click, a retry after a dropped answer): same answer, no
     // second row. This is what the page-side idempotency key is for.
     if (already) return { ok: true, submission: already, total: existing.length };
-    if (existing.length >= SLATE_SUBMIT_LIMITS.submissions) {
+    // No ceiling unless this version declared one. The host does not invent a cap: a form
+    // takes submissions until the store refuses, and a declared limit is the author's
+    // promise, answered to the page as a refusal rather than imposed by pruning.
+    const limit = version.submit.limit ?? SLATE_SUBMIT_LIMITS.submissions;
+    if (limit > 0 && existing.length >= limit) {
       return rejectSubmission(
-        `slate "${meta.id}" already holds ${existing.length} submissions — the limit is` +
-          ` ${SLATE_SUBMIT_LIMITS.submissions}; promote them into a document and start a new slate for more`,
+        `slate "${meta.id}" already holds ${existing.length} submissions — this version accepts` +
+          ` at most ${limit}; promote them into a document and start a new slate for more`,
       );
     }
 
@@ -700,7 +714,8 @@ export class SlateStore {
       version: version.n,
       fields: checked.fields,
     };
-    await appendFile(join(this.slateDir(input), SUBMISSIONS_FILE), JSON.stringify(submission) + '\n', 'utf8');
+    await appendFile(join(dir, SUBMISSIONS_FILE), JSON.stringify(submission) + '\n', 'utf8');
+    await this.touchSubmissions(dir, submission);
     return { ok: true, submission, total: submission.n };
   }
 
@@ -712,6 +727,40 @@ export class SlateStore {
     const all = await this.readSubmissions(this.slateDir(input));
     const since = Number.isFinite(input.since) ? Number(input.since) : 0;
     return all.filter((entry) => entry.n > since);
+  }
+
+  /**
+   * `readSubmissions` behind a stat-keyed view: a form that takes ten thousand answers must
+   * not re-read ten thousand lines for every one of them.
+   */
+  private async readCachedSubmissions(dir: string): Promise<SlateSubmission[]> {
+    let info: Stats;
+    try {
+      info = await stat(join(dir, SUBMISSIONS_FILE));
+    } catch {
+      submissionViews.delete(dir);
+      return [];
+    }
+    const view = submissionViews.get(dir);
+    if (view && view.size === info.size && view.mtimeMs === info.mtimeMs) return view.entries;
+    const entries = await this.readSubmissions(dir);
+    submissionViews.set(dir, { size: info.size, mtimeMs: info.mtimeMs, entries });
+    return entries;
+  }
+
+  /** Keep the warm view honest after our own append, so the next post stays O(1). */
+  private async touchSubmissions(dir: string, entry: SlateSubmission): Promise<void> {
+    const view = submissionViews.get(dir);
+    if (!view) return;
+    view.entries.push(entry);
+    try {
+      const info = await stat(join(dir, SUBMISSIONS_FILE));
+      view.size = info.size;
+      view.mtimeMs = info.mtimeMs;
+    } catch {
+      // The file moved under us; the next read rebuilds from disk.
+      submissionViews.delete(dir);
+    }
   }
 
   /** One JSON object per line; a torn line is skipped, never fatal. */

@@ -75,7 +75,9 @@ const { slateLiveCsp } = await loadHostLib('slateSandbox.mjs');
 
 const BODY_LIMIT = Number(SLATE_SUBMIT_LIMITS?.bytes) || 64 * 1024;
 const ID_LIMIT = Number(SLATE_SUBMIT_LIMITS?.idLength) || 64;
-const APP_CEILING = Number(SLATE_SUBMIT_LIMITS?.submissions) || 200;
+// 0 = no ceiling: the shared default is "accept until the store refuses". An operator
+// bounds a host with --max, or an app bounds itself with submit.limit.
+const APP_CEILING = Number(SLATE_SUBMIT_LIMITS?.submissions) || 0;
 
 // ---------------------------------------------------------------- the bundle
 
@@ -347,7 +349,7 @@ const server = createServer(async (req, res) => {
       const verdict = validateSlateSubmission(schema, body);
       if (!verdict.ok) return sendJson(res, 400, { ok: false, errors: verdict.errors });
 
-      if ((await sink.count()) >= ceiling) {
+      if (ceiling > 0 && (await sink.count()) >= ceiling) {
         return sendJson(res, 429, {
           ok: false,
           errors: [{ message: `this slate already holds ${ceiling} submissions — raise --max or start a new app` }],
@@ -395,7 +397,7 @@ server.listen(port, '127.0.0.1', () => {
   console.log(`[host] slate     ${slateId} v${slateVersion}`);
   console.log(`[host] bundle    ${appDir}`);
   console.log(`[host] sink      ${sink.kind}`);
-  console.log(`[host] submit    ${schema ? `POST http://127.0.0.1:${actual}/submit (${schema.fields.length} fields, ${ceiling} max)` : 'none declared'}`);
+  console.log(`[host] submit    ${schema ? `POST http://127.0.0.1:${actual}/submit (${schema.fields.length} fields, ${ceiling > 0 ? ceiling : 'no'} max)` : 'none declared'}`);
   console.log(`[host] read back ${readToken ? 'GET /submissions?since=0 with your token' : 'disabled (pass --token=<value>)'}`);
   console.log(`[host] csp       ${pageCsp}`);
   if (origins.length) console.log(`[host] declared  ${origins.join(' ')}`);

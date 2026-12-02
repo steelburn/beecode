@@ -623,3 +623,33 @@ test('the json-lines sink prunes by rewriting the file it appends to', async () 
   assert.deepEqual({ id: kept.id, n: kept.n, fields: kept.fields }, { id: 'jsonl-new', n: 4, fields: { hours: 4 } });
   await rm(dir, { recursive: true, force: true });
 });
+
+test('a declared limit becomes the archive default, without --max', async () => {
+  const manifest = liveManifest();
+  assert.ok(manifest.submit);
+  const capped = {
+    ...manifest,
+    submit: { ...manifest.submit, limit: 2 },
+  } as SlateAppManifest;
+  const dir = await unpack(capped, { 'index.html': '<!doctype html><h1>hours</h1>' });
+  const server = await start(dir);
+  try {
+    const post = (submissionId: string, hours: number) =>
+      fetch(`${server.base}/submit`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ submissionId, fields: { hours } }),
+      });
+
+    assert.equal((await post('c1', 1)).status, 200);
+    assert.equal((await post('c2', 2)).status, 200);
+
+    const refused = await post('c3', 3);
+    assert.equal(refused.status, 429);
+    const body = (await refused.json()) as { ok: boolean; limit: number };
+    assert.deepEqual({ ok: body.ok, limit: body.limit }, { ok: false, limit: 2 });
+  } finally {
+    await server.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

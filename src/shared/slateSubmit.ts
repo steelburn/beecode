@@ -44,6 +44,12 @@ export interface SlateSubmitSchema {
   fields: SlateSubmitField[];
   /** One line for the approval card, e.g. "Sends the weekly hours to the agent". */
   note?: string;
+  /**
+   * Opt-in ceiling on stored submissions, declared by the slate's author. Absent means the
+   * sink accepts until it cannot; at the limit the page gets a refusal naming the bound, and
+   * nothing already accepted is pruned to make room.
+   */
+  limit?: number;
 }
 
 /** A rejection the page can act on: which field was wrong, and why. */
@@ -69,6 +75,11 @@ export interface SlateSubmission {
 /**
  * The caps that keep a form from becoming a database. Like the slate caps they are
  * refusals, never pruning: nothing a page posted is dropped silently.
+ *
+ * `submissions` is the *default* ceiling, and it is `0` — no ceiling. A live slate collects
+ * until the store refuses, the same model the packaged archive host uses (`--max`, default
+ * none). A version that wants a bound declares `submit.limit`: that is a promise to
+ * whoever fills the form in, not a cap the host invented.
  */
 export const SLATE_SUBMIT_LIMITS = {
   fields: 24,
@@ -76,8 +87,8 @@ export const SLATE_SUBMIT_LIMITS = {
   maxLength: 4000,
   /** One payload, as JSON text. */
   bytes: 64 * 1024,
-  /** Submissions kept per slate; past this the sink refuses and says so. */
-  submissions: 200,
+  /** Default ceiling; `0` means none — see the note above. */
+  submissions: 0,
   /** Length of the page's idempotency key. */
   idLength: 64,
 } as const;
@@ -159,7 +170,16 @@ export function normaliseSlateSubmit(input: unknown): SlateSubmitSchema | undefi
   }
 
   const note = typeof raw.note === 'string' ? raw.note.trim().slice(0, MAX_NOTE) : '';
-  return note ? { fields: out, note } : { fields: out };
+  const limit = raw.limit === undefined || raw.limit === null ? 0 : raw.limit;
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 0) {
+    throw new Error(
+      'submit.limit must be a whole number of submissions — omit it to accept until the store refuses',
+    );
+  }
+  const schema: SlateSubmitSchema = { fields: out };
+  if (note) schema.note = note;
+  if (limit > 0) schema.limit = limit;
+  return schema;
 }
 
 const rejection = (errors: SlateSubmitError[]): { ok: false; errors: SlateSubmitError[] } => ({
@@ -245,5 +265,7 @@ export function validateSlateSubmission(
 /** How the approval card describes a form, in the same breath as its origins. */
 export function slateSubmitLabel(schema: SlateSubmitSchema): string {
   const count = schema.fields.length;
-  return `may send form results back to the app (${count} field${count === 1 ? '' : 's'})`;
+  const base = `may send form results back to the app (${count} field${count === 1 ? '' : 's'})`;
+  if (!schema.limit) return base;
+  return `${base}, at most ${schema.limit} submission${schema.limit === 1 ? '' : 's'}`;
 }
