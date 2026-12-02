@@ -2334,3 +2334,14 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
 }
 .update-badge:hover { border-color: var(--amber); }
 .update-badge[hidden] { display: none; }
+
+/* A message the user sent while a turn was already running. */
+.msg .role .steer-tag {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  color: var(--text-faint);
+  font-size: 10px;
+  text-transform: none;
+}

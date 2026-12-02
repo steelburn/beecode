@@ -4,6 +4,16 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **The composer no longer goes dead while the agent works.** Sending during a turn used to be
+  impossible: `renderBusy` disabled the send button for the whole turn, so the only choices were
+  to wait or press Stop. A message sent while a turn runs now **steers** it. `session.prompt`
+  takes a `delivery` of `steer` / `queue` / `auto`, `SessionManager` buffers the text on the
+  session and `AgentLoop` folds it in as a user message before the next completion, so the agent
+  can change course mid-turn — Enter steers, Ctrl/Cmd+Enter queues the message behind the running
+  turn. A steer that arrives after the turn's last step is re-queued as the next turn instead of
+  being dropped, and the transcript tags the folded message `steered mid-turn`. Covered by
+  `src/service/steering.test.ts`.
+
 - **The switches in Settings → General show that they were clicked.** Every switch in that
   form is a chip whose checkbox is hidden, so the `on` class painted at build time was the whole
   visible state: a click changed nothing at all until Save rebuilt the section, which is why a

@@ -56,6 +56,11 @@ export type TranscriptAction = {
 };
 
 export interface TranscriptEntry {
+  /**
+   * Set on a user message that was folded into the turn that was already running instead of
+   * starting a new one, so the transcript can tag it.
+   */
+  steering?: boolean;
   id: string;
   role: Role;
   text: string;
@@ -827,7 +832,16 @@ export interface HelloResult {
   health: ServiceHealth;
 }
 
+/**
+ * How a prompt submitted while a turn is running reaches the agent. `steer` folds it into that
+ * turn at the next step boundary, `queue` waits for the turn to finish and `auto` steers when a
+ * turn is running and queues when the session is idle.
+ */
+export type PromptDelivery = 'auto' | 'steer' | 'queue';
+
 export interface PromptArgs {
+  /** How a message sent while the session is busy is delivered; omitted means `auto`. */
+  delivery?: PromptDelivery;
   sessionId: string;
   text: string;
   /**
@@ -998,7 +1012,7 @@ export interface RpcRequests {
   };
   'session.get': { params: { sessionId: string }; result: SessionSnapshot };
   'session.delete': { params: { sessionId: string }; result: { deleted: true } };
-  'session.prompt': { params: PromptArgs; result: { accepted: boolean } };
+  'session.prompt': { params: PromptArgs; result: { accepted: boolean; steered: boolean } };
   'session.abort': { params: { sessionId: string }; result: { aborted: boolean } };
   'session.setMode': { params: { sessionId: string; mode: AgentMode }; result: SessionSummary };
   /**

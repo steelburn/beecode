@@ -40,6 +40,12 @@ function slateRefFrom(meta: Record<string, unknown> | undefined): SlateRef | und
   };
 }
 
+/** A prompt that arrived while a turn was running and has not been folded into it yet. */
+export interface SteeringMessage {
+  text: string;
+  attachments: string[];
+}
+
 export interface SessionState {
   id: string;
   title: string;
@@ -49,6 +55,12 @@ export interface SessionState {
    * session's working directory; which workspace it belongs to does not change.
    */
   workspace?: string;
+  /**
+   * Prompts the user submitted while this turn was running. The loop folds them into the next
+   * step instead of waiting for the turn to end; anything still here when the turn finishes is
+   * re-queued as the next turn, so such a message is never dropped.
+   */
+  steering: SteeringMessage[];
   mode: AgentMode;
   model: string;
   /**
@@ -171,6 +183,9 @@ export class AgentLoop {
 
     try {
       for (let step = 0; step < maxSteps; step += 1) {
+        // A prompt sent while this turn runs steers it: it enters the conversation as a user
+        // message before the next completion, so the agent can change course mid-turn.
+        this.drainSteering(session);
         const preset = config.models.find((m) => m.id === session.model) ?? config.models[0];
         if (!preset) throw new Error('no model presets configured — add one in the Models panel');
         // The picker lists models per provider, so the session carries the chosen name next
@@ -506,6 +521,25 @@ this.emitFenceDelta(session, entry);
     if (slate) this.deps.emit({ type: 'slate.update', payload: { sessionId: session.id, slate } });
     void entry;
     return { stopTurn: false };
+  }
+
+  /**
+   * Fold prompts the user sent mid-turn into the conversation before the next completion. Each
+   * one is broadcast as a tagged user entry, so the transcript shows it arrived during the turn.
+   */
+  private drainSteering(session: SessionState): void {
+    const pending = session.steering.splice(0);
+    for (const message of pending) {
+      const attached = message.attachments.map((path) => path.trim()).filter((path) => path.length > 0);
+      const entry = this.appendEntry(session, {
+        role: 'user',
+        text: message.text,
+        attachments: attached.length ? attached : undefined,
+        steering: true,
+      });
+      this.deps.emit({ type: 'session.entry', payload: { sessionId: session.id, entry: { ...entry } } });
+      session.messages.push({ role: 'user', content: promptWithAttachments(message.text, attached) });
+    }
   }
 
   private appendEntry(session: SessionState, entry: Omit<TranscriptEntry, 'id' | 'at'>): TranscriptEntry {

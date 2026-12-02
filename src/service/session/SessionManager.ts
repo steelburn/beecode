@@ -7,6 +7,7 @@ import type {
   ServiceEvent,
   SessionSnapshot,
   SessionSummary,
+  PromptDelivery,
 } from '../../shared/protocol';
 import type { Logger } from '../logger';
 import type { GoalStore, TodoStore } from '../stores';
@@ -95,6 +96,7 @@ export class SessionManager {
       usage: record.usage ?? { inputTokens: 0, outputTokens: 0 },
       parentSessionId: record.parentSessionId,
       depth: 0,
+      steering: [],
       autoApprovedTools: new Set(),
       busy: false,
       restored: true,
@@ -177,6 +179,7 @@ export class SessionManager {
       usage: { inputTokens: 0, outputTokens: 0 },
       parentSessionId: opts.parentSessionId,
       depth: opts.depth ?? 0,
+      steering: [],
       autoApprovedTools: new Set(),
       busy: false,
     };
@@ -276,10 +279,21 @@ export class SessionManager {
 
   /* ---------------------------------------------------------------- prompts */
 
-  /** Queue a prompt; a session runs one turn at a time. */
-  prompt(id: string, text: string, attachments: string[] = []): { accepted: boolean } {
+  /** Queue a prompt; a session runs one turn at a time. While it is busy the message steers. */
+  prompt(
+    id: string,
+    text: string,
+    attachments: string[] = [],
+    delivery: PromptDelivery = 'auto',
+  ): { accepted: boolean; steered: boolean } {
     const session = this.get(id);
     if (!text.trim()) throw new Error('prompt is empty');
+    // While a turn is running this message steers it. Steering that arrives after the turn's
+    // last step is re-queued as the next turn when that turn unwinds, never dropped.
+    if (delivery !== 'queue' && session.busy) {
+      session.steering.push({ text, attachments });
+      return { accepted: true, steered: true };
+    }
     if (session.entries.length === 0) {
       session.title = text.trim().slice(0, 60).replace(/\s+/g, ' ');
     }
@@ -292,11 +306,21 @@ export class SessionManager {
       })
       .finally(() => {
         if (this.queue.get(id) === next) this.queue.delete(id);
+        this.requeueSteering(session);
         this.persist(session);
         this.deps.emit({ type: 'session.snapshot', payload: this.snap(session) });
       });
     this.queue.set(id, next);
-    return { accepted: true };
+    return { accepted: true, steered: false };
+  }
+
+  /**
+   * Steering that arrived after the turn's last step never reached the model. It becomes the
+   * next turn instead of being dropped.
+   */
+  private requeueSteering(session: SessionState): void {
+    const pending = session.steering.splice(0);
+    for (const message of pending) this.prompt(session.id, message.text, message.attachments, 'queue');
   }
 
   abort(id: string): boolean {

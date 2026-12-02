@@ -655,7 +655,8 @@ function bindUi(): void {
   els.input.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      void sendPrompt();
+      // Enter steers a running turn; Ctrl/Cmd+Enter always waits for it to finish.
+      void sendPrompt(event.ctrlKey || event.metaKey ? 'queue' : 'auto');
     }
   });
 
@@ -1138,7 +1139,11 @@ async function copyDroppedPaths(paths: string[], targetDir?: string): Promise<vo
   }
 }
 
-async function sendPrompt(): Promise<void> {
+/**
+ * Send what the composer holds. While a turn is running the message steers it; `queue` defers
+ * it to the next turn instead. The service decides per session, so both paths stay honest.
+ */
+async function sendPrompt(delivery: 'auto' | 'queue' = 'auto'): Promise<void> {
   const text = els.input.value.trim();
   const attachments = [...state.attachments];
   // An attachment on its own is a valid prompt ("here is the file, look at it").
@@ -1159,12 +1164,16 @@ async function sendPrompt(): Promise<void> {
   setHint('');
   // The chips move to the transcript with the prompt, so the composer starts empty.
   setAttachments([]);
+  const wasBusy = sessionBusy();
   try {
-    await api.invoke('session.prompt', {
+    const result = await api.invoke('session.prompt', {
       sessionId: session.id,
       text: text || '(see the attached file)',
       attachments: attachments.length ? attachments : undefined,
+      delivery,
     });
+    if (result.steered) setHint('Steering the running turn — it reaches the agent at its next step.');
+    else if (wasBusy) setHint('Queued — this message starts a turn of its own afterwards.');
   } catch (err) {
     // Nothing was accepted: put the paths back so the user does not re-attach them.
     setAttachments(attachments);
@@ -1685,17 +1694,26 @@ async function deleteSession(sessionId: string): Promise<void> {
   renderSessions();
 }
 
+/** True while a turn is running, i.e. while a submitted message steers instead of starting one. */
+function sessionBusy(): boolean {
+  const status = state.current?.status;
+  return status === 'thinking' || status === 'running-tool' || status === 'awaiting-approval';
+}
+
 function renderBusy(): void {
   const status = state.current?.status;
-  const busy = status === 'thinking' || status === 'running-tool' || status === 'awaiting-approval';
+  const busy = sessionBusy();
   const unconfigured = !state.workspace?.configured;
   els.stop.classList.toggle('hidden', !busy);
-  els.send.disabled = busy || Boolean(state.approval) || unconfigured;
+  // Sending stays available while a turn runs: the message steers that turn or queues behind it.
+  els.send.disabled = unconfigured;
+  els.send.title = busy ? 'Steer the running turn (Enter) — Ctrl+Enter queues' : 'Send (Enter)';
+  els.send.setAttribute('aria-label', busy ? 'Steer' : 'Send');
   els.input.disabled = unconfigured;
   els.input.placeholder = busy
     ? status === 'awaiting-approval'
-      ? 'Waiting for your approval…'
-      : 'Working… (Esc to keep typing)'
+      ? 'Waiting for your approval…  (Enter to steer the turn)'
+      : 'Steer the running turn…  (Enter to steer, Ctrl+Enter to queue, Esc to stop)'
     : 'Describe what to do on the desktop…  (Enter to send, Shift+Enter for a new line)';
 }
 
@@ -1781,7 +1799,9 @@ function buildEntry(entry: TranscriptEntry): HTMLElement {
   const role = entry.role;
   const wrapper = h('div', { class: `msg ${role}`, dataset: { entryId: entry.id } });
   if (role !== 'assistant') {
-    wrapper.append(h('div', { class: 'role', text: role === 'system' ? 'beeCode' : 'you' }));
+    const label = h('div', { class: 'role', text: role === 'system' ? 'beeCode' : 'you' });
+    if (entry.steering) label.append(h('span', { class: 'steer-tag', text: 'steered mid-turn' }));
+    wrapper.append(label);
   }
   const body = h('div', { class: 'body' });
   if (role === 'assistant' || role === 'user') body.innerHTML = renderMarkdown(entry.text || '');

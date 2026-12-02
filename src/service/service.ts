@@ -695,6 +695,8 @@ export class BeeCodeService {
           Array.isArray(args.attachments)
             ? args.attachments.filter((path): path is string => typeof path === 'string')
             : [],
+          // A message sent while the turn runs steers it unless the caller asks to queue.
+          args.delivery === 'steer' || args.delivery === 'queue' ? args.delivery : 'auto',
         );
 
       case 'session.abort':

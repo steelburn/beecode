@@ -46,7 +46,7 @@ curl -s -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:4870/events
 | `session.create` | `{ title?, cwd?, mode?, model?, parentSessionId? }` | `SessionSnapshot` |
 | `session.get` | `{ sessionId }` | `SessionSnapshot` |
 | `session.delete` | `{ sessionId }` | `{ deleted: true }` |
-| `session.prompt` | `{ sessionId, text }` | `{ accepted: boolean }` |
+| `session.prompt` | `{ sessionId, text, attachments?, delivery? }` | `{ accepted: boolean, steered: boolean }` |
 | `session.abort` | `{ sessionId }` | `{ aborted: boolean }` |
 | `session.setMode` | `{ sessionId, mode }` | `SessionSummary` |
 | `session.setModel` | `{ sessionId, model }` | `SessionSummary` |
@@ -107,7 +107,11 @@ folder outside the configured workspace still cannot write anywhere else. The UI
 the clickable folder chip under the session title.
 
 `session.prompt` is asynchronous: it returns `accepted: true` and the turn's progress
-arrives on the event stream. Prompts to the same session are queued.
+arrives on the event stream. `delivery` decides what a prompt sent while a turn is already
+running does: `steer` (and `auto`, the default) folds it into that turn at the next step boundary
+and answers `steered: true`; `queue` waits and starts a turn of its own. A steer that arrives
+after the turn's last step is re-queued instead of dropped, and the folded message shows up in
+the transcript as a `user` entry tagged `steering: true`.
 
 ### Knowledge folders
 
