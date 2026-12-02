@@ -4,6 +4,21 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **Settings gains an MCP & Skills gallery backed by agenticskills.io.** Integrations could
+  only ever be filled by hand — a server typed in field by field, a skill dropped as a file —
+  while the catalog the community actually publishes (200 skills, 177 MCP servers) sat one
+  static link away. The panel now has a Gallery card that loads that catalog on request,
+  narrows it as you type, and installs an entry in place: a skill is fetched as the `SKILL.md`
+  of the repository its page names and lands under `~/.beecode/skills`; an MCP server is added
+  to `config.json` and started when its page carries a verified definition; anything without
+  one degrades to the site link plus the command the site prints instead of writing half a
+  config. The site publishes no API (`/api/*` answers `403 {"error":"forbidden"}`), so the
+  catalog is read from `sitemap.xml` and a single entry is read from its own page only when it
+  is opened or installed — cached for 30 minutes, served stale when the network is down, and
+  never crawled in bulk. (`src/service/gallery.ts`, `src/shared/protocol.ts`,
+  `src/renderer/panels.ts`; 13 offline tests over captured fixtures cover the sitemap, both
+  page shapes, and the TTL/stale paths.)
+
 - **The session bar drops words instead of overlapping them.** The mode and model fields kept
   their labels at `flex-shrink: 0` while the field around them was allowed to collapse to
   nothing, so a tight row shrank the *field* and let its content spill out: "how much it

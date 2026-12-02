@@ -36,6 +36,7 @@ import type {
   TranscriptAction,
   TranscriptEntry,
   WorkspaceState,
+  GalleryKind,
   SlateDelta,
   SlateRef,
   SlateSummary,
@@ -2331,6 +2332,20 @@ function renderPanels(): void {
       apiKeyEnv?: string;
       apiKey?: string;
     }) => api.invoke('models.list', input),
+    galleryList: (input: { query?: string; kind?: GalleryKind }) =>
+      api.invoke('gallery.list', input),
+    galleryDetail: (id: string) => api.invoke('gallery.detail', { id }),
+    galleryInstall: async (id: string) => {
+      const result = await api.invoke('gallery.install', { id, cwd: state.workspace?.root });
+      // An MCP install rewrites the config, so re-read the servers and the config together.
+      const [mcp, config] = await Promise.all([
+        api.invoke('mcp.list', {}),
+        api.invoke('config.get', {}),
+      ]);
+      state.mcpServers = mcp.servers;
+      state.config = config;
+      return result;
+    },
     saveConfig: async (next: BeeCodeConfig) => {
       state.config = await api.saveConfig(next);
       populateModels();

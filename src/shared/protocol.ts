@@ -744,6 +744,69 @@ export interface SkillInstallResult {
   installed: string[];
 }
 
+/* ------------------------------------------------------------------ gallery */
+
+/** Which half of the MCP & Skills gallery an entry belongs to. */
+export type GalleryKind = 'skill' | 'mcp';
+
+/** One catalog entry. Ids are `skill:<slug>` or `mcp:<slug>`. */
+export interface GalleryItem {
+  id: string;
+  kind: GalleryKind;
+  slug: string;
+  name: string;
+  /** One-line summary, filled in once the entry's own page has been read. */
+  summary?: string;
+  /** Canonical page on https://agenticskills.io. */
+  url: string;
+}
+
+export interface GalleryListResult {
+  items: GalleryItem[];
+  /** When the catalog was last read (ISO-8601). */
+  fetchedAt: string;
+  /** True when a refresh failed and the previous catalog is being served. */
+  stale?: boolean;
+  error?: string;
+}
+
+/** A copy-pastable MCP server definition lifted from a gallery page. */
+export interface GalleryMcpConfig {
+  transport: 'stdio' | 'http';
+  command?: string;
+  args?: string[];
+  url?: string;
+  env?: Record<string, string>;
+}
+
+/** One entry, read from its own gallery page. */
+export interface GalleryDetail {
+  item: GalleryItem;
+  name: string;
+  summary: string;
+  description: string;
+  author?: string;
+  /** The upstream repository, when the page names one (`owner/repo`). */
+  repo?: string;
+  /** The command the site prints, e.g. `npx skills add owner/repo@slug`. */
+  installCommand?: string;
+  /** Raw `SKILL.md` of a skill whose upstream repository is known. */
+  skillUrl?: string;
+  /** A verified server definition, when an MCP page carries one. */
+  mcp?: GalleryMcpConfig;
+}
+
+/**
+ * What an install did: a skill was written under `<home>/skills`, an MCP server was added to
+ * the config and started, or the entry has no machine-readable definition — in which case the
+ * caller gets the site link and the command the site prints, and nothing is written.
+ */
+export type GalleryInstallResult =
+  | { kind: 'skill'; installed: string[]; skills: SkillInfo[] }
+  | { kind: 'mcp'; server: string; servers: McpServerStatus[] }
+  | { kind: 'manual'; reason: string; url: string; installCommand?: string };
+
+
 /** Answer to `skill.remove`: what went away and what is left. */
 export interface SkillRemoveResult {
   /** Absolute path that was deleted — the skill folder, or a flat `.md` file. */
@@ -1032,6 +1095,12 @@ export interface RpcRequests {
   'skill.reload': { params: { cwd?: string }; result: SkillListResult };
   'skill.read': { params: { name: string; cwd?: string }; result: SkillReadResult };
   'skill.install': { params: SkillInstallInput; result: SkillInstallResult };
+  'gallery.list': {
+    params: { query?: string; kind?: GalleryKind };
+    result: GalleryListResult;
+  };
+  'gallery.detail': { params: { id: string }; result: GalleryDetail };
+  'gallery.install': { params: { id: string; cwd?: string }; result: GalleryInstallResult };
   'skill.remove': { params: { name: string; cwd?: string }; result: SkillRemoveResult };
   'skill.promote': {
     params: { name: string; cwd?: string; overwrite?: boolean };

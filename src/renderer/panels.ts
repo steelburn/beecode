@@ -7,6 +7,11 @@ import type {
   CliAgentEntry,
   DesktopAction,
   DesktopConfig,
+  GalleryDetail,
+  GalleryInstallResult,
+  GalleryItem,
+  GalleryKind,
+  GalleryListResult,
   McpServerConfig,
   McpServerStatus,
   ModelPreset,
@@ -55,6 +60,12 @@ export interface PanelCallbacks {
   refreshAudit(): Promise<void>;
   /** Re-read MCP servers and skills from the service after a reload. */
   reloadIntegrations?(): Promise<void>;
+  /** Browse the agenticskills.io MCP & Skills gallery. */
+  galleryList?(input: { query?: string; kind?: GalleryKind }): Promise<GalleryListResult>;
+  /** Read one gallery entry (its description, install command and server definition). */
+  galleryDetail?(id: string): Promise<GalleryDetail>;
+  /** Install a gallery entry: a skill folder, or an MCP server added to the config. */
+  galleryInstall?(id: string): Promise<GalleryInstallResult>;
   /** Enable or disable a plugin; the service rebuilds the tool catalogue. */
   togglePlugin?(id: string, enabled: boolean): Promise<void>;
   /** Probe the CLI catalogue (`agents.detect`). */
@@ -1156,6 +1167,154 @@ export function renderIntegrations(
   host.append(renderPluginsCard(plugins, cb));
 
   host.append(renderSkillsCard(skills, cb));
+  host.append(renderGalleryCard());
+
+  /**
+   * Settings → Integrations → Gallery: the public MCP & Skills gallery at agenticskills.io.
+   * Nothing is fetched until the user asks, so the panel stays fast and works offline; an
+   * install either writes a skill folder or adds a verified MCP server to the config.
+   */
+  function renderGalleryCard(): HTMLElement {
+    const search = textInput('', 'search the gallery');
+    const kind = h('select', {});
+    Object.assign(kind.style, inputStyle, { width: 'auto', marginTop: '6px' });
+    for (const [value, label] of [
+      ['', 'Skills & MCP'],
+      ['skill', 'Skills'],
+      ['mcp', 'MCP servers'],
+    ] as const) {
+      kind.append(h('option', { value, text: label }));
+    }
+    const note = h('p', {
+      class: 'sub',
+      text: 'Loads the catalog from agenticskills.io when you ask for it — nothing is fetched up front.',
+    });
+    const results = h('div', {});
+    let items: GalleryItem[] = [];
+    let loaded = false;
+
+    const renderRows = (): void => {
+      clear(results);
+      if (!loaded) return;
+      const query = search.value.trim().toLowerCase();
+      const filtered = items.filter(
+        (item) =>
+          (!kind.value || item.kind === kind.value) &&
+          (!query || `${item.name} ${item.slug} ${item.summary ?? ''}`.toLowerCase().includes(query)),
+      );
+      if (!filtered.length) {
+        results.append(h('div', { class: 'empty', text: 'No entry matches that search.' }));
+        return;
+      }
+      for (const item of filtered.slice(0, 40)) {
+        results.append(
+          h(
+            'div',
+            { class: 'row', style: 'align-items:flex-start;gap:12px' },
+            h(
+              'div',
+              {},
+              h('strong', { text: item.name }),
+              ' ',
+              h('span', { class: 'badge', text: item.kind === 'mcp' ? 'MCP' : 'skill' }),
+              h('div', { class: 'sub', text: item.summary ?? item.url }),
+            ),
+            h('button', {
+              class: 'btn small',
+              text: 'Details',
+              on: { click: () => void showDetails(item) },
+            }),
+            h('button', {
+              class: 'btn small',
+              text: 'Install',
+              on: { click: () => void install(item) },
+            }),
+          ),
+        );
+      }
+      if (filtered.length > 40) {
+        results.append(
+          h('div', { class: 'sub', text: `showing 40 of ${filtered.length} — narrow the search` }),
+        );
+      }
+    };
+
+    const showDetails = async (item: GalleryItem): Promise<void> => {
+      if (!cb.galleryDetail) return;
+      note.textContent = `Reading ${item.name}…`;
+      try {
+        const detail = await cb.galleryDetail(item.id);
+        note.textContent = [
+          detail.name,
+          detail.author ? `by ${detail.author}` : '',
+          detail.summary || detail.description,
+          detail.installCommand ? `command: ${detail.installCommand}` : '',
+          detail.mcp ? 'verified server definition available' : '',
+          detail.item.url,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+      } catch (error) {
+        note.textContent = `${item.name}: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    };
+
+    const install = async (item: GalleryItem): Promise<void> => {
+      if (!cb.galleryInstall) return;
+      note.textContent = `Installing ${item.name}…`;
+      try {
+        const result = await cb.galleryInstall(item.id);
+        note.textContent =
+          result.kind === 'skill'
+            ? `${item.name}: installed ${result.installed.join(', ') || 'skill'} — see Skills below.`
+            : result.kind === 'mcp'
+              ? `${item.name}: added MCP server "${result.server}" — see MCP servers below.`
+              : `${item.name}: nothing installed — ${result.reason}${result.installCommand ? ` · ${result.installCommand}` : ` · ${result.url}`}`;
+        await cb.reloadIntegrations?.();
+      } catch (error) {
+        note.textContent = `${item.name}: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    };
+
+    const load = async (): Promise<void> => {
+      if (!cb.galleryList) return;
+      note.textContent = 'Loading the catalog from agenticskills.io…';
+      try {
+        const result = await cb.galleryList({});
+        items = result.items;
+        loaded = true;
+        note.textContent = result.error
+          ? `${result.error}${result.stale ? ' — showing the last catalog that loaded.' : ''}`
+          : `${items.length} entries (${items.filter((entry) => entry.kind === 'skill').length} skills, ${items.filter((entry) => entry.kind === 'mcp').length} MCP servers) · read ${new Date(result.fetchedAt).toLocaleTimeString()}`;
+      } catch (error) {
+        loaded = false;
+        note.textContent = `Gallery unavailable: ${error instanceof Error ? error.message : String(error)}`;
+      }
+      renderRows();
+    };
+
+    search.oninput = renderRows;
+    kind.onchange = renderRows;
+
+    return h(
+      'div',
+      { class: 'card' },
+      h('h4', { text: 'Gallery' }),
+      h('p', {
+        class: 'sub',
+        text: 'Browse the public MCP & Skills gallery at agenticskills.io. Installing a skill writes it under ~/.beecode/skills; installing an MCP server adds it to the config and starts it, when its page carries a verified definition.',
+      }),
+      h(
+        'div',
+        { style: 'display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap' },
+        search,
+        kind,
+        h('button', { class: 'btn small', text: 'Load gallery', on: { click: () => void load() } }),
+      ),
+      note,
+      results,
+    );
+  }
 }
 
 /**

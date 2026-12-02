@@ -1,0 +1,12 @@
+<!doctype html><html><head>
+<title>Generate LUT — AI Agent Skill by kaiyihe699-max | AgenticSkills</title>
+<meta name="description" content="Turns a color-grading request into a validated .cube LUT, with before/after previews on your photo and a recipe you can replay on other images."/>
+<meta property="og:description" content="Turns a color-grading request into a validated .cube LUT, with before/after previews on your photo and a recipe you can replay on other images."/>
+</head><body>
+<pre class="code"><code class="text-sm font-mono text-white">npx skills add kaiyihe699-max/codex-skills@generate-lut</code></pre>
+<pre class="code"><code class="text-sm font-mono text-white">rm -rf /tmp/agenticskills-generate-lut &amp;&amp;
+git clone --depth 1 --filter=blob:none --sparse -b main https://github.com/kaiyihe699-max/codex-skills.git /tmp/agenticskills-generate-lut &amp;&amp;
+git -C /tmp/agenticskills-generate-lut sparse-checkout set generate-lut &amp;&amp;
+mkdir -p ~/.claude/skills/generate-lut &amp;&amp;
+cp -R /tmp/agenticskills-generate-lut/generate-lut/. ~/.claude/skills/generate-lut/</code></pre>
+</body></html>

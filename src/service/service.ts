@@ -47,6 +47,7 @@ import { SlateStore, type SlateLocation, type SlateMeta } from './slates';
 import { promoteFences } from './slatePromote';
 import { diffSlateText } from '../shared/slateDiff';
 import { installSkills } from './skills/install';
+import { Gallery } from './gallery';
 import { readZip } from './skills/zip';
 import { installPlugins } from './plugins/install';
 import { createLogger, readJsonFile, writeJsonFile, type Logger } from './logger';
@@ -109,6 +110,7 @@ export class BeeCodeService {
   private skills!: SkillStore;
   private readonly slates = new SlateStore();
   private mcp!: McpManager;
+  private gallery!: Gallery;
   private plugins!: PluginHost;
   /** Schedules on disk — the same list the `schedule` tool and the Scheduler panel edit. */
   private scheduler!: ScheduleStore;
@@ -214,6 +216,10 @@ export class BeeCodeService {
     // the registries are built, because a registry cannot grow tools after the fact.
     this.skills = new SkillStore();
     this.mcp = new McpManager({ servers: () => this.config.mcpServers ?? {}, log: this.log });
+    this.gallery = new Gallery({
+      info: (message, meta) => this.log.info(message, meta),
+      warn: (message, meta) => this.log.warn(message, meta),
+    });
     await this.mcp.start();
     await this.scanSkills(this.config.agent.workingDir);
 
@@ -889,6 +895,63 @@ export class BeeCodeService {
           bytes: packaged.bytes,
         });
         return packaged;
+      }
+
+      case 'gallery.list':
+        return this.gallery.list({
+          query: typeof args.query === 'string' ? args.query : undefined,
+          kind: args.kind === 'mcp' ? 'mcp' : args.kind === 'skill' ? 'skill' : undefined,
+        });
+
+      case 'gallery.detail':
+        return this.gallery.detail(this.requireString(args, 'id'));
+
+      case 'gallery.install': {
+        const detail = await this.gallery.detail(this.requireString(args, 'id'));
+        const manual = (reason: string) => ({
+          kind: 'manual' as const,
+          reason,
+          url: detail.item.url,
+          ...(detail.installCommand ? { installCommand: detail.installCommand } : {}),
+        });
+
+        if (detail.item.kind === 'skill') {
+          // The gallery page names the upstream repo, so the skill is fetched from there
+          // rather than re-assembled from scraped text.
+          if (!detail.skillUrl) return manual('the gallery page does not name an upstream SKILL.md');
+          try {
+            const result = await installSkills({ url: detail.skillUrl });
+            this.log.info('gallery skill installed', {
+              id: detail.item.id,
+              installed: result.installed,
+            });
+            return {
+              kind: 'skill' as const,
+              installed: result.installed,
+              skills: await this.scanSkills(this.skillsCwd(args)),
+            };
+          } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            this.log.warn('gallery skill install failed', { id: detail.item.id, error: reason });
+            return manual(reason);
+          }
+        }
+
+        if (!detail.mcp) return manual('the gallery page carries no verified server definition');
+        // Same effect as a user adding the server in Settings: persist, then restart it.
+        const name = detail.item.slug.replace(/[^a-z0-9._-]+/gi, '-');
+        this.config = {
+          ...this.config,
+          mcpServers: normalizeMcpServers({
+            ...this.config.mcpServers,
+            [name]: { enabled: true, ...detail.mcp },
+          }),
+        };
+        await writeJsonFile(paths().config, this.config);
+        await this.mcp.reload();
+        this.rebuildRegistries();
+        this.log.info('gallery mcp server added', { id: detail.item.id, server: name });
+        return { kind: 'mcp' as const, server: name, servers: this.mcp.list() };
       }
 
       case 'skill.list':
