@@ -483,6 +483,10 @@ const layoutOk =
   layout.floatShown === true &&
   layout.pinnedStored === true &&
   layout.closedOnOutsideClick === true &&
+  layout.floatHidden?.handleShown === true &&
+  layout.toggleRestores === true &&
+  layout.sheetReachable === true &&
+  layout.handleRestores === true &&
   layout.pinnedBack === true &&
   layout.panelBack === true;
 

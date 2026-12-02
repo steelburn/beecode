@@ -4,6 +4,14 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **An unpinned side panel can be brought back.** Unpinning slid the panel out of its column
+  and made it a sheet over the workspace, but the sheet was sized against the panel's own grid
+  area — which float mode collapses to zero — so it came out as a 1px hairline at the right
+  edge. The pin lives inside the panel, so once the sheet was away there was nothing left to
+  click and the panel was gone for good. It is now positioned against the window instead of its
+  grid track: 360px wide, hit-testable, and restored by either the topbar toggle or the edge
+  handle. The smoke probe grew a check for a reachable sheet, since "wider than 0" let the
+  hairline through (`src/renderer/styles.css`, `scripts/smoke.mjs`).
 - **A slate tile keeps its buttons inside the card.** The gallery card was 260px wide while its
   action row — Open, the version picker, Diff, Remove, Promote — is wider than that, so the row
   spilled across the card border and "Open v3" broke onto two lines. Tiles are now 340px wide,

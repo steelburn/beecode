@@ -149,7 +149,10 @@ html, body {
 .app.panel-float { grid-template-columns: var(--rail-w, 240px) minmax(0, 1fr) 0; }
 .app.panel-float.rail-hidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
 .app.panel-float .panel {
-  position: absolute; top: 0; right: 0; bottom: 0;
+  /* Fixed, not absolute: the panel is still a grid item in column 3, and an absolutely
+     positioned grid item is sized against its grid area — which float mode collapses to 0,
+     leaving a 1px hairline at the window edge. Fixed sizes the sheet against the window. */
+  position: fixed; top: 0; right: 0; bottom: 0;
   /* Never the whole window, even on a narrow one: something has to stay clickable. */
   width: min(var(--panel-w, 360px), calc(100% - 96px));
   z-index: 12;

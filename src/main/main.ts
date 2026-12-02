@@ -1520,7 +1520,7 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           await settle();
           out.floating = app.classList.contains('panel-float');
           out.floatWidened = centre() > centrePinned;
-          out.floatShown = widthOf('#panel') > 0;
+          out.floatShown = await waitFor(() => widthOf('#panel') >= 200, 20000);
           out.pinnedStored = localStorage.getItem('beecode.panel.pinned') === '0';
           // …and working anywhere else slides it away.
           document.getElementById('transcript').dispatchEvent(
@@ -1528,11 +1528,58 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           );
           out.closedOnOutsideClick = await waitFor(() => app.classList.contains('panel-hidden'), 20000);
 
+          // The user's way back: away, the pin is inside the sheet, so the topbar toggle and
+          // the edge handle are all that is left. Both have to bring the sheet round again.
+          out.floatHidden = {
+            floating: app.classList.contains('panel-float'),
+            hidden: app.classList.contains('panel-hidden'),
+            handleShown: !document.getElementById('reveal-panel')?.hidden,
+          };
+          document.getElementById('toggle-panel').click();
+          await settle();
+          out.toggleRestores = await waitFor(() => widthOf('#panel') >= 200, 20000);
+          const sheet = box('#panel');
+          const sheetStyle = getComputedStyle(document.getElementById('panel'));
+          out.sheet = {
+            rect: sheet,
+            display: sheetStyle.display,
+            width: sheetStyle.width,
+            transform: sheetStyle.transform,
+            opacity: sheetStyle.opacity,
+            pointerEvents: sheetStyle.pointerEvents,
+            z: sheetStyle.zIndex,
+          };
+          if (sheet && sheet.w > 0) {
+            const hit = document.elementFromPoint(
+              Math.round(sheet.x + sheet.w / 2),
+              Math.round(sheet.y + sheet.h / 2),
+            );
+            out.sheetHit = hit ? hit.id || hit.className || hit.tagName : null;
+            out.sheetReachable = Boolean(hit && document.getElementById('panel')?.contains(hit));
+          }
+          // Away again, this time through the edge handle, which is the only other control.
+          document.getElementById('transcript').dispatchEvent(
+            new PointerEvent('pointerdown', { bubbles: true, clientX: 20, clientY: 200 }),
+          );
+          await waitFor(() => app.classList.contains('panel-hidden'), 5000);
+          out.handlePath = {
+            handleShown: !document.getElementById('reveal-panel')?.hidden,
+          };
+          document.getElementById('reveal-panel')?.click();
+          await settle();
+          out.handleRestores = await waitFor(() => widthOf('#panel') >= 200, 20000);
+
+          // Away once more: the tail below starts from a hidden, floating sheet.
+          document.getElementById('transcript').dispatchEvent(
+            new PointerEvent('pointerdown', { bubbles: true, clientX: 20, clientY: 200 }),
+          );
+          await waitFor(() => app.classList.contains('panel-hidden'), 20000);
+
           // Pinned again, the panel is a column and the topbar toggle still reaches it.
           pin.click();
           out.pinnedBack = !app.classList.contains('panel-float');
           document.getElementById('toggle-panel').click();
-          out.panelBack = await waitFor(() => widthOf('#panel') > 0, 20000);
+          out.panelBack = await waitFor(() => widthOf('#panel') >= 200, 20000);
           // Leave the window on the chat, where the probes that follow expect it.
           tabNamed('Chat')?.click();
           await settle();
