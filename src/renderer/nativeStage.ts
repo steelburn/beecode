@@ -82,6 +82,55 @@ export function stageCovered(rect: StageBox | null | undefined, own: Element | n
 /** A page narrower than this has nothing left to show: it stands down instead of shrinking. */
 const MIN_FREE_W = 200;
 
+/** A collapsed column's edge handle is ~18px wide; allow a couple of pixels of rounding. */
+export const CHROME_STRIP_MAX = 24;
+
+/**
+ * The collapsed-column handles that are on screen right now, in window coordinates.
+ *
+ * A collapsed rail or side panel leaves a handle on the window edge — the way back for a column
+ * that just travelled several hundred pixels away. It is renderer chrome, and a native page is
+ * painted *above* the renderer, so a page that spans the whole workspace swallows it: the handle
+ * shows through only where the page happens not to reach, and a click on it drives the page
+ * instead of bringing the panel out. The strip belongs to the renderer, so the page keeps out.
+ */
+export function chromeStrips(doc: Document = document): StageBox[] {
+  const strips: StageBox[] = [];
+  // A stubbed document in the tests has no query of its own: no handles, no strip.
+  const handles = doc?.querySelectorAll?.<HTMLElement>('.col-reveal');
+  for (const el of Array.from(handles ?? [])) {
+    if (el.hasAttribute('hidden') || el.getClientRects().length === 0) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) continue;
+    strips.push({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+  }
+  return strips;
+}
+
+/**
+ * `rect` inset past any edge handle it would otherwise be painted over.
+ *
+ * A handle sits on the window edge, so only the two horizontal edges matter: a strip that covers
+ * the left (or right) edge of `rect` takes its width off that side. If the strip is all the
+ * room there is, the page stands down (`null`) rather than keeping a sliver nobody can click.
+ */
+export function chromeFreeBox(
+  rect: StageBox | null | undefined,
+  strips: readonly StageBox[],
+): StageBox | null {
+  if (!rect) return null;
+  let left = rect.left;
+  let right = rect.left + rect.width;
+  for (const strip of strips) {
+    const stripRight = strip.left + strip.width;
+    if (stripRight <= left || strip.left >= right) continue;
+    if (strip.left <= left + 1) left = Math.min(stripRight, right);
+    else if (stripRight >= right - 1) right = Math.max(strip.left, left);
+  }
+  if (right - left < 1) return null;
+  return { left, top: rect.top, width: right - left, height: rect.height };
+}
+
 /** A floating side sheet in window coordinates — the strip of workspace a native page must give up. */
 export interface SheetBox {
   left: number;
@@ -179,7 +228,7 @@ export function watchStage(opts: StageOptions): StageWatcher {
     frame = requestAnimationFrame(sample);
     // A floating side sheet is painted above this page, not under it, so the page keeps only
     // the strip the sheet leaves free — or stands down altogether.
-    const rect = stageFreeBox(opts.rect(), floatingSheet());
+    const rect = stageFreeBox(chromeFreeBox(opts.rect(), chromeStrips()), floatingSheet());
     const next = stageBoundsOf(rect, stageCovered(rect, opts.own()));
     const key = `${next.x},${next.y},${next.width},${next.height}`;
     if (key === sent) return;

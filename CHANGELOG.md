@@ -4,6 +4,13 @@ All notable changes to beeCode will be documented in this file.
 
 ## [Unreleased]
 
+- **The way back to a tucked side panel stays clickable over the browser.** A native page
+  is painted above the renderer, so it spanned the whole workspace and covered the collapsed
+  column's edge handle (“Show the side panel”): the handle showed through only where the page
+  happened not to reach, and a click on it drove the page instead of bringing the panel out.
+  Native pages now keep out of the strip a visible edge handle sits in (`chromeStrips` /
+  `chromeFreeBox` in `nativeStage.ts`) — the same rule that keeps them off a floating
+  sheet. The strip is the handle itself, so nothing else gives up space.
 - **A tucked side panel no longer keeps a strip of the browser for itself.** The page gave up
   the floating sheet's strip by testing the sheet's *resting* position, which is on screen even
   while the panel is tucked away — so as soon as the panel was unpinned, the browser sat in a

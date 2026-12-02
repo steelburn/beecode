@@ -2076,13 +2076,29 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
         sheet?: Rect | null;
         surface?: Rect | null;
       };
+      // A collapsed column's handle is renderer chrome, drawn by the page's own DOM: the page
+      // has to stop in front of it, or a click on the handle drives the page instead.
       const paintedTucked = dockHost.boundsNow();
+      const HANDLE_STRIP_MAX = 24;
+      const handleRect = (await win.webContents.executeJavaScript(`(() => {
+        const el = document.querySelector('.reveal-panel');
+        if (!el || el.hasAttribute('hidden')) return null;
+        const r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) return null;
+        return { x: Math.round(r.left), y: Math.round(r.top),
+                 width: Math.round(r.width), height: Math.round(r.height) };
+      })()`)) as { x: number; y: number; width: number; height: number } | null;
+      const handleClear = handleRect
+        ? paintedTucked.x + paintedTucked.width <= handleRect.x + 1
+        : null;
       browser.sheetTucked = {
         floating: tuckStep.floating === true,
         tucked: tuckStep.tucked === true,
         sheet: tuckStep.sheet ?? null,
         surface: tuckStep.surface ?? null,
         painted: paintedTucked,
+        handle: handleRect,
+        handleClear,
         // Pixels of the page given up for a panel nobody can see.
         reserved: tuckStep.surface ? tuckStep.surface.width - paintedTucked.width : null,
         ok:
@@ -2090,7 +2106,10 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           tuckStep.tucked === true &&
           !!tuckStep.surface &&
           tuckStep.surface.width > 0 &&
-          Math.abs(tuckStep.surface.width - paintedTucked.width) <= 2 &&
+          tuckStep.surface.width - paintedTucked.width >= 0 &&
+          // The handle strip is the only width a tucked panel may keep: it is the way back.
+          tuckStep.surface.width - paintedTucked.width <= HANDLE_STRIP_MAX &&
+          handleClear !== false &&
           Math.abs(tuckStep.surface.x - paintedTucked.x) <= 2,
       };
 

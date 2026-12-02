@@ -265,3 +265,44 @@ test("a tucked sheet covers nothing, however on-screen its resting place is", ()
   // Tucked to the left edge.
   assert.equal(restingSheetBox({ left: -360, top: 0, width: 360, height: 800 }, -360, 1400), null);
 });
+
+import { chromeFreeBox, chromeStrips } from './nativeStage';
+
+test('a page keeps out of the strip a collapsed column handle sits in', () => {
+  // The right edge of the page is the window edge, where the handle sits.
+  const page = { left: 240, top: 60, width: 1040, height: 700 };
+  const rightHandle = { left: 1264, top: 60, width: 16, height: 700 };
+  const leftHandle = { left: 0, top: 60, width: 18, height: 700 };
+  // The page stops in front of the handle, so the handle stays clickable.
+  assert.deepEqual(chromeFreeBox(page, [rightHandle]), {
+    left: 240, top: 60, width: 1024, height: 700,
+  });
+  // A collapsed rail: the page starts at the window edge too.
+  const railPage = { left: 0, top: 60, width: 1040, height: 700 };
+  assert.deepEqual(chromeFreeBox(railPage, [leftHandle]), {
+    left: 18, top: 60, width: 1022, height: 700,
+  });
+  // A handle nowhere near the page changes nothing, and no handle is no strip.
+  assert.deepEqual(
+    chromeFreeBox(page, [{ left: 1300, top: 60, width: 16, height: 700 }]),
+    page,
+  );
+  assert.deepEqual(chromeFreeBox(page, []), page);
+  // A strip that is all the room there is: the page stands down instead of keeping a sliver.
+  assert.equal(chromeFreeBox({ left: 1264, top: 0, width: 16, height: 700 }, [rightHandle]), null);
+  assert.equal(chromeFreeBox(null, [rightHandle]), null);
+});
+
+test('only handles on screen count as a strip', () => {
+  const rect = () => ({ left: 1264, top: 60, width: 16, height: 700 });
+  const handle = (hidden: boolean, rendered: boolean) => ({
+    hasAttribute: () => hidden,
+    getClientRects: () => (rendered ? [{}] : []),
+    getBoundingClientRect: rect,
+  });
+  const doc = {
+    querySelectorAll: () => [handle(false, true), handle(true, true), handle(false, false)],
+  } as unknown as Document;
+  assert.deepEqual(chromeStrips(doc), [rect()]);
+  assert.deepEqual(chromeStrips({} as Document), []);
+});

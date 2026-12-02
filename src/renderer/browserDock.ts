@@ -1,7 +1,10 @@
 import type { BrowserBounds, BrowserPanelApi, BrowserState } from '../shared/browser';
 import { activeTabPosition, middleClickClosesTab, tabLabel, tabsSignature } from './browserTabs';
 import { clear, h } from './dom';
-import { floatingSheet, stageBoundsOf, stageCovered, stageFreeBox } from './nativeStage';
+import { floatingSheet, stageBoundsOf, stageCovered, stageFreeBox,
+  chromeStrips,
+  chromeFreeBox,
+} from './nativeStage';
 
 /**
  * The renderer half of the internal browser.
@@ -130,7 +133,7 @@ export function mountBrowserDock(host: HTMLElement, api: BrowserPanelApi): Brows
     const frame = surface.getBoundingClientRect();
     // The unpinned side sheet slides over the workspace and this view is painted above the
     // renderer, so the page keeps only the strip the sheet leaves free.
-    const rect = stageFreeBox(frame, floatingSheet());
+    const rect = stageFreeBox(chromeFreeBox(frame, chromeStrips()), floatingSheet());
     // Minimized, or covered by an overlay: a zero rect detaches the view. Returning without
     // reporting would leave the page painted on top of the chat — or of the dialog.
     const detached = !rect || frame.width < 1 || frame.height < 1 || isOccluded(rect);
