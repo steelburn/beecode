@@ -1,9 +1,10 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron';
 import { readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import type { BrowserPanelCommand } from '../shared/browser';
 import type { SlateLiveCommand, SlateLiveState } from '../shared/slateSandbox';
 import { RELEASES_PAGE_URL, updateDownloadUrl } from '../shared/update';
+import type { WindowTheme } from './windowTheme';
 import {
   RENDERER_METHODS,
   type AppInfo,
@@ -36,6 +37,11 @@ export interface IpcDeps {
   updates: UpdateChecker;
   /** The bundled changelog and the version this user last saw. */
   whatsNew: WhatsNew;
+  /**
+   * The colour-scheme choice, mirrored from the renderer. The host needs it on disk because
+   * the window it paints exists before the page that chose the scheme.
+   */
+  theme: WindowTheme;
   /** Panel geometry and chrome commands for the internal browser view. */
   browserCommand: (command: BrowserPanelCommand) => void;
   /**
@@ -201,6 +207,16 @@ export function registerIpc(deps: IpcDeps): void {
       return deps.supervisor.request(payload.method, payload.params as never);
     },
   );
+
+  // The renderer decides the scheme; the host owns the window. Recording the choice both
+  // repaints the surface behind the page now and decides the one painted on the next launch.
+  ipcMain.handle('beecode:theme-mode', async (_event, mode: unknown) => {
+    const background = await deps.theme.set(mode);
+    nativeTheme.themeSource = deps.theme.mode;
+    const win = deps.getWindow();
+    if (win && !win.isDestroyed()) win.setBackgroundColor(background);
+    return deps.theme.mode;
+  });
 
   ipcMain.handle('beecode:policy-get', () => deps.supervisor.request('policy.get', {}));
 

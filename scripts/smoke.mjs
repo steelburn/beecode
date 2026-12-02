@@ -463,6 +463,23 @@ const luminance = (color) => {
   const [r, g, b] = match[1].split(',').map((part) => Number(part.trim()) / 255);
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
+
+// The window paints its own surface before the page does, so the host colour has to follow
+// the scheme too. It arrives as `#rrggbb`, which the helper above cannot read.
+const hexLuminance = (color) => {
+  const match = /^#([0-9a-f]{6})$/i.exec(String(color || ''));
+  if (!match) return null;
+  const [r, g, b] = [0, 2, 4].map((at) => parseInt(match[1].slice(at, at + 2), 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const windowSamples = report.dom?.windowBackground ?? [];
+const windowSample = (theme) => windowSamples.find((sample) => sample.theme === theme);
+const windowBgOk =
+  Array.isArray(windowSamples) &&
+  windowSamples.length === 3 &&
+  windowSamples.every((sample) => sample.colour === sample.expected) &&
+  (hexLuminance(windowSample('light')?.colour) ?? 0) > 0.5 &&
+  (hexLuminance(windowSample('dark')?.colour) ?? 1) < 0.5;
 const surfaceOk =
   Array.isArray(theme.surfaces) &&
   theme.surfaces.length > 0 &&
@@ -488,6 +505,7 @@ const ok =
   report.dom?.errors?.length === 0 &&
   themeOk &&
   surfaceOk &&
+  windowBgOk &&
   modelPickerOk &&
   markdownOk &&
   columnsOk &&
@@ -516,6 +534,10 @@ const ok =
 if (!themeOk) console.error(`[smoke] colour scheme check failed: ${JSON.stringify(theme)}`);
 if (!surfaceOk)
   console.error(`[smoke] floating surface check failed: ${JSON.stringify(theme.surfaces)}`);
+// A window created with a fixed dark background flashes on a light desktop; the host has to
+// paint the scheme the page is actually using.
+if (!windowBgOk)
+  console.error(`[smoke] window background check failed: ${JSON.stringify(windowSamples)}`);
 if (!modelPickerOk)
   console.error(`[smoke] model picker check failed: ${JSON.stringify(modelPicker)}`);
 if (!columnsOk) console.error(`[smoke] side column check failed: ${JSON.stringify(columns)}`);

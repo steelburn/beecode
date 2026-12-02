@@ -11,17 +11,13 @@
  * and it is re-resolved when the OS flips while the window is open.
  */
 
-export type ThemeMode = 'system' | 'light' | 'dark';
-export type ResolvedTheme = 'light' | 'dark';
+import { THEME_MODES, isThemeMode, resolveThemeMode } from '../shared/theme';
+import type { ResolvedTheme, ThemeMode } from '../shared/theme';
+
+export { THEME_MODES, isThemeMode, resolveThemeMode };
+export type { ResolvedTheme, ThemeMode };
 
 export const THEME_KEY = 'beecode.theme';
-
-/** Cycle order of the toggle button. */
-export const THEME_MODES: ThemeMode[] = ['system', 'light', 'dark'];
-
-export function isThemeMode(value: unknown): value is ThemeMode {
-  return value === 'system' || value === 'light' || value === 'dark';
-}
 
 /** Stored mode, or "system" for a fresh install or an unreadable store. */
 export function readThemeMode(): ThemeMode {
@@ -45,11 +41,6 @@ export function writeThemeMode(mode: ThemeMode): void {
 export function nextThemeMode(mode: ThemeMode): ThemeMode {
   const index = THEME_MODES.indexOf(mode);
   return THEME_MODES[(index + 1) % THEME_MODES.length];
-}
-
-export function resolveThemeMode(mode: ThemeMode, systemPrefersDark: boolean): ResolvedTheme {
-  if (mode === 'light' || mode === 'dark') return mode;
-  return systemPrefersDark ? 'dark' : 'light';
 }
 
 export function themeLabel(mode: ThemeMode): string {

@@ -404,6 +404,9 @@ let dockModeBeforeTab: DockMode = 'normal';
 function paintTheme(): void {
   const mode = readThemeMode();
   const theme = applyThemeMode(mode);
+  // The page is painted; the window behind it is not. Mirroring the choice lets the host
+  // repaint that surface now and remember it for the next launch.
+  void window.beeCode.themeMode(mode).catch(() => undefined);
   els.themeToggle.textContent = themeIcon(mode);
   els.themeToggle.dataset.theme = theme;
   els.themeToggle.setAttribute('aria-label', `Colour scheme: ${themeLabel(mode)}`);

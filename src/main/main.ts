@@ -1,6 +1,8 @@
-import { app, BrowserWindow, dialog, globalShortcut, Menu, nativeImage, net, protocol, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, Menu, nativeImage, nativeTheme, net, protocol, shell, Tray } from 'electron';
+import { WINDOW_BACKGROUND } from '../shared/theme';
 import { UPDATE_CHECK_INTERVAL_MS, RELEASES_PAGE_URL, UPDATE_REPO, formatUpdateSize, updateDownloadUrl, updateNotice } from '../shared/update';
 import { UpdateChecker, githubJsonFetcher } from './updateCheck';
+import { WindowTheme } from './windowTheme';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { basename, dirname, extname, join, relative, resolve, isAbsolute } from 'node:path';
@@ -50,6 +52,21 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let mainWindow: BrowserWindow | null = null;
+
+/**
+ * The colour-scheme choice, as the host remembers it.
+ *
+ * The renderer owns the choice — it is the one that paints the page — but it cannot reach
+ * the window that exists before the page does. So the choice is mirrored to a file and read
+ * back here, before the first window is created: that is what stops a light desktop opening
+ * a dark window and flashing for the whole first paint. Module scope, because `showWindow()`
+ * can recreate the window at any time after boot.
+ */
+const windowTheme = new WindowTheme({
+  statePath: join(beeCodeHome(), 'window-theme.json'),
+  systemPrefersDark: () => nativeTheme.shouldUseDarkColors,
+});
+
 /** The sandboxed page a *live* slate runs in — the only web contents a slate owns. */
 let slateLiveHost: SlateLiveHost | null = null;
 let tray: Tray | null = null;
@@ -190,6 +207,11 @@ async function bootstrap(): Promise<void> {
     quiet: isSmoke,
   });
 
+  // Decided before any window exists: the surface a BrowserWindow paints comes from here,
+  // and native chrome — title bar, dialogs, scrollbars — follows `themeSource`, not tokens.
+  await windowTheme.load();
+  nativeTheme.themeSource = windowTheme.mode;
+
   registerIpc({
     supervisor,
     getWindow: () => mainWindow,
@@ -197,6 +219,7 @@ async function bootstrap(): Promise<void> {
     terminal,
     updates,
     whatsNew,
+    theme: windowTheme,
     browserCommand: (command) => browserHost?.command(command),
     slateLive: (command) => {
       const host = slateLiveHost;
@@ -221,6 +244,7 @@ async function bootstrap(): Promise<void> {
     terminal,
     updates,
     whatsNew,
+    theme: windowTheme,
     restartService: async () => ({ ok: false }),
   });
 
@@ -334,7 +358,7 @@ function createWindow(): void {
     // A smoke run paints off screen with no taskbar button: it still needs a display
     // surface, it does not need to be in the user's way.
     ...(isSmoke ? { x: SMOKE_ORIGIN, y: SMOKE_ORIGIN, skipTaskbar: true } : {}),
-    backgroundColor: '#0d1016',
+    backgroundColor: windowTheme.background,
     title: 'beeCode',
     autoHideMenuBar: true,
     icon: iconPath(),
@@ -1400,6 +1424,30 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
     )) as Record<string, unknown>;
   } catch (err) {
     dom = { error: (err as Error).message };
+  }
+
+  // The page colour is only half the story: the host paints the window surface before the
+  // renderer paints anything, so a background pinned to the dark default is exactly the flash
+  // this guards against. Click through the schemes from the host side and give the window a
+  // moment to repaint — the colour is applied across a process boundary.
+  if (win && !win.isDestroyed()) {
+    const samples: { theme: string; expected: string; colour: string }[] = [];
+    for (let step = 0; step < 3; step += 1) {
+      const theme = await win.webContents
+        .executeJavaScript(
+          "(() => { document.getElementById('theme-toggle')?.click(); return document.documentElement.dataset.theme || ''; })()",
+        )
+        .catch(() => '');
+      const expected = (WINDOW_BACKGROUND as Record<string, string>)[String(theme)] ?? '';
+      const deadline = Date.now() + 2000;
+      let colour = win.getBackgroundColor().toLowerCase();
+      while (Date.now() < deadline && colour !== expected) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        colour = win.getBackgroundColor().toLowerCase();
+      }
+      samples.push({ theme: String(theme), expected, colour });
+    }
+    dom.windowBackground = samples;
   }
 
   // The probe leaves the shelf attached only when it failed half-way: detach and delete it.

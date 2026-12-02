@@ -14,6 +14,17 @@ All notable changes to beeCode will be documented in this file.
   now samples a menu in each scheme, so a surface that forgets the tokens fails the gate instead
   of showing up in a screenshot.
 
+- **A light desktop no longer opens a dark window.** The `BrowserWindow` was created with a
+  fixed `#0d1016` background, so a light machine flashed dark for the whole first paint — and
+  the renderer could not fix it, because that frame is painted before the page exists. The host
+  now keeps the colour-scheme choice in `window-theme.json` beside its other state, reads it
+  back before the first window is created, paints that surface, and points
+  `nativeTheme.themeSource` at it so the title bar and native dialogs agree with the page. The
+  renderer mirrors every change — so the file is current even when the app was last closed in
+  the other scheme — and the window is repainted the moment the toggle is used. The smoke
+  `theme` probe now clicks through the schemes and records what the *host* paints, so a window
+  background that ignores the scheme fails the gate instead of flashing on someone’s desktop.
+
 - **The release notes in the update dialog end on a whole line.** A long GitHub body was cut at a
   flat 2,000 characters, so the notes stopped mid-word ("…probes every"); `releaseNotes` in
   `src/shared/update.ts` now takes the last line that reads as *finished* — terminal punctuation,

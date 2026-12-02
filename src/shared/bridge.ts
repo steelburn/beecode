@@ -3,6 +3,7 @@ import type { SlateLiveBounds, SlateLiveState } from './slateSandbox';
 import type { TerminalApi } from './terminal';
 import type { WhatsNewView } from './changelog';
 import type { UpdateStatus } from './update';
+import type { ThemeMode } from './theme';
 import type {
   BeeCodeConfig,
   PolicyDocument,
@@ -217,6 +218,11 @@ export interface UpdateApi {
 
 export interface BeeCodeBridge {
   appInfo(): Promise<AppInfo>;
+  /**
+   * Mirror the colour-scheme choice into the host, which paints the window *before* this page
+   * exists — the next launch then opens in this scheme instead of flashing the default.
+   */
+  themeMode(mode: ThemeMode): Promise<ThemeMode>;
   serviceStatus(): Promise<ServiceStatusPayload>;
   restartService(): Promise<{ ok: boolean }>;
   invoke<M extends RpcMethod>(method: M, params: RpcRequests[M]['params']): Promise<RpcRequests[M]['result']>;
