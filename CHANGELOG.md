@@ -8,6 +8,8 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-03
+
 ### Added
 
 - **Installing a gallery MCP server is a wizard that ends in a handshake, not a click.** An
@@ -29,49 +31,6 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   a server instead of writing back a config snapshot it read before that server existed. The
   wizard's failure step offers "Remove it" as well. (`src/service/service.ts`,
   `src/renderer/panels.ts`; one service test.)
-
-### Changed
-
-- **A gallery MCP install reports what the server did.** `gallery.install` now verifies the
-  server it just added before returning, so the panel's note says how many tools answered — or
-  why the server never started — instead of only naming it.
-
-### Fixed
-
-- **A tool that is installed but off the app's PATH is found again.** Explorer hands every
-  application the `PATH` it captured at logon, so `uv`/`uvx` installed afterwards — and with it
-  every Python MCP server that starts with `uvx` — was invisible to a desktop session that a
-  terminal had found it in minutes earlier. The persisted user `PATH` (`HKCU\Environment`) and
-  the machine-wide one are now merged into the lookup and passed to the children, alongside uv's
-  own shim folders (`~/.local/bin`, `~/.cargo/bin`, the WinGet links).
-  (`src/service/executables.ts`; one offline test.)
-- **A start that failed names the program it could not find.** `failed to start "uvx": spawn
-  uvx ENOENT` reads like a bad argument; the wizard now says `uvx` could not be found, what
-  installs it (`uv`, `astral.sh/uv`) and that the folder holding it is missing from the app
-  PATH. (`src/shared/mcpSetup.ts`, `src/service/mcp/client.ts`; 3 offline tests.)
-
-- **A gallery page's stand-in argument is caught before the install, not after it.** The git MCP
-  page passes `--repository path/to/git/repo`: the server starts, prints that literal path and
-  exits, and the definition stayed in the list as if it worked. The review step now lists every
-  argument that is still a page stand-in (`path/to/…`, `<YOUR_DIR>`, `...`) with a field beside
-  it and refuses to install while a certain one remains; the verify advice names a path that does
-  not exist instead of blaming the command. A real folder that happens to be called `repo` only
-  prompts. (`src/shared/mcpSetup.ts`; 2 new offline tests.)
-- **The server a wizard just added is no longer an orphan card.** `mcp.add` writes the config
-  behind the renderer, which then re-rendered from its old snapshot: the card said "not in
-  config.json" and offered neither edit nor Remove. The wizard's refresh now re-reads
-  `config.get` too, so it lands as an ordinary editable card.
-
-- **Two installs in a row no longer double every MCP tool.** `McpManager.reload()` was
-  re-entrant: with two installs back to back the second `stop()` dropped the first batch while
-  its `initialize` was still in flight, so the server bound its catalogue twice — a 25-tool
-  server reported `tools: 50` and the duplicates carried `_2` names, which the agent then saw
-  as two different tools. Connects and reconnects now run one at a time.
-  (`src/service/mcp/manager.ts`; one regression test over the real stdio fixture.)
-
-## [0.1.8] - 2026-12-03
-
-### Added
 
 - **The gallery installs npx-shaped entries on our side.** The first cut could only install
   a skill whose `SKILL.md` sat at `<slug>/SKILL.md` in its repo, which is 2 of the 200 listed
@@ -203,6 +162,10 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Changed
 
+- **A gallery MCP install reports what the server did.** `gallery.install` now verifies the
+  server it just added before returning, so the panel's note says how many tools answered — or
+  why the server never started — instead of only naming it.
+
 - **A gallery collection asks before it seeds a pack.** A collection entry — the pages that
   "install as a plugin, so there is no single SKILL.md to download" — installed every member it
   links on one click, and those packs are large: 43 skills for `marketing-skills`, 74 for
@@ -311,6 +274,37 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   tool is listed there.
 
 ### Fixed
+
+- **A tool that is installed but off the app's PATH is found again.** Explorer hands every
+  application the `PATH` it captured at logon, so `uv`/`uvx` installed afterwards — and with it
+  every Python MCP server that starts with `uvx` — was invisible to a desktop session that a
+  terminal had found it in minutes earlier. The persisted user `PATH` (`HKCU\Environment`) and
+  the machine-wide one are now merged into the lookup and passed to the children, alongside uv's
+  own shim folders (`~/.local/bin`, `~/.cargo/bin`, the WinGet links).
+  (`src/service/executables.ts`; one offline test.)
+- **A start that failed names the program it could not find.** `failed to start "uvx": spawn
+  uvx ENOENT` reads like a bad argument; the wizard now says `uvx` could not be found, what
+  installs it (`uv`, `astral.sh/uv`) and that the folder holding it is missing from the app
+  PATH. (`src/shared/mcpSetup.ts`, `src/service/mcp/client.ts`; 3 offline tests.)
+
+- **A gallery page's stand-in argument is caught before the install, not after it.** The git MCP
+  page passes `--repository path/to/git/repo`: the server starts, prints that literal path and
+  exits, and the definition stayed in the list as if it worked. The review step now lists every
+  argument that is still a page stand-in (`path/to/…`, `<YOUR_DIR>`, `...`) with a field beside
+  it and refuses to install while a certain one remains; the verify advice names a path that does
+  not exist instead of blaming the command. A real folder that happens to be called `repo` only
+  prompts. (`src/shared/mcpSetup.ts`; 2 new offline tests.)
+- **The server a wizard just added is no longer an orphan card.** `mcp.add` writes the config
+  behind the renderer, which then re-rendered from its old snapshot: the card said "not in
+  config.json" and offered neither edit nor Remove. The wizard's refresh now re-reads
+  `config.get` too, so it lands as an ordinary editable card.
+
+- **Two installs in a row no longer double every MCP tool.** `McpManager.reload()` was
+  re-entrant: with two installs back to back the second `stop()` dropped the first batch while
+  its `initialize` was still in flight, so the server bound its catalogue twice — a 25-tool
+  server reported `tools: 50` and the duplicates carried `_2` names, which the agent then saw
+  as two different tools. Connects and reconnects now run one at a time.
+  (`src/service/mcp/manager.ts`; one regression test over the real stdio fixture.)
 
 - **The session bar drops words instead of overlapping them.** The mode and model fields kept
   their labels at `flex-shrink: 0` while the field around them was allowed to collapse to
