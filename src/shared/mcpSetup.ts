@@ -68,6 +68,50 @@ export function uniqueServerName(base: string, taken: Iterable<string>): string 
   return `${base}-${Date.now()}`;
 }
 
+/**
+ * The command a failed *start* names, when the start itself is what failed.
+ *
+ * `spawn uvx ENOENT` on Windows means "no such program", not "no such file": the definition is
+ * fine and the tool is absent or off the PATH this process was handed.
+ */
+export function missingCommand(result: { error?: string; stderr?: string[] }): string | undefined {
+  const said = [result.error ?? '', ...(result.stderr ?? [])].join('\n');
+  if (!/ENOENT|not recognized as an internal|command not found/i.test(said)) return undefined;
+  return /failed to start "([^"]+)"/i.exec(said)?.[1] ?? undefined;
+}
+
+/** Where the runner behind a missing command comes from, phrased as the next thing to do. */
+const COMMAND_HINTS: Record<string, string> = {
+  node: 'Install Node.js',
+  npm: 'Install Node.js — npm ships with it',
+  npx: 'Install Node.js — npx ships with it',
+  uv: 'Install uv (astral.sh/uv)',
+  uvx: 'Install uv (astral.sh/uv) — uvx ships with it',
+  pipx: 'Install pipx',
+  python: 'Install Python or point the definition at an interpreter',
+  python3: 'Install Python or point the definition at an interpreter',
+  docker: 'Start Docker Desktop — the `docker` command comes with it',
+  deno: 'Install Deno',
+  bun: 'Install Bun',
+};
+
+export function commandHint(command: string): string | undefined {
+  const base = command.trim().replace(/\.(?:exe|cmd|bat|com)$/i, '').toLowerCase();
+  return COMMAND_HINTS[base];
+}
+
+/**
+ * A `spawn` failure, said in terms the user can act on.
+ *
+ * The raw text (`failed to start "uvx": spawn uvx ENOENT`) reads like a missing argument to most
+ * people; on Windows that ENOENT always means the program itself was not found.
+ */
+export function startFailure(command: string, message: string): string {
+  const base = `failed to start "${command}": ${message}`;
+  if (!/ENOENT/.test(message)) return base;
+  return `${base} — no executable named "${command}" is on the app PATH or in the usual install folders`;
+}
+
 /** The one line under the wizard's result, keyed off what the child actually said. */
 export function verifyAdvice(result: McpVerifyResult): string {
   if (result.ok) {
@@ -80,7 +124,12 @@ export function verifyAdvice(result: McpVerifyResult): string {
   if (/does not exist|no such (?:file|directory)|not a directory/i.test(said)) {
     return 'an argument names a path that does not exist — a gallery page prints a stand-in like `path/to/repo` there, so review the command and put the real path in';
   }
-  if (/ENOENT|not recognized|no such file|cannot find/i.test(said)) {
+  const missing = missingCommand(result);
+  if (missing) {
+    const hint = commandHint(missing) ?? `install it`;
+    return `${missing} could not be found. ${hint}. If it is installed, the folder holding it is missing from the app PATH.`;
+  }
+  if (/not recognized|no such file|cannot find/i.test(said)) {
     return 'the command could not be started — install it, or put an absolute path in the definition';
   }
   if (/EACCES|EPERM|permission denied/i.test(said)) {

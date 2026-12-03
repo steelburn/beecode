@@ -38,6 +38,18 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **A tool that is installed but off the app's PATH is found again.** Explorer hands every
+  application the `PATH` it captured at logon, so `uv`/`uvx` installed afterwards — and with it
+  every Python MCP server that starts with `uvx` — was invisible to a desktop session that a
+  terminal had found it in minutes earlier. The persisted user `PATH` (`HKCU\Environment`) and
+  the machine-wide one are now merged into the lookup and passed to the children, alongside uv's
+  own shim folders (`~/.local/bin`, `~/.cargo/bin`, the WinGet links).
+  (`src/service/executables.ts`; one offline test.)
+- **A start that failed names the program it could not find.** `failed to start "uvx": spawn
+  uvx ENOENT` reads like a bad argument; the wizard now says `uvx` could not be found, what
+  installs it (`uv`, `astral.sh/uv`) and that the folder holding it is missing from the app
+  PATH. (`src/shared/mcpSetup.ts`, `src/service/mcp/client.ts`; 3 offline tests.)
+
 - **A gallery page's stand-in argument is caught before the install, not after it.** The git MCP
   page passes `--repository path/to/git/repo`: the server starts, prints that literal path and
   exits, and the definition stayed in the list as if it worked. The review step now lists every

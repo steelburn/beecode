@@ -3,6 +3,7 @@ import type { McpServerConfig } from '../../shared/protocol';
 import type { Logger } from '../logger';
 import { serviceVersion } from '../version';
 import { findExecutable, spawnSpec } from '../executables';
+import { startFailure } from '../../shared/mcpSetup';
 import { childEnvironment } from '../python';
 
 /** Protocol revision this client implements. */
@@ -187,7 +188,7 @@ export class McpClient {
     });
     this.child = child;
 
-    child.on('error', (err) => this.failAll(new Error(`failed to start "${command}": ${err.message}`)));
+    child.on('error', (err) => this.failAll(new Error(startFailure(command, err.message))));
     child.on('exit', (code, signal) => {
       if (this.closed) return;
       this.failAll(new Error(`server exited (code ${code ?? 'null'}${signal ? `, signal ${signal}` : ''})`));

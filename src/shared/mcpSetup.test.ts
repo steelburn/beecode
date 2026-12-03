@@ -2,12 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { McpVerifyResult } from './protocol';
 import {
+  commandHint,
   applyArgEdits,
   describeServer,
   isPlaceholderEnvValue,
+  missingCommand,
   placeholderArgs,
   serverNameFrom,
   serverNameFromCommand,
+  startFailure,
   uniqueServerName,
   unresolvedEnvKeys,
   verifyAdvice,
@@ -95,7 +98,7 @@ test('verifyAdvice turns a failure into the next thing to try', () => {
         stderr: ['spawn npx ENOENT'],
       }),
     ),
-    /could not be started/,
+    /npx could not be found/,
   );
   assert.match(
     verifyAdvice(verified({ error: 'server exited (code 1)', stderr: ['Error: GITHUB_TOKEN is not set'] })),
@@ -136,4 +139,43 @@ test('placeholderArgs finds the arguments a page left as stand-ins', () => {
 test('applyArgEdits replaces only the positions the user filled in', () => {
   assert.deepEqual(applyArgEdits(['a', 'path/to/repo', 'c'], { 1: 'D:\\work' }), ['a', 'D:\\work', 'c']);
   assert.deepEqual(applyArgEdits(undefined, { 0: 'x' }), []);
+});
+test('a spawn ENOENT names the missing runner and what installs it', () => {
+  const result: McpVerifyResult = {
+    name: 'git',
+    ok: false,
+    state: 'error',
+    tools: [],
+    stderr: [],
+    durationMs: 90,
+    error: 'failed to start "uvx": spawn uvx ENOENT',
+  };
+  assert.equal(missingCommand(result), 'uvx');
+  assert.match(commandHint('uvx') ?? '', /astral\.sh\/uv/);
+  const advice = verifyAdvice(result);
+  assert.match(advice, /^uvx could not be found\./);
+  assert.match(advice, /astral\.sh\/uv/);
+  assert.match(advice, /missing from the app PATH/);
+});
+
+test('a start failure keeps the raw message but says ENOENT means no such program', () => {
+  const wrapped = startFailure('uvx', 'spawn uvx ENOENT');
+  assert.match(wrapped, /^failed to start "uvx": spawn uvx ENOENT/);
+  assert.match(wrapped, /no executable named "uvx"/);
+  // Any other spawn error is left to speak for itself.
+  assert.equal(startFailure('uvx', 'EACCES'), 'failed to start "uvx": EACCES');
+});
+
+test('an unknown runner still gets actionable advice', () => {
+  const advice = verifyAdvice({
+    name: 'x',
+    ok: false,
+    state: 'error',
+    tools: [],
+    stderr: [],
+    durationMs: 5,
+    error: 'failed to start "hermes-thing": spawn hermes-thing ENOENT',
+  });
+  assert.match(advice, /^hermes-thing could not be found\./);
+  assert.equal(commandHint('uvx.cmd'), commandHint('uvx'));
 });

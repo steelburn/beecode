@@ -3,7 +3,15 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, test } from 'node:test';
-import { findExecutable, hasExecutable, osInstallDirs, resetExecutableCache, searchDirs, spawnSpec } from './executables';
+import {
+  findExecutable,
+  hasExecutable,
+  osInstallDirs,
+  resetExecutableCache,
+  searchDirs,
+  spawnSpec,
+  splitRegistryPath,
+} from './executables';
 
 /**
  * The resolver exists because a packaged app inherits a truncated PATH. These tests pin the
@@ -99,4 +107,22 @@ test('spawnSpec routes a Windows .cmd shim through cmd.exe', () => {
 test('spawnSpec leaves a real executable and a non-Windows command alone', () => {
   assert.deepEqual(spawnSpec('C:\\tools\\node.exe', ['x'], 'win32'), { file: 'C:\\tools\\node.exe', args: ['x'] });
   assert.deepEqual(spawnSpec('/usr/bin/npx', ['x'], 'linux'), { file: '/usr/bin/npx', args: ['x'] });
+});
+test('splitRegistryPath reads the persisted user PATH and expands %VARS%', () => {
+  const persisted =
+    'C:\\Tools' + delimiter + '%BEECODE_TEST_UV_HOME%' + delimiter + 'C:\\Program Files\\Git';
+  const output = '\r\n    HKEY_CURRENT_USER\\Environment\r\n    Path    REG_EXPAND_SZ    ' + persisted + '\r\n';
+  process.env.BEECODE_TEST_UV_HOME = 'C:\\Users\\me\\AppData\\Local\\hermes\\bin';
+  try {
+    assert.deepEqual(splitRegistryPath(output), [
+      'C:\\Tools',
+      'C:\\Users\\me\\AppData\\Local\\hermes\\bin',
+      'C:\\Program Files\\Git',
+    ]);
+  } finally {
+    delete process.env.BEECODE_TEST_UV_HOME;
+  }
+  // Nothing to read is an empty list, never a throw.
+  assert.deepEqual(splitRegistryPath(''), []);
+  assert.deepEqual(splitRegistryPath('    Other    REG_SZ    x'), []);
 });

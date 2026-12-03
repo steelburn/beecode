@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { accessSync, constants, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, isAbsolute, join, resolve } from 'node:path';
@@ -20,11 +21,13 @@ const WIN_EXE_EXT_DEFAULT = ['.exe', '.cmd', '.bat', '.com'];
 /** Directories that hold a Python interpreter, so `findExecutable('python')` sees installs off PATH. */
 let cachedSearchDirs: string[] | undefined;
 let cachedPathKey: string | undefined;
+let cachedPersistedPath: string[] | undefined;
 
 /** Drop the memoized directory lists. Tests and long-lived processes call this. */
 export function resetExecutableCache(): void {
   cachedSearchDirs = undefined;
   cachedPathKey = undefined;
+  cachedPersistedPath = undefined;
 }
 
 function unique(dirs: readonly string[]): string[] {
@@ -57,6 +60,57 @@ function exists(dir: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * The user PATH as *persisted*, not the copy this process inherited.
+ *
+ * Explorer hands every application the `PATH` it captured at logon, so a tool the user put on
+ * `PATH` afterwards — a fresh `uv`/`uvx`, a new nvm shim folder, pipx — is invisible to a
+ * desktop app while a terminal started later finds it. Reading the registry once closes that gap
+ * for every command this app starts (MCP servers, skills, agents), not just Python.
+ */
+export function persistedPathDirs(): string[] {
+  if (process.platform !== 'win32') return [];
+  if (cachedPersistedPath) return cachedPersistedPath;
+  cachedPersistedPath = unique([
+    ...registryPath('HKCU\\Environment'),
+    ...registryPath('HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment'),
+  ]);
+  return cachedPersistedPath;
+}
+
+function registryPath(key: string): string[] {
+  try {
+    const result = spawnSync('reg', ['query', key, '/v', 'Path'], {
+      encoding: 'utf8',
+      timeout: 4000,
+      windowsHide: true,
+    });
+    if (result.status !== 0 || !result.stdout) return [];
+    return splitRegistryPath(result.stdout);
+  } catch {
+    // `reg` is always there on Windows, but a policy-locked hive must not break a lookup.
+    return [];
+  }
+}
+
+/** The `Path` value out of `reg query` output, `%VARS%` expanded as the shell would. */
+export function splitRegistryPath(output: string): string[] {
+  const line = output
+    .split(/\r?\n/)
+    .find((entry) => /\bPath\b\s+REG_(?:EXPAND_)?SZ/i.test(entry));
+  if (!line) return [];
+  const value = line.replace(/^.*?REG_(?:EXPAND_)?SZ\s+/i, '').trim();
+  if (!value) return [];
+  const expanded = value.replace(/%([^%]+)%/g, (match, name: string) => {
+    const fromEnv = process.env[name] ?? process.env[name.toUpperCase()];
+    return fromEnv ?? match;
+  });
+  return expanded
+    .split(delimiter)
+    .map((dir) => dir.trim())
+    .filter(Boolean);
 }
 
 /** `PATH` entries in order, without blanks or duplicates. */
@@ -100,6 +154,11 @@ export function osInstallDirs(): string[] {
       join(home, 'scoop', 'shims'),
       join(programData, 'chocolatey', 'bin'),
       join(home, '.local', 'bin'),
+      // `uv`/`uvx` start most Python MCP servers: its own installer uses `~/.local/bin`, the
+      // cargo, pipx-adjacent and hermes toolchains keep their shims in these.
+      join(home, '.cargo', 'bin'),
+      join(home, 'AppData', 'Local', 'hermes', 'bin'),
+      join(home, 'AppData', 'Local', 'Microsoft', 'WinGet', 'Links'),
       join(home, 'AppData', 'Local', 'Microsoft', 'WindowsApps'),
     );
 
@@ -144,6 +203,10 @@ export function osInstallDirs(): string[] {
       for (const entry of safeReaddir(root)) dirs.push(join(root, entry, 'bin'));
     }
   }
+
+  // The persisted user PATH last: the inherited one wins, so a deliberately stale session is
+  // still honoured, but a tool installed after logon is not lost.
+  dirs.push(...persistedPathDirs());
 
   return unique(dirs.filter(exists));
 }
