@@ -426,7 +426,7 @@ export function renderPermissions(
         }),
         h('p', {
           class: 'sub',
-          text: `Driver: ${config.desktop.driver} · workspace: ${config.agent.workingDir}`,
+          text: `Driver: ${config.desktop.driver} · working dir: ${config.agent.workingDir}`,
         }),
         toggle('Let beeCode move the mouse and type', config.desktop.allowInput, (checked) => {
           if (!cb.saveConfig) return;
@@ -2033,8 +2033,14 @@ function settingsInput(
   return input;
 }
 
-function settingsField(label: string, control: HTMLElement): HTMLElement {
-  return h('label', { class: 'settings-field' }, h('span', { text: label }), control);
+function settingsField(label: string, control: HTMLElement, help?: string): HTMLElement {
+  return h(
+    'label',
+    { class: 'settings-field' },
+    h('span', { text: label }),
+    control,
+    help ? h('span', { class: 'settings-help', text: help }) : undefined,
+  );
 }
 
 function uniqueModelId(models: ModelPreset[], seed: string): string {
@@ -2156,15 +2162,16 @@ function renderConfigCards(draft: BeeCodeConfig, note: Note, cb: PanelCallbacks)
       ),
     ),
     settingsField(
-      'Working directory',
+      'Agent working directory',
       settingsText(
         draft.agent.workingDir,
         (next) => {
           draft.agent.workingDir = next;
           touch();
         },
-        draft.workspace.root || 'uses the workspace folder',
+        'empty: follows the workspace folder',
       ),
+      'Empty follows the workspace folder. An explicit folder is a second permitted root and survives a switch.',
     ),
   );
 

@@ -531,3 +531,61 @@ test('background service answers JSON-RPC over loopback HTTP', async () => {
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('a pinned agent working directory survives a workspace switch', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'beecode-pin-home-'));
+  const pinned = join(home, 'pinned');
+  const first = join(home, 'first');
+  const second = join(home, 'second');
+  for (const dir of [pinned, first, second]) await mkdir(dir, { recursive: true });
+
+  // A skill in each folder, so `skill.list` says which folder was scanned.
+  const folders: Array<[string, string]> = [
+    [pinned, 'pinned-skill'],
+    [second, 'second-skill'],
+  ];
+  for (const [dir, name] of folders) {
+    const skillDir = join(dir, '.beecode', 'skills', name);
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(
+      join(skillDir, 'SKILL.md'),
+      ['---', `name: ${name}`, `description: ${name}`, '---', '', `# ${name}`, ''].join('\n'),
+      'utf8',
+    );
+  }
+
+  await writeFile(
+    join(home, 'config.json'),
+    JSON.stringify({
+      version: 1,
+      defaultModelId: 'claude-sonnet',
+      desktop: { enabled: false, driver: 'mock' },
+      workspace: { root: first, recent: [] },
+      agent: { defaultMode: 'ask', maxSteps: 4, autoApproveTools: [], workingDir: pinned },
+    }),
+    'utf8',
+  );
+
+  const previousHome = process.env.BEECODE_HOME;
+  process.env.BEECODE_HOME = home;
+  const { BeeCodeService } = await import('./service');
+  // No `workspace` option: passing one overwrites the workingDir this test is about.
+  const service = await BeeCodeService.create({ transport: 'http', version: 'test' });
+  try {
+    const moved = (await service.handle('workspace.set', { path: second })) as WorkspaceState;
+    assert.equal(moved.root, second);
+
+    // An explicit agent.workingDir is the user's choice: the switch must not drag it along.
+    const config = (await service.handle('config.get', {})) as { agent: { workingDir: string } };
+    assert.equal(config.agent.workingDir, pinned);
+
+    // ...and the skills that count are the pinned folder's, not the new root's.
+    const listed = (await service.handle('skill.list', {})) as SkillListResult;
+    assert.deepEqual(listed.skills.map((skill) => skill.name), ['pinned-skill']);
+  } finally {
+    await service.shutdown();
+    if (previousHome === undefined) delete process.env.BEECODE_HOME;
+    else process.env.BEECODE_HOME = previousHome;
+    await rm(home, { recursive: true, force: true });
+  }
+});

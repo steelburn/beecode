@@ -28,6 +28,19 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   sets, so documents lighten and darken with the app. (`src/renderer/docTabs.ts`,
   `src/renderer/mainArea.ts`, `src/renderer/styles.css`, `scripts/smoke.mjs`.)
 
+- **Settings calls `agent.workingDir` the *agent working directory* and says what an empty
+  field means.** The field read as a synonym for the workspace folder, and the Desktop-control
+  summary printed the same value as `workspace: …` — two names for one folder, with no hint
+  that an empty field follows the workspace root or that an explicit one outlives a workspace
+  switch. It now carries that sentence under it.
+
+### Fixed
+
+- **A pinned agent working directory is no longer lost on a workspace switch.** `workspace.set`
+  scanned the folder it had just moved to, while startup scans `agent.workingDir` for skills,
+  so with an explicit working directory the two disagreed until the next skill lookup. The
+  switch now scans the folder the agent actually works in.
+
 ## [0.1.8] - 2026-12-03
 
 ### Added

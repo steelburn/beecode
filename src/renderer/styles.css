@@ -876,6 +876,7 @@ body.drag-files-over-composer .composer { background: var(--bg-warn-soft); }
 .settings-radio-input { accent-color: var(--accent); }
 .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 8px; }
 .settings-field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--text-faint); }
+.settings-field .settings-help { line-height: 1.45; }
 .settings-input {
   width: 100%;
   box-sizing: border-box;

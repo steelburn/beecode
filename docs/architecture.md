@@ -278,8 +278,8 @@ Set `BEECODE_HOME` to relocate all of it (the tests do this).
 `normalizeConfig` first: the sandboxed renderer's payload is untrusted, and an empty model
 list, a duplicate preset id or a dangling `defaultModelId` would otherwise leave the agent
 loop with no usable model. The normalised config becomes the live one immediately — model
-selection for the next session, `agent.workingDir` as the filesystem policy root — so no
-service restart is needed.
+selection for the next session, `agent.workingDir` (falling back to `workspace.root`) as the
+filesystem policy root — so no service restart is needed.
 
 ## Failure behaviour
 

@@ -183,9 +183,10 @@ action to be allowed for that app, exactly like `click` and `invoke`.
 
 ## Filesystem
 
-`workspaceOnly: true` confines read/write to the session workspace
-(`agent.workingDir`) plus `allowedRoots`. `writable: false` blocks all writes. Paths are
-resolved before comparison, so `..` escapes are rejected.
+`workspaceOnly: true` confines read/write to the permitted roots: the session workspace,
+`agent.workingDir` — which falls back to `workspace.root`, so normally the same folder — and
+any `allowedRoots`. `writable: false` blocks all writes. Paths are resolved before comparison,
+so `..` escapes are rejected.
 
 The mutating file tools are `fs_write`, `fs_mkdir`, `fs_delete`, `fs_move` and
 `fs_redact_image`. A move is

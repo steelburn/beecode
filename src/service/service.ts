@@ -1514,7 +1514,9 @@ export class BeeCodeService {
     }
     await this.persistConfig();
     this.syncPolicyRoots();
-    await this.scanSkills(dir);
+    // Scan the folder the agent works in, not the root it just moved to: an explicit
+    // agent.workingDir survives the switch above, and startup scans that same folder.
+    await this.scanSkills(this.config.agent.workingDir);
     this.emit({ type: 'service.health', payload: this.health() });
     this.log.info('workspace set', { root: dir });
     return this.workspaceState();

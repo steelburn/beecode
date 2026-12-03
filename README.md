@@ -99,7 +99,7 @@ sections: **General**, **Tools**, **Permissions**, **MCP & skills** and **Schedu
 | **API key** (write-only) | paste the key to store it in `~/.beecode/secrets.json`; a blank field keeps the stored key, and the card shows whether one is set |
 | `default` radio | the preset a new session starts with |
 | Add model / Remove | extra presets; the service refuses a save that would leave none |
-| Working directory + Browse… | where new sessions start and the boundary the file tools cannot leave |
+| Agent working directory | where new sessions start; empty follows the workspace folder, and an explicit folder becomes a second permitted root that survives a switch |
 
 Saving goes through `config.set`, so the service — not the renderer — decides what is
 acceptable: ids are trimmed and de-duplicated, a trailing slash is stripped from the Base
