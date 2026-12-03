@@ -59,6 +59,8 @@ curl -s -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:4870/events
 | `workspace.set` | `{ path }` | `WorkspaceState` |
 | `workspace.forget` | `{ path }` | `WorkspaceState` |
 | `knowledge.add` | `{ path, label? }` | `WorkspaceState` |
+| `knowledge.addSource` | `{ kind, url, label?, ref?, username?, password? }` | `WorkspaceState` — mirrors a `url` / `webdav` / `git` location, then attaches the mirror |
+| `knowledge.sync` | `{ path? }` | `WorkspaceState` — re-mirrors one source, or all of them |
 | `knowledge.remove` | `{ path }` | `WorkspaceState` |
 | `knowledge.rename` | `{ path, label }` | `WorkspaceState` |
 | `knowledge.mkdir` | `{ path, name }` | `{ path }` |
@@ -161,6 +163,35 @@ Neither is reachable as an agent tool: they are service RPCs, so the agent canno
 write around the denial. The agent is told the roots exist in its system prompt
 (`KNOWLEDGE FOLDERS (read-only)`), so a denial is not mistaken for a permission bug and
 retried from another angle.
+
+### Remote knowledge sources
+
+A knowledge entry may also be the **local mirror of a remote location**. `knowledge.addSource`
+takes a `kind` of `url`, `webdav` or `git` plus its `url`, downloads it once, and then attaches
+the result exactly like a local folder — so policy roots, the explorer, the file tools and the
+search index all keep working on plain files.
+
+- Mirrors live under `<beeCodeHome>/knowledge-cache/<sha1(kind|url|ref)>`, never in the user's
+  own directory layout. The key is derived from the source, so renaming a source in the UI does
+  not re-download it.
+- The entry records `source`, `syncedAt`, `fileCount` and, after a failure, `syncError`. A
+  failed sync is **not** an error result: it is recorded on the entry and the previous snapshot
+  stays readable, because a snapshot that silently disappears is worse than a stale one.
+- Content is built in a staging folder and swapped in only when complete, so an offline server
+  or a bad ref can never truncate the copy the agent is reading.
+- A `webdav` password never reaches `config.json`: it is stored in `knowledge-secrets.json`
+  keyed by the mirror path, and only the presence of `source.username` is echoed back.
+- `knowledge.mkdir` and `knowledge.copy` refuse a path inside a mirror — it is replaced on the
+  next sync, so anything written there would vanish without a trace.
+- `knowledge.remove` deletes the mirror (a copy beeCode made), and only when the path sits under
+  the knowledge cache root.
+- Caps: 64 MB and 4000 files per mirror, a 30 s request timeout, WebDAV walks one level per
+  `PROPFIND` request and refuses hrefs that resolve outside the collection root.
+
+`git` needs the `git` executable on `PATH` (`GIT_TERMINAL_PROMPT=0`, so a private repository
+fails instead of blocking on a credential prompt); the clone is shallow and `.git` is dropped
+afterwards. `url` sources mirror a single page or file — HTML is stored as Markdown with a
+`Source:` line naming the origin.
 
 Every one of these calls returns the new `WorkspaceState`, and the service also pushes it as
 a `workspace.state` event, so a panel — or a second window — repaints without asking.

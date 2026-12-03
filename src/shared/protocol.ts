@@ -459,6 +459,29 @@ export interface SubagentConfig {
   cliAgents: CliAgentEntry[];
 }
 
+/** Remote origins a knowledge source may be mirrored from. */
+export type KnowledgeRemoteKind = 'url' | 'webdav' | 'git';
+
+/**
+ * A remote knowledge source: a location beeCode mirrors into its own cache before the
+ * agent can read it.
+ *
+ * The mirror is what keeps the rest of the product simple — policy roots, the explorer,
+ * the file tools and the search index all keep working on a plain local folder, so a
+ * remote source is nothing but a folder whose content beeCode refreshes. A WebDAV
+ * password never lands in `config.json`; it is keyed by the mirror path in the secrets
+ * file (see `SecretsStore`).
+ */
+export interface KnowledgeRemoteSource {
+  kind: KnowledgeRemoteKind;
+  /** Page/file URL (`url`), DAV collection (`webdav`) or clone URL (`git`). */
+  url: string;
+  /** `git` only: branch, tag or commit to check out; the default branch when absent. */
+  ref?: string;
+  /** `webdav` only: user name paired with the stored password. */
+  username?: string;
+}
+
 /**
  * A shared reference folder attached to the workspace.
  *
@@ -467,14 +490,26 @@ export interface SubagentConfig {
  * through an explicit user action (copy a workspace file in, or create a subfolder).
  * One workspace may reference several of them, and a folder may be shared by many
  * workspaces, which is the point: knowledge is not re-copied per project.
+ *
+ * A `source` turns the folder into the local mirror of a remote location. Its `path`
+ * then points inside beeCode's knowledge cache, the agent still only reads it, and the
+ * user refreshes it instead of editing it.
  */
 export interface KnowledgeFolder {
-  /** Absolute path of the folder root. */
+  /** Absolute path of the folder root (the mirror, for a remote source). */
   path: string;
   /** Display label; defaults to the folder name. */
   label: string;
   /** ISO timestamp of when the user added it. */
   addedAt: string;
+  /** Absent for a plain local folder. */
+  source?: KnowledgeRemoteSource;
+  /** ISO timestamp of the last successful mirror (remote sources only). */
+  syncedAt?: string;
+  /** Why the last mirror failed; the previous content is kept and still readable. */
+  syncError?: string;
+  /** Files written by the last successful mirror (remote sources only). */
+  fileCount?: number;
 }
 
 /**
@@ -1124,6 +1159,20 @@ export interface RpcRequests {
   'workspace.set': { params: { path: string }; result: WorkspaceState };
   'workspace.forget': { params: { path: string }; result: WorkspaceState };
   'knowledge.add': { params: { path: string; label?: string }; result: WorkspaceState };
+  'knowledge.addSource': {
+    params: {
+      kind: KnowledgeRemoteKind;
+      url: string;
+      label?: string;
+      ref?: string;
+      username?: string;
+      /** Write-only: kept in the secrets file, never echoed back in WorkspaceState. */
+      password?: string;
+    };
+    result: WorkspaceState;
+  };
+  /** Re-mirror one remote source, or every one when no path is given. */
+  'knowledge.sync': { params: { path?: string }; result: WorkspaceState };
   'knowledge.remove': { params: { path: string }; result: WorkspaceState };
   'knowledge.rename': { params: { path: string; label: string }; result: WorkspaceState };
   'knowledge.mkdir': { params: { path: string; name: string }; result: { path: string } };

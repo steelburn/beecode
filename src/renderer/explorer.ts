@@ -1,4 +1,4 @@
-import type { FsListing, KnowledgeFolder } from '../shared/protocol';
+import type { FsListing, KnowledgeFolder, KnowledgeRemoteKind } from '../shared/protocol';
 import { clear, h } from './dom';
 
 /**
@@ -8,6 +8,25 @@ import { clear, h } from './dom';
  * repository never lands in the UI in one go. Nothing here resolves or joins paths — the
  * service hands back absolute paths and the renderer only echoes them back.
  */
+
+/**
+ * The "add a remote source" form: what the user has typed so far.
+ *
+ * The password lives here only until the service has it; it is never read back from the
+ * workspace state.
+ */
+export interface KnowledgeSourceForm {
+  kind: KnowledgeRemoteKind;
+  url: string;
+  label: string;
+  ref: string;
+  username: string;
+  password: string;
+  /** Set while the first mirror runs, so the form cannot be submitted twice. */
+  busy?: boolean;
+  /** Why the last attempt failed. */
+  error?: string;
+}
 
 export interface ExplorerState {
   /** Directory currently listed; undefined until the first listing arrives. */
@@ -19,6 +38,8 @@ export interface ExplorerState {
   knowledge?: KnowledgeFolder[];
   /** Knowledge folder that a copy from the workspace lands in. */
   copyTarget?: string;
+  /** Open "add a URL / WebDAV / git source" form; undefined while collapsed. */
+  sourceForm?: KnowledgeSourceForm;
   /** Text typed into the "new subfolder" field, kept across re-renders. */
   newFolder?: string;
 }
@@ -45,6 +66,14 @@ export interface ExplorerCallbacks {
   createKnowledgeFolder: (path: string) => void;
   /** Copy a workspace file into the selected knowledge folder. */
   copyToKnowledge: (path: string) => void;
+  /** Open or close the form for adding a URL, WebDAV or git knowledge source. */
+  toggleKnowledgeSource: () => void;
+  /** Patch one field of that form. */
+  editKnowledgeSource: (patch: Partial<KnowledgeSourceForm>) => void;
+  /** Mirror the source described by the form and attach it. */
+  addKnowledgeSource: () => void;
+  /** Re-mirror one remote source, or every one when no path is given. */
+  syncKnowledge: (path?: string) => void;
 }
 
 export function renderExplorer(host: HTMLElement, state: ExplorerState, cb: ExplorerCallbacks): void {
@@ -162,14 +191,100 @@ export function renderExplorer(host: HTMLElement, state: ExplorerState, cb: Expl
   host.append(card);
 }
 
+/** What each remote kind is called in the add form, and what it expects as a location. */
+const SOURCE_KINDS: { kind: KnowledgeRemoteKind; label: string; hint: string }[] = [
+  { kind: 'url', label: 'URL (page or file)', hint: 'https://example.com/docs/page.html' },
+  { kind: 'webdav', label: 'WebDAV folder', hint: 'https://dav.example.com/knowledge/' },
+  { kind: 'git', label: 'git repository', hint: 'https://github.com/org/repo.git' },
+];
+
+/** One line that says how fresh a mirror is, or why it is not. */
+function syncLabel(folder: KnowledgeFolder): string {
+  const kind = folder.source?.kind ?? 'folder';
+  if (folder.syncError) return `${kind} · sync failed`;
+  const files = folder.fileCount === undefined ? '' : ` · ${folder.fileCount}f`;
+  return `${kind}${files}`;
+}
+
 /**
- * Shared knowledge folders: attached once, consulted from every workspace, and read-only for
- * the agent. Only the user writes here — attaching a folder, creating a subfolder or copying a
- * workspace file in — so those verbs live in this panel and nowhere in the tool catalogue.
+ * The "add a remote source" form.
+ *
+ * Fields appear per kind: a ref only means something to git, credentials only to WebDAV. The
+ * password is typed here and travels straight to the service, which keeps it in the secrets
+ * file — it never reaches config.json and is never echoed back in a workspace state.
+ */
+function renderSourceForm(form: KnowledgeSourceForm, cb: ExplorerCallbacks): HTMLElement {
+  const spec = SOURCE_KINDS.find((entry) => entry.kind === form.kind) ?? SOURCE_KINDS[0];
+  const kindField = h('select', {
+    class: 'explorer-source-field kind',
+    title: 'Where the knowledge comes from',
+    on: {
+      change: (event) =>
+        cb.editKnowledgeSource({ kind: (event.target as HTMLSelectElement).value as KnowledgeRemoteKind }),
+    },
+  });
+  for (const option of SOURCE_KINDS) {
+    kindField.append(h('option', { value: option.kind, text: option.label, selected: form.kind === option.kind }));
+  }
+
+  const field = (key: 'url' | 'label' | 'ref' | 'username' | 'password', placeholder: string, type = 'text') =>
+    h('input', {
+      class: 'explorer-source-field',
+      type,
+      placeholder,
+      value: form[key],
+      on: {
+        input: (event) => cb.editKnowledgeSource({ [key]: (event.target as HTMLInputElement).value }),
+      },
+    });
+
+  return h(
+    'div',
+    { class: 'explorer-source-form' },
+    h('div', { class: 'explorer-source-row' }, kindField, field('url', spec.hint)),
+    h(
+      'div',
+      { class: 'explorer-source-row' },
+      field('label', 'label (optional)'),
+      form.kind === 'git' ? field('ref', 'branch or tag (optional)') : null,
+    ),
+    form.kind === 'webdav'
+      ? h(
+          'div',
+          { class: 'explorer-source-row' },
+          field('username', 'user (optional)'),
+          field('password', 'password', 'password'),
+        )
+      : null,
+    h(
+      'div',
+      { class: 'explorer-source-row' },
+      h('button', {
+        class: 'btn small',
+        type: 'button',
+        text: form.busy ? 'mirroring…' : 'attach',
+        disabled: form.busy === true,
+        title: 'Download the source into the knowledge cache',
+        on: { click: () => cb.addKnowledgeSource() },
+      }),
+      form.error
+        ? h('span', { class: 'explorer-source-error', text: form.error })
+        : h('span', { class: 'explorer-source-hint', text: 'Mirrored once, then refreshed on demand.' }),
+    ),
+  );
+}
+
+/**
+ * Shared knowledge folders: attached once, consulted from every workspace, read-only for the
+ * agent, and either a local directory or the local mirror of a URL, WebDAV folder or git repo.
+ * Only the user writes here — attaching a folder or a remote source, creating a subfolder or
+ * copying a workspace file in — so those verbs live in this panel and nowhere in the tool
+ * catalogue. A mirror takes no writes at all: the next sync replaces its content.
  */
 function renderKnowledge(state: ExplorerState, cb: ExplorerCallbacks): HTMLElement {
   const folders = state.knowledge ?? [];
   const target = state.copyTarget ?? folders[0]?.path;
+  const form = state.sourceForm;
   const section = h('div', { class: 'explorer-knowledge' });
   section.append(
     h(
@@ -183,54 +298,96 @@ function renderKnowledge(state: ExplorerState, cb: ExplorerCallbacks): HTMLEleme
         title: 'Attach a shared read-only folder',
         on: { click: () => cb.addKnowledge() },
       }),
+      h('button', {
+        class: `btn ghost small${form ? ' active' : ''}`,
+        type: 'button',
+        text: 'add remote',
+        title: 'Mirror a URL, a WebDAV folder or a git repository as knowledge',
+        on: { click: () => cb.toggleKnowledgeSource() },
+      }),
     ),
   );
+
+  if (form) section.append(renderSourceForm(form, cb));
 
   if (folders.length === 0) {
     section.append(
       h('div', {
         class: 'explorer-empty',
-        text: 'No knowledge folder attached. The agent can only read these, never write them.',
+        text: 'Nothing attached. A knowledge source is read by the agent and never written.',
       }),
     );
     return section;
   }
 
   for (const folder of folders) {
-    const active = target === folder.path;
+    const active = folder.path === target;
+    const name = h('span', { class: 'explorer-name', text: folder.label });
+    if (folder.source) {
+      name.append(
+        h('span', {
+          class: `explorer-source-tag${folder.syncError ? ' error' : ''}`,
+          text: syncLabel(folder),
+          title: folder.syncError
+            ? `Last sync failed: ${folder.syncError}`
+            : `Mirror of ${folder.source.kind} ${folder.source.url}`,
+        }),
+      );
+    }
     section.append(
       h(
         'div',
         { class: `explorer-knowledge-row${active ? ' active' : ''}` },
-        h('button', {
-          class: 'btn ghost small',
-          type: 'button',
-          text: active ? '[*]' : '[ ]',
-          title: active ? 'Copies land here' : 'Send copies here',
-          on: { click: () => cb.selectKnowledge(folder.path) },
-        }),
+        folder.source
+          ? h('button', {
+              class: 'btn ghost small',
+              type: 'button',
+              text: '·',
+              disabled: true,
+              title: 'A mirror takes no copies — it is replaced on the next sync',
+            })
+          : h('button', {
+              class: 'btn ghost small',
+              type: 'button',
+              text: active ? '[*]' : '[ ]',
+              title: active ? 'Copies land here' : 'Send copies here',
+              on: { click: () => cb.selectKnowledge(folder.path) },
+            }),
         h(
           'button',
           {
             class: 'explorer-row',
             type: 'button',
-            title: folder.path,
+            title: folder.source ? `${folder.path}\nmirror of ${folder.source.url}` : folder.path,
             on: { click: () => cb.open(folder.path) },
           },
-          h('span', { class: 'explorer-name', text: folder.label }),
+          name,
         ),
+        folder.source
+          ? h('button', {
+              class: 'btn ghost small',
+              type: 'button',
+              text: '⟳',
+              title: 'Re-mirror this source now',
+              on: { click: () => cb.syncKnowledge(folder.path) },
+            })
+          : null,
         h('button', {
           class: 'btn ghost small',
           type: 'button',
           text: 'detach',
-          title: 'Stop reading this folder; nothing on disk is deleted',
+          title: folder.source
+            ? 'Detach and delete the local mirror; the remote stays untouched'
+            : 'Stop reading this folder; nothing on disk is deleted',
           on: { click: () => cb.removeKnowledge(folder.path) },
         }),
       ),
     );
   }
 
-  if (target) {
+  // A mirror is replaced on every sync, so it is never a place to create folders by hand.
+  const selected = folders.find((folder) => folder.path === target);
+  if (selected && !selected.source) {
     section.append(
       h(
         'div',
@@ -249,7 +406,7 @@ function renderKnowledge(state: ExplorerState, cb: ExplorerCallbacks): HTMLEleme
           type: 'button',
           text: 'create',
           title: 'Create this subfolder inside the selected knowledge folder',
-          on: { click: () => cb.createKnowledgeFolder(target) },
+          on: { click: () => cb.createKnowledgeFolder(selected.path) },
         }),
       ),
     );

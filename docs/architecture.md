@@ -207,6 +207,18 @@ where the narrower grant has to win. The two user-driven writes (`knowledge.mkdi
 them. The `app://beecode/file` viewer accepts the same roots as the workspace, so pictures
 and PDFs preview out of a shelf as well.
 
+A shelf may also be the **local mirror of a remote source**. `knowledge.addSource` takes a
+`url`, a `webdav` collection or a `git` clone URL, mirrors it into
+`<beeCodeHome>/knowledge-cache/<sha1(kind|url|ref)>` and then stores it as an ordinary
+knowledge entry carrying `source`, `syncedAt` and `fileCount`. Keeping the remote work inside
+`src/service/knowledgeMirror.ts` is deliberate: the mirror is a filesystem folder before the
+policy engine, the explorer, the file tools or the prompt block ever see it, so nothing else
+had to learn about the network. Two consequences are enforced there rather than in the UI —
+content is staged and swapped in only when complete (a failed refresh keeps the last good
+snapshot, `syncError` says why) and `knowledge.mkdir` / `knowledge.copy` refuse a path inside
+a mirror, since the next sync replaces the whole folder. WebDAV passwords live in
+`knowledge-secrets.json` keyed by the mirror path, never in `config.json`.
+
 ### Main-area tabs
 
 The main area is one column with two occupants that exclude each other, plus a header.

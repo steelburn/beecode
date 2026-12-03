@@ -57,7 +57,7 @@ import type { SlateLiveState } from '../shared/slateSandbox';
 import { initColumns } from './columns';
 import { clear, formatJsonForDisplay, h, renderMarkdown, svgIcon, type IconNode } from './dom';
 import { mountBrowserDock, type BrowserDock, type DockMode } from './browserDock';
-import { renderExplorer, type ExplorerState } from './explorer';
+import { renderExplorer, type ExplorerState, type KnowledgeSourceForm } from './explorer';
 import { changeTouchesFolder, sameListing } from './fsChange';
 import { labelForValue, modelGroups, modelValue, parseModelValue, type ModelGroup } from './modelOptions';
 import {
@@ -2483,6 +2483,16 @@ function renderPanels(): void {
     reveal: (path?: string) => revealInExplorer(path),
     addKnowledge: () => void addKnowledgeFolder(),
     removeKnowledge: (path: string) => void detachKnowledgeFolder(path),
+    toggleKnowledgeSource: () => toggleKnowledgeSourceForm(),
+    editKnowledgeSource: (patch: Partial<KnowledgeSourceForm>) => {
+      // Typing is kept without a repaint (see editKnowledgeSourceForm), but the kind decides
+      // which fields exist — a ref belongs to git, credentials to WebDAV — so it must repaint
+      // or the form keeps showing the previous kind's inputs.
+      editKnowledgeSourceForm(patch);
+      if (patch.kind) renderPanels();
+    },
+    addKnowledgeSource: () => void attachKnowledgeSource(),
+    syncKnowledge: (path?: string) => void syncKnowledgeSources(path),
     selectKnowledge: (path: string) => {
       state.explorer = { ...state.explorer, copyTarget: path };
       renderPanels();
@@ -2879,11 +2889,93 @@ function applyKnowledge(next: WorkspaceState): void {
   state.explorer = {
     ...state.explorer,
     knowledge: next.knowledge,
+    // A mirror never takes copies, so the fallback picks the first local shelf.
     copyTarget: next.knowledge.some((folder) => folder.path === selected)
       ? selected
-      : next.knowledge[0]?.path,
+      : (next.knowledge.find((folder) => !folder.source)?.path ?? next.knowledge[0]?.path),
   };
   renderPanels();
+}
+
+/** The form starts as a URL source: it is the one kind that needs nothing but a location. */
+function emptyKnowledgeSourceForm(): KnowledgeSourceForm {
+  return { kind: 'url', url: '', label: '', ref: '', username: '', password: '' };
+}
+
+/** Open or close the "add a remote source" form in the knowledge panel. */
+function toggleKnowledgeSourceForm(): void {
+  const open = state.explorer.sourceForm === undefined;
+  state.explorer = { ...state.explorer, sourceForm: open ? emptyKnowledgeSourceForm() : undefined };
+  renderPanels();
+}
+
+/**
+ * Patch one field of that form.
+ *
+ * No repaint: the form is a live `<input>`, and re-rendering on every keystroke would fight
+ * the caret (the same reason the new-subfolder field works this way). A previous error keeps
+ * its message until the next attempt, which repaints anyway.
+ */
+function editKnowledgeSourceForm(patch: Partial<KnowledgeSourceForm>): void {
+  const form = state.explorer.sourceForm;
+  if (!form) return;
+  state.explorer = { ...state.explorer, sourceForm: { ...form, ...patch } };
+}
+
+/**
+ * Mirror a URL, a WebDAV collection or a git repository and attach the mirror.
+ *
+ * The call is deliberately slow — the service finishes the first mirror before it attaches
+ * anything — so the form owns its own busy flag and keeps the typed values on failure.
+ */
+async function attachKnowledgeSource(): Promise<void> {
+  const form = state.explorer.sourceForm;
+  if (!form || form.busy) return;
+  const url = form.url.trim();
+  if (!url) {
+    state.explorer = { ...state.explorer, sourceForm: { ...form, error: 'Enter a location first.' } };
+    renderPanels();
+    return;
+  }
+  state.explorer = { ...state.explorer, sourceForm: { ...form, busy: true, error: undefined } };
+  renderPanels();
+  try {
+    const next = await api.invoke('knowledge.addSource', {
+      kind: form.kind,
+      url,
+      label: form.label.trim() || undefined,
+      ref: form.kind === 'git' ? form.ref.trim() || undefined : undefined,
+      username: form.kind === 'webdav' ? form.username.trim() || undefined : undefined,
+      password: form.kind === 'webdav' ? form.password || undefined : undefined,
+    });
+    const attached = (next.knowledge ?? []).find((folder) => folder.source?.url === url);
+    state.explorer = { ...state.explorer, sourceForm: undefined };
+    applyKnowledge(next);
+    setHint(`Knowledge source mirrored: ${attached?.label ?? url} (read-only for the agent)`);
+  } catch (error) {
+    state.explorer = { ...state.explorer, sourceForm: { ...form, busy: false, error: (error as Error).message } };
+    renderPanels();
+  }
+}
+
+/** Re-mirror one source, or every one, then report what happened. */
+async function syncKnowledgeSources(path?: string): Promise<void> {
+  if (state.explorer.sourceForm?.busy) return;
+  const label = path ? (state.workspace?.knowledge ?? []).find((item) => item.path === path)?.label ?? path : 'knowledge sources';
+  setHint(`Mirroring ${label}…`);
+  try {
+    const next = await api.invoke('knowledge.sync', path ? { path } : {});
+    applyKnowledge(next);
+    const failed = (next.knowledge ?? []).filter((folder) => folder.syncError);
+    if (failed.length > 0) {
+      // A failed sync keeps the previous snapshot, so the agent still has content to read.
+      setHint(`Mirror failed for ${failed[0].label}: ${failed[0].syncError} (the previous copy is kept)`);
+      return;
+    }
+    setHint(`Mirrored ${label}`);
+  } catch (error) {
+    setHint(`Could not mirror ${label}: ${(error as Error).message}`);
+  }
 }
 
 /**

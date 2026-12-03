@@ -1205,6 +1205,68 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
   font-size: 11px;
 }
 
+/* Add-a-remote-source form: URL, WebDAV or git, mirrored into the knowledge cache. */
+.explorer-source-form {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--sheen);
+  border-radius: 8px;
+  background: var(--sheen-soft);
+}
+
+.explorer-source-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.explorer-source-field {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--sheen-strong);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.2);
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+}
+
+.explorer-source-field.kind {
+  flex: 0 0 auto;
+  max-width: 42%;
+}
+
+.explorer-source-hint {
+  font-size: 10px;
+  opacity: 0.55;
+}
+
+.explorer-source-error {
+  font-size: 10px;
+  color: var(--danger, #e06c75);
+}
+
+/* Which remote a knowledge row mirrors, and how fresh it is. */
+.explorer-source-tag {
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--sheen-strong);
+  border-radius: 4px;
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.6;
+}
+
+.explorer-source-tag.error {
+  color: var(--danger, #e06c75);
+  border-color: currentColor;
+  opacity: 0.9;
+}
+
 .explorer-preview {
   display: flex;
   flex-direction: column;

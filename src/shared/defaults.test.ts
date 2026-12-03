@@ -109,6 +109,37 @@ test('normalizeWorkspace repairs the knowledge folder list', () => {
   assert.equal(repaired.root, 'C:\\work\\demo', 'the root survives untouched');
 });
 
+test('normalizeWorkspace keeps a remote source and its mirror state, and drops a broken one', () => {
+  const repaired = normalizeWorkspace(
+    {
+      root: 'C:\\work\\demo',
+      knowledge: [
+        {
+          path: 'D:\\home\\knowledge-cache\\abc123',
+          label: 'handbook',
+          addedAt: '2026-01-01T00:00:00.000Z',
+          source: { kind: 'git', url: ' https://example.com/org/handbook.git ', ref: 'main', username: 'ignored' },
+          syncedAt: '2026-01-02T00:00:00.000Z',
+          fileCount: 12.7,
+        },
+        // A kind nobody ships must not survive as a pseudo-source.
+        { path: 'D:\\home\\knowledge-cache\\def456', label: 'junk', source: { kind: 'ftp', url: 'ftp://x/y' } },
+      ],
+    } as never,
+    defaultConfig().workspace,
+  );
+
+  assert.equal(repaired.knowledge?.length, 2, 'a remote entry is kept even when its mirror is gone');
+  const remote = repaired.knowledge?.[0];
+  assert.equal(remote?.source?.kind, 'git');
+  assert.equal(remote?.source?.url, 'https://example.com/org/handbook.git');
+  assert.equal(remote?.source?.ref, 'main');
+  assert.equal(remote?.source?.username, undefined, 'a user name only applies to WebDAV');
+  assert.equal(remote?.syncedAt, '2026-01-02T00:00:00.000Z');
+  assert.equal(remote?.fileCount, 12, 'a file count is a whole number');
+  assert.equal(repaired.knowledge?.[1].source, undefined, 'an unknown kind is dropped, the folder stays');
+});
+
 test('normalizeConfig gives an older config an empty tool switch list', () => {
   const raw = configWith([{ id: 'first', label: 'First', provider: 'openai', model: 'gpt-4o' }]);
   delete (raw as Partial<BeeCodeConfig>).tools;

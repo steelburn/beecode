@@ -18,14 +18,16 @@
  *   - `settings-dialog.png`  General open in the settings dialog.
  *   - `settings-mcp-skills.png`  the same dialog on its MCP & skills section.
  *   - `terminal-drawer.png`  the terminal drawer with a real command in the scrollback.
+ *   - `knowledge-sources.png`  the knowledge section of the Files panel: an attached folder
+ *     next to a mirrored remote source, with the "add remote" form open on a WebDAV source.
  *
  * `capture-report.json` records the dimensions and pixel statistics of every image, which is
  * how CI — and a blind agent — can tell a real capture from a blank one.
  */
 import { BrowserWindow, nativeImage } from 'electron';
 import { createServer, type Server } from 'node:http';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 
 import type { BrowserHost } from './browser/host';
 
@@ -491,6 +493,179 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
         .catch(() => 0),
     );
     await shoot('terminal-drawer.png');
+    // Knowledge — the Files panel with a real mirror attached. Everything below goes through
+    // the service the way a click does: a workspace is set, a folder is attached and the
+    // fixture page is mirrored as a remote source, so the image shows rows the service
+    // actually produced rather than a mock-up. The form is then opened on a WebDAV source —
+    // the kind with credentials — so the whole surface fits in one shot.
+    const fixtureRoot = resolve(opts.outDir, '..', '..', 'dist-test', 'docs-workspace');
+    const shelfDir = join(fixtureRoot, 'design-notes');
+    await rm(fixtureRoot, { recursive: true, force: true });
+    await mkdir(join(fixtureRoot, 'src'), { recursive: true });
+    await mkdir(shelfDir, { recursive: true });
+    await writeFile(join(fixtureRoot, 'README.md'), '# Northwind support\n', 'utf8');
+    await writeFile(join(fixtureRoot, 'src', 'tickets.ts'), 'export const open = 3;\n', 'utf8');
+    await writeFile(join(shelfDir, 'house-style.md'), '# House style\n\nShort sentences.\n', 'utf8');
+
+    const call = async (method: string, args: Record<string, unknown>): Promise<unknown> => {
+      const script = `window.beeCode.invoke(${JSON.stringify(method)}, ${JSON.stringify(args)})`;
+      return opts.window.webContents.executeJavaScript(script).catch((error: unknown) => {
+        errors.push(`knowledge ${method}: ${(error as Error).message}`);
+        return undefined;
+      });
+    };
+    // The capture runs against the real service and the developer's own profile, so whatever
+    // it attaches here has to be handed back: a workspace root or a shelf swapped in
+    // permanently would outlive the run and show up in their app.
+    type OriginEntry = { path: string; label?: string; source?: Record<string, unknown> };
+    const origin = (await call('config.get', {})) as
+      | { workspace?: { root?: string; knowledge?: OriginEntry[] } }
+      | undefined;
+    /** Detach every shelf the profile currently has: the developer's own, plus leftovers. */
+    const detachAll = async (): Promise<void> => {
+      const attached = (await call('config.get', {})) as
+        | { workspace?: { knowledge?: { path: string }[] } }
+        | undefined;
+      for (const entry of attached?.workspace?.knowledge ?? []) {
+        await call('knowledge.remove', { path: entry.path });
+      }
+    };
+    /** Put the profile back as it was: same root, same shelves, same labels. */
+    const restoreOrigin = async (): Promise<void> => {
+      await detachAll();
+      if (origin?.workspace?.root) await call('workspace.set', { path: origin.workspace.root });
+      for (const entry of origin?.workspace?.knowledge ?? []) {
+        if (entry.source) {
+          await call('knowledge.addSource', { ...entry.source, label: entry.label });
+        } else {
+          await call('knowledge.add', { path: entry.path, label: entry.label });
+        }
+      }
+    };
+    // A shelf the developer already has mounted must not end up in a published image, so the
+    // list is emptied for the shot and handed back in the `finally` at the end of this step.
+    try {
+      await detachAll();
+      // Only when the profile has no folder open: the repo itself is a fine workspace, and
+      // switching it would push the developer's own root out of their recent list.
+      if (!origin?.workspace?.root) await call('workspace.set', { path: fixtureRoot });
+      await call('knowledge.add', { path: shelfDir, label: 'Design notes' });
+      await call('knowledge.addSource', { kind: 'url', url: `${url}handbook.html`, label: 'Support handbook' });
+
+      await opts.window.webContents
+        .executeJavaScript(
+          `(() => { document.querySelector('[data-panel="explorer"]')?.click(); return true; })()`,
+        )
+        .catch(() => undefined);
+      await poll(`document.querySelectorAll('.explorer-knowledge-row').length`, (n) => n >= 2);
+      // The row has to be the mirror the service made, not just any row: an add that failed
+      // still leaves the shelf behind, so the label is what proves the remote path worked.
+      const rowLabels = (await opts.window.webContents
+        .executeJavaScript(
+          `[...document.querySelectorAll('.explorer-knowledge-row')].map((row) => row.textContent.trim())`,
+        )
+        .catch(() => [])) as string[];
+      surfaces['knowledge.rows'] = rowLabels.length;
+      if (!rowLabels.some((label) => label.includes('Support handbook'))) {
+        errors.push(`the mirrored source is not in the panel: ${rowLabels.join(' | ')}`);
+      }
+
+      // Open the form and make it a WebDAV source; the kind repaints the fields it needs.
+      await opts.window.webContents
+        .executeJavaScript(
+          `(() => {
+            const add = [...document.querySelectorAll('.explorer-knowledge button')]
+              .find((button) => button.textContent?.trim() === 'add remote');
+            add?.click();
+            return Boolean(add);
+          })()`,
+        )
+        .catch(() => undefined);
+      await delay(200);
+      await opts.window.webContents
+        .executeJavaScript(
+          `(() => {
+            const select = document.querySelector('.explorer-source-form select');
+            if (!select) return false;
+            select.value = 'webdav';
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+            return true;
+          })()`,
+        )
+        .catch(() => undefined);
+      await delay(200);
+      const typed = (await opts.window.webContents
+        .executeJavaScript(
+          `(() => {
+            const fill = (placeholder, value) => {
+              const input = document.querySelector(
+                '.explorer-source-form input[placeholder="' + placeholder + '"]',
+              );
+              if (!input) return 0;
+              input.value = value;
+              input.dispatchEvent(new Event('input', { bubbles: true }));
+              return 1;
+            };
+            return [
+              fill('https://dav.example.com/knowledge/', 'https://dav.example.com/team/handbook/'),
+              fill('label (optional)', 'Team handbook'),
+              fill('user (optional)', 'ada'),
+              fill('password', 'Sup3r-Secret!'),
+            ].reduce((sum, filled) => sum + filled, 0);
+          })()`,
+        )
+        .catch(() => 0)) as number;
+      if (typed !== 4) errors.push(`only ${typed} of the 4 WebDAV fields were on screen`);
+
+      // A crop of the panel rather than the whole window: at 1200px wide the form's fields are
+      // unreadable in a README.
+      await opts.window.webContents
+        .executeJavaScript(
+          `(() => { document.querySelector('.explorer-knowledge')?.scrollIntoView({ block: 'center' }); return true; })()`,
+        )
+        .catch(() => undefined);
+      await delay(250);
+      const crop = (await opts.window.webContents
+        .executeJavaScript(
+          `(() => {
+            const section = document.querySelector('.explorer-knowledge');
+            const host = document.getElementById('panel-body');
+            if (!section || !host) return null;
+            const a = section.getBoundingClientRect();
+            const b = host.getBoundingClientRect();
+            const pad = 12;
+            const x = Math.max(0, Math.round(Math.max(a.left, b.left) - pad));
+            const y = Math.max(0, Math.round(Math.max(a.top, b.top) - pad));
+            const right = Math.min(window.innerWidth, Math.round(Math.min(a.right, b.right) + pad));
+            const bottom = Math.min(
+              window.innerHeight,
+              Math.round(Math.min(a.bottom, b.bottom) + pad),
+            );
+            if (bottom - y < 80 || right - x < 80) return null;
+            return { x, y, width: right - x, height: bottom - y, sectionHeight: Math.round(a.height) };
+          })()`,
+        )
+        .catch(() => null)) as
+        | { x: number; y: number; width: number; height: number; sectionHeight: number }
+        | null;
+      // A section taller than the column would be silently cut off, and the form's buttons
+      // are the interesting part, so the shot fails rather than shipping a clipped panel.
+      if (crop && crop.sectionHeight + 24 > crop.height + 2) {
+        errors.push(
+          `the knowledge section (${crop.sectionHeight}px) does not fit the panel crop (${crop.height}px)`,
+        );
+      }
+      if (!crop) {
+        errors.push('the knowledge section was not on screen');
+      } else {
+        const png = (await opts.window.webContents.capturePage(crop)).toPNG();
+        await writeFile(join(opts.outDir, 'knowledge-sources.png'), png);
+        images.push(measure('knowledge-sources.png', png));
+      }
+    } finally {
+      // Hand the profile back its own workspace and shelves before the last shot.
+      await restoreOrigin();
+    }
 
     // A collapsed side column must leave its way back on screen: the topbar toggle
     // travels with the column, so the shot proves the edge handle exists where the

@@ -330,6 +330,17 @@ A preview is arbitrary workspace content, so the HTML is sanitised instead of tr
 wrapper are dropped, while styles, tables, images and links survive. Markdown is rendered
 by the same code the chat transcript uses.
 
+Under the file tree sits the **Knowledge** section: folders the agent may read but never
+write. A source is either a local folder or a remote one — **add remote** takes a **URL**
+(one page or file, HTML reduced to Markdown), a **WebDAV** folder (walked recursively, with
+an optional user/password) or a **git repository** (shallow clone, optional branch). A
+remote is mirrored into `knowledge-cache/` under the beeCode home and then attached like any
+local folder, so the file tools, the search and the policy roots only ever see plain files;
+⟳ re-mirrors on demand and a failed fetch keeps the last good snapshot. Each row is badged
+with its origin and file count.
+
+![The knowledge section: a mounted folder, a mirrored URL source and the add-remote form filled in for a WebDAV folder](docs/images/knowledge-sources.png)
+
 ## The side columns
 
 The rail and the side panel are yours to size: drag the grip on the inner edge of either

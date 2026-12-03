@@ -3,6 +3,7 @@ import type {
   BrowserConfig,
   FeaturesConfig,
   KnowledgeFolder,
+  KnowledgeRemoteSource,
   McpServerConfig,
   ModelPreset,
   PluginsConfig,
@@ -241,6 +242,27 @@ export function defaultPolicy(): PolicyDocument {
  * no usable model, so the service repairs what it can and refuses the rest.
  */
 /**
+ * Validate a stored remote knowledge source.
+ *
+ * Unrecognised kinds and blank locations are dropped rather than guessed at: an entry that
+ * claims to be a git mirror but carries no URL would make every later sync fail with a
+ * confusing error. `ref` and `username` are optional and simply fall away when blank.
+ */
+function normalizeKnowledgeSource(input: KnowledgeRemoteSource | undefined): KnowledgeRemoteSource | undefined {
+  if (!input || typeof input !== 'object') return undefined;
+  const kind = input.kind;
+  if (kind !== 'url' && kind !== 'webdav' && kind !== 'git') return undefined;
+  const url = typeof input.url === 'string' ? input.url.trim() : '';
+  if (!url) return undefined;
+  const source: KnowledgeRemoteSource = { kind, url };
+  const ref = typeof input.ref === 'string' ? input.ref.trim() : '';
+  if (ref) source.ref = ref;
+  const username = typeof input.username === 'string' ? input.username.trim() : '';
+  if (kind === 'webdav' && username) source.username = username;
+  return source;
+}
+
+/**
  * Repair the workspace block. A root that no longer exists is kept (the drive may
  * simply be unmounted) — the service reports the problem instead of silently
  * relocating the user's files.
@@ -274,7 +296,20 @@ export function normalizeWorkspace(
       typeof (entry as KnowledgeFolder).addedAt === 'string' && (entry as KnowledgeFolder).addedAt
         ? (entry as KnowledgeFolder).addedAt
         : new Date().toISOString();
-    knowledge.push({ path: dir, label: label || leaf(dir), addedAt });
+    const folder: KnowledgeFolder = { path: dir, label: label || leaf(dir), addedAt };
+    const remote = normalizeKnowledgeSource((entry as KnowledgeFolder).source);
+    if (remote) {
+      // A remote entry carries its mirror's sync state as well. A missing mirror is kept so
+      // the user can re-sync it instead of silently losing the source from the list.
+      folder.source = remote;
+      const raw = entry as KnowledgeFolder;
+      if (typeof raw.syncedAt === 'string' && raw.syncedAt) folder.syncedAt = raw.syncedAt;
+      if (typeof raw.syncError === 'string' && raw.syncError) folder.syncError = raw.syncError;
+      if (typeof raw.fileCount === 'number' && Number.isFinite(raw.fileCount)) {
+        folder.fileCount = Math.max(0, Math.trunc(raw.fileCount));
+      }
+    }
+    knowledge.push(folder);
     // A shared shelf, not a filesystem import: 16 is plenty and keeps the UI honest.
     if (knowledge.length >= 16) break;
   }

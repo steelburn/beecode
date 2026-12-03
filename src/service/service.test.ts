@@ -308,6 +308,62 @@ test('background service answers JSON-RPC over loopback HTTP', async () => {
     const blocked = await rpc('fs.list', { path: shelf });
     assert.match(blocked.error?.message ?? '', /outside the workspace/);
 
+    // Remote sources: a URL is mirrored into beeCode's own cache, then readable like any other
+    // knowledge folder, and the entry keeps where it came from.
+    const pages = createServer((request, response) => {
+      if (request.url === '/guide.html') {
+        response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        response.end('<html><head><title>Guide</title></head><body><h1>Deploy</h1></body></html>');
+        return;
+      }
+      response.writeHead(404, { 'content-type': 'text/plain' });
+      response.end('missing');
+    });
+    await new Promise<void>((resolve) => pages.listen(0, '127.0.0.1', resolve));
+    const pagesUrl = `http://127.0.0.1:${(pages.address() as AddressInfo).port}`;
+    const closePages = () => new Promise<void>((resolve) => pages.close(() => resolve()));
+    try {
+      const mirrored = (
+        await rpc('knowledge.addSource', {
+          kind: 'url',
+          url: `${pagesUrl}/guide.html`,
+          label: 'Guide page',
+        })
+      ).result as WorkspaceState;
+      assert.equal(mirrored.knowledge.length, 1);
+      const mirror = mirrored.knowledge[0];
+      assert.equal(mirror.label, 'Guide page');
+      assert.equal(mirror.source?.kind, 'url');
+      assert.equal(mirror.source?.url, `${pagesUrl}/guide.html`);
+      assert.match(mirror.path, /knowledge-cache/, 'the mirror lives in the cache, not at the source');
+      assert.ok(mirror.syncedAt);
+
+      const mirroredFile = (await rpc('fs.read', { path: join(mirror.path, 'guide.md') })).result as FsFile;
+      assert.match(mirroredFile.text ?? '', /# Deploy/);
+
+      // A mirror is beeCode's copy: creating content inside it would vanish on the next sync.
+      const insideMirror = await rpc('knowledge.mkdir', { path: mirror.path, name: 'draft' });
+      assert.match(insideMirror.error?.message ?? '', /replaced on the next sync/);
+
+      const synced = (await rpc('knowledge.sync', { path: mirror.path })).result as WorkspaceState;
+      assert.equal(synced.knowledge[0].syncError, undefined);
+
+      // An unreachable source records the failure and keeps the last good snapshot.
+      await closePages();
+      const failed = (await rpc('knowledge.sync', { path: mirror.path })).result as WorkspaceState;
+      assert.ok(failed.knowledge[0].syncError, 'the failure is reported on the entry');
+      const stillThere = (await rpc('fs.read', { path: join(mirror.path, 'guide.md') })).result as FsFile;
+      assert.match(stillThere.text ?? '', /# Deploy/);
+
+      // Detaching a mirror deletes the copy beeCode made and nothing else.
+      const removedMirror = (await rpc('knowledge.remove', { path: mirror.path })).result as WorkspaceState;
+      assert.equal(removedMirror.knowledge.length, 0);
+      const gone = await rpc('fs.list', { path: mirror.path });
+      assert.ok(gone.error, 'the mirror is gone from disk');
+    } finally {
+      await closePages();
+    }
+
     // Config editing: the integrations panel writes mcpServers through config.set, so a
     // saved edit has to reconnect right there and the tool catalogue has to follow.
     const config = (await rpc('config.get')).result as Record<string, unknown> & {

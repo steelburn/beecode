@@ -8,6 +8,20 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Added
+
+- **A knowledge source can be a URL, a WebDAV folder or a git repository.** Knowledge was
+  local folders only, which meant a shared handbook had to be copied by hand before the agent
+  could read it. The knowledge panel now offers **add remote**: pick a kind, give the location
+  (plus a branch for git, or a user/password for WebDAV) and beeCode mirrors it into its own
+  cache under `knowledge-cache/`, then attaches the mirror like any other knowledge folder. The
+  agent still only reads it, every write path stays refused, and the new ⟳ button re-mirrors on
+  demand. A failed refresh keeps the previous snapshot and reports why in the row, a WebDAV
+  password goes to `knowledge-secrets.json` instead of `config.json`, and a mirror refuses
+  hand-made subfolders and copies because the next sync would erase them. The README's Files
+  panel section now shows it in action — a mounted folder, a mirrored source and the form
+  filled in (`docs/images/knowledge-sources.png`, captured by `npm run docs:screenshots`).
+
 ### Changed
 
 - **The session bar carries one folder control instead of two.** The working-directory chip

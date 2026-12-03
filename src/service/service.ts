@@ -1,4 +1,4 @@
-import { cp, mkdir, open, readdir, readFile, stat } from 'node:fs/promises';
+import { cp, mkdir, open, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import {
   defaultConfig,
@@ -9,7 +9,7 @@ import {
   normalizeTools,
   normalizeWorkspace,
 } from '../shared/defaults';
-import { installSecrets } from './secrets';
+import { installSecrets, SecretsStore } from './secrets';
 import type {
   BeeCodeConfig,
   Schedule,
@@ -21,6 +21,7 @@ import type {
   ServiceHealth,
   AuditEntry,
   KnowledgeFolder,
+  KnowledgeRemoteSource,
   WorkspaceState,
   FsEntry,
   FsFile,
@@ -31,6 +32,7 @@ import type {
 } from '../shared/protocol';
 import type { HostCall } from '../shared/browser';
 import { paths } from '../shared/tools';
+import { assertSourceUrl, deriveSourceLabel, mirrorCacheKey, mirrorKnowledgeSource } from './knowledgeMirror';
 import { BUILTIN_PLUGINS } from '../plugins/builtin';
 import { PluginHost } from '../plugins/host';
 import type { PluginDesktopBridge, PluginLlmBridge } from '../plugins/types';
@@ -92,6 +94,13 @@ const FS_PREVIEW_BYTES = 256 * 1024;
 /** A shared shelf, not a filesystem import: this many knowledge folders is the ceiling. */
 const MAX_KNOWLEDGE_FOLDERS = 16;
 
+/** How a knowledge folder is described to the model: local, or a mirror of what. */
+function describeKnowledgeOrigin(folder: KnowledgeFolder): string {
+  if (!folder.source) return '';
+  const synced = folder.syncedAt ? `, mirrored ${folder.syncedAt}` : '';
+  return ` [read-only mirror of ${folder.source.kind} ${folder.source.url}${synced}]`;
+}
+
 export class BeeCodeService {
   private config: BeeCodeConfig = defaultConfig();
   private log!: Logger;
@@ -131,6 +140,9 @@ export class BeeCodeService {
   private workspaceWatch?: WorkspaceWatch;
 
   private readonly secrets = installSecrets();
+
+  /** WebDAV passwords, keyed by the mirror path so they never reach config.json. */
+  private readonly knowledgeSecrets = new SecretsStore(join(paths().home, 'knowledge-secrets.json'));
 
   private constructor(private readonly options: ServiceOptions) {}
 
@@ -631,6 +643,21 @@ export class BeeCodeService {
         return this.addKnowledgeFolder(
           resolve(this.requireString(args, 'path').trim()),
           typeof args.label === 'string' ? args.label : undefined,
+        );
+
+      case 'knowledge.addSource':
+        return this.addKnowledgeSource({
+          kind: typeof args.kind === 'string' ? args.kind : '',
+          url: typeof args.url === 'string' ? args.url : '',
+          label: typeof args.label === 'string' ? args.label : undefined,
+          ref: typeof args.ref === 'string' ? args.ref : undefined,
+          username: typeof args.username === 'string' ? args.username : undefined,
+          password: typeof args.password === 'string' ? args.password : undefined,
+        });
+
+      case 'knowledge.sync':
+        return this.syncKnowledgeSources(
+          typeof args.path === 'string' && args.path.trim() ? resolve(args.path.trim()) : undefined,
         );
 
       case 'knowledge.remove':
@@ -1653,7 +1680,7 @@ export class BeeCodeService {
   private knowledgeSection(): string {
     const folders = this.config.workspace.knowledge ?? [];
     if (folders.length === 0) return '';
-    return folders.map((folder) => `- ${folder.path} (${folder.label})`).join('\n');
+    return folders.map((folder) => `- ${folder.path} (${folder.label})${describeKnowledgeOrigin(folder)}`).join('\n');
   }
 
   /** Persist a new knowledge list and keep policy, health and the UI in step. */
@@ -1665,6 +1692,120 @@ export class BeeCodeService {
     this.emit({ type: 'workspace.state', payload: await this.workspaceState() });
     this.log.info(note);
     return this.workspaceState();
+  }
+
+  /** Where remote sources are mirrored: beeCode's own cache, never a user directory. */
+  private knowledgeCacheRoot(): string {
+    return join(paths().home, 'knowledge-cache');
+  }
+
+  /**
+   * Attach a remote source: mirror it once, then keep the mirror as a normal knowledge folder.
+   *
+   * Mirroring happens before the entry is stored, so an unreachable server or a typo in a
+   * clone URL fails the add instead of leaving a phantom source in the list.
+   */
+  private async addKnowledgeSource(input: {
+    kind: string;
+    url: string;
+    label?: string;
+    ref?: string;
+    username?: string;
+    password?: string;
+  }): Promise<WorkspaceState> {
+    if (input.kind !== 'url' && input.kind !== 'webdav' && input.kind !== 'git') {
+      throw new Error(`unsupported knowledge source kind: ${input.kind || '(missing)'}`);
+    }
+    const source: KnowledgeRemoteSource = { kind: input.kind, url: assertSourceUrl(input.kind, input.url) };
+    const ref = input.ref?.trim();
+    if (ref) source.ref = ref;
+    const username = input.username?.trim();
+    if (input.kind === 'webdav' && username) source.username = username;
+
+    const existing = this.config.workspace.knowledge ?? [];
+    const dest = join(this.knowledgeCacheRoot(), mirrorCacheKey(source));
+    if (existing.some((entry) => resolve(entry.path).toLowerCase() === dest.toLowerCase())) {
+      throw new Error(`${source.url} is already attached as a knowledge source`);
+    }
+    if (existing.length >= MAX_KNOWLEDGE_FOLDERS) {
+      throw new Error(`at most ${MAX_KNOWLEDGE_FOLDERS} knowledge folders can be attached`);
+    }
+
+    const outcome = await mirrorKnowledgeSource({ source, dest, password: input.password });
+    if (source.kind === 'webdav' && input.password) this.knowledgeSecrets.set(dest, input.password);
+    const folder: KnowledgeFolder = {
+      path: dest,
+      label: (input.label ?? '').trim() || deriveSourceLabel(source),
+      addedAt: new Date().toISOString(),
+      source,
+      syncedAt: new Date().toISOString(),
+      fileCount: outcome.files,
+    };
+    this.log.info('knowledge source mirrored', { kind: source.kind, url: source.url, files: outcome.files });
+    return this.commitKnowledge([...existing, folder], `knowledge ${source.kind} source added: ${source.url}`);
+  }
+
+  /**
+   * Re-mirror one source, or every one when no path is given.
+   *
+   * A failed sync never throws: the reason is recorded on the entry and the previous snapshot
+   * stays readable, which is the whole point of mirroring instead of reading live.
+   */
+  private async syncKnowledgeSources(path?: string): Promise<WorkspaceState> {
+    const existing = this.config.workspace.knowledge ?? [];
+    const targets = existing.filter(
+      (entry) => entry.source && (!path || resolve(entry.path).toLowerCase() === path.toLowerCase()),
+    );
+    if (targets.length === 0) {
+      if (path) throw new Error(`${path} is not a remote knowledge source`);
+      return this.workspaceState();
+    }
+    const outcomes = new Map<string, { syncedAt?: string; syncError?: string; fileCount?: number }>();
+    for (const entry of targets) {
+      const source = entry.source as KnowledgeRemoteSource;
+      try {
+        const password = source.kind === 'webdav' ? this.knowledgeSecrets.get(entry.path) : undefined;
+        const outcome = await mirrorKnowledgeSource({ source, dest: entry.path, password });
+        outcomes.set(entry.path, { syncedAt: new Date().toISOString(), fileCount: outcome.files });
+        this.log.info('knowledge source synced', { url: source.url, files: outcome.files });
+      } catch (error) {
+        const message = (error as Error).message;
+        outcomes.set(entry.path, { syncError: message });
+        this.log.warn('knowledge source sync failed', { url: source.url, error: message });
+      }
+    }
+    const next = existing.map((entry) => {
+      const outcome = outcomes.get(entry.path);
+      if (!outcome) return entry;
+      const updated: KnowledgeFolder = { ...entry };
+      if (outcome.syncError) {
+        updated.syncError = outcome.syncError;
+      } else {
+        delete updated.syncError;
+        updated.syncedAt = outcome.syncedAt ?? new Date().toISOString();
+        updated.fileCount = outcome.fileCount ?? entry.fileCount;
+      }
+      return updated;
+    });
+    return this.commitKnowledge(next, path ? `knowledge source synced: ${path}` : 'knowledge sources synced');
+  }
+
+  /**
+   * Refuse a write into a mirror.
+   *
+   * A mirrored folder is replaced wholesale on the next sync, so a subfolder or a copied file
+   * created there would vanish without a trace. Local knowledge folders stay writable.
+   */
+  private assertWritableKnowledge(target: string): void {
+    const abs = resolve(target).toLowerCase();
+    const mirror = (this.config.workspace.knowledge ?? []).find((entry) => {
+      if (!entry.source) return false;
+      const root = resolve(entry.path).toLowerCase();
+      return abs === root || abs.startsWith(root + sep);
+    });
+    if (mirror) {
+      throw new Error(`${target} lives in the mirror of ${mirror.label} — it is replaced on the next sync`);
+    }
   }
 
   private async addKnowledgeFolder(path: string, label?: string): Promise<WorkspaceState> {
@@ -1687,9 +1828,18 @@ export class BeeCodeService {
 
   private async removeKnowledgeFolder(path: string): Promise<WorkspaceState> {
     const existing = this.config.workspace.knowledge ?? [];
+    const removed = existing.filter((entry) => resolve(entry.path).toLowerCase() === path.toLowerCase());
     const kept = existing.filter((entry) => resolve(entry.path).toLowerCase() !== path.toLowerCase());
-    // Detaching a folder only stops beeCode from reading it: nothing on disk is touched.
+    // Detaching a local folder only stops beeCode from reading it: nothing on disk is touched.
     if (kept.length === existing.length) return this.workspaceState();
+    // A mirror is beeCode's own copy under its own cache root, so it goes with the entry.
+    const root = resolve(this.knowledgeCacheRoot()).toLowerCase() + sep;
+    for (const entry of removed) {
+      if (!entry.source) continue;
+      if (!resolve(entry.path).toLowerCase().startsWith(root)) continue;
+      await rm(entry.path, { recursive: true, force: true }).catch(() => undefined);
+      this.knowledgeSecrets.set(entry.path, undefined);
+    }
     return this.commitKnowledge(kept, `knowledge folder detached: ${path}`);
   }
 
@@ -1710,6 +1860,7 @@ export class BeeCodeService {
    */
   private async mkdirInKnowledge(path: string, name: string): Promise<{ path: string }> {
     if (!this.isInsideKnowledge(path)) throw new Error(`${path} is not inside a knowledge folder`);
+    this.assertWritableKnowledge(path);
     if (!name || name === '.' || name === '..' || /[\\/]/.test(name)) {
       throw new Error('a subfolder name must be a single path segment');
     }
@@ -1735,6 +1886,7 @@ export class BeeCodeService {
     if (this.isInsideKnowledge(from)) throw new Error(`${from} is already inside a knowledge folder`);
     if (!this.isInsideRoots(from)) throw new Error(`${from} is not inside the workspace`);
     if (!this.isInsideKnowledge(to)) throw new Error(`${to} is not inside a knowledge folder`);
+    this.assertWritableKnowledge(to);
     const source = await stat(from).catch(() => undefined);
     if (!source) throw new Error(`no such file or folder: ${from}`);
     const target = join(resolve(to), basename(from));
