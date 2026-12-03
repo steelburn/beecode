@@ -71,6 +71,12 @@ export class McpClient {
   private closed = false;
   private listChanged = false;
 
+  /**
+   * The last lines the child wrote to stderr. Kept after the connection is gone: when a server
+   * dies during the handshake its own stderr is nearly always the real reason.
+   */
+  readonly stderrTail: string[] = [];
+
   /** Identity reported by the server during `initialize`. */
   info = { name: '', version: '', protocolVersion: '' };
 
@@ -193,7 +199,10 @@ export class McpClient {
     child.stderr.on('data', (chunk: string) => {
       for (const line of chunk.split(/\r?\n/)) {
         const text = line.trim();
-        if (text) this.log.warn(`mcp ${this.server} stderr: ${text}`);
+        if (!text) continue;
+        this.log.warn(`mcp ${this.server} stderr: ${text}`);
+        this.stderrTail.push(text.length > 400 ? `${text.slice(0, 400)}…` : text);
+        if (this.stderrTail.length > 20) this.stderrTail.shift();
       }
     });
   }

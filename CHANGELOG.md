@@ -8,6 +8,37 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Added
+
+- **Installing a gallery MCP server is a wizard that ends in a handshake, not a click.** An
+  install used to write the definition, restart the servers and answer "added" whether or not
+  anything ever started: a server that wanted a token, or one whose page prints no JSON block,
+  left a name in `config.json` and no way to tell what went wrong. Clicking install on an MCP
+  entry now opens review → install → verify — the command line that will actually run, every
+  env key the page left as `<YOUR_TOKEN>` with a field beside it, then a real connection whose
+  answer decides the outcome. Success lists the tools the server announced; failure shows the
+  child's own stderr and the next thing to try ("the command could not be started", "the
+  definition names a credential that has no value yet", …). A page without an adoptable
+  definition is no longer a dead end: paste its `{"mcpServers": {...}}` block and the wizard
+  reads the name, the command and the placeholders, then verifies it like any other server.
+  (`src/renderer/mcpWizard.ts`, `src/shared/mcpSetup.ts`, the new `mcp.add`, `mcp.verify`
+  and `mcp.fromSnippet` calls; 8 new offline tests.)
+
+### Changed
+
+- **A gallery MCP install reports what the server did.** `gallery.install` now verifies the
+  server it just added before returning, so the panel's note says how many tools answered — or
+  why the server never started — instead of only naming it.
+
+### Fixed
+
+- **Two installs in a row no longer double every MCP tool.** `McpManager.reload()` was
+  re-entrant: with two installs back to back the second `stop()` dropped the first batch while
+  its `initialize` was still in flight, so the server bound its catalogue twice — a 25-tool
+  server reported `tools: 50` and the duplicates carried `_2` names, which the agent then saw
+  as two different tools. Connects and reconnects now run one at a time.
+  (`src/service/mcp/manager.ts`; one regression test over the real stdio fixture.)
+
 ## [0.1.8] - 2026-12-03
 
 ### Added

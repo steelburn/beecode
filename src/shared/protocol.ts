@@ -708,6 +708,37 @@ export interface SkillsConfig {
   maxBytes: number;
 }
 
+/** What one server verification actually saw, so a failure can be explained instead of implied. */
+export interface McpVerifyResult {
+  name: string;
+  ok: boolean;
+  state: 'connected' | 'error';
+  /** `serverInfo.name` the child announced, once it got as far as answering the handshake. */
+  serverName?: string;
+  version?: string;
+  tools: McpToolInfo[];
+  /** One-line reason when the spawn or the handshake failed. */
+  error?: string;
+  /** Last lines the child wrote to stderr — usually the real cause. */
+  stderr: string[];
+  durationMs: number;
+}
+
+/** `mcp.add`: where the definition landed and how the server list looks now. */
+export interface McpAddResult extends McpListResult {
+  name: string;
+  /** True when a server of that name already existed and was replaced. */
+  overwritten: boolean;
+}
+
+/** `mcp.fromSnippet`: a pasted `{"mcpServers": {...}}` snippet, ready to review. */
+export interface McpSnippetResult {
+  name: string;
+  server: McpServerConfig;
+  /** Env keys still holding a page placeholder — the wizard has to ask for a value. */
+  unresolvedEnv: string[];
+}
+
 export interface McpListResult {
   servers: McpServerStatus[];
 }
@@ -810,7 +841,14 @@ export interface GalleryDetail {
  */
 export type GalleryInstallResult =
   | { kind: 'skill'; installed: string[]; skills: SkillInfo[] }
-  | { kind: 'mcp'; server: string; servers: McpServerStatus[] }
+  | {
+      kind: 'mcp';
+      server: string;
+      servers: McpServerStatus[];
+      /** False when the definition was saved but never completed the handshake. */
+      verified: boolean;
+      verify: McpVerifyResult;
+    }
   | { kind: 'manual'; reason: string; url: string; installCommand?: string }
   | { kind: 'confirm'; count: number; files: string[]; declared: number };
 
@@ -1099,6 +1137,15 @@ export interface RpcRequests {
   'service.shutdown': { params: Record<string, never>; result: { stopping: true } };
   'mcp.list': { params: Record<string, never>; result: McpListResult };
   'mcp.reload': { params: Record<string, never>; result: McpListResult };
+  'mcp.add': {
+    params: { name: string; server: McpServerConfig };
+    result: McpAddResult;
+  };
+  'mcp.verify': { params: { name: string }; result: McpVerifyResult };
+  'mcp.fromSnippet': {
+    params: { snippet: string; name?: string };
+    result: McpSnippetResult;
+  };
   'skill.list': { params: { cwd?: string }; result: SkillListResult };
   'skill.reload': { params: { cwd?: string }; result: SkillListResult };
   'skill.read': { params: { name: string; cwd?: string }; result: SkillReadResult };

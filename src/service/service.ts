@@ -27,6 +27,7 @@ import type {
   FsListing,
   SlateRef,
   SlateSummary,
+  McpServerConfig,
 } from '../shared/protocol';
 import type { HostCall } from '../shared/browser';
 import { paths } from '../shared/tools';
@@ -47,7 +48,8 @@ import { SlateStore, type SlateLocation, type SlateMeta } from './slates';
 import { promoteFences } from './slatePromote';
 import { diffSlateText } from '../shared/slateDiff';
 import { installSkills } from './skills/install';
-import { Gallery, collectionGate } from './gallery';
+import { Gallery, collectionGate, parseMcpSnippet } from './gallery';
+import { serverNameFrom, serverNameFromCommand, uniqueServerName, unresolvedEnvKeys } from '../shared/mcpSetup';
 import { readZip } from './skills/zip';
 import { installPlugins } from './plugins/install';
 import { createLogger, readJsonFile, writeJsonFile, type Logger } from './logger';
@@ -738,6 +740,65 @@ export class BeeCodeService {
       case 'mcp.list':
         return { servers: this.mcp.list() };
 
+      /**
+       * Save one server definition and bring it up. The setup wizard calls this between its review
+       * step and its verification step, so exactly the definition the user confirmed gets tested.
+       */
+      case 'mcp.add': {
+        const name = serverNameFrom(this.requireString(args, 'name'));
+        const normalized = normalizeMcpServers({ [name]: (args.server ?? {}) as McpServerConfig });
+        const server = normalized[name];
+        if (!server) {
+          throw new Error('a stdio server needs a command and an http server needs a url');
+        }
+        const overwritten = Boolean(this.config.mcpServers?.[name]);
+        this.config = {
+          ...this.config,
+          mcpServers: { ...(this.config.mcpServers ?? {}), [name]: server },
+        };
+        await writeJsonFile(paths().config, this.config);
+        const servers = await this.mcp.reload();
+        this.rebuildRegistries();
+        this.log.info('mcp server added', { server: name, overwritten });
+        return { name, overwritten, servers };
+      }
+
+      /**
+       * Connect one server for real. This is what makes an install honest: a server that starts and
+       * answers becomes usable, and one that dies comes back with its own stderr.
+       */
+      case 'mcp.verify': {
+        const name = this.requireString(args, 'name');
+        const result = await this.mcp.verify(name);
+        this.rebuildRegistries();
+        this.log.info('mcp server verified', {
+          server: name,
+          ok: result.ok,
+          tools: result.tools.length,
+          ...(result.error ? { error: result.error } : {}),
+        });
+        return result;
+      }
+
+      /**
+       * Read a pasted `{"mcpServers": {...}}` snippet — the fallback when a gallery page carries no
+       * recipe of its own but shows one to copy.
+       */
+      case 'mcp.fromSnippet': {
+        const snippet = parseMcpSnippet(this.requireString(args, 'snippet'));
+        if (!snippet) {
+          throw new Error('no server definition found — paste the {"mcpServers": {...}} block from the page');
+        }
+        const wanted = typeof args.name === 'string' && args.name.trim() ? args.name : undefined;
+        const guess =
+          snippet.transport === 'http'
+            ? (snippet.url ?? '').replace(/^[a-z]+:\/\//i, '').split(/[/:?#]/)[0]
+            : serverNameFromCommand(snippet.command, snippet.args);
+        const name = uniqueServerName(serverNameFrom(wanted ?? guess), Object.keys(this.config.mcpServers ?? {}));
+        const server: McpServerConfig = { enabled: true, timeoutMs: 30_000, ...snippet };
+        return { name, server, unresolvedEnv: unresolvedEnvKeys(server.env) };
+      }
+
       case 'mcp.reload': {
         const servers = await this.mcp.reload();
         this.rebuildRegistries();
@@ -982,9 +1043,24 @@ export class BeeCodeService {
         };
         await writeJsonFile(paths().config, this.config);
         await this.mcp.reload();
+        // Verify before reporting: "added" without a working connection is what left the user
+        // staring at a server that never started.
+        const verify = await this.mcp.verify(name);
         this.rebuildRegistries();
-        this.log.info('gallery mcp server added', { id: detail.item.id, server: name });
-        return { kind: 'mcp' as const, server: name, servers: this.mcp.list() };
+        this.log.info('gallery mcp server added', {
+          id: detail.item.id,
+          server: name,
+          verified: verify.ok,
+          tools: verify.tools.length,
+          ...(verify.error ? { error: verify.error } : {}),
+        });
+        return {
+          kind: 'mcp' as const,
+          server: name,
+          servers: this.mcp.list(),
+          verified: verify.ok,
+          verify,
+        };
       }
 
       case 'skill.list':

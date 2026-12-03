@@ -2,6 +2,7 @@ import type { AppInfo, BeeCodeBridge, ServiceStatusPayload } from '../shared/bri
 import type { WhatsNewView } from '../shared/changelog';
 import { updateNotice, type UpdateDownloadState, type UpdateStatus } from '../shared/update';
 import { paintUpdateBadge, renderUpdateSection } from './updateBadge';
+import { openMcpSetupWizard } from './mcpWizard';
 import {
   closeWhatsNew,
   isWhatsNewOpen,
@@ -37,6 +38,8 @@ import type {
   TranscriptEntry,
   WorkspaceState,
   GalleryKind,
+  GalleryItem,
+  McpServerConfig,
   SlateDelta,
   SlateRef,
   SlateSummary,
@@ -2335,6 +2338,24 @@ function renderPanels(): void {
     galleryList: (input: { query?: string; kind?: GalleryKind }) =>
       api.invoke('gallery.list', input),
     galleryDetail: (id: string) => api.invoke('gallery.detail', { id }),
+    openMcpWizard: (item: GalleryItem) => {
+      openMcpSetupWizard(
+        {
+          detail: (id: string) => api.invoke('gallery.detail', { id }),
+          fromSnippet: (snippet: string, name?: string) =>
+            api.invoke('mcp.fromSnippet', { snippet, ...(name ? { name } : {}) }),
+          add: (name: string, server: McpServerConfig) => api.invoke('mcp.add', { name, server }),
+          verify: (name: string) => api.invoke('mcp.verify', { name }),
+          changed: async () => {
+            const [mcp, tools] = await Promise.all([api.invoke('mcp.list', {}), api.invoke('tools.list', {})]);
+            state.mcpServers = mcp.servers;
+            state.tools = tools;
+            renderPanels();
+          },
+        },
+        item,
+      );
+    },
     galleryInstall: async (id: string, confirm?: boolean) => {
       const result = await api.invoke('gallery.install', {
         id,

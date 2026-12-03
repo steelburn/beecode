@@ -7,6 +7,7 @@ import test from 'node:test';
 import type { Logger } from './logger';
 import { McpClient } from './mcp/client';
 import { McpManager } from './mcp/manager';
+import { verifyAdvice } from '../shared/mcpSetup';
 import type { ToolContext } from '../shared/tools';
 
 /** A real stdio MCP server: two tools, one read-only, one that fails in-band. */
@@ -229,3 +230,93 @@ type ToolContextHandler = (
   args: Record<string, unknown>,
   ctx: ToolContext,
 ) => Promise<{ content: string; failed?: boolean }>;
+
+/** A fake server whose only job is to explain why it died. */
+const CRASH_SERVER = "process.stderr.write('FATAL: GITHUB_TOKEN is not set\\n');process.exit(3);\n";
+
+test('verify connects one server for real and reports a failure with its own stderr', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'beecode-mcp-'));
+  const serverPath = join(dir, 'fake-server.cjs');
+  const crashPath = join(dir, 'crash-server.cjs');
+  await writeFile(serverPath, STDIO_SERVER);
+  await writeFile(crashPath, CRASH_SERVER);
+
+  const manager = new McpManager({
+    servers: () => ({
+      fake: {
+        enabled: true,
+        transport: 'stdio',
+        command: process.execPath,
+        args: [serverPath],
+        timeoutMs: 15_000,
+      },
+    }),
+    log: silentLogger(),
+  });
+
+  try {
+    const ok = await manager.verify('fake');
+    assert.equal(ok.ok, true, ok.error);
+    assert.equal(ok.state, 'connected');
+    assert.equal(ok.serverName, 'fake');
+    assert.equal(ok.tools.length, 2);
+    assert.match(verifyAdvice(ok), /connected — 2 tools/);
+
+    const crashed = await manager.verify('crash', {
+      enabled: true,
+      transport: 'stdio',
+      command: process.execPath,
+      args: [crashPath],
+      timeoutMs: 15_000,
+    });
+    assert.equal(crashed.ok, false);
+    assert.ok(crashed.error, 'a failed verification carries a reason');
+    assert.match(crashed.stderr.join('\n'), /GITHUB_TOKEN is not set/);
+    assert.match(verifyAdvice(crashed), /credential/);
+
+    const missing = await manager.verify('nope');
+    assert.equal(missing.ok, false);
+    assert.match(missing.error ?? '', /no MCP server named "nope"/);
+  } finally {
+    await manager.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Two installs back to back used to overlap: the second `stop()` dropped the first batch while its
+ * `initialize` was still in flight, so the server bound every tool twice — a 25-tool server
+ * reporting `tools: 50` with `_2` suffixes on the duplicates.
+ */
+test('overlapping reloads bind each tool exactly once', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'beecode-mcp-'));
+  const serverPath = join(dir, 'fake-server.cjs');
+  await writeFile(serverPath, STDIO_SERVER);
+
+  const manager = new McpManager({
+    servers: () => ({
+      fake: {
+        enabled: true,
+        transport: 'stdio',
+        command: process.execPath,
+        args: [serverPath],
+        timeoutMs: 15_000,
+      },
+    }),
+    log: silentLogger(),
+  });
+
+  try {
+    const [first, second] = await Promise.all([manager.reload(), manager.reload()]);
+    assert.equal(first[0].state, 'connected');
+    assert.equal(second[0].state, 'connected');
+    assert.equal(manager.toolCount(), 2);
+    assert.deepEqual(manager.toolDefinitions().map((definition) => definition.name).sort(), [
+      'mcp__fake__read_note',
+      'mcp__fake__write_note',
+    ]);
+  } finally {
+    await manager.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

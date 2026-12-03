@@ -66,6 +66,8 @@ export interface PanelCallbacks {
   galleryDetail?(id: string): Promise<GalleryDetail>;
   /** Install a gallery entry: a skill folder, or an MCP server added to the config. */
   galleryInstall?(id: string, confirm?: boolean): Promise<GalleryInstallResult>;
+  /** Review → install → verify a gallery MCP server, which is only "added" once it answers. */
+  openMcpWizard?(item: GalleryItem): void;
   /** Enable or disable a plugin; the service rebuilds the tool catalogue. */
   togglePlugin?(id: string, enabled: boolean): Promise<void>;
   /** Probe the CLI catalogue (`agents.detect`). */
@@ -1313,6 +1315,13 @@ export function renderIntegrations(
     const install = async (item: GalleryItem, confirmed = false): Promise<void> => {
       if (!cb.galleryInstall) return;
       clearConfirm();
+      // A skill is a folder, so copying it is the whole install. An MCP server is a process: it is
+      // only installed once it has answered a handshake, so it goes through the setup wizard.
+      if (item.kind === 'mcp' && cb.openMcpWizard) {
+        cb.openMcpWizard(item);
+        note.textContent = `${item.name}: review the definition, then verify the connection.`;
+        return;
+      }
       note.textContent = `Installing ${item.name}…`;
       try {
         const result = await cb.galleryInstall(item.id, confirmed);
@@ -1326,7 +1335,11 @@ export function renderIntegrations(
           result.kind === 'skill'
             ? `${item.name}: installed ${summary(result.installed)} — see Skills below.`
             : result.kind === 'mcp'
-              ? `${item.name}: added MCP server "${result.server}" — see MCP servers below.`
+              ? `${item.name}: added MCP server "${result.server}" — ${
+                  result.verified
+                    ? `verified, ${result.verify.tools.length} tool${result.verify.tools.length === 1 ? '' : 's'}`
+                    : `did NOT start: ${result.verify.error ?? 'see the service log'}`
+                } — see MCP servers below.`
               : `${item.name}: nothing installed — ${result.reason}${result.installCommand ? ` · ${result.installCommand}` : ` · ${result.url}`}`;
         await cb.reloadIntegrations?.();
       } catch (error) {

@@ -2522,3 +2522,118 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
   font-size: 10px;
   text-transform: none;
 }
+/* ------------------------------------------------------------ mcp wizard */
+/* Review → install → verify. A server is only "added" once it answered, and the wizard is where
+   the user sees what will run and, when it fails, what the child itself complained about. */
+.mcp-wizard {
+  width: min(680px, 94vw);
+  max-height: min(78vh, 720px);
+}
+
+.mcp-wizard-steps {
+  display: flex;
+  gap: 14px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.mcp-wizard-step.current { color: var(--text); font-weight: 600; }
+.mcp-wizard-step.done { color: var(--ok-text); }
+
+.mcp-wizard-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  overflow: auto;
+}
+
+.mcp-wizard-row {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 6px 12px;
+  align-items: start;
+}
+
+.mcp-wizard-row > span:first-child {
+  color: var(--text-faint);
+  font-size: 12px;
+  padding-top: 5px;
+}
+
+.mcp-wizard-input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-inset);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.mcp-wizard-area {
+  font-family: var(--mono);
+  font-size: 12px;
+  resize: vertical;
+}
+
+.mcp-wizard-code {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-code);
+  word-break: break-all;
+}
+
+.mcp-wizard-env {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) 2fr auto;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 6px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.mcp-wizard-missing { color: var(--amber); font-size: 12px; }
+.mcp-wizard-ok { color: var(--ok-text); font-size: 13px; }
+.mcp-wizard-fail { color: var(--danger-text); font-size: 13px; }
+
+.mcp-wizard-log {
+  max-height: 180px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-code);
+  color: var(--text-code);
+  font-family: var(--mono);
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
+.mcp-wizard-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mcp-wizard-link {
+  color: var(--link);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.mcp-wizard-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.mcp-wizard-hint { color: var(--text-faint); font-size: 11px; }

@@ -1,4 +1,4 @@
-import type { McpServerConfig, McpServerStatus, McpToolInfo } from '../../shared/protocol';
+import type { McpServerConfig, McpServerStatus, McpToolInfo, McpVerifyResult } from '../../shared/protocol';
 import type { ToolContext, ToolDefinition } from '../../shared/tools';
 import type { Logger } from '../logger';
 import { errorResult } from '../tools/registry';
@@ -31,9 +31,33 @@ export class McpManager {
   private statuses = new Map<string, McpServerStatus>();
   private tools = new Map<string, BoundTool>();
 
+  /** Last stderr lines per server, kept after the client is closed for the wizard to report. */
+  private readonly stderr = new Map<string, string[]>();
+
+  /**
+   * Connects and reconnects run one at a time. Two overlapping reloads — two gallery installs back
+   * to back does it — used to interleave: the second `stop()` dropped the first batch while its
+   * `initialize` was still in flight, so the server bound every tool twice (a 25-tool server
+   * reporting `tools: 50`, the duplicates carrying `_2` suffixes).
+   */
+  private queue: Promise<unknown> = Promise.resolve();
+
   constructor(private readonly options: McpManagerOptions) {}
 
+  private serialize<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(work, work);
+    this.queue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
   async start(): Promise<McpServerStatus[]> {
+    return this.serialize(() => this.startNow());
+  }
+
+  private async startNow(): Promise<McpServerStatus[]> {
     const servers = this.options.servers() ?? {};
     for (const [name, config] of Object.entries(servers)) {
       await this.connect(name, config);
@@ -43,8 +67,62 @@ export class McpManager {
 
   /** Drops every connection and starts over from the current config. */
   async reload(): Promise<McpServerStatus[]> {
-    await this.stop();
-    return this.start();
+    return this.serialize(async () => {
+      await this.stop();
+      return this.startNow();
+    });
+  }
+
+  /**
+   * Connects one server for real and reports exactly what happened — the wizard's last step.
+   * Serialized with the reloads, so a verification never races a config change.
+   */
+  async verify(name: string, config?: McpServerConfig): Promise<McpVerifyResult> {
+    return this.serialize(() => this.verifyNow(name, config ?? this.options.servers()?.[name]));
+  }
+
+  private async verifyNow(name: string, config: McpServerConfig | undefined): Promise<McpVerifyResult> {
+    const started = Date.now();
+    if (!config) {
+      return {
+        name,
+        ok: false,
+        state: 'error',
+        tools: [],
+        error: `no MCP server named "${name}" is configured`,
+        stderr: [],
+        durationMs: 0,
+      };
+    }
+    await this.disconnect(name);
+    await this.connect(name, config);
+    const status = this.statuses.get(name);
+    const ok = status?.state === 'connected';
+    const base = {
+      name,
+      ok,
+      state: (ok ? 'connected' : 'error') as 'connected' | 'error',
+      tools: status?.tools ?? [],
+      stderr: this.stderr.get(name) ?? [],
+      durationMs: Date.now() - started,
+    };
+    if (!ok) return { ...base, error: status?.error ?? 'the server did not connect' };
+    return {
+      ...base,
+      ...(status?.serverName ? { serverName: status.serverName } : {}),
+      ...(status?.version ? { version: status.version } : {}),
+    };
+  }
+
+  /** Drops one server's connection and the tools it bound; the other servers are untouched. */
+  private async disconnect(name: string): Promise<void> {
+    const client = this.clients.get(name);
+    this.clients.delete(name);
+    for (const [toolName, bound] of this.tools) {
+      if (bound.server === name) this.tools.delete(toolName);
+    }
+    this.statuses.delete(name);
+    if (client) await client.close().catch(() => undefined);
   }
 
   async stop(): Promise<void> {
@@ -130,6 +208,7 @@ export class McpManager {
       status.state = 'error';
       status.error = err instanceof Error ? err.message : String(err);
       this.options.log.warn('mcp server unavailable', { server: name, error: status.error });
+      this.stderr.set(name, [...client.stderrTail]);
       await client.close().catch(() => undefined);
     }
   }
