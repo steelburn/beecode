@@ -6,12 +6,21 @@
  * then proves it by connecting: the server answers and lists its tools, or it comes back with its
  * own stderr and the next thing to try.
  */
-import { describeServer, isPlaceholderEnvValue, serverNameFrom, unresolvedEnvKeys, verifyAdvice } from '../shared/mcpSetup';
+import {
+  applyArgEdits,
+  describeServer,
+  isPlaceholderEnvValue,
+  placeholderArgs,
+  serverNameFrom,
+  unresolvedEnvKeys,
+  verifyAdvice,
+} from '../shared/mcpSetup';
 import type {
   GalleryDetail,
   GalleryItem,
   GalleryMcpConfig,
   McpAddResult,
+  McpRemoveResult,
   McpServerConfig,
   McpSnippetResult,
   McpVerifyResult,
@@ -27,6 +36,8 @@ export interface McpWizardDeps {
   add(name: string, server: McpServerConfig): Promise<McpAddResult>;
   /** Connect it for real and report what happened. */
   verify(name: string): Promise<McpVerifyResult>;
+  /** Drop it again: a definition that never started should not need a trip to config.json. */
+  remove(name: string): Promise<McpRemoveResult>;
   /** Called when a server is live, so the panel can re-read the server list. */
   changed(): Promise<void> | void;
 }
@@ -39,6 +50,8 @@ interface WizardState {
   server?: McpServerConfig;
   /** Values the user typed over the page's placeholders. */
   env: Record<string, string>;
+  /** Replacements for placeholder arguments, keyed by position. */
+  args: Record<number, string>;
   snippet: string;
   result?: McpVerifyResult;
   overwritten: boolean;
@@ -51,6 +64,7 @@ export function openMcpSetupWizard(deps: McpWizardDeps, item: GalleryItem): void
     loading: true,
     name: serverNameFrom(item.name || item.slug),
     env: {},
+    args: {},
     snippet: '',
     overwritten: false,
   };
@@ -147,6 +161,7 @@ export function openMcpSetupWizard(deps: McpWizardDeps, item: GalleryItem): void
     };
     if (name) state.name = name;
     state.env = {};
+    state.args = {};
     state.error = undefined;
     paint();
   };
@@ -154,6 +169,36 @@ export function openMcpSetupWizard(deps: McpWizardDeps, item: GalleryItem): void
   const fromDetail = (detail: GalleryDetail): void => {
     if (detail.mcp) adopt({ ...detail.mcp }, serverNameFrom(item.name || item.slug));
     else paint();
+  };
+
+/** The argument list with the user's replacements applied. */
+  const enteredArgs = (server: McpServerConfig): string[] => applyArgEdits(server.args, state.args);
+
+  /**
+   * Argument stand-ins the page left (`--repository path/to/git/repo`), each with the field that
+   * replaces it. They cannot go in the env block: the server takes them as ordinary arguments and
+   * exits on the literal text.
+   */
+  const argRows = (server: McpServerConfig): HTMLElement[] => {
+    const pending = placeholderArgs(server.args);
+    if (!pending.length) return [];
+    const inputs = pending.map((arg) => {
+      const input = field(
+        enteredArgs(server)[arg.index] ?? arg.value,
+        (next) => {
+          state.args[arg.index] = next;
+        },
+        'the real value',
+      );
+      return h('label', { class: 'mcp-wizard-env' }, h('span', { text: `argument ${arg.index + 1}` }), input);
+    });
+    return [
+      row('Arguments', ...inputs),
+      h('p', {
+        class: 'mcp-wizard-missing',
+        text: `The page prints a stand-in for ${pending.length === 1 ? 'an argument' : 'arguments'} — replace it before installing, or the server exits on it.`,
+      }),
+    ];
   };
 
   const install = async (): Promise<void> => {
@@ -164,8 +209,17 @@ export function openMcpSetupWizard(deps: McpWizardDeps, item: GalleryItem): void
     try {
       const server: McpServerConfig = {
         ...state.server,
+        ...(state.server.args?.length ? { args: enteredArgs(state.server) } : {}),
         env: enteredEnv(state.server),
       };
+      // A remaining stand-in means the server starts and dies on it: stop before writing.
+      const pending = placeholderArgs(server.args).filter((arg) => arg.strong);
+      if (pending.length) {
+        state.error = `Replace the stand-in argument${pending.length === 1 ? '' : 's'} first: ${pending
+          .map((arg) => arg.value)
+          .join(', ')}`;
+        return;
+      }
       const added = await deps.add(state.name, server);
       state.name = added.name;
       state.overwritten = added.overwritten;
@@ -260,6 +314,7 @@ export function openMcpSetupWizard(deps: McpWizardDeps, item: GalleryItem): void
         h('code', { class: 'mcp-wizard-code', text: describeServer(server) }),
       ),
       ...envRows(server),
+      ...argRows(server),
       unresolved.length
         ? h('p', {
             class: 'mcp-wizard-missing',
@@ -338,7 +393,24 @@ export function openMcpSetupWizard(deps: McpWizardDeps, item: GalleryItem): void
           paint();
         } } }),
         h('button', { class: 'btn', text: 'Close', on: { click: close } }),
-        h('span', { class: 'mcp-wizard-hint', text: `Saved as "${state.name}" — fix the definition above and verify again.` }),
+        h('button', {
+          class: 'btn',
+          text: 'Remove it',
+          on: {
+            click: () => {
+              void (async () => {
+                try {
+                  await deps.remove(state.name);
+                } catch (error) {
+                  state.error = error instanceof Error ? error.message : String(error);
+                }
+                await deps.changed();
+                close();
+              })();
+            },
+          },
+        }),
+        h('span', { class: 'mcp-wizard-hint', text: `Saved as "${state.name}" — go back to the review step, or drop it again with Remove it.` }),
       ),
     ].filter(Boolean) as Array<Node | string>;
   };

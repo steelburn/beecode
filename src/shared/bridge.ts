@@ -144,6 +144,7 @@ export const RENDERER_METHODS: RpcMethod[] = [
   'mcp.add',
   'mcp.verify',
   'mcp.fromSnippet',
+  'mcp.remove',
   'skill.list',
   'skill.reload',
   'skill.install',

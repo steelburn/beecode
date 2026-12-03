@@ -24,6 +24,12 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   (`src/renderer/mcpWizard.ts`, `src/shared/mcpSetup.ts`, the new `mcp.add`, `mcp.verify`
   and `mcp.fromSnippet` calls; 8 new offline tests.)
 
+- **A definition that did not start can be removed again.** `mcp.remove` drops one server from
+  `config.json`, stops the child and rebuilds the tool registry, so the settings panel can delete
+  a server instead of writing back a config snapshot it read before that server existed. The
+  wizard's failure step offers "Remove it" as well. (`src/service/service.ts`,
+  `src/renderer/panels.ts`; one service test.)
+
 ### Changed
 
 - **A gallery MCP install reports what the server did.** `gallery.install` now verifies the
@@ -31,6 +37,18 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   why the server never started — instead of only naming it.
 
 ### Fixed
+
+- **A gallery page's stand-in argument is caught before the install, not after it.** The git MCP
+  page passes `--repository path/to/git/repo`: the server starts, prints that literal path and
+  exits, and the definition stayed in the list as if it worked. The review step now lists every
+  argument that is still a page stand-in (`path/to/…`, `<YOUR_DIR>`, `...`) with a field beside
+  it and refuses to install while a certain one remains; the verify advice names a path that does
+  not exist instead of blaming the command. A real folder that happens to be called `repo` only
+  prompts. (`src/shared/mcpSetup.ts`; 2 new offline tests.)
+- **The server a wizard just added is no longer an orphan card.** `mcp.add` writes the config
+  behind the renderer, which then re-rendered from its old snapshot: the card said "not in
+  config.json" and offered neither edit nor Remove. The wizard's refresh now re-reads
+  `config.get` too, so it lands as an ordinary editable card.
 
 - **Two installs in a row no longer double every MCP tool.** `McpManager.reload()` was
   re-entrant: with two installs back to back the second `stop()` dropped the first batch while

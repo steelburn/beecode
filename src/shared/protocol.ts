@@ -743,6 +743,11 @@ export interface McpListResult {
   servers: McpServerStatus[];
 }
 
+/** `mcp.remove`: the server that was dropped and the list without it. */
+export interface McpRemoveResult extends McpListResult {
+  removed: string;
+}
+
 export interface SkillListResult {
   skills: SkillInfo[];
 }
@@ -1142,6 +1147,7 @@ export interface RpcRequests {
     result: McpAddResult;
   };
   'mcp.verify': { params: { name: string }; result: McpVerifyResult };
+  'mcp.remove': { params: { name: string }; result: McpRemoveResult };
   'mcp.fromSnippet': {
     params: { snippet: string; name?: string };
     result: McpSnippetResult;

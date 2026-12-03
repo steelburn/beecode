@@ -36,6 +36,8 @@ import { clear, h } from './dom';
 export interface PanelCallbacks {
   savePolicy(next: PolicyDocument): Promise<void>;
   saveConfig?(next: BeeCodeConfig): Promise<void>;
+  /** Drop a server through the service, so a stale config snapshot cannot resurrect it. */
+  removeMcpServer?(name: string): Promise<void>;
   /** Bounce the background service (Settings → General keeps the only button for it). */
   restartService?(): Promise<{ ok: boolean }>;
   /** Probe the configured endpoint for the models it advertises (Settings model picker). */
@@ -1081,8 +1083,23 @@ export function renderIntegrations(
       h('h4', {}, status.name, ' ', h('span', { class: 'badge', text: status.state })),
       h('p', {
         class: 'sub',
-        text: `${status.transport} · ${status.tools.length} tools · not in config.json`,
+        text: `${status.transport} · ${status.tools.length} tools · not in the config this panel last read`,
       }),
+      cb.removeMcpServer
+        ? h(
+            'div',
+            { class: 'actions' },
+            h('button', {
+              class: 'btn small',
+              text: 'Remove',
+              on: {
+                click: () => {
+                  void cb.removeMcpServer?.(status.name);
+                },
+              },
+            }),
+          )
+        : null,
     );
   }
 

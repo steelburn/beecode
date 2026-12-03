@@ -799,6 +799,24 @@ export class BeeCodeService {
         return { name, server, unresolvedEnv: unresolvedEnvKeys(server.env) };
       }
 
+      /**
+       * Drop one server and stop it. A failed install stays in the list until the user says so,
+       * and this is the only writer: the settings panel goes through here instead of saving a
+       * whole config snapshot that may already be stale.
+       */
+      case 'mcp.remove': {
+        const name = this.requireString(args, 'name');
+        const servers = { ...(this.config.mcpServers ?? {}) };
+        if (!(name in servers)) throw new Error(`no MCP server named "${name}"`);
+        delete servers[name];
+        this.config = { ...this.config, mcpServers: servers };
+        await writeJsonFile(paths().config, this.config);
+        const remaining = await this.mcp.reload();
+        this.rebuildRegistries();
+        this.log.info('mcp server removed', { server: name, servers: remaining.length });
+        return { removed: name, servers: remaining };
+      }
+
       case 'mcp.reload': {
         const servers = await this.mcp.reload();
         this.rebuildRegistries();

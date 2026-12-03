@@ -75,6 +75,11 @@ export function verifyAdvice(result: McpVerifyResult): string {
     return `${result.serverName || result.name} connected — ${count} tool${count === 1 ? '' : 's'}`;
   }
   const said = [result.error ?? '', ...result.stderr].join('\n');
+  // A server that starts and then dies on an argument says so itself: mcp-server-git prints
+  // "path/to/git/repo does not exist" and exits. That is the page placeholder, not a mystery.
+  if (/does not exist|no such (?:file|directory)|not a directory/i.test(said)) {
+    return 'an argument names a path that does not exist — a gallery page prints a stand-in like `path/to/repo` there, so review the command and put the real path in';
+  }
   if (/ENOENT|not recognized|no such file|cannot find/i.test(said)) {
     return 'the command could not be started — install it, or put an absolute path in the definition';
   }
@@ -97,6 +102,50 @@ export function verifyAdvice(result: McpVerifyResult): string {
 }
 
 /** What the review step shows as the command line that will actually run. */
+/** A path segment a page uses as a stand-in: `path/to/repo`, `/Users/you/project`. */
+const STRONG_PLACEHOLDER_ARG =
+  /(?:^|[\\/])(?:path|to)[\\/]|(?:^|[\\/])(?:your|you)[\\/]|^(?:your|my)[-_ .]|changeme|replace[-_ ]?me|placeholder/i;
+/** Weaker: a generic trailing segment that is a real folder for some users (`./repo`). */
+const WEAK_PLACEHOLDER_ARG =
+  /(?:^|[\\/])(?:repo|repository|project|folder|dir|directory|data)[\\/]?$/i;
+/** The whole argument is one wrapped stand-in: `<YOUR_DIR>`, `${REPO}`, `...`. */
+const WRAPPED_PLACEHOLDER_ARG = /^(?:<[^>]*>|\[[^\]]*\]|\$\{[^}]*\}|\$[A-Z0-9_]+|x{3,}|\.{3,})$/i;
+
+/**
+ * An argument the gallery page left as a stand-in for a value the user has to supply.
+ *
+ * `mcp-server-git --repository path/to/git/repo` starts, prints that literal path and exits — the
+ * definition is then saved and looks installed. The review step asks for these before anything is
+ * written, which is the only place the value can still be supplied.
+ */
+export interface PlaceholderArg {
+  /** Position in the argument list, so the wizard edits the right one. */
+  index: number;
+  value: string;
+  /** `strong` is certainly a stand-in and blocks the install; `weak` only prompts. */
+  strong: boolean;
+}
+
+/** The arguments a page left as stand-ins, in list order. */
+export function placeholderArgs(args: string[] | undefined): PlaceholderArg[] {
+  const found: PlaceholderArg[] = [];
+  (args ?? []).forEach((raw, index) => {
+    const value = raw.trim();
+    if (!value) return;
+    if (WRAPPED_PLACEHOLDER_ARG.test(value) || STRONG_PLACEHOLDER_ARG.test(value)) {
+      found.push({ index, value, strong: true });
+    } else if (WEAK_PLACEHOLDER_ARG.test(value)) {
+      found.push({ index, value, strong: false });
+    }
+  });
+  return found;
+}
+
+/** The list with the user's edits applied — exactly what the install sends. */
+export function applyArgEdits(args: string[] | undefined, edits: Record<number, string>): string[] {
+  return (args ?? []).map((value, index) => (index in edits ? edits[index] : value));
+}
+
 export function describeServer(server: McpServerConfig): string {
   if (server.transport === 'http') return server.url ?? '(no url)';
   return [server.command ?? '(no command)', ...(server.args ?? [])].join(' ');

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { McpVerifyResult } from './protocol';
 import {
+  applyArgEdits,
   describeServer,
   isPlaceholderEnvValue,
+  placeholderArgs,
   serverNameFrom,
   serverNameFromCommand,
   uniqueServerName,
@@ -101,5 +103,37 @@ test('verifyAdvice turns a failure into the next thing to try', () => {
   );
   assert.match(verifyAdvice(verified({ error: 'server exited (code 1)', stderr: ['SyntaxError: unexpected token'] })), /exited before the handshake/);
   assert.match(verifyAdvice(verified({ error: 'initialize timed out after 30000ms' })), /never answered the handshake/);
+  // mcp-server-git starts, prints the page's literal stand-in and exits: that is an argument, not a
+  // broken server, so the advice has to point at the review step rather than at the command.
+  assert.match(
+    verifyAdvice(
+      verified({
+        error: 'server exited (code 1)',
+        stderr: ['ERROR:mcp_server_git.server:path/to/git/repo does not exist'],
+      }),
+    ),
+    /names a path that does not exist/,
+  );
   assert.match(verifyAdvice(verified({ error: 'something else entirely' })), /did not complete the MCP handshake/);
+});
+
+test('placeholderArgs finds the arguments a page left as stand-ins', () => {
+  const git = placeholderArgs(['mcp-server-git', '--repository', 'path/to/git/repo']);
+  assert.deepEqual(
+    git.map((arg) => [arg.index, arg.strong]),
+    [[2, true]],
+    'the server name and the flag are real values, the repository is not',
+  );
+  assert.deepEqual(placeholderArgs(['--repository', 'D:\\Development\\vscode\\beecode-desktop']), []);
+  assert.deepEqual(placeholderArgs(['-y', '@playwright/mcp@latest']), []);
+  assert.deepEqual(placeholderArgs(['--root', '<YOUR_DIR>']).map((arg) => arg.index), [1]);
+  // A folder that really is called "repo" only prompts: it may be exactly what the user means.
+  assert.deepEqual(placeholderArgs(['--repository', 'D:\\work\\repo']).map((arg) => [arg.index, arg.strong]), [
+    [1, false],
+  ]);
+});
+
+test('applyArgEdits replaces only the positions the user filled in', () => {
+  assert.deepEqual(applyArgEdits(['a', 'path/to/repo', 'c'], { 1: 'D:\\work' }), ['a', 'D:\\work', 'c']);
+  assert.deepEqual(applyArgEdits(undefined, { 0: 'x' }), []);
 });

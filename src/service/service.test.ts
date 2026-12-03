@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
-import type { FsFile, FsListing, McpListResult, PluginInstallResult, SkillInstallResult, SkillListResult, SkillReadResult, WorkspaceState } from '../shared/protocol';
+import type { FsFile, FsListing, McpListResult, McpRemoveResult, PluginInstallResult, SkillInstallResult, SkillListResult, SkillReadResult, WorkspaceState } from '../shared/protocol';
 
 /** A real stdio MCP server with one read-only and one mutating tool. */
 const FAKE_MCP_SERVER = `
@@ -353,6 +353,29 @@ test('background service answers JSON-RPC over loopback HTTP', async () => {
     );
     assert.ok(!afterRemoveTools.includes('mcp__second__read_note'), 'removed server tools dropped');
     assert.ok(afterRemoveTools.includes('mcp__fake__read_note'), 'untouched server kept its tools');
+
+    // mcp.remove is the panel's Remove: it drops the definition, stops the child and rebuilds the
+    // registry, so a server added from the wizard can go away without editing config.json by hand.
+    const readded = await rpc('config.set', {
+      config: {
+        ...config,
+        mcpServers: {
+          ...config.mcpServers,
+          second: { enabled: true, transport: 'stdio', command: process.execPath, args: [mcpServerPath] },
+        },
+      },
+    });
+    assert.equal(readded.error, undefined, readded.error?.message);
+    const dropped = (await rpc('mcp.remove', { name: 'second' })).result as McpRemoveResult;
+    assert.equal(dropped.removed, 'second');
+    assert.deepEqual(
+      dropped.servers.map((server) => server.name),
+      ['fake'],
+    );
+    const persisted = (await rpc('config.get')).result as { mcpServers: Record<string, unknown> };
+    assert.ok(!('second' in persisted.mcpServers), 'definition is gone from config.json');
+    const ghost = await rpc('mcp.remove', { name: 'second' });
+    assert.match(ghost.error?.message ?? '', /no MCP server named "second"/);
 
     // Per-tool switches (Settings → Tools): the name stays registered so the panel can list it
     // as off, but it stops being advertised to the model and refuses to run.

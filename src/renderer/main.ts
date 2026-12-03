@@ -2346,10 +2346,18 @@ function renderPanels(): void {
             api.invoke('mcp.fromSnippet', { snippet, ...(name ? { name } : {}) }),
           add: (name: string, server: McpServerConfig) => api.invoke('mcp.add', { name, server }),
           verify: (name: string) => api.invoke('mcp.verify', { name }),
+          remove: (name: string) => api.invoke('mcp.remove', { name }),
           changed: async () => {
-            const [mcp, tools] = await Promise.all([api.invoke('mcp.list', {}), api.invoke('tools.list', {})]);
+            // The config too: mcp.add writes the file behind the renderer, and a stale snapshot
+            // leaves the new server as an orphan card with no way to edit or remove it.
+            const [mcp, tools, config] = await Promise.all([
+              api.invoke('mcp.list', {}),
+              api.invoke('tools.list', {}),
+              api.invoke('config.get', {}),
+            ]);
             state.mcpServers = mcp.servers;
             state.tools = tools;
+            state.config = config;
             renderPanels();
           },
         },
@@ -2372,6 +2380,16 @@ function renderPanels(): void {
       state.mcpServers = mcp.servers;
       state.config = config;
       return result;
+    },
+    removeMcpServer: async (name: string) => {
+      await api.invoke('mcp.remove', { name });
+      const [mcp, config] = await Promise.all([
+        api.invoke('mcp.list', {}),
+        api.invoke('config.get', {}),
+      ]);
+      state.mcpServers = mcp.servers;
+      state.config = config;
+      renderPanels();
     },
     saveConfig: async (next: BeeCodeConfig) => {
       state.config = await api.saveConfig(next);
