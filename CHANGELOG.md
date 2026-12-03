@@ -8,6 +8,26 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Changed
+
+- **The session bar carries one folder control instead of two.** The working-directory chip
+  under the session title and the folder icon in the controls both opened a workspace picker,
+  so the bar said the same thing twice and the title gave up width to a path that was one
+  click away anyway. The chip is gone: the folder icon's menu now holds what both halves had —
+  the current workspace with "start here" as the way back from a per-session folder, the other
+  workspaces, "Use another folder for this session…" and "Open another folder as workspace…" —
+  and its tooltip names the folder that is actually in force. (`src/renderer/main.ts`,
+  `src/renderer/index.html`, `src/renderer/styles.css`.)
+
+- **A rendered document follows the app's colour scheme instead of carrying a theme switch
+  of its own.** The light/dark button in the document header (and the `beecode.docTheme` key
+  behind it) let a document sit dark inside a light window and the other way round, which
+  meant the document palette was defined and maintained twice. The button,
+  `DocTheme`/`toggleTheme`/`docThemeClass` and the stored key are gone: `styles.css` now keys
+  the document palette off `[data-theme='light'] .doc-body`, the attribute `theme.ts` already
+  sets, so documents lighten and darken with the app. (`src/renderer/docTabs.ts`,
+  `src/renderer/mainArea.ts`, `src/renderer/styles.css`, `scripts/smoke.mjs`.)
+
 ## [0.1.8] - 2026-12-03
 
 ### Added

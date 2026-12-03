@@ -105,7 +105,7 @@ tool call on, that session's file and shell tools resolve relative paths against
 directory, and the directory counts as an allowed root for those calls only: the policy's
 `filesystem.workspaceOnly` / `allowedRoots` rules still apply, so a session pointed at a
 folder outside the configured workspace still cannot write anywhere else. The UI exposes it as
-the clickable folder chip under the session title.
+the folder button in the session bar.
 
 `session.prompt` is asynchronous: it returns `accepted: true` and the turn's progress
 arrives on the event stream. `delivery` decides what a prompt sent while a turn is already

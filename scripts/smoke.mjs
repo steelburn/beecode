@@ -304,9 +304,8 @@ const previewOk =
   preview.markdownSource === true &&
   htmlPreviewOk;
 
-// Main-area tabs: a rendered document opens in the column as a tab, the theme toggle
-// restates only the document surface, and the browser tab fills the column with the composer
-// still clear underneath. The document's own live bar is present for that page — with a Run
+// Main-area tabs: a rendered document opens in the column as a tab, and the browser tab
+// fills the column while the composer stays clear underneath. The document's own live bar is present for that page — with a Run
 // button and no consent switch, because a plain file's grant lasts only as long as the run —
 // and the page itself is not attached until the button is pressed.
 const mainArea = report.dom?.mainArea ?? {};
@@ -321,9 +320,6 @@ const mainAreaOk =
   mainArea.docLiveConsent === 0 &&
   mainArea.transcriptHidden === true &&
   mainArea.composerVisible === true &&
-  mainArea.light === true &&
-  mainArea.themeFlipped === true &&
-  mainArea.chromeUnchanged === true &&
   mainArea.backToChat === true &&
   mainArea.closed === true;
 

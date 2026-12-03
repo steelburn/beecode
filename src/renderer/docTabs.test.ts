@@ -8,13 +8,11 @@ import {
   activeDoc,
   closeDoc,
   docId,
-  docThemeClass,
   emptyDocTabs,
   isDocId,
   middleClickCloses,
   openDoc,
   setDocView,
-  toggleTheme,
 } from './docTabs';
 
 function file(path: string, overrides: Partial<FsFile> = {}): FsFile {
@@ -95,15 +93,6 @@ test('setDocView only applies to kinds that offer both views', () => {
   state = openDoc(state, file('/ws/binary.png', { binary: true, text: '' }));
   assert.equal(state.tabs[1]?.view, 'source');
   assert.equal(activeDoc(state)?.path, '/ws/binary.png');
-});
-
-test('the theme flips and is carried by the class the rendered pane uses', () => {
-  const light = toggleTheme(emptyDocTabs());
-  assert.equal(light.theme, 'light');
-  assert.equal(toggleTheme(light).theme, 'dark');
-  assert.equal(docThemeClass('light'), 'doc-light');
-  assert.equal(docThemeClass('dark'), 'doc-dark');
-  assert.equal(emptyDocTabs('light').theme, 'light');
 });
 
 test('tab ids distinguish documents from the two fixed views', () => {

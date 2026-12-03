@@ -2,8 +2,8 @@ import type { FsFile, FsRender } from '../shared/protocol';
 import { canSwitchView, defaultView, fileKind, type FileKind, type FileView } from './preview';
 
 /**
- * The main-area tab model: which documents are open, which one is on top, and how the
- * rendered views are themed.
+ * The main-area tab model: which documents are open and which one is on top. How a
+ * rendered document paints is the app's own colour scheme, so that is not state here.
  *
  * Pure data and pure transitions, so the rules hold in node without a DOM — re-opening a
  * file replaces its tab, closing the active tab falls back to a neighbour, a binary file
@@ -20,9 +20,6 @@ export const BROWSER_TAB = 'browser';
  * slate needs no tab type of its own, only a path.
  */
 export const SLATE_TAB = 'slate';
-
-/** How rendered documents paint. Source text and the app chrome do not follow it. */
-export type DocTheme = 'dark' | 'light';
 
 /** One open document, holding the text the service already read for the preview. */
 export interface DocTab {
@@ -45,7 +42,6 @@ export interface DocTabsState {
   tabs: DocTab[];
   /** `CHAT_TAB`, `BROWSER_TAB`, or the id of an open document (`docId`). */
   active: string;
-  theme: DocTheme;
 }
 
 /** The id of a document tab. A path is unique inside one workspace, so it can be the id. */
@@ -58,8 +54,8 @@ export function isDocId(id: string): boolean {
   return id.startsWith('doc:');
 }
 
-export function emptyDocTabs(theme: DocTheme = 'dark'): DocTabsState {
-  return { tabs: [], active: CHAT_TAB, theme };
+export function emptyDocTabs(): DocTabsState {
+  return { tabs: [], active: CHAT_TAB };
 }
 
 /**
@@ -122,17 +118,6 @@ export function activateTab(state: DocTabsState, id: string): DocTabsState {
   return { ...state, active: known ? id : CHAT_TAB };
 }
 
-/** Flip rendered documents between dark and light. */
-export function toggleTheme(state: DocTabsState): DocTabsState {
-  return { ...state, theme: state.theme === 'light' ? 'dark' : 'light' };
-}
-
-/** The class that carries the theme tokens a rendered document inherits. */
-export function docThemeClass(theme: DocTheme): string {
-  return theme === 'light' ? 'doc-light' : 'doc-dark';
-}
-
-/** The document behind the active tab, if the active tab is one. */
 /**
  * Whether a click on a tab should close it: the middle button closes, like a desktop
  * browser, but only where the user kept `config.browser.middleClickClosesTabs` on. Both
@@ -143,6 +128,7 @@ export function middleClickCloses(enabled: boolean, button: number): boolean {
   return enabled && button === 1;
 }
 
+/** The document behind the active tab, if the active tab is one. */
 export function activeDoc(state: DocTabsState): DocTab | undefined {
   return state.tabs.find((tab) => docId(tab.path) === state.active);
 }

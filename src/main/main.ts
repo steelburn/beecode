@@ -1251,18 +1251,6 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             (document.querySelector('.transcript')?.getBoundingClientRect().height ?? 0) === 0;
           const composerBox = () => document.querySelector('.composer').getBoundingClientRect();
           out.composerVisible = composerBox().height > 0 && composerBox().bottom <= window.innerHeight + 1;
-          out.before = getComputedStyle(bodyOf()).backgroundColor;
-          out.chromeBefore = getComputedStyle(document.body).backgroundColor;
-          document.querySelector('.view-theme')?.click();
-          out.light = await waitFor(() => (bodyOf()?.className ?? '').includes('doc-light'), 20000);
-          out.after = getComputedStyle(bodyOf()).backgroundColor;
-          out.themeFlipped = out.before !== out.after && out.after === 'rgb(255, 255, 255)';
-          // The document panel owns its own scheme: flipping it must not repaint the app
-          // chrome, which follows the OS or the user's own choice instead.
-          out.chromeUnchanged =
-            getComputedStyle(document.body).backgroundColor === out.chromeBefore;
-          document.querySelector('.view-theme')?.click();
-          await waitFor(() => (bodyOf()?.className ?? '').includes('doc-dark'), 20000);
           document.querySelector('.view-tab[data-tab="chat"] .view-tab-label')?.click();
           out.backToChat = await waitFor(
             () => (document.querySelector('.transcript')?.getBoundingClientRect().height ?? 0) > 0,
@@ -1777,9 +1765,9 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             return { error: String(err) };
           }
         })(),
-        cwdChip: (() => {
-          const chip = document.getElementById('session-cwd');
-          return { tag: chip?.tagName ?? '', title: chip?.getAttribute('title') ?? '' };
+        folderButton: (() => {
+          const button = document.getElementById('workspace-btn');
+          return { tag: button?.tagName ?? '', title: button?.getAttribute('title') ?? '' };
         })(),
         health: await window.beeCode.serviceStatus().catch((e) => String(e)),
       };

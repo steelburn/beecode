@@ -6,11 +6,9 @@ import {
   SLATE_TAB,
   activeDoc,
   docId,
-  docThemeClass,
   middleClickCloses,
   type DocTab,
   type DocTabsState,
-  type DocTheme,
 } from './docTabs';
 import { watchStage, type StageWatcher } from './nativeStage';
 import { canSwitchView, type FileView } from './preview';
@@ -47,7 +45,6 @@ export interface MainAreaHandlers {
   activate(id: string): void;
   close(path: string): void;
   setView(path: string, view: FileView): void;
-  toggleTheme(): void;
   /** Open one version of a slate as a document tab; without a version, the current one. */
   openSlate(id: string, version?: number): void;
   removeSlate(id: string): void;
@@ -206,20 +203,7 @@ function renderStrip(
   }
 
   const list = h('div', { class: 'view-tablist', role: 'tablist' }, ...tabs);
-  strip.append(
-    list,
-    h(
-      'div',
-      { class: 'view-tabs-actions' },
-      h('button', {
-        type: 'button',
-        class: 'view-theme',
-        title: `Rendered documents: switch to ${state.theme === 'light' ? 'dark' : 'light'} mode`,
-        text: state.theme === 'light' ? '☾ Dark' : '☀ Light',
-        on: { click: () => handlers.toggleTheme() },
-      }),
-    ),
-  );
+  strip.append(list);
   // Only now that the strip is in the document: restore the scroll the user chose and make
   // sure the active tab is on screen — a tab opened past the right edge was simply invisible.
   list.scrollLeft = keptScroll;
@@ -315,7 +299,7 @@ function renderDoc(
   // strip and the body keeps the whole pane.
   const autoLive = Boolean(slate) && Boolean(target) && view.autoLive === true;
   clear(pane);
-  const body = h('div', { class: `doc-body ${docThemeClass(state.theme)}` }, ...docPaneBody(tab));
+  const body = h('div', { class: 'doc-body' }, ...docPaneBody(tab));
   const head = h(
     'div',
     { class: 'doc-head' },
