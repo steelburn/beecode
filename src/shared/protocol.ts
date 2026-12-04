@@ -607,6 +607,60 @@ export interface WorkspaceState {
   configured: boolean;
 }
 
+/**
+ * An LLM access portal (e.g. `https://enter.ne.dev`): a self-service endpoint that hands
+ * out an API key, an OpenAI-compatible base URL and the models the account may use.
+ *
+ * beeCode signs in with the org credentials, reads the key the portal issues and folds it
+ * into a model preset — so the user never types an endpoint or a key by hand. Only the
+ * origin and the e-mail are config state; the password lives in `secrets.json` like any
+ * other key, and the issued key is never written anywhere but there.
+ */
+export interface LlmPortalConfig {
+  /**
+   * Off means: never contact the portal. A preset folded in by an earlier sync stays, so
+   * turning the portal off does not break a working setup.
+   */
+  enabled: boolean;
+  /** Portal origin without a trailing slash (default `https://enter.ne1.dev`). */
+  origin: string;
+  /** Org e-mail the portal knows. Empty until the user fills it in. */
+  email: string;
+  /** Preset id the portal's access is mirrored onto. */
+  presetId: string;
+  /**
+   * Preferred model when the portal offers several. Empty (or no longer offered) means the
+   * first one the portal lists.
+   */
+  model?: string;
+}
+
+/**
+ * What Settings shows about the portal connection. Deliberately carries no key material and
+ * no password — only the identity of the account and what the last sync produced.
+ */
+export interface LlmPortalStatus {
+  enabled: boolean;
+  origin: string;
+  email: string;
+  /** True when a usable key is in hand (this run or a previous one). */
+  connected: boolean;
+  /** Preset the access is folded onto, once a sync succeeded. */
+  presetId?: string;
+  /** OpenAI-compatible endpoint the portal issued. */
+  baseUrl?: string;
+  /** Models the portal offers this account, ready for the model picker. */
+  models: string[];
+  /** Model the last sync selected. */
+  model?: string;
+  /** Epoch ms at which the issued key expires, when the portal says so (null = no expiry). */
+  keyExpiresAt?: number;
+  /** Epoch ms of the last successful sync. */
+  syncedAt?: number;
+  /** One line about the last failure. Never includes the password or the key. */
+  error?: string;
+}
+
 export interface BeeCodeConfig {
   version: number;
   models: ModelPreset[];
@@ -624,6 +678,8 @@ export interface BeeCodeConfig {
   features: FeaturesConfig;
   /** Tools the user switched off (Settings → Tools). */
   tools: ToolsConfig;
+  /** Remote LLM access portal the key and endpoint are read from. */
+  portal: LlmPortalConfig;
 }
 
 /* ------------------------------------------------------------ mcp & skills */
@@ -1253,6 +1309,19 @@ export interface RpcRequests {
   'models.list': {
     params: { presetId?: string; provider?: string; baseUrl?: string; apiKeyEnv?: string; apiKey?: string };
     result: { models: string[]; warning?: string };
+  };
+  /**
+   * Portal connection state: whether a key was read from the LLM access portal and which
+   * models it offers. Read-only and key-free — safe to render in Settings.
+   */
+  'portal.status': { params: Record<string, never>; result: LlmPortalStatus };
+  /**
+   * Sign in to the portal now. `password` is write-only and moves to `secrets.json`, so the
+   * next start re-reads the key without asking again; omitting it reuses the stored one.
+   */
+  'portal.sync': {
+    params: { email?: string; origin?: string; password?: string };
+    result: LlmPortalStatus;
   };
   'config.get': { params: Record<string, never>; result: BeeCodeConfig };
   'config.set': { params: { config: BeeCodeConfig }; result: BeeCodeConfig };

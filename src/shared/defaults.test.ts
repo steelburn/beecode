@@ -159,3 +159,34 @@ test('normalizeConfig replaces an unknown browser user agent instead of passing 
   };
   assert.equal(normalizeConfig(kept).browser.userAgent, 'chrome-mobile');
 });
+
+test('normalizeConfig gives an older config a portal block it can turn on', () => {
+  const raw = configWith([{ id: 'first', label: 'First', provider: 'openai', model: 'gpt-4o' }]);
+  delete (raw as Partial<BeeCodeConfig>).portal;
+  const portal = normalizeConfig(raw).portal;
+  assert.equal(portal.enabled, false, 'the portal is opt-in');
+  assert.equal(portal.origin, 'https://enter.ne1.dev');
+  assert.equal(portal.presetId, 'portal');
+});
+
+test('normalizeConfig repairs a portal origin fetch could not call', () => {
+  const raw = {
+    ...defaultConfig(),
+    portal: {
+      enabled: true,
+      origin: 'enter.ne1.dev/',
+      email: '  you@beesuite.app  ',
+      presetId: 'portal',
+    },
+  };
+  const portal = normalizeConfig(raw).portal;
+  assert.equal(portal.enabled, true);
+  assert.equal(portal.origin, 'https://enter.ne1.dev');
+  assert.equal(portal.email, 'you@beesuite.app');
+
+  const junk = { ...defaultConfig(), portal: { ...defaultConfig().portal, origin: 'ftp://x.test' } };
+  assert.equal(normalizeConfig(junk).portal.origin, 'https://enter.ne1.dev');
+
+  const spaced = { ...defaultConfig(), portal: { ...defaultConfig().portal, presetId: 'has space' } };
+  assert.equal(normalizeConfig(spaced).portal.presetId, 'portal');
+});

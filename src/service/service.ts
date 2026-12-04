@@ -12,6 +12,7 @@ import {
 import { installSecrets, SecretsStore } from './secrets';
 import type {
   BeeCodeConfig,
+  LlmPortalStatus,
   Schedule,
   ScheduleInput,
   SkillInfo,
@@ -56,6 +57,12 @@ import { readZip } from './skills/zip';
 import { installPlugins } from './plugins/install';
 import { createLogger, readJsonFile, writeJsonFile, type Logger } from './logger';
 import { loadEnvPreset } from './llm/envPreset';
+import {
+  PORTAL_PASSWORD_SECRET,
+  portalOrigin,
+  portalPreset,
+  readPortalAccess,
+} from './llm/portal';
 import { listModels } from './llm/models';
 import { watchWorkspace, type WorkspaceWatch } from './fsWatch';
 import type { ModelCatalog, ModelCatalogProvider } from '../shared/protocol';
@@ -141,6 +148,15 @@ export class BeeCodeService {
 
   private readonly secrets = installSecrets();
 
+  /** Last portal sync outcome, as Settings sees it (never holds the key or the password). */
+  private portalStatus: LlmPortalStatus = {
+    enabled: false,
+    origin: portalOrigin(undefined),
+    email: '',
+    connected: false,
+    models: [],
+  };
+
   /** WebDAV passwords, keyed by the mirror path so they never reach config.json. */
   private readonly knowledgeSecrets = new SecretsStore(join(paths().home, 'knowledge-secrets.json'));
 
@@ -191,6 +207,10 @@ export class BeeCodeService {
     const loaded = await readJsonFile<Partial<BeeCodeConfig>>(p.config, {});
     this.config = this.mergeConfig(loaded);
     this.applyEnvPreset();
+    this.portalStatus = this.portalBaseStatus();
+    // The portal is the remote source of truth for key, endpoint and model: read it in the
+    // background so a slow (or unreachable) portal never delays the service start.
+    this.syncPortalOnStart();
     // The host may pass an explicit directory (BEECODE_WORKSPACE, a test run). It becomes
     // the workspace root, so the picker and the tools always agree on one directory.
     if (this.options.workspace) {
@@ -354,6 +374,102 @@ export class BeeCodeService {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * What Settings shows about the portal. Rebuilt from the live config so a config edit that
+   * turns the portal off (or changes the account) is reflected without waiting for a sync.
+   *
+   * Deliberately key-free: the issued key lives in secrets.json and never leaves the service.
+   */
+  private portalBaseStatus(): LlmPortalStatus {
+    const portal = this.config.portal;
+    const presetId = portal?.presetId ?? 'portal';
+    const folded = this.config.models.some((preset) => preset.id === presetId);
+    return {
+      enabled: portal?.enabled === true,
+      origin: portalOrigin(portal?.origin),
+      email: portal?.email ?? '',
+      // A key stored by an earlier sync means the preset still works even before this run
+      // has talked to the portal.
+      connected: folded && this.secrets.has(presetId),
+      ...(folded ? { presetId } : {}),
+      models: [],
+    };
+  }
+
+  /** Startup: sync the portal in the background, logging (never throwing) on failure. */
+  private syncPortalOnStart(): void {
+    if (this.config.portal?.enabled !== true) return;
+    void this.syncPortal({});
+  }
+
+  /**
+   * Signs in to the LLM access portal and folds the key, endpoint and models it returns into
+   * the preset list.
+   *
+   * Best-effort by design: a portal that is down, or a password that stopped working, keeps
+   * the preset and the key of the last successful sync. The app therefore still starts on a
+   * working model and Settings shows the failure instead of an empty model list.
+   */
+  private async syncPortal(input: { password?: string }): Promise<LlmPortalStatus> {
+    const portal = this.config.portal;
+    const base = this.portalBaseStatus();
+    if (!portal?.enabled) {
+      this.portalStatus = base;
+      return base;
+    }
+    const typed = (input.password ?? '').trim();
+    if (typed) this.secrets.set(PORTAL_PASSWORD_SECRET, typed);
+    const password = typed || this.secrets.get(PORTAL_PASSWORD_SECRET) || '';
+    if (!base.email) {
+      return this.finishPortalStatus(base, 'add the e-mail address of your portal account');
+    }
+    if (!password) {
+      return this.finishPortalStatus(
+        base,
+        'enter your portal password once — it is stored in secrets.json, never in config.json',
+      );
+    }
+
+    try {
+      const access = await readPortalAccess({ origin: base.origin, email: base.email, password });
+      const preset = portalPreset(portal, access);
+      const folded = this.config.models.some((entry) => entry.id === preset.id);
+      this.secrets.set(preset.id, access.key);
+      this.config = {
+        ...this.config,
+        models: [preset, ...this.config.models.filter((entry) => entry.id !== preset.id)],
+        // The first sync takes over as the default model (the user opted in by enabling the
+        // portal); a later sync leaves an explicit pick alone.
+        defaultModelId: folded ? this.config.defaultModelId : preset.id,
+      };
+      this.log.info('llm portal: access synced', {
+        endpoint: preset.baseUrl,
+        models: access.models.length,
+      });
+      this.portalStatus = {
+        ...base,
+        connected: true,
+        presetId: preset.id,
+        baseUrl: preset.baseUrl,
+        models: access.models,
+        model: preset.model,
+        keyExpiresAt: access.keyExpiresAt,
+        syncedAt: Date.now(),
+      };
+    } catch (error) {
+      this.log.warn('llm portal: ' + (error instanceof Error ? error.message : String(error)));
+      return this.finishPortalStatus(base, error instanceof Error ? error.message : String(error));
+    }
+    return this.portalStatus;
+  }
+
+  private finishPortalStatus(base: LlmPortalStatus, error: string): LlmPortalStatus {
+    // A failure never clears what a previous sync produced: the preset and its key stay, so
+    // the model picker keeps working while Settings shows what went wrong.
+    this.portalStatus = { ...base, ...(this.portalStatus.connected ? this.portalStatus : {}), error };
+    return this.portalStatus;
   }
 
   private applyEnvPreset(): void {
@@ -1215,6 +1331,31 @@ export class BeeCodeService {
           })),
         };
 
+      case 'portal.status':
+        return this.portalStatus;
+
+      case 'portal.sync': {
+        // Credentials from Settings: the password is write-only and only ever reaches
+        // secrets.json, while the e-mail and origin are ordinary config state.
+        const email = typeof args.email === 'string' ? args.email.trim() : '';
+        const origin = typeof args.origin === 'string' ? args.origin.trim() : '';
+        if (email || origin) {
+          this.config = {
+            ...this.config,
+            portal: {
+              ...this.config.portal,
+              enabled: true,
+              ...(email ? { email } : {}),
+              ...(origin ? { origin: portalOrigin(origin) } : {}),
+            },
+          };
+          await this.persistConfig();
+        }
+        return await this.syncPortal({
+          password: typeof args.password === 'string' ? args.password : undefined,
+        });
+      }
+
       case 'config.set': {
         const next = args.config as BeeCodeConfig;
         if (!next || !Array.isArray(next.models)) throw new Error('config.models must be an array');
@@ -1234,13 +1375,21 @@ export class BeeCodeService {
         const previousPlugins = JSON.stringify(this.config.plugins ?? {});
         const previousGoalTodo = this.config.features.goalTodo;
         const previousTools = JSON.stringify(this.config.tools);
+        const previousPortal = JSON.stringify(this.config.portal);
         // The workspace is changed through `workspace.set` (it validates the folder) and
         // has its own RPC; a config save must never silently drop the root.
         sanitized.workspace = { ...this.config.workspace, ...(sanitized.workspace ?? {}) };
         sanitized.features = { ...this.config.features, ...(sanitized.features ?? {}) };
         this.config = this.mergeConfig(normalizeConfig(sanitized, { strict: true }));
         // Drop secrets for presets the normalizer rejected or the user removed.
-        this.secrets.prune(this.config.models.map((preset) => preset.id));
+        this.secrets.prune([...(this.config.models.map((preset) => preset.id)), PORTAL_PASSWORD_SECRET]);
+        if (JSON.stringify(this.config.portal) !== previousPortal) {
+          // The status card renders from this: a save must never leave the previous sync's
+          // "connected" badge behind, and turning the portal on should not need a second
+          // click — the sync runs in the background exactly like it does on start.
+          this.portalStatus = this.portalBaseStatus();
+          if (this.config.portal.enabled) this.syncPortalOnStart();
+        }
         if (this.config.agent.workingDir) await mkdir(this.config.agent.workingDir, { recursive: true });
         this.syncPolicyRoots();
         await writeJsonFile(paths().config, this.config);

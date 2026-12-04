@@ -12,6 +12,7 @@ import type {
   GalleryItem,
   GalleryKind,
   GalleryListResult,
+  LlmPortalStatus,
   McpServerConfig,
   McpServerStatus,
   ModelPreset,
@@ -67,6 +68,18 @@ export interface PanelCallbacks {
   /** Read one gallery entry (its description, install command and server definition). */
   galleryDetail?(id: string): Promise<GalleryDetail>;
   /** Install a gallery entry: a skill folder, or an MCP server added to the config. */
+  /** Portal connection state for Settings → LLM portal (read-only, holds no key). */
+  portalStatus?(): Promise<LlmPortalStatus>;
+  /**
+   * Sign in to the LLM access portal. The password is write-only — it goes to secrets.json and
+   * never comes back through a config read. The returned config is the post-sync one, so the
+   * folded preset reaches the draft instead of being overwritten by the next Save.
+   */
+  portalSync?(input: {
+    email?: string;
+    origin?: string;
+    password?: string;
+  }): Promise<{ status: LlmPortalStatus; config: BeeCodeConfig }>;
   galleryInstall?(id: string, confirm?: boolean): Promise<GalleryInstallResult>;
   /** Review → install → verify a gallery MCP server, which is only "added" once it answers. */
   openMcpWizard?(item: GalleryItem): void;
@@ -2342,6 +2355,12 @@ function renderConfigCards(draft: BeeCodeConfig, note: Note, cb: PanelCallbacks)
   return [agentCard, serviceCard, desktopCard, browserCard, subagentCard];
 }
 
+/**
+ * Last portal status this Settings card saw. Cached so a repaint (adding a model, turning the
+ * portal off) does not flash the status line while the service is asked again.
+ */
+let portalStatusCache: LlmPortalStatus | undefined;
+
 export function renderSettings(
   host: HTMLElement,
   config: BeeCodeConfig,
@@ -2569,6 +2588,140 @@ export function renderSettings(
           class: 'sub',
           text: 'The key itself is read from the named environment variable at request time — it is never written to config.json.',
         }),
+      ),
+    );
+
+    /* ----- LLM portal ----- */
+    const portal = draft.portal;
+    const portalLine = h('p', { class: 'sub' });
+    const portalShow = (status: LlmPortalStatus | undefined): void => {
+      if (!status) return;
+      if (status.error) {
+        portalLine.textContent = `portal: ${status.error}`;
+        return;
+      }
+      if (!status.enabled) {
+        portalLine.textContent = `Not used — a preset the portal delivered earlier keeps working. Origin: ${status.origin}`;
+        return;
+      }
+      if (!status.connected) {
+        portalLine.textContent = `Not signed in — press Connect to read the key, endpoint and models for ${status.email || 'your account'}.`;
+        return;
+      }
+      const count = status.models.length;
+      const list = count
+        ? `${count} model${count === 1 ? '' : 's'} (${status.models.slice(0, 3).join(', ')}${count > 3 ? ', …' : ''})`
+        : 'no model list';
+      const expiry = status.keyExpiresAt
+        ? `, key valid until ${new Date(status.keyExpiresAt).toLocaleDateString()}`
+        : '';
+      portalLine.textContent = `Connected as ${status.email} — ${list}${expiry} via ${status.baseUrl ?? status.origin}`;
+    };
+    portalShow(portalStatusCache);
+    if (!portalStatusCache) {
+      void cb.portalStatus
+        ?.()
+        .then((status) => {
+          portalStatusCache = status;
+          portalShow(status);
+        })
+        .catch(() => undefined);
+    }
+    const portalOriginInput = h('input', {
+      class: 'settings-input',
+      value: portal.origin,
+      placeholder: 'https://enter.ne1.dev',
+      on: {
+        input: (event: Event) => {
+          portal.origin = (event.target as HTMLInputElement).value;
+          setNote('unsaved changes');
+        },
+      },
+    });
+    const portalEmailInput = h('input', {
+      class: 'settings-input',
+      value: portal.email,
+      placeholder: 'you@example.com',
+      on: {
+        input: (event: Event) => {
+          portal.email = (event.target as HTMLInputElement).value;
+          setNote('unsaved changes');
+        },
+      },
+    });
+    const portalPasswordInput = h('input', {
+      class: 'settings-input',
+      type: 'password',
+      placeholder: 'portal password — kept in secrets.json, never in config.json',
+      on: { input: () => setNote('unsaved changes') },
+    });
+    const connectPortal = async (): Promise<void> => {
+      portal.enabled = true;
+      const password = portalPasswordInput.value;
+      portalPasswordInput.value = '';
+      portalLine.textContent = 'signing in to the portal…';
+      try {
+        const answer = await cb.portalSync?.({
+          origin: portal.origin,
+          email: portal.email,
+          password,
+        });
+        if (!answer) {
+          portalLine.textContent = 'portal sync is not available in this build';
+          return;
+        }
+        portalStatusCache = answer.status;
+        // The service folded the portal's preset into the stored config: adopt it so pressing
+        // Save does not write this draft's pre-sync model list back over it.
+        draft.models = answer.config.models.map((preset) => ({ ...preset, apiKey: undefined }));
+        draft.defaultModelId = answer.config.defaultModelId;
+        draft.portal = { ...answer.config.portal };
+        paint();
+        setNote(answer.status.error ? `portal: ${answer.status.error}` : 'portal connected ✓');
+      } catch (error) {
+        portalLine.textContent = `portal: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    };
+
+    host.append(
+      h(
+        'div',
+        { class: 'card' },
+        h('h4', { text: 'LLM portal' }),
+        h('p', {
+          class: 'sub',
+          text: 'Read the endpoint, the key and the model list straight from an LLM access portal instead of typing them. The issued key AND the password go to secrets.json — config.json only keeps the origin and the account.',
+        }),
+        portalLine,
+        h(
+          'div',
+          { class: 'settings-grid' },
+          settingsField('Origin', portalOriginInput),
+          settingsField('Account e-mail', portalEmailInput),
+          settingsField('Password', portalPasswordInput),
+        ),
+        h(
+          'div',
+          { class: 'settings-row' },
+          h('button', {
+            class: 'btn small',
+            type: 'button',
+            text: 'Connect',
+            on: { click: () => void connectPortal() },
+          }),
+          h('button', {
+            class: 'btn small',
+            type: 'button',
+            text: portal.enabled ? 'Turn portal off' : 'Turn portal on',
+            on: {
+              click: () => {
+                portal.enabled = !portal.enabled;
+                paint();
+                setNote(portal.enabled ? 'portal enabled — unsaved changes' : 'portal off — unsaved changes');
+              },
+            },
+          }),
+        ),
       ),
     );
 

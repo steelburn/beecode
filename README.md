@@ -100,6 +100,7 @@ sections: **General**, **Tools**, **Permissions**, **MCP & skills** and **Schedu
 | `default` radio | the preset a new session starts with |
 | Add model / Remove | extra presets; the service refuses a save that would leave none |
 | Agent working directory | where new sessions start; empty follows the workspace folder, and an explicit folder becomes a second permitted root that survives a switch |
+| **LLM portal** (origin · e-mail · password) | sign in to an LLM access portal and let it supply the endpoint, the key and the model list — see [The LLM access portal](#the-llm-access-portal) |
 
 Saving goes through `config.set`, so the service — not the renderer — decides what is
 acceptable: ids are trimmed and de-duplicated, a trailing slash is stripped from the Base
@@ -129,6 +130,38 @@ and offered again, and the check itself stays read-only: no telemetry, and nothi
 installed without that click. If GitHub cannot be reached the notice says so (and keeps any
 update it already found) rather than claiming you are up to date.
 
+### The LLM access portal
+
+Instead of pasting a key, beeCode can read its whole model configuration from an **LLM access
+portal** — the self-service front end of a LiteLLM proxy, `https://enter.ne1.dev` by default.
+Settings → **LLM portal**: origin, account e-mail, password, **Connect**.
+
+The service signs in (`POST /api/session`, with the password RSA-OAEP/SHA-256 encrypted
+whenever the portal publishes a login key), then reads the key (`GET /api/me/key`), the
+endpoint and the models the account may use (`GET /api/me/models`). What comes back is
+folded into a single preset (`id: portal`, `provider: openai-compatible`) that becomes the
+default model on the first sync — a later sync leaves an explicit model pick alone. The
+issued key is written to `~/.beecode/secrets.json`, the portal password to the same file
+under `__llm-portal-password`, and `config.json` keeps only this:
+
+```json
+"portal": {
+  "enabled": true,
+  "origin": "https://enter.ne1.dev",
+  "email": "you@example.com",
+  "presetId": "portal"
+}
+```
+
+The sync is best-effort. A portal that is down, or a password that stopped working, keeps the
+preset and the key of the last successful sync: the app still starts on a working model and
+Settings shows what failed instead of an empty model list. Turning the portal off never
+deletes the preset it delivered, so disabling it cannot break a working setup.
+
+The API reference is `https://enter.ne1.dev/api/docs-json`. `enter.ne.dev` (without the
+`1`) does not resolve — the origin beeCode defaults to, and the one the portal actually
+answers on, is `enter.ne1.dev`.
+
 ### Where the key lives
 
 `~/.beecode/config.json` is shareable user state, so a key is never written there. Three
@@ -139,6 +172,9 @@ ways to provide one, highest precedence first:
 2. **`API_KEY=` in `.env.llm`** — read from the working directory or `~/.beecode/.env.llm`
    and published as `$BEECODE_LLM_API_KEY`.
 3. **The env var named in "API key env var"** — e.g. `OPENAI_API_KEY`.
+
+A key issued by an [LLM access portal](#the-llm-access-portal) is stored the same way as (1):
+under the preset id in `secrets.json`, written by the service, never read back into config.
 
 `apiKeyEnv` must be a variable *name*. A key pasted into that field is refused on save (and
 dropped when an older config is loaded), because it would both land in `config.json` and

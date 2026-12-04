@@ -10,6 +10,17 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **LLM configuration can come straight from an LLM access portal.** The endpoint, the
+  key and the model list no longer have to be typed in when the org runs one: Settings →
+  **LLM portal** takes an origin, an account e-mail and a password, and the service signs in
+  (`POST /api/session`, password RSA-OAEP/SHA-256 encrypted whenever the portal publishes a
+  login key), reads the issued key plus `/api/me/models`, and folds the result into one
+  `openai-compatible` preset that becomes the default model on the first sync. The key and
+  the password land in `secrets.json` — `config.json` keeps only origin, e-mail and the
+  preset id — and a portal that is unreachable, or that rejects the password, keeps the last
+  good preset instead of emptying the model picker. Two new methods, `portal.status` and
+  `portal.sync`, plus a `portal` config block that existing configs are repaired with
+  (`enabled: false`, so nothing talks to the network until the user asks).
 - **A knowledge source can be a URL, a WebDAV folder or a git repository.** Knowledge was
   local folders only, which meant a shared handbook had to be copied by hand before the agent
   could read it. The knowledge panel now offers **add remote**: pick a kind, give the location

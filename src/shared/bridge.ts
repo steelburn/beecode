@@ -136,6 +136,9 @@ export const RENDERER_METHODS: RpcMethod[] = [
   'config.set',
   'models.list',
   'models.catalog',
+  // The LLM access portal: read the key, endpoint and model list from a remote sign-in.
+  'portal.status',
+  'portal.sync',
   'audit.list',
   'agents.list',
   'subagent.list',

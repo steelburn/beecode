@@ -4,6 +4,7 @@ import type {
   FeaturesConfig,
   KnowledgeFolder,
   KnowledgeRemoteSource,
+  LlmPortalConfig,
   McpServerConfig,
   ModelPreset,
   PluginsConfig,
@@ -62,6 +63,19 @@ export const MODEL_PRESETS: ModelPreset[] = [
   },
 ];
 
+/**
+ * The LLM access portal beeCode reads its key, endpoint and model list from.
+ *
+ * Off by default: the portal is an opt-in, and a preset folded in by a previous sync must
+ * keep working when the user turns it off (the preset stays in `models`).
+ */
+export const DEFAULT_LLM_PORTAL: LlmPortalConfig = {
+  enabled: false,
+  origin: 'https://enter.ne1.dev',
+  email: '',
+  presetId: 'portal',
+};
+
 export function defaultConfig(): BeeCodeConfig {
   return {
     version: 1,
@@ -71,6 +85,7 @@ export function defaultConfig(): BeeCodeConfig {
     workspace: { root: '', recent: [], restoreSession: true, knowledge: [] },
     features: { goalTodo: true, slateLiveByDefault: true },
     tools: { disabled: [] },
+    portal: { ...DEFAULT_LLM_PORTAL },
     models: MODEL_PRESETS,
     defaultModelId: 'claude-sonnet',
     service: { httpPort: 4870, autoStart: true },
@@ -402,6 +417,7 @@ export function normalizeConfig(
     workspace,
     features: normalizeFeatures(input.features, fallback.features),
     tools: normalizeTools(input.tools, fallback.tools),
+    portal: normalizePortal(input.portal, fallback.portal),
     models,
     defaultModelId: models.some((model) => model.id === input.defaultModelId)
       ? input.defaultModelId
@@ -418,6 +434,41 @@ export function normalizeConfig(
         (input.agent?.workingDir ?? '').trim() || workspace.root || fallback.agent.workingDir,
     },
   };
+}
+
+/**
+ * Repairs the portal block of a config written by an older build (no `portal` at all) and
+ * refuses an origin `fetch` could not call: a typo there surfaces later as an opaque network
+ * error from the middle of a sync, so it falls back to the known-good default instead.
+ */
+function normalizePortal(
+  input: LlmPortalConfig | undefined,
+  fallback: LlmPortalConfig,
+): LlmPortalConfig {
+  const merged = { ...fallback, ...(input ?? {}) };
+  const presetId = typeof merged.presetId === 'string' ? merged.presetId.trim() : '';
+  const model = typeof merged.model === 'string' ? merged.model.trim() : '';
+  return {
+    enabled: merged.enabled === true,
+    origin: normalizeOrigin(merged.origin) || fallback.origin,
+    email: typeof merged.email === 'string' ? merged.email.trim() : '',
+    // A preset id has to be stable and additive, never one of the curated ids.
+    presetId: /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(presetId) ? presetId : fallback.presetId,
+    model: model || undefined,
+  };
+}
+
+/** Trims a portal origin to `scheme://host[:port][/path]`; empty when it is not http(s). */
+function normalizeOrigin(raw: string | undefined): string {
+  const value = (raw ?? '').trim().replace(/\/+$/, '');
+  if (!value) return '';
+  try {
+    const url = new URL(value.includes('://') ? value : `https://${value}`);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+    return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return '';
+  }
 }
 
 /**

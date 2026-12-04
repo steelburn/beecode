@@ -2329,6 +2329,17 @@ function renderPanels(): void {
       apiKeyEnv?: string;
       apiKey?: string;
     }) => api.invoke('models.list', input),
+    /**
+     * Settings → LLM portal: the service does the sign-in, the renderer only ships the
+     * credentials and re-reads the config so the folded preset lands in the picker at once.
+     */
+    portalStatus: () => api.invoke('portal.status', {}),
+    portalSync: async (input: { email?: string; origin?: string; password?: string }) => {
+      const status = await api.invoke('portal.sync', input);
+      state.config = await api.invoke('config.get', {});
+      populateModels();
+      return { status, config: state.config };
+    },
     galleryList: (input: { query?: string; kind?: GalleryKind }) =>
       api.invoke('gallery.list', input),
     galleryDetail: (id: string) => api.invoke('gallery.detail', { id }),
