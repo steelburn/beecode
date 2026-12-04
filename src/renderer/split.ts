@@ -10,7 +10,16 @@
  * unsplit it is `display: contents`, so nothing about the single-column layout changes. Like
  * the side columns, on/off and the width are display preferences of this window, so they live
  * in localStorage rather than in the service settings.
+ *
+ * It is on until the user says otherwise. A page the agent opens arrives in the browser dock, and
+ * with a single panel that page takes the chat's place — the wrong trade when the conversation is
+ * what produced it. The split gives the page a column of its own instead. Switching the split off
+ * is a real choice, and it is answered with the tabbed layout (`browserNeedsTab`): the page
+ * becomes the Browser tab and the chat is one tab away — never a band stacked over the
+ * conversation.
  */
+
+import type { BrowserReveal } from '../shared/browser';
 
 /** Which of the three main-area views is on screen. */
 export type MainAreaMode = 'chat' | 'doc' | 'browser';
@@ -40,11 +49,19 @@ const KEY = {
   width: 'beecode.split.width',
 };
 
+/**
+ * No remembered choice is a split, and only an explicit off counts as one: a page that appears
+ * without the split takes the whole main area with it, chat included.
+ */
+export function parseSplitOn(remembered: string): boolean {
+  return remembered !== '0';
+}
+
 export function readSplitState(): SplitState {
   const remembered = read(KEY.width, '');
   const width = Number(remembered);
   return {
-    on: read(KEY.on, '0') === '1',
+    on: parseSplitOn(read(KEY.on, '')),
     // No remembered width is no error: it is the even split, which the CSS sizes from the body.
     width: remembered !== '' && Number.isFinite(width) && width > 0 ? Math.round(width) : null,
   };
@@ -83,6 +100,35 @@ export function splitVisible(on: boolean, mode: MainAreaMode, docked = false): b
   return on && (mode !== 'chat' || docked);
 }
 
+/**
+ * Whether a page that is on screen has to be *the* main area instead of a column of it.
+ *
+ * With the split off there is a single panel, so an open page can only be the Browser tab; while a
+ * document owns the stage beside the chat the page cannot have that column either. On the chat
+ * view with the split on it is the stage column, and needs no tab at all.
+ */
+export function browserNeedsTab(on: boolean, mode: MainAreaMode): boolean {
+  return on ? mode === 'doc' : mode !== 'browser';
+}
+
+/**
+ * Whether a page that just arrived has to bring the split with it.
+ *
+ * The agent *opening* the browser is the case the split exists for: it wants the page while the
+ * conversation that asked for it is still going, so one window keeps the chat and gains the page
+ * beside it. Only an arrival counts. Once the dock is up the user has a layout of their own — a
+ * single panel they chose — and a new tab the agent opened on top of it is a change of page, not a
+ * reason to re-arrange the window underneath them. A page the user asked for themselves never
+ * splits either, and there is nothing to do when the split is already on.
+ */
+export function agentRevealSplits(
+  revealedBy: BrowserReveal | undefined,
+  on: boolean,
+  arriving: boolean,
+): boolean {
+  return revealedBy === 'agent' && !on && arriving;
+}
+
 export interface SplitElements {
   /** Gets `split` while the two columns are side by side, and carries `--stage-w`. */
   workspace: HTMLElement;
@@ -100,9 +146,15 @@ export interface Split {
   apply(mode?: MainAreaMode): void;
   /** Flip the split and remember the choice. */
   toggle(): void;
+  /** Set the split outright, remembering the choice; a no-op when it already matches. */
+  set(on: boolean): void;
 }
 
-export function initSplit(els: SplitElements): Split {
+/**
+ * `onChange` runs after the split is toggled: the layout changed shape under whatever was on
+ * screen, and a page that can no longer be a column has to move into the Browser tab.
+ */
+export function initSplit(els: SplitElements, onChange?: (state: SplitState) => void): Split {
   const state = readSplitState();
   let mode: MainAreaMode = 'chat';
 
@@ -138,10 +190,16 @@ export function initSplit(els: SplitElements): Split {
     label();
   }
 
-  function toggle(): void {
-    state.on = !state.on;
+  function set(on: boolean): void {
+    if (state.on === on) return;
+    state.on = on;
     write(KEY.on, state.on ? '1' : '0');
     apply();
+    onChange?.(state);
+  }
+
+  function toggle(): void {
+    set(!state.on);
   }
 
   els.toggle.addEventListener('click', toggle);
@@ -202,7 +260,7 @@ export function initSplit(els: SplitElements): Split {
     if (state.on) apply();
   }).observe(els.dock, { attributes: true, attributeFilter: ['class'] });
   apply();
-  return { state, apply, toggle };
+  return { state, apply, toggle, set };
 }
 
 function read(key: string, fallback: string): string {

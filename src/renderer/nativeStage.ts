@@ -82,8 +82,20 @@ export function stageCovered(rect: StageBox | null | undefined, own: Element | n
 /** A page narrower than this has nothing left to show: it stands down instead of shrinking. */
 const MIN_FREE_W = 200;
 
+/** Same rule for the height a popup leaves behind. */
+const MIN_FREE_H = 120;
+
 /** A collapsed column's edge handle is ~18px wide; allow a couple of pixels of rounding. */
 export const CHROME_STRIP_MAX = 24;
+
+/**
+ * Marks an open popup so the native page under it steps aside.
+ *
+ * A menu is DOM, a page is a `WebContentsView`: the compositor paints the page above the whole
+ * renderer, so a menu that reaches into one is drawn behind it and no `z-index` lifts it. The
+ * page can only move, which is what `popupFreeBox` does for a box carrying this attribute.
+ */
+export const STAGE_STRIP_ATTRIBUTE = 'data-stage-strip';
 
 /**
  * The collapsed-column handles that are on screen right now, in window coordinates.
@@ -137,6 +149,116 @@ export interface SheetBox {
   top: number;
   width: number;
   height: number;
+}
+
+/**
+ * The bands open popups claim right now, in window coordinates.
+ *
+ * Only an element that opts in with `data-stage-strip` is read. The rest of the floating
+ * chrome — a toast, a download chip, the update badge — is small and anchored to a corner, and
+ * a page that stepped aside for one of those would flicker on every notification.
+ */
+export function popupStrips(doc: Document = document): StageBox[] {
+  const strips: StageBox[] = [];
+  // A stubbed document in the tests has no query of its own: no popups, no strip.
+  const popups = doc?.querySelectorAll?.<HTMLElement>(`[${STAGE_STRIP_ATTRIBUTE}]`);
+  for (const el of Array.from(popups ?? [])) {
+    if (el.hasAttribute('hidden') || el.getClientRects().length === 0) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) continue;
+    strips.push({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+  }
+  return strips;
+}
+
+/**
+ * `rect` less the bands open popups cover.
+ *
+ * A popup hangs off an edge of the window — the topbar, the composer — so its band comes off
+ * vertically and the page keeps the taller remainder, the same rule the floating side sheet
+ * follows sideways. Only when neither side above or below survives the minimum does the page
+ * give up width instead; a popup that leaves no usable side stands the page down (`null`).
+ *
+ * Every band is weighed against all of them, because giving up the side that leaves more page
+ * can hand it straight to the next one: an open menu plus the floating side sheet once shaved
+ * the page from both ends and left nothing, where the free column between them was still wide.
+ */
+export function popupFreeBox(
+  rect: StageBox | null | undefined,
+  strips: readonly StageBox[],
+): StageBox | null {
+  if (!rect) return null;
+  let box: StageBox = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+  for (const strip of strips) {
+    const next = clearOf(box, strip, strips);
+    if (next === undefined) continue;
+    if (next === null) return null;
+    box = next;
+  }
+  return box;
+}
+
+/** Do two boxes share any area? */
+function overlaps(a: StageBox, b: StageBox): boolean {
+  return (
+    b.left < a.left + a.width - 1 &&
+    a.left < b.left + b.width - 1 &&
+    b.top < a.top + a.height - 1 &&
+    a.top < b.top + b.height - 1
+  );
+}
+
+/**
+ * `box` with the band `strip` covers taken off it: `undefined` when the two do not meet at
+ * all, `null` when no side of it would clear the minimums — nothing left to paint.
+ *
+ * The side that keeps nothing of `strips` wins over the larger one, which wins over giving up
+ * width instead of height.
+ */
+function clearOf(
+  box: StageBox,
+  strip: StageBox,
+  strips: readonly StageBox[],
+): StageBox | undefined | null {
+  const left = box.left;
+  const right = box.left + box.width;
+  const top = box.top;
+  const bottom = box.top + box.height;
+  const stripRight = strip.left + strip.width;
+  const stripBottom = strip.top + strip.height;
+  if (!overlaps(box, strip)) return undefined;
+  const others = strips.filter((other) => other !== strip);
+  const above = { left, top, width: box.width, height: Math.max(0, strip.top - top) };
+  const below = {
+    left,
+    top: Math.min(bottom, stripBottom),
+    width: box.width,
+    height: Math.max(0, bottom - stripBottom),
+  };
+  const leftOf = { left, top, width: Math.max(0, strip.left - left), height: box.height };
+  const rightOf = {
+    left: Math.min(right, stripRight),
+    top,
+    width: Math.max(0, right - stripRight),
+    height: box.height,
+  };
+  const candidates = [
+    { box: above, vertical: true },
+    { box: below, vertical: true },
+    { box: leftOf, vertical: false },
+    { box: rightOf, vertical: false },
+  ].filter((candidate) => candidate.box.width >= MIN_FREE_W && candidate.box.height >= MIN_FREE_H);
+  const score = (candidate: (typeof candidates)[number]): number[] => [
+    others.some((other) => overlaps(candidate.box, other)) ? 0 : 1,
+    candidate.vertical ? 1 : 0,
+    candidate.box.width * candidate.box.height,
+  ];
+  candidates.sort((a, b) => {
+    const [ax, ay, az] = score(a);
+    const [bx, by, bz] = score(b);
+    return bx - ax || by - ay || bz - az;
+  });
+  return candidates[0]?.box ?? null;
 }
 
 /**
@@ -226,9 +348,12 @@ export function watchStage(opts: StageOptions): StageWatcher {
     frame = 0;
     if (opts.hidden?.() === true) return;
     frame = requestAnimationFrame(sample);
-    // A floating side sheet is painted above this page, not under it, so the page keeps only
-    // the strip the sheet leaves free — or stands down altogether.
-    const rect = stageFreeBox(chromeFreeBox(opts.rect(), chromeStrips()), floatingSheet());
+    // A floating side sheet and an open popup are painted above this page, not under it, so
+    // the page keeps only the strips they leave free — or stands down altogether.
+    const rect = popupFreeBox(
+      stageFreeBox(chromeFreeBox(opts.rect(), chromeStrips()), floatingSheet()),
+      popupStrips(),
+    );
     const next = stageBoundsOf(rect, stageCovered(rect, opts.own()));
     const key = `${next.x},${next.y},${next.width},${next.height}`;
     if (key === sent) return;

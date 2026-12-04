@@ -166,8 +166,20 @@ export interface BrowserTabInfo {
   active: boolean;
 }
 
+/**
+ * Who brought the internal browser up. The layout that suits the page depends on it: the agent
+ * opens one *because* the conversation continues, the user opens one to browse instead of it.
+ */
+export type BrowserReveal = 'agent' | 'user';
+
 export interface BrowserState {
   visible: boolean;
+  /**
+   * What made the dock appear, cleared when it goes away. The renderer splits the main area for
+   * `agent` even when the user had folded the split away, and leaves that choice alone for
+   * `user`.
+   */
+  revealedBy?: BrowserReveal;
   /**
    * Middle-clicking a dock tab closes it (`config.browser.middleClickClosesTabs`). Carried on
    * the state so the strip needs no second call through the bridge to learn the setting.

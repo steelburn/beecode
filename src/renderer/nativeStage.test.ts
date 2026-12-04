@@ -306,3 +306,76 @@ test('only handles on screen count as a strip', () => {
   assert.deepEqual(chromeStrips(doc), [rect()]);
   assert.deepEqual(chromeStrips({} as Document), []);
 });
+
+import { popupFreeBox, popupStrips } from './nativeStage';
+
+test('a page gives the band an open popup covers away instead of being painted over', () => {
+  const page = { left: 240, top: 60, width: 900, height: 700 };
+
+  // The workspace menu hangs off the topbar and starts inside the page: the page keeps
+  // everything below it, which is the shape of the bug — the menu, drawn behind the page.
+  assert.deepEqual(popupFreeBox(page, [{ left: 250, top: 100, width: 270, height: 260 }]), {
+    left: 240,
+    top: 360,
+    width: 900,
+    height: 400,
+  });
+  // A composer menu opens upwards: the page keeps the part above it.
+  assert.deepEqual(popupFreeBox(page, [{ left: 300, top: 600, width: 270, height: 200 }]), {
+    left: 240,
+    top: 60,
+    width: 900,
+    height: 540,
+  });
+  // A popup inside the page takes the smaller side: a page cannot tile round a hole.
+  assert.deepEqual(popupFreeBox(page, [{ left: 300, top: 300, width: 270, height: 200 }]), {
+    left: 240,
+    top: 500,
+    width: 900,
+    height: 260,
+  });
+  // Beside the page, or clear of it: nothing is taken.
+  assert.deepEqual(popupFreeBox(page, [{ left: 1200, top: 0, width: 270, height: 260 }]), page);
+  assert.deepEqual(popupFreeBox(page, [{ left: 250, top: 0, width: 270, height: 40 }]), page);
+  assert.deepEqual(popupFreeBox(page, []), page);
+  // A page too short to give a band up keeps its width instead of standing down...
+  const shallow = { left: 0, top: 100, width: 900, height: 280 };
+  assert.deepEqual(popupFreeBox(shallow, [{ left: 300, top: 40, width: 270, height: 460 }]), {
+    left: 570,
+    top: 100,
+    width: 330,
+    height: 280,
+  });
+  // ...and a popup that leaves no usable side at all stands the page down.
+  assert.equal(popupFreeBox(page, [{ left: 240, top: 0, width: 900, height: 800 }]), null);
+  assert.equal(popupFreeBox(shallow, [{ left: 0, top: 0, width: 900, height: 460 }]), null);
+  // A page that was never there stays absent.
+  assert.equal(popupFreeBox(null, [{ left: 250, top: 100, width: 270, height: 260 }]), null);
+  assert.equal(popupFreeBox(undefined, []), null);
+});
+
+test('a page gives up the side that is actually free, not the one that only looks larger', () => {
+  // The internal browser with the side sheet out and the workspace menu open over it: the
+  // wider remainder may be exactly where the sheet already is, and taking it leaves nothing.
+  const surface = { left: 240, top: 137, width: 1024, height: 288 };
+  const menu = { left: 577, top: 47, width: 260, height: 463 };
+  const sheet = { left: 904, top: 137, width: 360, height: 288 };
+  assert.deepEqual(popupFreeBox(surface, [menu, sheet]), {
+    left: 240,
+    top: 137,
+    width: 337,
+    height: 288,
+  });
+});
+
+test('only a popup that opts into a stage strip is read', () => {
+  const box = { left: 10, top: 20, width: 260, height: 120 };
+  const popup = (open: boolean) => ({
+    hasAttribute: (name: string) => (name === 'hidden' ? !open : false),
+    getClientRects: () => (open ? [box] : []),
+    getBoundingClientRect: () => box,
+  });
+  const doc = { querySelectorAll: () => [popup(true), popup(false)] } as unknown as Document;
+  assert.deepEqual(popupStrips(doc), [box]);
+  assert.deepEqual(popupStrips({} as Document), []);
+});

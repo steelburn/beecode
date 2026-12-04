@@ -1255,6 +1255,7 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           out.rendered = Boolean(host && host.shadowRoot && host.shadowRoot.querySelector('.html-preview'));
           out.transcriptHidden =
             (document.querySelector('.transcript')?.getBoundingClientRect().height ?? 0) === 0;
+          out.splitOn = document.querySelector('.workspace')?.classList.contains('split') === true;
           const composerBox = () => document.querySelector('.composer').getBoundingClientRect();
           out.composerVisible = composerBox().height > 0 && composerBox().bottom <= window.innerHeight + 1;
           document.querySelector('.view-tab[data-tab="chat"] .view-tab-label')?.click();
@@ -1525,7 +1526,19 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           tabNamed('Browser')?.click();
           await settle();
 
-          // Split: chat on the left, the page on the right, both at once.
+          // Split: chat on the left, the page on the right, both at once. It is the default
+          // now — a page the agent opens arrives beside the chat — so the columns have to be
+          // there without anybody pressing the toggle; only a stored off may prevent them.
+          out.splitDefault =
+            localStorage.getItem('beecode.split.on') === null &&
+            workspace.classList.contains('split');
+
+          // The page at full width is the baseline for the drag below, so measure it with the
+          // split off and then turn the split on the way a user would.
+          if (workspace.classList.contains('split')) {
+            splitBtn.click();
+            await settle();
+          }
           const wideBefore = centre();
           splitBtn.click();
           await settle();
@@ -1980,49 +1993,155 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           Math.abs(painted.height - rect.height) <= 2
         );
       };
-      const base = await dockStep('');
-      const baseTracked = tracksDock(base);
-      // Pin the dock, then push it down with a fixed slice above it: the dock keeps its exact
-      // size and only *translates*, which is what a size observer cannot see — and the case
-      // that leaves the page painted where the dock used to be.
-      const shifted = await dockStep(`(() => {
-        const dock = document.getElementById('browser-dock');
-        if (!dock) return;
-        dock.style.flex = '0 0 auto';
-        dock.style.height = Math.round(dock.getBoundingClientRect().height) + 'px';
-        const spacer = document.createElement('div');
-        spacer.id = '__smoke_dock_shift';
-        spacer.style.cssText = 'flex: 0 0 auto; height: 120px;';
-        dock.before(spacer);
-      })()`);
-      const shiftedTracked = tracksDock(shifted);
-      const back = await dockStep(`(() => {
-        document.getElementById('__smoke_dock_shift')?.remove();
-        const dock = document.getElementById('browser-dock');
-        if (!dock) return;
-        dock.style.flex = '';
-        dock.style.height = '';
-      })()`);
-      const backTracked = tracksDock(back);
+      // One layout's worth of the move probe. The dock is pinned to a fixed height and then
+      // pushed down 120px with a *margin*, not with a slice inserted into the column: a margin
+      // moves the dock inside whatever flex parent the live layout gave it, so the same probe
+      // holds with the split on (the dock is the stage column) and off (it is the whole stage).
+      // The dock keeps its exact size and only translates, which is what a size observer cannot
+      // see — and the case that leaves the page painted where the dock used to be.
+      const probeStep = (
+        body: string,
+      ): Promise<{
+        layout: string;
+        view: string;
+        rect: { x: number; y: number; width: number; height: number } | null;
+      }> =>
+        win.webContents.executeJavaScript(`(async () => {
+          const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+          ${body}
+          await wait(320);
+          const ws = document.querySelector('.workspace');
+          const r = document.querySelector('.browser-surface')?.getBoundingClientRect();
+          return {
+            layout: ws ? (ws.classList.contains('split') ? 'split' : 'single') : 'none',
+            view: ws
+              ? ['view-chat', 'view-doc', 'view-browser'].find((c) => ws.classList.contains(c)) ?? ''
+              : '',
+            rect: r
+              ? {
+                  x: Math.round(r.left),
+                  y: Math.round(r.top),
+                  width: Math.round(r.width),
+                  height: Math.round(r.height),
+                }
+              : null,
+          };
+        })()`);
+
+      const moveCycle = async () => {
+        const paintedNow = () => {
+          const p = dockHost.boundsNow();
+          return { x: p.x, y: p.y, width: p.width, height: p.height, attached: p.attached };
+        };
+        const pre = await probeStep('');
+        const pinned = await probeStep(`(() => {
+          const dock = document.getElementById('browser-dock');
+          if (!dock) return;
+          dock.dataset.smokeDock = JSON.stringify({
+            flex: dock.style.flex, height: dock.style.height, margin: dock.style.marginTop,
+          });
+          const room = dock.parentElement?.getBoundingClientRect().height ?? 0;
+          // Leave room inside the column for the 120px move the probe is about to make.
+          const h = Math.round(Math.min(340, Math.max(200, room - 160)));
+          dock.style.flex = '0 0 auto';
+          dock.style.height = h + 'px';
+        })()`);
+        // The painted rectangle is read straight after each step: `tracksDock` compares it with
+        // the live report in the main process, so calling it at the end would compare every
+        // stage against the last one instead of its own.
+        const base = pinned.rect;
+        const paintedBase = paintedNow();
+        const baseTracked = tracksDock(base);
+        const movedStep = await probeStep(`(() => {
+          const dock = document.getElementById('browser-dock');
+          if (dock) dock.style.marginTop = '120px';
+        })()`);
+        const shifted = movedStep.rect;
+        const paintedShifted = paintedNow();
+        const shiftedTracked = tracksDock(shifted);
+        const backStep = await probeStep(`(() => {
+          const dock = document.getElementById('browser-dock');
+          if (dock) dock.style.marginTop = '';
+        })()`);
+        const back = backStep.rect;
+        const paintedBack = paintedNow();
+        const backTracked = tracksDock(back);
+        // Hand the dock back exactly as it was found: the inline height here is the one the dock
+        // set for its mode, and clearing it instead of restoring it leaves the app resized.
+        const restoredStep = await probeStep(`(() => {
+          const dock = document.getElementById('browser-dock');
+          if (!dock) return;
+          const keep = JSON.parse(dock.dataset.smokeDock || '{}');
+          dock.style.flex = keep.flex || '';
+          dock.style.height = keep.height || '';
+          dock.style.marginTop = keep.margin || '';
+          delete dock.dataset.smokeDock;
+        })()`);
+        const after = restoredStep.rect;
+        const paintedRestored = paintedNow();
+        return {
+          layout: pinned.layout,
+          view: pinned.view,
+          base,
+          baseTracked,
+          shifted,
+          shiftedTracked,
+          back,
+          backTracked,
+          // A pure move: the dock kept its size, so only a rectangle watch can follow it.
+          movedOnly:
+            !!base &&
+            !!shifted &&
+            shifted.y >= base.y + 100 &&
+            Math.abs(shifted.height - base.height) <= 2,
+          backAtBase:
+            !!base &&
+            !!back &&
+            Math.abs(back.y - base.y) <= 2 &&
+            Math.abs(back.height - base.height) <= 2,
+          // The probe has to hand the dock back exactly as it found it.
+          restoreExact:
+            !!pre.rect &&
+            !!after &&
+            Math.abs(after.y - pre.rect.y) <= 2 &&
+            Math.abs(after.height - pre.rect.height) <= 2,
+          restoredTracked: tracksDock(after),
+          painted: {
+            base: paintedBase,
+            shifted: paintedShifted,
+            back: paintedBack,
+            restored: paintedRestored,
+          },
+        };
+      };
+
+      // Twice: in the layout the app is showing when the probe starts — the split, by default —
+      // and in the other one, reached with the same button the user presses. The toggles are put
+      // back afterwards, so the probe leaves the app in the layout it found.
+      const firstCycle = await moveCycle();
+      await dockStep(`document.getElementById('toggle-split')?.click();`);
+      const secondCycle = await moveCycle();
+      await dockStep(`document.getElementById('toggle-split')?.click();`);
+
+      // An overlay is the other half of the contract: the page stands down while it covers the
+      // dock and comes back when it closes.
       await dockStep(`document.getElementById('open-settings')?.click();`);
       const whileDialog = dockHost.boundsNow();
       const afterDialog = await dockStep(`document.getElementById('close-settings')?.click();`);
       browser.dockBounds = {
-        base,
-        baseTracked,
-        shifted,
-        shiftedTracked,
-        // A pure move: the dock kept its size, so only a rectangle watch can follow it.
-        movedOnly:
-          !!base &&
-          !!shifted &&
-          shifted.y >= base.y + 100 &&
-          Math.abs(shifted.height - base.height) <= 2,
-        backAtBase:
-          !!base && !!back && Math.abs(back.y - base.y) <= 2 && Math.abs(back.height - base.height) <= 2,
-        back,
-        backTracked,
-        whileDialog,
+        base: firstCycle.base,
+        baseTracked: firstCycle.baseTracked,
+        shifted: firstCycle.shifted,
+        shiftedTracked: firstCycle.shiftedTracked,
+        movedOnly: firstCycle.movedOnly,
+        back: firstCycle.back,
+        backTracked: firstCycle.backTracked,
+        backAtBase: firstCycle.backAtBase,
+        restoreExact: firstCycle.restoreExact,
+        restoredTracked: firstCycle.restoredTracked,
+        layout: firstCycle.layout,
+        view: firstCycle.view,
+        cycles: [firstCycle, secondCycle],
         dialogDetached: whileDialog.width === 0 && whileDialog.height === 0,
         dialogClosedTracked: tracksDock(afterDialog),
       };
@@ -2080,6 +2199,239 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           overlapOf(paintedUnderSheet, sheetStep.sheet) === 0 &&
           (paintedUnderSheet.width === 0 || paintedUnderSheet.width >= 200),
       };
+      // A menu hangs off the session bar and floats over the workspace, so the page under it has
+      // to give that band up as well: the same native-rectangle rule, and the one a z-index
+      // cannot stand in for. Reported unchanged, the menu came out behind the page.
+      const menuOpen = (await win.webContents.executeJavaScript(`(async () => {
+        document.getElementById('workspace-btn')?.click();
+        await new Promise((done) => setTimeout(done, 160));
+        const menu = document.getElementById('workspace-menu');
+        const r = menu?.getBoundingClientRect();
+        return r
+          ? {
+              open: true,
+              x: Math.round(r.left),
+              y: Math.round(r.top),
+              width: Math.round(r.width),
+              height: Math.round(r.height),
+            }
+          : { open: false, x: 0, y: 0, width: 0, height: 0 };
+      })()`)) as Rect & { open: boolean };
+      const paintedWithMenu = dockHost.boundsNow();
+      await dockStep(`document.body.click();`);
+      const paintedAfterMenu = dockHost.boundsNow();
+      browser.menuOverPage = {
+        menu: menuOpen,
+        painted: {
+          x: Math.round(paintedWithMenu.x),
+          y: Math.round(paintedWithMenu.y),
+          width: Math.round(paintedWithMenu.width),
+          height: Math.round(paintedWithMenu.height),
+        },
+        // The page stands clear of the menu instead of being painted over by it...
+        clearOfMenu: menuOpen.open && overlapOf(paintedWithMenu, menuOpen) === 0,
+        // ...it keeps the rest of itself rather than standing down...
+        keptPage: paintedWithMenu.width > 0 && paintedWithMenu.height > 0,
+        // ...and the band comes back the moment the menu closes (either side: a menu that
+        // leaves no height to give up costs the page width instead).
+        grewBack:
+          paintedAfterMenu.width * paintedAfterMenu.height >
+          paintedWithMenu.width * paintedWithMenu.height,
+      };
+
+        // A popup is DOM, and unlike the native page it can simply be layered — so it has to be,
+        // because the settings sheet dims the workspace with a fixed backdrop on its own rung.
+        // Opened from the session bar over that backdrop the menu only stays usable if the popup
+        // rung sits above the modal rung, so the hit test at its centre must land on the menu
+        // rather than on the backdrop drawn over everything behind it.
+        browser.popupOverModal = (await win.webContents.executeJavaScript(`(async () => {
+          const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+          const z = (el) => (el ? Number(getComputedStyle(el).zIndex) : NaN);
+          const gear = document.getElementById('open-settings');
+          const button = document.getElementById('workspace-btn');
+          const modal = document.getElementById('settings-modal');
+          if (!gear || !button || !modal) return { missing: true };
+          gear.click();
+          await wait(160);
+          button.click();
+          await wait(160);
+          const menu = document.getElementById('workspace-menu');
+          const box = menu ? menu.getBoundingClientRect() : null;
+          const hit = box
+            ? document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+            : null;
+          const out = {
+            open: !!menu && !modal.classList.contains('hidden'),
+            menuZ: z(menu),
+            modalZ: z(modal),
+            hitMenu: !!menu && !!hit && (hit === menu || menu.contains(hit)),
+          };
+          // Leave the app as it was found: menu closed, sheet closed.
+          button.click();
+          await wait(120);
+          gear.click();
+          await wait(160);
+          out.menuClosed = !document.getElementById('workspace-menu');
+          out.modalClosed = modal.classList.contains('hidden');
+          return out;
+        })()`)) as {
+          open: boolean;
+          menuZ: number;
+          modalZ: number;
+          hitMenu: boolean;
+          menuClosed: boolean;
+          modalClosed: boolean;
+        };
+
+      // One panel, no band over the chat: with the split off an open page *is* the Browser tab,
+      // so leaving that tab must take the page off screen — the reserved rectangle empties and
+      // the native view detaches with it — instead of folding it down over the conversation,
+      // which is what the dock used to do.
+      const unsplitTab = await (async () => {
+        const read = (js: string): Promise<Record<string, unknown>> =>
+          win.webContents.executeJavaScript(js) as Promise<Record<string, unknown>>;
+        const leave = await read(`(async () => {
+          const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+          const workspace = document.querySelector('.workspace');
+          const dock = document.getElementById('browser-dock');
+          const split = document.getElementById('toggle-split');
+          // The label inside a tab is the clickable part; the tab itself is only a container.
+          const tabOf = (id) => document.querySelector('.view-tab[data-tab="' + id + '"] .view-tab-label');
+          if (!workspace || !dock || !split) return { missing: true };
+          if (workspace.classList.contains('split')) { split.click(); await wait(250); }
+          tabOf('browser')?.click();
+          await wait(300);
+          const onPage = {
+            browserView: workspace.classList.contains('view-browser'),
+            dockHeight: Math.round(dock.getBoundingClientRect().height),
+          };
+          tabOf('chat')?.click();
+          await wait(400);
+          return {
+            onPage,
+            onChat: {
+              chatView: workspace.classList.contains('view-chat'),
+              dockHeight: Math.round(dock.getBoundingClientRect().height),
+              dockShown: getComputedStyle(dock).display !== 'none',
+              transcript: Math.round(
+                document.getElementById('transcript')?.getBoundingClientRect().height ?? -1,
+              ),
+            },
+          };
+        })()`);
+        // Read while the chat is still the view on screen: a page painted over it shows here.
+        await new Promise((r) => setTimeout(r, 300));
+        const paintedOnChat = dockHost.boundsNow();
+        const back = await read(`(async () => {
+          const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+          const workspace = document.querySelector('.workspace');
+          const dock = document.getElementById('browser-dock');
+          const tabOf = (id) => document.querySelector('.view-tab[data-tab="' + id + '"] .view-tab-label');
+          tabOf('browser')?.click();
+          await wait(400);
+
+          return {
+            browserView: workspace.classList.contains('view-browser'),
+            dockHeight: Math.round(dock?.getBoundingClientRect().height ?? -1),
+          };
+        })()`);
+        return {
+          ...leave,
+          paintedOnChat: { width: paintedOnChat.width, height: paintedOnChat.height },
+          back,
+        };
+      })();
+      browser.unsplitTab = unsplitTab;
+
+      // The agent opening a page is the split's own use case, so an arriving page wins over the
+      // layout the user left behind — while a tab opened into a dock that is already up does not.
+      // Two phases on purpose: the page arrives into a folded-away split (the split comes back
+      // beside the chat), then a second tab arrives into that same single panel and nothing moves.
+      const agentReveal = await (async () => {
+        const read = (js: string): Promise<Record<string, unknown>> =>
+          win.webContents.executeJavaScript(js) as Promise<Record<string, unknown>>;
+        const shot = () =>
+          read(
+            `(async () => {
+              const workspace = document.querySelector('.workspace');
+              const split = document.getElementById('toggle-split');
+              const dock = document.getElementById('browser-dock');
+              const chat = document.getElementById('transcript');
+              const d = dock?.getBoundingClientRect();
+              const c = chat?.getBoundingClientRect();
+              return {
+                splitOn: workspace?.classList.contains('split') ?? false,
+                chatView: workspace?.classList.contains('view-chat') ?? false,
+                browserView: workspace?.classList.contains('view-browser') ?? false,
+                pressed: split?.getAttribute('aria-pressed') ?? '',
+                dockShown: dock ? getComputedStyle(dock).display !== 'none' : false,
+                dockLeft: Math.round(d?.left ?? -1),
+                dockWidth: Math.round(d?.width ?? -1),
+                dockHeight: Math.round(d?.height ?? -1),
+                chatRight: Math.round(c?.right ?? -1),
+                chatWidth: Math.round(c?.width ?? -1),
+                chatHeight: Math.round(c?.height ?? -1),
+              };
+            })()`,
+          );
+        // Fold the split away first: the question is whether an arriving page brings it back.
+        const before = await read(`(async () => {
+          const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+          const workspace = document.querySelector('.workspace');
+          const split = document.getElementById('toggle-split');
+          if (!workspace || !split) return { missing: true };
+          document.querySelector('.view-tab[data-tab="chat"] .view-tab-label')?.click();
+          await wait(200);
+          if (workspace.classList.contains('split')) {
+            split.click();
+            await wait(300);
+          }
+          return { splitOn: workspace.classList.contains('split'), chatView: workspace.classList.contains('view-chat') };
+        })()`);
+        // Nothing on screen, so this open is an arrival rather than a re-show of what is there.
+        dockHost.hide();
+        await new Promise((r) => setTimeout(r, 250));
+        const opened = await dockHost.exec({ action: 'open', url: 'about:blank' });
+        await new Promise((r) => setTimeout(r, 900));
+        const after = await shot();
+        const painted = dockHost.boundsNow();
+        const origin = dockHost.state().revealedBy ?? null;
+        // Phase two: a second tab into the dock that is already up. Single panel stays single.
+        const folded = await read(`(async () => {
+          const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+          document.getElementById('toggle-split')?.click();
+          await wait(400);
+          const workspace = document.querySelector('.workspace');
+          return {
+            splitOn: workspace?.classList.contains('split') ?? false,
+            browserView: workspace?.classList.contains('view-browser') ?? false,
+          };
+        })()`);
+        const retabOpened = await dockHost.exec({ action: 'open', url: 'about:blank' });
+        await new Promise((r) => setTimeout(r, 900));
+        const retab = await shot();
+        const retabPainted = dockHost.boundsNow();
+        const retabOrigin = dockHost.state().revealedBy ?? null;
+        return {
+          before,
+          origin,
+          opened: opened.ok,
+          after,
+          painted: { x: painted.x, y: painted.y, width: painted.width, height: painted.height },
+          folded,
+          retabOpened: retabOpened.ok,
+          retabOrigin,
+          retab,
+          retabPainted: {
+            x: retabPainted.x,
+            y: retabPainted.y,
+            width: retabPainted.width,
+            height: retabPainted.height,
+          },
+        };
+      })();
+      browser.agentReveal = agentReveal;
+
       // Tucking the sheet away gives the page its full width back. The strip is borrowed while
       // the sheet is out, never reserved: a tucked panel stands off the window edge, so nothing
       // of the page is under it and nothing of the page may be given up for it.

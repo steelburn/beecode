@@ -4,6 +4,8 @@ import { clear, h } from './dom';
 import { floatingSheet, stageBoundsOf, stageCovered, stageFreeBox,
   chromeStrips,
   chromeFreeBox,
+  popupStrips,
+  popupFreeBox,
   type StageBox,
 } from './nativeStage';
 
@@ -130,11 +132,18 @@ export function mountBrowserDock(host: HTMLElement, api: BrowserPanelApi): Brows
 
   /**
    * The rectangle the page may actually keep: the surface, less every chrome handle that
-   * sits in it and less the strip an unpinned side sheet slides over. Both callers below
-   * read the dock through this, so what is *reported* and what is *compared* cannot drift.
+   * sits in it, less the strip an unpinned side sheet slides over and less the band an open
+   * popup covers. Both callers below read the dock through this, so what is *reported* and what
+   * is *compared* cannot drift.
+   *
+   * The sheet is permanent while it is out and a popup is transient, so the sheet takes its
+   * strip first: an open menu then picks whichever side of what is left it can have.
    */
   const freeBox = (surfaceRect: DOMRect): StageBox | null =>
-    stageFreeBox(chromeFreeBox(surfaceRect, chromeStrips()), floatingSheet());
+    popupFreeBox(
+      stageFreeBox(chromeFreeBox(surfaceRect, chromeStrips()), floatingSheet()),
+      popupStrips(),
+    );
 
   /** Report the reserved rectangle to main; only meaningful while the dock is on screen. */
   const sendBounds = (): void => {

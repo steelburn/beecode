@@ -44,6 +44,10 @@ for (const key of [
 const userDataDir = join(root, 'dist-test', 'smoke-user-data');
 const reportPath = join(root, 'dist-test', 'smoke-report.json');
 rmSync(reportPath, { force: true });
+// A profile left over from the last run carries its localStorage with it, so a display
+// preference one run wrote can silently decide what the next one boots into. The checks below
+// pin defaults — the split, for one — and a default is only observable on a clean profile.
+rmSync(userDataDir, { recursive: true, force: true });
 
 const SMOKE_TIMEOUT_MS = 240_000;
 
@@ -318,7 +322,9 @@ const mainAreaOk =
   mainArea.docLiveBar === 1 &&
   mainArea.docLiveRun === 1 &&
   mainArea.docLiveConsent === 0 &&
-  mainArea.transcriptHidden === true &&
+  // The split puts the conversation beside the document, so the transcript is on screen
+  // exactly when the split is on; with it off the document takes the whole main area.
+  mainArea.transcriptHidden === !mainArea.splitOn &&
   mainArea.composerVisible === true &&
   mainArea.backToChat === true &&
   mainArea.closed === true;
@@ -400,11 +406,21 @@ const dockBounds = report.browser?.dockBounds ?? {};
 // and come off the window while an overlay covers it (the watcher then sends a zero rectangle).
 const slateLiveBounds = report.slateLiveBounds ?? {};
 const dockBoundsOk =
-  dockBounds.baseTracked === true &&
-  dockBounds.movedOnly === true &&
-  dockBounds.shiftedTracked === true &&
-  dockBounds.backTracked === true &&
-  dockBounds.backAtBase === true &&
+  // The probe runs in the two layouts the toggle gives: the split (what the app opens in) and
+  // the single panel it leaves, where the page is the Browser tab instead of a column.
+  (Array.isArray(dockBounds.cycles) ? dockBounds.cycles.map((c) => c.layout).sort().join('+') : '') ===
+    'single+split' &&
+  (dockBounds.cycles ?? []).every(
+    (c) =>
+      c.baseTracked === true &&
+      c.movedOnly === true &&
+      c.shiftedTracked === true &&
+      c.backTracked === true &&
+      c.backAtBase === true &&
+      c.restoreExact === true &&
+      c.restoredTracked === true &&
+      c.view === 'view-browser',
+  ) &&
   dockBounds.dialogDetached === true &&
   dockBounds.dialogClosedTracked === true;
 // The unpinned side sheet slides over the workspace; the native page must give its strip up
@@ -415,11 +431,31 @@ const sheetOverPageOk =
   sheetOverPage.overlapsPage === true &&
   sheetOverPage.paintedUnderSheet === 0 &&
   sheetOverPage.ok === true;
+// The workspace menu is a popup over the workspace, and the page under it is native: the page
+// has to give the band the menu covers up, and take it back when the menu closes, or the menu
+// is drawn behind the page.
+const menuOverPage = report.browser?.menuOverPage ?? {};
+const menuOverPageOk =
+  menuOverPage.menu?.open === true &&
+  menuOverPage.clearOfMenu === true &&
+  menuOverPage.keptPage === true &&
+  menuOverPage.grewBack === true;
 // Tucking the sheet away must hand the borrowed strip back: a strip reserved for a panel
 // nobody can see is a permanent hole in the page.
 const sheetTucked = report.browser?.sheetTucked ?? {};
 // Revealing the tucked sheet must shrink the page again, from the report it made while the
 // sheet was away: the sheet does not touch the surface, so only a free-box comparison sees it.
+// A popup is DOM, so layering it is CSS — but only if the popup's rung sits above the modal's.
+// With the settings sheet open, a menu opened from the session bar has to win the hit test at
+// its centre instead of vanishing behind the backdrop that dims everything else.
+const popupOverModal = report.browser?.popupOverModal ?? {};
+const popupOverModalOk =
+  popupOverModal.open === true &&
+  popupOverModal.hitMenu === true &&
+  popupOverModal.menuZ > popupOverModal.modalZ &&
+  popupOverModal.menuClosed === true &&
+  popupOverModal.modalClosed === true;
+
 const sheetReveal = report.browser?.sheetReveal ?? {};
 const sheetRevealOk =
   sheetReveal.tucked === true &&
@@ -440,6 +476,61 @@ const slateLiveBoundsOk =
 // over the page view), so the renderer only forwards the event. Check that the round trip
 // produced the close rows a multi-tab strip must offer.
 const tabMenu = report.browser?.tabMenu ?? {};
+// With the split off an open page is the Browser tab, not a band above the chat: switching to the
+// chat takes the page off screen — the reserved rectangle empties, so the native view detaches
+// instead of sitting over the transcript — and the Browser tab brings it back.
+const unsplitTab = report.browser?.unsplitTab ?? {};
+const unsplitTabOk =
+  unsplitTab.onPage?.browserView === true &&
+  (unsplitTab.onPage?.dockHeight ?? 0) > 100 &&
+  unsplitTab.onChat?.chatView === true &&
+  unsplitTab.onChat?.dockShown === false &&
+  (unsplitTab.onChat?.transcript ?? 0) > 100 &&
+  unsplitTab.paintedOnChat?.width === 0 &&
+  unsplitTab.paintedOnChat?.height === 0 &&
+  unsplitTab.back?.browserView === true &&
+  (unsplitTab.back?.dockHeight ?? 0) > 100;
+
+// The agent opening a page is what the split is for, so it outranks the layout the user left
+// behind: with the split folded away the page comes back beside the chat rather than replacing it
+// with a tab. The chat keeps its column (so it is neither hidden nor overdrawn by the page), the
+// page keeps its own rectangle and the two do not overlap.
+const agentReveal = report.browser?.agentReveal ?? {};
+const agentAfter = agentReveal.after ?? {};
+const agentPainted = agentReveal.painted ?? {};
+const agentRevealOk =
+  agentReveal.before?.splitOn === false &&
+  agentReveal.before?.chatView === true &&
+  agentReveal.origin === 'agent' &&
+  agentAfter.splitOn === true &&
+  agentAfter.pressed === 'true' &&
+  agentAfter.chatView === true &&
+  agentAfter.browserView === false &&
+  agentAfter.dockShown === true &&
+  (agentAfter.chatWidth ?? 0) > 100 &&
+  (agentAfter.chatHeight ?? 0) > 100 &&
+  (agentAfter.dockWidth ?? 0) > 100 &&
+  (agentAfter.dockHeight ?? 0) > 100 &&
+  (agentAfter.dockLeft ?? -1) >= (agentAfter.chatRight ?? 0) - 1 &&
+  (agentPainted.width ?? 0) > 100 &&
+  (agentPainted.height ?? 0) > 100;
+// A tab the agent opened into a dock that is already up changes the page, not the layout: the
+// single panel the user chose stays single, and the new page is the Browser tab.
+const agentRetab = agentReveal.retab ?? {};
+const agentRetabPainted = agentReveal.retabPainted ?? {};
+const agentRetabOk =
+  agentReveal.folded?.splitOn === false &&
+  agentReveal.folded?.browserView === true &&
+  agentReveal.retabOpened === true &&
+  agentReveal.retabOrigin === 'agent' &&
+  agentRetab.splitOn === false &&
+  agentRetab.pressed === 'false' &&
+  agentRetab.browserView === true &&
+  agentRetab.chatView === false &&
+  agentRetab.dockShown === true &&
+  (agentRetab.dockHeight ?? 0) > 100 &&
+  (agentRetabPainted.width ?? 0) > 100 &&
+  (agentRetabPainted.height ?? 0) > 100;
 const tabMenuOk =
   tabMenu.contextClicked === true &&
   tabMenu.opened === true &&
@@ -491,6 +582,7 @@ const columnsOk =
 // its width and slides away on a click outside.
 const layout = report.dom?.layout ?? {};
 const layoutOk =
+  layout.splitDefault === true &&
   layout.splitOn === true &&
   layout.chatKept === true &&
   layout.sideBySide === true &&
@@ -651,6 +743,11 @@ const ok =
   tabMenuOk &&
   dockBoundsOk &&
   sheetOverPageOk &&
+  menuOverPageOk &&
+  popupOverModalOk &&
+  unsplitTabOk &&
+  agentRevealOk &&
+  agentRetabOk &&
   sheetTuckedOk &&
   sheetRevealOk &&
   slateLiveBoundsOk &&
@@ -696,8 +793,18 @@ if (!tabMenuOk) {
 }
 if (!dockBoundsOk)
   console.error(`[smoke] browser dock bounds check failed: ${JSON.stringify(dockBounds)}`);
+if (!agentRevealOk)
+  console.error(`[smoke] agent reveal split check failed: ${JSON.stringify(agentReveal)}`);
+if (!agentRetabOk)
+  console.error(`[smoke] agent new-tab layout check failed: ${JSON.stringify(agentReveal)}`);
 if (!sheetOverPageOk)
   console.error(`[smoke] side sheet over the page check failed: ${JSON.stringify(sheetOverPage)}`);
+if (!menuOverPageOk)
+  console.error(`[smoke] menu over the page check failed: ${JSON.stringify(menuOverPage)}`);
+if (!popupOverModalOk)
+  console.error(
+    `[smoke] menu over the modal check failed: ${JSON.stringify(popupOverModal)}`,
+  );
 if (!sheetRevealOk)
   console.error(`[smoke] revealed side sheet check failed: ${JSON.stringify(sheetReveal)}`);
 if (!sheetTuckedOk)

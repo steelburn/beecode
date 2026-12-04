@@ -57,6 +57,7 @@ import type { SlateLiveState } from '../shared/slateSandbox';
 import { initColumns } from './columns';
 import { clear, formatJsonForDisplay, h, renderMarkdown, svgIcon, type IconNode } from './dom';
 import { mountBrowserDock, type BrowserDock, type DockMode } from './browserDock';
+import { STAGE_STRIP_ATTRIBUTE } from './nativeStage';
 import { renderExplorer, type ExplorerState, type KnowledgeSourceForm } from './explorer';
 import { changeTouchesFolder, sameListing } from './fsChange';
 import { labelForValue, modelGroups, modelValue, parseModelValue, type ModelGroup } from './modelOptions';
@@ -70,7 +71,7 @@ import {
 } from './theme';
 import type { FsChange, ModelCatalog } from '../shared/protocol';
 import { mountMainArea, type MainArea } from './mainArea';
-import { initSplit, type Split } from './split';
+import { agentRevealSplits, browserNeedsTab, initSplit, type MainAreaMode, type Split } from './split';
 import { groupSessions, threadSessions, workspaceKey, workspaceLabel } from './sessionGroups';
 import {
   BROWSER_TAB,
@@ -543,12 +544,26 @@ async function boot(): Promise<void> {
   void announceWhatsNew();
 
   api.browser.onState((next) => {
+    // Whether the dock was already up decides how much of the user's layout the page may move:
+    // a page that arrives can claim its own column, a new tab in an open dock cannot.
+    const arriving = next.visible && !browserShown;
     browserShown = next.visible;
     els.toggleBrowser.setAttribute('aria-pressed', String(browserShown));
     // A browser the host closed cannot stay the active tab: go back to the chat.
     if (!next.visible && state.docs.active === BROWSER_TAB) state.docs = activateTab(state.docs, CHAT_TAB);
+    // A page that arrives has to be seen. The split is the default, so the chat view shows it in
+    // the stage column beside the conversation; without the split — or while a document owns the
+    // stage — the only place left for it is the Browser tab.
+    // The agent opening a page wants it *beside* the conversation that asked for it, so an
+    // arriving page turns the split on first — even when the user folded the split away.
+    // Otherwise the page takes the whole area and the chat slides behind the Browser tab, which is
+    // the layout the split is there to replace. A tab opened into a dock that is already up keeps
+    // the layout it finds, and so does a page the user opened themselves.
+    if (agentRevealSplits(next.revealedBy, split?.state.on ?? true, arriving)) split?.set(true);
+    const reveal = next.visible && browserNeedsTab(split?.state.on ?? false, currentView());
     dock?.render(next);
-    renderMainArea();
+    if (reveal) activateMainTab(BROWSER_TAB);
+    else renderMainArea();
   });
   // The host is the only thing that knows whether the sandboxed page actually attached, so
   // the gallery paints from its report rather than from the click that asked for it.
@@ -776,13 +791,23 @@ function bindUi(): void {
     revealPanel: els.revealPanel,
   });
 
-  split = initSplit({
-    workspace: els.workspace,
-    body: els.workBody,
-    grip: els.splitGrip,
-    toggle: els.toggleSplit,
-    dock: els.browserDock,
-  });
+  split = initSplit(
+    {
+      workspace: els.workspace,
+      body: els.workBody,
+      grip: els.splitGrip,
+      toggle: els.toggleSplit,
+      dock: els.browserDock,
+    },
+    (next) => {
+      // The split is what put the page beside the chat. Turned off there is one panel, so the page
+      // has to become the Browser tab: folding it down into a band over the chat is exactly what
+      // the tabbed layout is meant to replace.
+      if (!next.on && browserShown && browserNeedsTab(false, currentView())) {
+        activateMainTab(BROWSER_TAB);
+      }
+    },
+  );
 
   for (const tab of document.querySelectorAll<HTMLButtonElement>('.panel-tabs .tab')) {
     tab.addEventListener('click', () => {
@@ -3138,6 +3163,12 @@ function liveOnScreen(): boolean {
   );
 }
 
+/** Which of the three main-area views is on screen, named the way `renderer/split.ts` names them. */
+function currentView(): MainAreaMode {
+  if (state.docs.active === BROWSER_TAB) return 'browser';
+  return state.docs.active === CHAT_TAB ? 'chat' : 'doc';
+}
+
 function renderMainArea(): void {
   // Leaving the surface that started the page takes the page with it, or it would sit on top
   // of the chat with no way to reach it.
@@ -3338,6 +3369,9 @@ function toggleWorkspaceMenu(): void {
  * outside. Menus are appended to the app root so the topbar cannot clip them.
  */
 function mountPopup(menu: HTMLElement, anchor: Element | null): void {
+  // A native page is painted above the whole DOM, so a menu that reaches into one disappears
+  // behind it; opting in here is what lets the page give up the band the menu covers.
+  menu.setAttribute(STAGE_STRIP_ATTRIBUTE, '');
   if (anchor) {
     const rect = anchor.getBoundingClientRect();
     menu.style.top = `${Math.round(rect.bottom + 6)}px`;

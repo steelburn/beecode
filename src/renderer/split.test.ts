@@ -5,7 +5,10 @@ import {
   EVEN_STAGE_W,
   GRIP_W,
   STAGE_MIN,
+  agentRevealSplits,
+  browserNeedsTab,
   clampStageWidth,
+  parseSplitOn,
   renderedStageWidth,
   splitVisible,
   stageCssWidth,
@@ -58,4 +61,41 @@ test('splitVisible only splits while a document or the browser is on screen', ()
   // A docked browser is stage content, so the chat splits beside it.
   assert.equal(splitVisible(true, 'chat', true), true);
   assert.equal(splitVisible(false, 'chat', true), false);
+});
+
+test('parseSplitOn splits unless the user said otherwise', () => {
+  // Nothing stored is the default, and the default is a split: an arriving page gets a column
+  // beside the chat instead of taking the chat's place.
+  assert.equal(parseSplitOn(''), true);
+  assert.equal(parseSplitOn('1'), true);
+  // An explicit off is a real choice, and it is answered with the tabbed layout.
+  assert.equal(parseSplitOn('0'), false);
+});
+
+test('browserNeedsTab makes an opened page the Browser tab when it cannot be a column', () => {
+  // Split off: one panel, so the page is the Browser tab — never a band over the chat. It needs
+  // no move when that tab is already the view on screen.
+  assert.equal(browserNeedsTab(false, 'chat'), true);
+  assert.equal(browserNeedsTab(false, 'doc'), true);
+  assert.equal(browserNeedsTab(false, 'browser'), false);
+  // Split on: the chat view has the stage column for the page, and a document already owns it.
+  assert.equal(browserNeedsTab(true, 'chat'), false);
+  assert.equal(browserNeedsTab(true, 'doc'), true);
+  assert.equal(browserNeedsTab(true, 'browser'), false);
+});
+
+test('agentRevealSplits splits for the page the agent opens, never for its own', () => {
+  // The agent opens the browser while the conversation continues, so the split comes back even
+  // when the user had folded it away: the page must not take the chat's place.
+  assert.equal(agentRevealSplits('agent', false, true), true);
+  // Already split: nothing to change, and nothing written back to storage.
+  assert.equal(agentRevealSplits('agent', true, true), false);
+  // A tab the agent opened into a dock that is already up is a change of page, not a reason to
+  // re-arrange a single panel the user chose.
+  assert.equal(agentRevealSplits('agent', false, false), false);
+  // A page the user asked for themselves keeps the layout they chose (the Browser tab), and a
+  // state with no origin at all — an older host — must not second-guess them either.
+  assert.equal(agentRevealSplits('user', false, true), false);
+  assert.equal(agentRevealSplits('user', true, true), false);
+  assert.equal(agentRevealSplits(undefined, false, true), false);
 });

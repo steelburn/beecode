@@ -35,6 +35,17 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Changed
 
+- **Opening a page splits the main area; turning the split off makes the page a tab.** A page the
+  agent opened arrived in the browser dock whatever the layout was: without the split it took the
+  whole main area, chat and all, or squeezed itself into a band above the conversation. The split
+  is now on until the user says otherwise, so an arriving page gets a column beside the chat that
+  produced it — and a page the agent opens while the user had folded the split away brings it back,
+  because the conversation that asked for the page is still the point. Only an *arriving* page
+  moves the layout: a tab the agent opens into a dock that is already up changes the page and
+  leaves a single panel single. Switching the split off is answered with the tabbed layout
+  instead: the page becomes the Browser tab and the chat is one tab away. The dock also leaves the
+  layout entirely while the chat is the view on screen, which detaches the native view with it, so
+  a page can no longer be painted over the transcript.
 - **The session bar carries one folder control instead of two.** The working-directory chip
   under the session title and the folder icon in the controls both opened a workspace picker,
   so the bar said the same thing twice and the title gave up width to a path that was one
@@ -60,6 +71,24 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   switch. It now carries that sentence under it.
 
 ### Fixed
+
+- **A menu opened over the settings sheet is no longer buried by it.** Each floating surface
+  picked its own `z-index` (a menu at 60, a modal at 80), so the gear's modal outranked the
+  menu and the topbar menu came out behind the dimming backdrop — invisible and unclickable
+  while the dialog was open. The layers are now named rungs (`--z-modal`, `--z-popup`) with the
+  popup on top: a menu hangs off the control the user just pressed, so it has to stay readable
+  over whatever page or dialog happens to be behind it. The smoke run opens the settings dialog,
+  opens the menu over it and asserts the menu wins the hit test at its own centre.
+
+- **An open menu is no longer painted behind a native page.** The workspace menu hangs off the
+  session bar, and the internal browser (or a slate preview) is a `WebContentsView`: the
+  compositor paints it above the whole renderer, so the menu's lower half vanished behind the
+  page and no `z-index` could lift it. The stage only stood aside when an overlay covered its
+  *centre* — which a menu at the top edge never does. A popup now opts into a stage strip
+  (`data-stage-strip`, set once in `mountPopup`) and `popupFreeBox` takes the band it covers
+  off the rectangle reported to main, the same cure the floating side sheet already gets
+  sideways: the page slides down under the menu, and grows back when the menu closes.
+  (`src/renderer/nativeStage.ts`, `src/renderer/browserDock.ts`, `src/renderer/main.ts`.)
 
 - **A pinned agent working directory is no longer lost on a workspace switch.** `workspace.set`
   scanned the folder it had just moved to, while startup scans `agent.workingDir` for skills,

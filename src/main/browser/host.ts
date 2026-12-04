@@ -37,6 +37,7 @@ import type {
   BrowserPanelCommand,
   BrowserSnapshot,
   BrowserState,
+  BrowserReveal,
   BrowserUserAgentPreset,
 } from '../../shared/browser';
 import { browserUserAgent, isBrowserUserAgentPreset } from '../../shared/browser';
@@ -136,6 +137,8 @@ export class BrowserHost {
   private activeId?: string;
   private bounds: BrowserBounds = { x: 0, y: 0, width: 0, height: 0 };
   private visible = false;
+  /** Who brought the dock up last; the renderer splits the main area only for the agent. */
+  private revealedBy?: BrowserReveal;
   /** Invisible window that lends a painting surface to a page the app window is not showing. */
   private holder?: BrowserWindow;
   /** Tabs parked on that holder right now; `syncView` must leave them alone. */
@@ -160,6 +163,7 @@ export class BrowserHost {
     }));
     return {
       visible: this.visible,
+      revealedBy: this.revealedBy,
       middleClickClosesTabs: this.opts.config().middleClickClosesTabs,
       tabs,
       activeTabId: this.activeId,
@@ -246,6 +250,7 @@ export class BrowserHost {
   /** Stop painting the view (the renderer collapsed the dock) without losing the tabs. */
   hide(): void {
     this.visible = false;
+    this.revealedBy = undefined;
     this.syncView();
     this.emit();
   }
@@ -264,6 +269,7 @@ export class BrowserHost {
     }
     const tab = this.createTab(target);
     this.visible = true;
+    this.revealedBy = 'user';
     this.activate(tab.id);
     void this.load(tab, target)
       .catch((error) => this.opts.log?.('warn', `[browser] ${messageOf(error)}`))
@@ -301,7 +307,10 @@ export class BrowserHost {
     // `backgroundThrottling: false` in `createTab`. That is what lets the agent work while the
     // user is elsewhere in the app; `capture` is how it then sees the page. Actions that need
     // a painting surface still run: the tab is parked offscreen for the duration of the call.
-    if (action === 'open') this.visible = true;
+    if (action === 'open') {
+      this.visible = true;
+      this.revealedBy = 'agent';
+    }
 
     switch (action) {
       case 'open': {
@@ -945,6 +954,7 @@ export class BrowserHost {
     }
     if (this.tabs.size === 0) {
       this.visible = false;
+      this.revealedBy = undefined;
       this.syncView();
     }
   }
