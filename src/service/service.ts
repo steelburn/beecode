@@ -250,10 +250,14 @@ export class BeeCodeService {
     // the registries are built, because a registry cannot grow tools after the fact.
     this.skills = new SkillStore();
     this.mcp = new McpManager({ servers: () => this.config.mcpServers ?? {}, log: this.log });
-    this.gallery = new Gallery({
-      info: (message, meta) => this.log.info(message, meta),
-      warn: (message, meta) => this.log.warn(message, meta),
-    });
+    this.gallery = new Gallery(
+      {
+        info: (message, meta) => this.log.info(message, meta),
+        warn: (message, meta) => this.log.warn(message, meta),
+      },
+      // ~20k entries: the catalog lives beside the config so a restart paints at once.
+      { cachePath: paths().galleryCatalog },
+    );
     await this.mcp.start();
     await this.scanSkills(this.config.agent.workingDir);
 
@@ -1123,6 +1127,9 @@ export class BeeCodeService {
         return this.gallery.list({
           query: typeof args.query === 'string' ? args.query : undefined,
           kind: args.kind === 'mcp' ? 'mcp' : args.kind === 'skill' ? 'skill' : undefined,
+          source:
+            args.source === 'skills.sh' || args.source === 'agenticskills' ? args.source : undefined,
+          refresh: args.refresh === true,
         });
 
       case 'gallery.detail':

@@ -549,8 +549,24 @@ body.dragging-split { cursor: col-resize; user-select: none; }
    labels, which were the shrink victims before - "how much it decides" broke into two
    wrapped lines and the cluster drifted over the folder line. If both groups still cannot
    share a row, the bar moves the controls onto their own row instead of overlapping. */
-.topbar-title { flex: 1 1 220px; min-width: 0; overflow: hidden; }
+.topbar-title {
+  display: flex; flex-direction: column; gap: 1px;
+  flex: 1 1 220px; min-width: 0; overflow: hidden;
+}
 .topbar-title h1 { font-size: 15px; margin: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The session's folder, under its title: a folder icon and the path, one click target. */
+.workspace-row {
+  display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%;
+  padding: 0; border: 0; background: none; text-align: left; cursor: pointer;
+  color: var(--text-faint); font: inherit; font-size: 11px; line-height: 1.45;
+}
+.workspace-row svg { width: 13px; height: 13px; flex: none; display: block; }
+.workspace-row:hover, .workspace-row:focus-visible { color: var(--text); }
+.workspace-row-path {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--mono);
+}
+.workspace-row.none .workspace-row-path { font-style: italic; }
 .topbar-controls {
   display: flex; align-items: center; justify-content: flex-end;
   gap: 10px; flex: 0 1 auto; min-width: 0;

@@ -41,6 +41,30 @@ export function workspaceLabel(root: string): string {
 }
 
 /**
+ * The workspace path as it fits on one line under the session title.
+ *
+ * A path is told apart by its tail, so a long one loses its head ("…\vscode\beecode-desktop"
+ * style) rather than its last folders: cutting the end would print the same half for every
+ * folder under one parent.
+ */
+export function shortWorkspacePath(root: string, max = 52): string {
+  const path = root.trim();
+  if (path.length <= max) return path;
+  const separator = path.includes('\\') ? '\\' : '/';
+  const parts = path.split(/[\\/]/).filter((part) => part.length > 0);
+  let tail = '';
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const next = tail ? parts[index] + separator + tail : parts[index];
+    // The leading ellipsis and its separator are part of the budget.
+    if (next.length + 2 > max) break;
+    tail = next;
+  }
+  if (tail) return '…' + separator + tail;
+  const last = parts[parts.length - 1] ?? path;
+  return '…' + separator + last.slice(Math.max(0, last.length - (max - 2)));
+}
+
+/**
  * Sessions rolled up per workspace: the open workspace first, then the rest by recency. A
  * session with no workspace is kept in its own group rather than dropped — it is still a
  * conversation the user may want to reopen.

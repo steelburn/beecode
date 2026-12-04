@@ -78,6 +78,8 @@ export function paths() {
     sessions: join(home, 'sessions'),
     logs: join(home, 'logs'),
     plugins: join(home, 'plugins'),
+    /** The MCP & Skills catalog, kept so the gallery paints without a fetch. */
+    galleryCatalog: join(home, 'gallery-catalog.json'),
     /** Where `desktop_screenshot` and `browser_screenshot` keep their PNGs. */
     screenshots: join(home, 'screenshots'),
   };

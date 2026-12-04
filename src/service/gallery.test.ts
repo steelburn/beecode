@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
@@ -37,6 +39,9 @@ const fixturesDir = (): string => {
 const fixture = (name: string): string => readFileSync(join(fixturesDir(), name), 'utf8');
 
 const silent: GalleryLog = { info: () => {}, warn: () => {} };
+
+/** Let a background refresh finish: the service never waits for it. */
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 30));
 
 const item = (kind: 'skill' | 'mcp', slug: string): GalleryItem => ({
   id: `${kind}:${slug}`,
@@ -186,7 +191,7 @@ test('list refetches once the catalog TTL expires', async () => {
   assert.equal(calls.length, 6);
 });
 
-test('list serves the stale catalog when a refresh fails', async () => {
+test('list serves the stale catalog at once and reports the failed refresh afterwards', async () => {
   let now = 1_000;
   let fail = false;
   const { impl } = stubFetch((url) => {
@@ -201,18 +206,20 @@ test('list serves the stale catalog when a refresh fails', async () => {
   fail = true;
   now += 5_000;
   const stale = await gallery.list();
-  assert.equal(stale.stale, true);
   assert.equal(stale.items.length, 8, 'the last good catalog is still served');
-  assert.match(stale.error ?? '', /503/);
+  assert.equal(stale.stale, true, 'the copy on hand is older than the TTL');
+  assert.equal(stale.refreshing, true, 'and the refetch runs behind the response');
+
+  await settle();
+  const after = await gallery.list();
+  assert.match(after.error ?? '', /503/, 'the failed refresh is reported on the next look');
+  assert.equal(after.items.length, 8, 'without losing the rows already on screen');
 });
 
-test('list reports an error and no items when the first crawl fails', async () => {
+test('list reports the failure when the first crawl fails', async () => {
   const { impl } = stubFetch(() => ({ ok: false, status: 403, body: '{"error":"forbidden"}' }));
   const gallery = new Gallery(silent, { fetch: impl });
-  const result = await gallery.list();
-  assert.deepEqual(result.items, []);
-  assert.equal(result.stale, false);
-  assert.match(result.error ?? '', /403/);
+  await assert.rejects(gallery.list(), /403/);
 });
 
 test('detail reads one page, enriches the catalog entry and caches it', async () => {
@@ -292,15 +299,16 @@ test('list merges both catalogs and keeps their sources apart', async () => {
 });
 
 test('a failing catalog leaves the other one usable', async () => {
-  const { impl } = stubFetch((url) =>
-    url.includes('skills.sh')
-      ? { ok: false, status: 500, body: 'down' }
-      : { body: fixture('sitemap.xml') },
-  );
+  const { impl } = stubFetch((url) => {
+    if (url.includes('skills.sh')) return { ok: false, status: 500, body: 'boom' };
+    return { body: fixture('sitemap.xml') };
+  });
   const gallery = new Gallery(silent, { fetch: impl });
   const result = await gallery.list();
-  assert.equal(result.items.length, 6);
-  assert.equal(result.error, undefined);
+  assert.equal(result.items.length, 6, 'the readable catalog is served');
+  assert.equal(result.items.every((entry) => entry.source === 'agenticskills'), true);
+  assert.match(result.error ?? '', /skills\.sh: .*500/, 'and the failure names the catalog');
+  assert.equal(result.stale, undefined);
 });
 
 test('detail routes a skills.sh id to its own page', async () => {
@@ -319,6 +327,97 @@ test('detail rejects an id it cannot address', async () => {
   await assert.rejects(() => gallery.detail('generate-lut'), /unknown gallery id/);
 });
 
+
+test('the catalog is written to disk and the next run reads no network at all', async () => {
+  const cachePath = join(tmpdir(), `gallery-cache-${process.pid}-${Date.now()}.json`);
+  const { impl, calls } = stubFetch((url) => ({
+    body: fixture(url.includes('agenticskills.io') ? 'sitemap.xml' : 'sitemap-skills-sh.xml'),
+  }));
+  const first = new Gallery(silent, { fetch: impl, cachePath });
+  const warm = await first.list();
+  assert.equal(warm.items.length, 8);
+  assert.equal(warm.cached, undefined, 'the first run reads the sites');
+  const reads = calls.length;
+  assert.equal(existsSync(cachePath), true, 'and leaves the catalog on disk');
+
+  const second = new Gallery(silent, { fetch: impl, cachePath });
+  const cold = await second.list();
+  assert.equal(cold.items.length, 8, 'a new process serves the same rows');
+  assert.equal(cold.cached, true);
+  assert.equal(calls.length, reads, 'without touching the network');
+
+  const filtered = await second.list({ kind: 'mcp' });
+  assert.equal(filtered.cached, true, 'a filtered look is served from the same copy');
+  await rm(cachePath, { force: true });
+});
+
+test('an aged disk cache is served at once and refreshed behind the request', async () => {
+  const cachePath = join(tmpdir(), `gallery-cache-old-${process.pid}-${Date.now()}.json`);
+  const { impl } = stubFetch((url) => ({
+    body: fixture(url.includes('agenticskills.io') ? 'sitemap.xml' : 'sitemap-skills-sh.xml'),
+  }));
+  const first = new Gallery(silent, { fetch: impl, cachePath, now: () => 1_000, catalogTtlMs: 1_000 });
+  await first.list();
+
+  const second = new Gallery(silent, {
+    fetch: impl,
+    cachePath,
+    now: () => 10_000,
+    catalogTtlMs: 1_000,
+  });
+  const result = await second.list({ source: 'skills.sh' });
+  assert.equal(result.items.length, 2, 'the rows are there before the refetch returns');
+  assert.equal(result.cached, true);
+  assert.equal(result.stale, true);
+  assert.equal(result.refreshing, true);
+
+  await settle();
+  const fresh = await second.list({ source: 'skills.sh' });
+  assert.equal(fresh.cached, undefined, 'the refreshed copy replaces the one read from disk');
+  await rm(cachePath, { force: true });
+});
+
+test('a corrupt cache file is ignored rather than fatal', async () => {
+  const cachePath = join(tmpdir(), `gallery-cache-bad-${process.pid}-${Date.now()}.json`);
+  await writeFile(cachePath, '{ not json', 'utf8');
+  const { impl } = stubFetch((url) => ({
+    body: fixture(url.includes('agenticskills.io') ? 'sitemap.xml' : 'sitemap-skills-sh.xml'),
+  }));
+  const gallery = new Gallery(silent, { fetch: impl, cachePath });
+  const result = await gallery.list();
+  assert.equal(result.items.length, 8);
+  await rm(cachePath, { force: true });
+});
+
+test('a source filter reads and returns one catalog only', async () => {
+  const { impl, calls } = stubFetch((url) => ({
+    body: fixture(url.includes('agenticskills.io') ? 'sitemap.xml' : 'sitemap-skills-sh.xml'),
+  }));
+  const gallery = new Gallery(silent, { fetch: impl });
+  const result = await gallery.list({ source: 'agenticskills' });
+  assert.equal(result.source, 'agenticskills');
+  assert.equal(result.items.every((entry) => entry.source === 'agenticskills'), true);
+  assert.equal(
+    calls.some((url) => url.includes('skills.sh')),
+    false,
+    'the other catalog is not read for a one-catalog request',
+  );
+});
+
+test('refresh refetches a catalog that is still fresh; a plain list does not', async () => {
+  const { impl, calls } = stubFetch((url) => ({
+    body: fixture(url.includes('agenticskills.io') ? 'sitemap.xml' : 'sitemap-skills-sh.xml'),
+  }));
+  const gallery = new Gallery(silent, { fetch: impl });
+  await gallery.list({ source: 'agenticskills' });
+  const before = calls.length;
+
+  await gallery.list({ source: 'agenticskills' });
+  assert.equal(calls.length, before, 'a fresh catalog is not read again');
+
+  await gallery.list({ source: 'agenticskills', refresh: true });
+  assert.equal(calls.length, before + 1, 'refresh reads it again');
+});
 
 /* ----------------------------------------- npx / repo resolution (gallery) */
 

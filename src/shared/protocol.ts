@@ -897,6 +897,12 @@ export interface GalleryItem {
 }
 
 export interface GalleryListResult {
+  /** Echo of the catalog this response covers, when the request named one. */
+  source?: GallerySource;
+  /** Served from the on-disk catalog instead of a fetch. */
+  cached?: boolean;
+  /** A refresh runs behind this response: ask again shortly for the fresh rows. */
+  refreshing?: boolean;
   items: GalleryItem[];
   /** How many entries matched, before the result was capped for the wire. */
   total?: number;
@@ -1274,7 +1280,7 @@ export interface RpcRequests {
   'skill.read': { params: { name: string; cwd?: string }; result: SkillReadResult };
   'skill.install': { params: SkillInstallInput; result: SkillInstallResult };
   'gallery.list': {
-    params: { query?: string; kind?: GalleryKind };
+    params: { query?: string; kind?: GalleryKind; source?: GallerySource; refresh?: boolean };
     result: GalleryListResult;
   };
   'gallery.detail': { params: { id: string }; result: GalleryDetail };

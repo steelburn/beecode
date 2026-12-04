@@ -10,11 +10,18 @@ import type {
   GalleryItem,
   GalleryKind,
   GalleryListResult,
+  GallerySource,
 } from '../shared/protocol';
 import { clear, h } from './dom';
 
 export interface GalleryCardCallbacks {
-  galleryList?(input: { query?: string; kind?: GalleryKind }): Promise<GalleryListResult>;
+  galleryList?(input: {
+    query?: string;
+    kind?: GalleryKind;
+    /** One catalog at a time, so the rows of each can paint as it lands. */
+    source?: GallerySource;
+    refresh?: boolean;
+  }): Promise<GalleryListResult>;
   galleryDetail?(id: string): Promise<GalleryDetail>;
   galleryInstall?(id: string, confirm?: boolean): Promise<GalleryInstallResult>;
   openMcpWizard?(item: GalleryItem): void;
@@ -64,8 +71,8 @@ export function renderGalleryCard(cb: GalleryCardCallbacks): HTMLElement {
     source.append(h('option', { value, text: label }));
   }
   const note = h('p', {
-    class: 'sub',
-    text: 'Loads agenticskills.io and skills.sh when you ask for it — nothing is fetched up front.',
+    class: 'sub gallery-note',
+    text: 'The catalog is cached on disk: rows paint as each catalog answers.',
   });
   // A collection install asks first, and this row is the answer: it is the only place
   // `confirm` is set, which keeps one click on a gallery row from writing a whole pack.
@@ -74,7 +81,7 @@ export function renderGalleryCard(cb: GalleryCardCallbacks): HTMLElement {
     confirmRow.hidden = true;
     confirmRow.replaceChildren();
   };
-  const results = h('div', {});
+  const results = h('div', { class: 'gallery-results' });
   let items: GalleryItem[] = [];
   let loaded = false;
 
@@ -235,31 +242,102 @@ export function renderGalleryCard(cb: GalleryCardCallbacks): HTMLElement {
     }
   };
 
-  const load = async (): Promise<void> => {
-    if (!cb.galleryList) return;
-    note.textContent = 'Loading the catalog from agenticskills.io…';
-    try {
-      const result = await cb.galleryList({});
-      items = result.items;
-      loaded = true;
-      note.textContent = result.error
-        ? `${result.error}${result.stale ? ' — showing the last catalog that loaded.' : ''}`
-        : `${items.length} entries (${items.filter((entry) => entry.kind === 'skill').length} skills, ${items.filter((entry) => entry.kind === 'mcp').length} MCP servers) · read ${new Date(result.fetchedAt).toLocaleTimeString()}`;
-    } catch (error) {
-      loaded = false;
-      note.textContent = `Gallery unavailable: ${error instanceof Error ? error.message : String(error)}`;
-    }
+  /** Rows already fetched, per catalog, so one site's rows paint while the other loads. */
+  const parts = new Map<GallerySource, GalleryItem[]>();
+  const status = new Map<GallerySource, string>();
+  const sync = (): void => {
+    items = [...parts.values()].flat();
     renderRows();
+  };
+  const kindValue = (): GalleryKind | undefined =>
+    kind.value === 'skill' ? 'skill' : kind.value === 'mcp' ? 'mcp' : undefined;
+  const paintProgress = (): void => {
+    const skills = items.filter((entry) => entry.kind === 'skill').length;
+    const servers = items.length - skills;
+    const words = [...status].map(([name, state]) => `${name} ${state}`).join(' · ');
+    note.textContent = `${items.length} entries (${skills} skills, ${servers} MCP servers) · ${words}`;
+  };
+
+  /**
+   * One catalog at a time: whatever is on hand paints first, then each site's answer fills in
+   * as it lands, so the slower catalog never holds the faster one back. The service keeps the
+   * catalog on disk, so a warm start answers at once; only a stale answer costs a follow-up.
+   */
+  const load = async (force = false): Promise<void> => {
+    if (!cb.galleryList) return;
+    const picked: GallerySource[] =
+      source.value === 'skills.sh'
+        ? ['skills.sh']
+        : source.value === 'agenticskills'
+          ? ['agenticskills']
+          : ['agenticskills', 'skills.sh'];
+    status.clear();
+    for (const name of picked) status.set(name, 'loading…');
+    note.textContent = `Reading ${picked.join(' and ')}…`;
+    loaded = true;
+
+    await Promise.all(
+      picked.map(async (name) => {
+        try {
+          const result = await cb.galleryList!({
+            kind: kindValue(),
+            source: name,
+            refresh: force === true,
+          });
+          parts.set(name, result.items);
+          sync();
+          status.set(name, result.cached ? 'cached' : `${result.items.length} read`);
+          paintProgress();
+          if (result.refreshing) void followUp(name);
+        } catch (error) {
+          parts.set(name, []);
+          sync();
+          status.set(name, `failed — ${error instanceof Error ? error.message : String(error)}`);
+          paintProgress();
+        }
+      }),
+    );
+  };
+
+  /** A stale copy came back while the service refetches: take the fresh rows when they land. */
+  const followUp = async (name: GallerySource, attempt = 0): Promise<void> => {
+    if (!cb.galleryList || attempt > 5) return;
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    try {
+      const result = await cb.galleryList({ kind: kindValue(), source: name });
+      parts.set(name, result.items);
+      sync();
+      status.set(name, result.cached ? 'cached' : `${result.items.length} read`);
+      paintProgress();
+      if (result.refreshing) await followUp(name, attempt + 1);
+    } catch {
+      // Keep the cached rows on screen: the next load reports the failure.
+    }
   };
 
   search.oninput = renderRows;
   kind.onchange = renderRows;
-  source.onchange = renderRows;
+  source.onchange = () => void load();
+  // The card paints from the cached catalog on mount: no click before the first row.
+  void load();
 
   return h(
     'div',
     { class: 'card' },
     h('h4', { text: 'Gallery' }),
+    h(
+      'div',
+      { class: 'row', style: 'gap:8px;align-items:center;margin:0 0 6px' },
+      h('button', {
+        class: 'btn small',
+        text: 'Refresh',
+        on: { click: () => void load(true) },
+      }),
+      h('span', {
+        class: 'sub',
+        text: 'the catalog is cached on disk — refresh only when you want the sites re-read',
+      }),
+    ),
     cb.openGallery
       ? h(
           'div',

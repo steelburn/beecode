@@ -329,6 +329,8 @@ const galleryOk =
   gallery.label === 'Gallery' &&
   gallery.active === true &&
   gallery.card === true &&
+  gallery.progress === true &&
+  (gallery.rows > 0 || gallery.failed === true) &&
   Array.isArray(gallery.sources) &&
   gallery.sources.includes('agenticskills.io') &&
   gallery.sources.includes('skills.sh');
@@ -692,6 +694,16 @@ const modelPickerOk =
   modelPicker.groups === modelPicker.labels?.length &&
   (modelPicker.groups === 0 || modelPicker.options >= modelPicker.groups);
 
+// The session's workspace is answered under its title: the folder icon moved there and the
+// path is printed beside it, instead of living in a tooltip at the far end of the bar.
+const workspaceRow = report.dom?.folderButton ?? {};
+const workspaceRowOk =
+  workspaceRow.tag === 'BUTTON' &&
+  workspaceRow.under === true &&
+  typeof workspaceRow.path === 'string' &&
+  workspaceRow.path.length > 0;
+if (!workspaceRowOk)
+  console.error('[smoke] workspace row check failed: ' + JSON.stringify(workspaceRow));
 // The topbar drops words instead of overlapping them: squeezed, every field keeps its label
 // and its select inside the field's own box, so a label can never paint over the next control.
 const topbar = report.dom?.topbar ?? {};
@@ -765,6 +777,7 @@ const ok =
   knowledgeOk &&
   mainAreaOk &&
   galleryOk &&
+  workspaceRowOk &&
   browserTabOk &&
   tabsFitOk &&
   tabMenuOk &&

@@ -55,10 +55,12 @@
         <header class="topbar">
           <div class="topbar-title">
             <h1 id="session-title">New session</h1>
+            <!-- The folder this session runs in sits under its title: the icon is the
+                 control, the path beside it is the answer. -->
+            <button type="button" id="workspace-btn" class="workspace-row" title="Workspace folder — switch it, or pick this session's folder"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.6a1.9 1.9 0 0 1 1.9-1.9h3.3l1.9 2.1h8a1.9 1.9 0 0 1 1.9 1.9v6.7a1.9 1.9 0 0 1-1.9 1.9H5.4a1.9 1.9 0 0 1-1.9-1.9Z"/></svg><span id="workspace-path" class="workspace-row-path"></span></button>
           </div>
           <div class="topbar-controls">
             <button type="button" id="theme-toggle" class="btn ghost small theme-toggle" aria-label="Colour scheme" title="Colour scheme">◐</button>
-            <button type="button" id="workspace-btn" class="btn ghost small" title="Workspace folder — switch it, or pick this session's folder"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.6a1.9 1.9 0 0 1 1.9-1.9h3.3l1.9 2.1h8a1.9 1.9 0 0 1 1.9 1.9v6.7a1.9 1.9 0 0 1-1.9 1.9H5.4a1.9 1.9 0 0 1-1.9-1.9Z"/></svg></button>
             <label class="field">
               <span>how much it decides</span>
               <!-- Options are rendered at boot from src/shared/modes.ts, so the wording has

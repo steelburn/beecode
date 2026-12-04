@@ -1,3 +1,5 @@
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import type {
   GalleryDetail,
   GalleryItem,
@@ -24,6 +26,9 @@ export const GALLERY_ORIGIN = 'https://agenticskills.io';
 
 const CATALOG_TTL_MS = 30 * 60_000;
 const DETAIL_TTL_MS = 30 * 60_000;
+/** Bumped when the on-disk catalog shape changes: an older file is ignored, not migrated. */
+const CACHE_VERSION = 1;
+const ALL_SOURCES: GallerySource[] = ['agenticskills', 'skills.sh'];
 const FETCH_TIMEOUT_MS = 8_000;
 const MAX_DETAILS = 200;
 /** Verified-URL answers kept around, so a `SKILL.md` probe survives the confirm round trip. */
@@ -49,6 +54,17 @@ export interface GalleryOptions {
   catalogTtlMs?: number;
   detailTtlMs?: number;
   timeoutMs?: number;
+  /** JSON file the catalog is persisted to, so a restart does not refetch ~20k entries. */
+  cachePath?: string;
+}
+
+export interface GalleryListInput {
+  query?: string;
+  kind?: GalleryKind;
+  /** One catalog instead of both, so its rows can paint while the other still loads. */
+  source?: GallerySource;
+  /** Ignore the TTL and refetch even a fresh catalog. */
+  refresh?: boolean;
 }
 
 export interface GalleryLog {
@@ -612,8 +628,16 @@ export function collectionGate(
 /* ------------------------------------------------------------------- client */
 
 export class Gallery {
-  private catalog?: { items: GalleryItem[]; fetchedAt: number };
-  private pending?: Promise<GalleryItem[]>;
+  /** What each catalog last returned, so one slow site never holds the other back. */
+  private readonly sources = new Map<GallerySource, { items: GalleryItem[]; fetchedAt: number }>();
+  private readonly pendingSources = new Map<GallerySource, Promise<GalleryItem[]>>();
+  /** Sources whose entries on hand came from the disk cache, not from this run. */
+  private readonly fromDisk = new Set<GallerySource>();
+  private readonly failures = new Map<GallerySource, string>();
+  private readonly cachePath?: string;
+  private hydrated?: Promise<void>;
+  private persistDirty = false;
+  private persisting?: Promise<void>;
   private readonly details = new Map<string, { at: number; value: GalleryDetail }>();
   private readonly trees = new Map<string, { at: number; paths: string[] }>();
   /** Whether a `SKILL.md` answers, cached: confirming a collection probes the same files twice. */
@@ -631,6 +655,7 @@ export class Gallery {
     this.catalogTtlMs = options.catalogTtlMs ?? CATALOG_TTL_MS;
     this.detailTtlMs = options.detailTtlMs ?? DETAIL_TTL_MS;
     this.timeoutMs = options.timeoutMs ?? FETCH_TIMEOUT_MS;
+    this.cachePath = options.cachePath;
   }
 
   private async get(url: string): Promise<string> {
@@ -642,80 +667,173 @@ export class Gallery {
     return await response.text();
   }
 
-  /** The catalog, filtered. Never throws: a failed refresh serves the last good copy. */
-  async list(input: { query?: string; kind?: GalleryKind } = {}): Promise<GalleryListResult> {
+  /**
+   * The catalog, filtered by kind, catalog and query.
+   *
+   * Each site is fetched on its own, so a caller that names a source gets its rows as soon
+   * as that source lands. Nothing is refetched while the copy on hand is fresh, and a copy
+   * that has aged out is served at once while the network catches up behind the request —
+   * the response then says `refreshing`, and asking again shortly returns the fresh rows.
+   */
+  async list(input: GalleryListInput = {}): Promise<GalleryListResult> {
+    await this.hydrate();
     const now = this.now();
-    const fresh = this.catalog && now - this.catalog.fetchedAt < this.catalogTtlMs;
-    if (!fresh) {
+    const wanted: GallerySource[] = input.source ? [input.source] : ALL_SOURCES;
+    let refreshing = false;
+
+    for (const source of wanted) {
+      const held = this.sources.get(source);
+      const age = held ? now - held.fetchedAt : Number.POSITIVE_INFINITY;
+      if (held && !input.refresh && age < this.catalogTtlMs) continue;
+      if (held) {
+        refreshing = true;
+        this.refreshSource(source);
+        continue;
+      }
       try {
-        this.pending ??= this.loadCatalog().then((items) => {
-          this.catalog = { items, fetchedAt: this.now() };
-          this.log.info('gallery catalog loaded', { items: items.length });
-          return items;
-        });
-        await this.pending;
+        await this.readSource(source);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        this.log.warn?.('gallery catalog refresh failed', { error: message });
-        const items = this.catalog?.items ?? [];
-        return {
-          items: filterItems(items, input),
-          fetchedAt: new Date(this.catalog?.fetchedAt ?? now).toISOString(),
-          stale: Boolean(this.catalog),
-          error: message,
-        };
-      } finally {
-        this.pending = undefined;
+        this.failures.set(source, `${source}: ${message}`);
+        this.log.warn?.('gallery source failed', { source, error: message });
       }
     }
-    const items = filterItems(this.catalog?.items ?? [], input);
+
+    const items = filterItems(this.allItems(), input);
+    const failure = wanted
+      .map((source) => this.failures.get(source) ?? '')
+      .filter(Boolean)
+      .join('; ');
+    if (failure && !items.length) {
+      // Nothing to show and nothing to fall back on: the caller has to know why.
+      throw new Error(failure);
+    }
+    const fetchedAt = Math.max(0, ...[...this.sources.values()].map((entry) => entry.fetchedAt));
+    const aged = wanted.some((source) => {
+      const held = this.sources.get(source);
+      return Boolean(held) && this.now() - (held?.fetchedAt ?? 0) >= this.catalogTtlMs;
+    });
     return {
       items,
       total: items.length,
-      fetchedAt: new Date(this.catalog?.fetchedAt ?? now).toISOString(),
+      fetchedAt: new Date(fetchedAt || now).toISOString(),
+      ...(input.source ? { source: input.source } : {}),
+      ...(wanted.every((source) => this.fromDisk.has(source)) ? { cached: true } : {}),
+      ...(refreshing ? { refreshing: true } : {}),
+      ...(failure ? { error: failure } : {}),
+      ...(aged ? { stale: true } : {}),
     };
   }
 
-  /**
-   * Read every catalog.
-   *
-   * One unreadable source does not hide the others: its failure is logged and the entries
-   * that did load are served, so a skills.sh outage still leaves agenticskills usable. Only
-   * a failure of *every* source reaches the caller, which then falls back to the stale copy.
-   */
-  private async loadCatalog(): Promise<GalleryItem[]> {
-    const sources: Array<{ name: GallerySource; read: () => Promise<GalleryItem[]> }> = [
-      {
-        name: 'agenticskills',
-        read: async () => parseSitemap(await this.get(`${GALLERY_ORIGIN}/sitemap.xml`)),
-      },
-      {
-        name: 'skills.sh',
-        read: async () => {
-          const pages = await Promise.all(SKILLS_SH_SITEMAPS.map((url) => this.get(url)));
-          return pages.flatMap((xml) => parseSkillsShSitemap(xml));
-        },
-      },
-    ];
-    const results = await Promise.allSettled(sources.map((entry) => entry.read()));
-    const items: GalleryItem[] = [];
-    const errors: string[] = [];
-    results.forEach((result, index) => {
-      if (result.status === 'fulfilled') {
-        items.push(...result.value);
-        return;
-      }
-      const message = result.reason instanceof Error ? result.reason.message : String(result.reason);
-      errors.push(`${sources[index].name}: ${message}`);
-      this.log.warn?.('gallery source failed', { source: sources[index].name, error: message });
-    });
-    if (!items.length && errors.length) throw new Error(errors.join('; '));
-    // The catalog files overlap at their edges, and a re-read may repeat an entry: one
-    // row per id is all the gallery can show anyway.
+  /** Every entry on hand, deduped across catalogs: the same slug stays two entries. */
+  private allItems(): GalleryItem[] {
     const byId = new Map<string, GalleryItem>();
-    for (const item of items) if (!byId.has(item.id)) byId.set(item.id, item);
+    for (const source of ALL_SOURCES) {
+      for (const item of this.sources.get(source)?.items ?? []) byId.set(item.id, item);
+    }
     return [...byId.values()];
   }
+
+  /** Read the on-disk catalog once: the first paint then costs no network at all. */
+  private hydrate(): Promise<void> {
+    if (!this.cachePath) return Promise.resolve();
+    this.hydrated ??= this.readCache();
+    return this.hydrated;
+  }
+
+  private async readCache(): Promise<void> {
+    const path = this.cachePath;
+    if (!path) return;
+    try {
+      const parsed = JSON.parse(await readFile(path, 'utf8')) as {
+        version?: number;
+        sources?: Record<string, { fetchedAt?: number; items?: GalleryItem[] }>;
+      };
+      if (parsed.version !== CACHE_VERSION || !parsed.sources) return;
+      for (const source of ALL_SOURCES) {
+        const entry = parsed.sources[source];
+        if (!Array.isArray(entry?.items)) continue;
+        const items = entry.items.filter(isGalleryItem);
+        if (!items.length) continue;
+        this.sources.set(source, { items, fetchedAt: entry.fetchedAt ?? 0 });
+        this.fromDisk.add(source);
+      }
+      if (this.sources.size) {
+        this.log.info('gallery catalog read from disk', { items: this.allItems().length });
+      }
+    } catch {
+      // No cache yet, or one from another version: the fetch below fills it in.
+    }
+  }
+
+  /** Write the catalog behind the request: a failed write only costs the next load its speed. */
+  private persist(): Promise<void> {
+    const path = this.cachePath;
+    if (!path) return Promise.resolve();
+    this.persistDirty = true;
+    this.persisting ??= this.writeCache(path);
+    return this.persisting;
+  }
+
+  private async writeCache(path: string): Promise<void> {
+    while (this.persistDirty) {
+      this.persistDirty = false;
+      const sources = Object.fromEntries(this.sources);
+      try {
+        await mkdir(dirname(path), { recursive: true });
+        const temp = `${path}.${process.pid}.tmp`;
+        await writeFile(temp, JSON.stringify({ version: CACHE_VERSION, sources }), 'utf8');
+        await rename(temp, path);
+      } catch (error) {
+        this.log.warn?.('gallery cache write failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    this.persisting = undefined;
+  }
+
+  /** One catalog, deduped: a list plus a refresh share a single fetch. */
+  private readSource(source: GallerySource): Promise<GalleryItem[]> {
+    const running = this.pendingSources.get(source);
+    if (running) return running;
+    const task = this.fetchSource(source)
+      .then(async (items) => {
+        this.sources.set(source, { items, fetchedAt: this.now() });
+        this.fromDisk.delete(source);
+        this.failures.delete(source);
+        await this.persist();
+        return items;
+      })
+      .finally(() => this.pendingSources.delete(source));
+    this.pendingSources.set(source, task);
+    return task;
+  }
+
+  private async fetchSource(source: GallerySource): Promise<GalleryItem[]> {
+    const byId = new Map<string, GalleryItem>();
+    if (source === 'agenticskills') {
+      for (const item of parseSitemap(await this.get(`${GALLERY_ORIGIN}/sitemap.xml`))) {
+        byId.set(item.id, item);
+      }
+    } else {
+      const pages = await Promise.all(SKILLS_SH_SITEMAPS.map((url) => this.get(url)));
+      for (const xml of pages) {
+        for (const item of parseSkillsShSitemap(xml)) byId.set(item.id, item);
+      }
+    }
+    this.log.info('gallery catalog loaded', { source, items: byId.size });
+    return [...byId.values()];
+  }
+
+  private refreshSource(source: GallerySource): void {
+    void this.readSource(source).catch((error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      this.failures.set(source, `${source}: ${message}`);
+      this.log.warn?.('gallery catalog refresh failed', { source, error: message });
+    });
+  }
+
 
   /** One entry, read from its own page (cached). Throws only when the page cannot be read. */
   async detail(id: string): Promise<GalleryDetail> {
@@ -905,11 +1023,23 @@ export class Gallery {
   }
 }
 
-function filterItems(items: GalleryItem[], input: { query?: string; kind?: GalleryKind }): GalleryItem[] {
+/** A cache entry only survives the trip if it still looks like an entry. */
+function isGalleryItem(value: unknown): value is GalleryItem {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as Partial<GalleryItem>;
+  return (
+    typeof item.id === 'string' &&
+    typeof item.name === 'string' &&
+    (item.kind === 'skill' || item.kind === 'mcp')
+  );
+}
+
+function filterItems(items: GalleryItem[], input: GalleryListInput): GalleryItem[] {
   const kind = input.kind;
   const query = input.query?.trim().toLowerCase() ?? '';
   return items.filter((item) => {
     if (kind && item.kind !== kind) return false;
+    if (input.source && item.source !== input.source) return false;
     if (!query) return true;
     return `${item.name} ${item.slug} ${item.summary ?? ''}`.toLowerCase().includes(query);
   });

@@ -1309,6 +1309,16 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             Array.from(s.options).some((o) => o.textContent === "Both catalogs"),
           );
           const sources = source ? Array.from(source.options).map((o) => o.textContent) : [];
+          // The card loads on mount: wait for the first catalog to answer, then read the
+          // progress note and the rows it painted — no click, which is the whole point.
+          let rows = 0;
+          for (let attempt = 0; attempt < 25 && rows === 0; attempt += 1) {
+            rows = document.querySelectorAll(".gallery-results .row").length;
+            if (rows === 0) await sleep(200);
+          }
+          const noteText = (document.querySelector(".gallery-note")?.textContent || "").trim();
+          const progress = /(entries|Reading|failed)/.test(noteText);
+          const failed = /failed/.test(noteText);
           // Back to chat: the tab stays in the strip, the panel stays out of the way.
           document.querySelector('.view-tab[data-tab="chat"] .view-tab-label')?.click();
           await sleep(200);
@@ -1319,6 +1329,10 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             active: tab ? tab.classList.contains("active") : false,
             card: Boolean(search),
             sources,
+            rows,
+            progress,
+            failed,
+            note: noteText.slice(0, 120),
           };
         })(),
         // subfolder, browse it, detach it — the read-only chain driven from the panel.
@@ -1825,7 +1839,16 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
         })(),
         folderButton: (() => {
           const button = document.getElementById('workspace-btn');
-          return { tag: button?.tagName ?? '', title: button?.getAttribute('title') ?? '' };
+          const path = document.getElementById('workspace-path')?.textContent ?? '';
+          // The folder icon belongs under the session title now, with the path beside it.
+          // Its tooltip is no longer the only answer, so both halves are reported.
+          const under = !!button && button.closest('.topbar-title') !== null;
+          return {
+            tag: button?.tagName ?? '',
+            title: button?.getAttribute('title') ?? '',
+            path,
+            under,
+          };
         })(),
         health: await window.beeCode.serviceStatus().catch((e) => String(e)),
       };

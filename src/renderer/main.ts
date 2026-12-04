@@ -41,6 +41,7 @@ import type {
   WorkspaceState,
   GalleryKind,
   GalleryItem,
+  GallerySource,
   McpServerConfig,
   SlateDelta,
   SlateRef,
@@ -74,7 +75,13 @@ import {
 import type { FsChange, ModelCatalog } from '../shared/protocol';
 import { mountMainArea, type MainArea } from './mainArea';
 import { agentRevealSplits, browserNeedsTab, initSplit, type MainAreaMode, type Split } from './split';
-import { groupSessions, threadSessions, workspaceKey, workspaceLabel } from './sessionGroups';
+import {
+  groupSessions,
+  shortWorkspacePath,
+  threadSessions,
+  workspaceKey,
+  workspaceLabel,
+} from './sessionGroups';
 import {
   BROWSER_TAB,
   CHAT_TAB,
@@ -353,6 +360,7 @@ const els = {
   workspaceGate: document.getElementById('workspace-gate') as HTMLElement,
   title: document.getElementById('session-title') as HTMLElement,
   workspaceBtn: document.getElementById('workspace-btn') as HTMLButtonElement,
+  workspacePath: document.getElementById('workspace-path') as HTMLElement,
   modeSelect: document.getElementById('mode-select') as HTMLSelectElement,
   modelSelect: document.getElementById('model-select') as HTMLSelectElement,
   themeToggle: document.getElementById('theme-toggle') as HTMLButtonElement,
@@ -956,7 +964,7 @@ function startSessionDraft(): void {
   clearQuestion();
   setAttachments([]);
   // "Just start typing" means the workspace on screen: a folder the last session was moved
-  // to must not leak into the draft. The chip menu seeds `lastCwd` again on demand.
+  // to must not leak into the draft. The folder menu seeds `lastCwd` again on demand.
   state.lastCwd = undefined;
   // Slate state belongs to the session that produced it, so the gallery goes with it.
   state.slates = [];
@@ -991,7 +999,7 @@ async function changeWorkingDirectory(): Promise<void> {
   if (!picked) return;
   if (!state.current) {
     state.lastCwd = picked;
-    // The folder button's tooltip is the only place the pending folder shows, so repaint it.
+    // The folder row under the title is where the pending folder shows, so repaint it.
     renderHeader();
     els.input.focus();
     setHint(`New session will start in ${picked} — just start typing.`);
@@ -1616,9 +1624,11 @@ function renderStatus(): void {
 function renderHeader(): void {
   const session = state.current;
   els.title.textContent = session?.title ?? 'New session';
-  // The folder button is the only place the workspace is answered now, so its tooltip
-  // carries the path that used to sit in a chip of its own under the title.
+  // The folder row under the title is the only place the workspace is answered: the path
+  // is printed there, and the tooltip says what clicking it does.
   const folder = session?.cwd || state.lastCwd || state.workspace?.root || '';
+  els.workspacePath.textContent = folder ? shortWorkspacePath(folder) : 'No workspace folder';
+  els.workspaceBtn.classList.toggle('none', !folder);
   els.workspaceBtn.title = !folder
     ? 'Pick a workspace folder'
     : session
@@ -2356,7 +2366,7 @@ function applyTerminal(next: TerminalState): void {
  * card, so its callbacks live here rather than inside `renderPanels`.
  */
 const galleryCallbacks: GalleryCardCallbacks = {
-  galleryList: (input: { query?: string; kind?: GalleryKind }) =>
+  galleryList: (input: { query?: string; kind?: GalleryKind; source?: GallerySource; refresh?: boolean }) =>
     api.invoke('gallery.list', input),
   galleryDetail: (id: string) => api.invoke('gallery.detail', { id }),
   openMcpWizard: (item: GalleryItem) => {

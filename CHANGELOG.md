@@ -8,6 +8,8 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-04
+
 ### Added
 
 - **A skill from the gallery installs through a wizard, and skills.sh is a second catalog.** A
@@ -57,6 +59,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   hand-made subfolders and copies because the next sync would erase them. The README's Files
   panel section now shows it in action — a mounted folder, a mirrored source and the form
   filled in (`docs/images/knowledge-sources.png`, captured by `npm run docs:screenshots`).
+- **The MCP & Skills catalog is cached on disk, and the gallery paints as it loads.** Every cold
+  look at the gallery re-read agenticskills.io and the skills.sh sitemaps — roughly 20 200
+  entries — and showed nothing until the slowest one answered, so opening the tab meant staring
+  at an empty card. The merged catalog, with the time each site was read, is now kept beside the
+  config in `gallery-catalog.json` and read back on start, so the second visit and every visit
+  after a restart paint at once and touch no network. A copy older than the TTL is served
+  immediately while the refetch runs behind the request and the answer says so (`refreshing`)
+  instead of blocking; a source that fails keeps its last good copy and reports the error on the
+  next look; a corrupt or outdated cache file is ignored rather than fatal.
 
 ### Changed
 
@@ -101,6 +112,18 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   summary printed the same value as `workspace: …` — two names for one folder, with no hint
   that an empty field follows the workspace root or that an explicit one outlives a workspace
   switch. It now carries that sentence under it.
+- **The session's workspace is printed under its title.** The folder icon sat at the far right
+  of the bar, away from the session it applies to, and answered "which folder?" only in its
+  tooltip. It now sits on a second line under the session title with the folder path beside it
+  (a long path loses its head — `…\vscode\beecode-desktop` — because the tail is what tells two
+  project folders apart), so the workspace a session runs in is readable at a glance. The
+  button itself is unchanged and still opens the switch-and-pick menu.
+- **The gallery loads one catalog at a time and shows what each is doing.** `gallery.list` takes
+  a `source`, so the card asks for agenticskills.io and skills.sh separately and fills rows in as
+  each answers — the fast catalog is no longer held behind the slow one. The note above the rows
+  reports how many entries arrived and the state of each catalog (`loading…`, `cached`,
+  `N read`, `failed — …`), a `Refresh` button forces a re-read, and the card loads on mount
+  instead of waiting for a click.
 
 ### Fixed
 

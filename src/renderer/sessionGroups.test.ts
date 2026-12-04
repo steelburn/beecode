@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import type { SessionSummary } from '../shared/protocol';
 import {
   groupSessions,
+  shortWorkspacePath,
   threadSessions,
   workspaceKey,
   workspaceLabel,
@@ -106,4 +107,29 @@ test('a session without a workspace keeps its own group', () => {
   assert.equal(groups.length, 1);
   assert.equal(groups[0].label, 'No workspace');
   assert.equal(groups[0].current, false);
+});
+
+test('a short workspace path is shown whole', () => {
+  assert.equal(shortWorkspacePath('D:\\Development\\beecode'), 'D:\\Development\\beecode');
+});
+
+test('a long workspace path keeps its tail, not its head', () => {
+  const path = 'D:\\Development\\vscode\\clients\\acme\\very-long-project-name\\desktop-app';
+  const short = shortWorkspacePath(path, 40);
+  assert.ok(short.length <= 40, short);
+  assert.ok(short.startsWith('…\\'), short);
+  assert.ok(short.endsWith('desktop-app'), short);
+  assert.ok(!short.includes('Development'), short);
+});
+
+test('a folder longer than the budget still says which one it is', () => {
+  const short = shortWorkspacePath('C:\\' + 'x'.repeat(80), 20);
+  assert.equal(short.length, 20);
+  assert.ok(short.startsWith('…\\'));
+  assert.ok(!short.includes('C:\\'));
+});
+
+test('an empty workspace has no path to shorten', () => {
+  assert.equal(shortWorkspacePath(''), '');
+  assert.equal(shortWorkspacePath('   '), '');
 });
