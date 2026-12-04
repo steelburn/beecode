@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron';
 import { readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
-import type { BrowserPanelCommand } from '../shared/browser';
+import { changesWorkspace, type BrowserPanelCommand } from '../shared/browser';
 import type { SlateLiveCommand, SlateLiveState } from '../shared/slateSandbox';
 import type { WindowTheme } from './windowTheme';
 import {
@@ -56,6 +56,13 @@ export interface IpcDeps {
   slateLive: (command: SlateLiveCommand) => Promise<SlateLiveState>;
   /** Called with the new config after a successful save, so the host can re-read the sandbox settings. */
   configChanged?: (config: BeeCodeConfig) => void;
+  /**
+   * The workspace folder moved. `workspace.set` / `workspace.forget` reach the service over
+   * `beecode:invoke` instead of `config.set`, so this is the only way the main process hears
+   * about them — and the internal browser's download folder and cookie partition follow the
+   * workspace.
+   */
+  workspaceChanged?: () => void;
 }
 
 const allowed = new Set<string>(RENDERER_METHODS);
@@ -209,7 +216,10 @@ export function registerIpc(deps: IpcDeps): void {
       if (!payload || typeof payload.method !== 'string' || !allowed.has(payload.method)) {
         throw new Error(`renderer may not call "${String(payload?.method)}"`);
       }
-      return deps.supervisor.request(payload.method, payload.params as never);
+      const result = await deps.supervisor.request(payload.method, payload.params as never);
+      // Only after the service accepted it: a refused folder leaves the workspace untouched.
+      if (changesWorkspace(payload.method)) deps.workspaceChanged?.();
+      return result;
     },
   );
 

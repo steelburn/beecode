@@ -87,14 +87,17 @@ function harden(ses: Session, options: BrowserSessionOptions): void {
   ses.on('will-download', (event, item) => {
     const filename = item.getFilename();
     let target: string | undefined;
+    let reason: string | undefined;
     try {
       target = reserveDownloadPath(options.workspace, filename);
-    } catch {
-      target = undefined;
+      if (!target) reason = 'no workspace';
+    } catch (error) {
+      // Not the same thing as "no workspace": the folder exists but the write was refused.
+      reason = `write failed (${(error as Error).message})`;
     }
     if (!target) {
       event.preventDefault();
-      options.onDownload?.({ filename, state: 'refused', at: new Date().toISOString() });
+      options.onDownload?.({ filename, state: 'refused', reason, at: new Date().toISOString() });
       return;
     }
     item.setSavePath(target);

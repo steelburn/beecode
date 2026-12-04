@@ -6,7 +6,12 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BROWSER_USER_AGENT_PRESETS, browserUserAgent, isBrowserUserAgentPreset } from './browser';
+import {
+  BROWSER_USER_AGENT_PRESETS,
+  browserUserAgent,
+  changesWorkspace,
+  isBrowserUserAgentPreset,
+} from './browser';
 
 const ELECTRON_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ' +
@@ -38,4 +43,15 @@ test('user agent: only the known presets are accepted', () => {
   assert.equal(isBrowserUserAgentPreset('Mozilla/5.0 (evil)'), false);
   assert.equal(isBrowserUserAgentPreset(''), false);
   assert.equal(isBrowserUserAgentPreset(undefined), false);
+});
+
+// The bug this pins down: switching the workspace folder goes through the service
+// (`workspace.set`), not `config.set`, so the main process heard nothing and the browser kept
+// the previous folder — no downloads folder, and the dock said "blocked — no workspace".
+test('workspace: only the workspace RPCs count as a workspace change', () => {
+  assert.equal(changesWorkspace('workspace.set'), true);
+  assert.equal(changesWorkspace('workspace.forget'), true);
+  assert.equal(changesWorkspace('workspace.state'), false);
+  assert.equal(changesWorkspace('config.set'), false);
+  assert.equal(changesWorkspace('browser/exec'), false);
 });

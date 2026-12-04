@@ -66,6 +66,14 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   so with an explicit working directory the two disagreed until the next skill lookup. The
   switch now scans the folder the agent actually works in.
 
+- **Switching the workspace folder now reaches the internal browser.** `workspace.set` and
+  `workspace.forget` go straight to the service, so the main process never re-read its browser
+  config: a tab opened after a switch still belonged to the folder the app started in — the
+  download was refused as "blocked — no workspace", or a file landed in the folder the user had
+  just left, and the cookie partition stayed on the old workspace. The switch now refreshes that
+  config and drops the tabs belonging to the previous folder. A refused download also reports
+  the real cause instead of always claiming there is no workspace.
+
 ## [0.1.8] - 2026-12-03
 
 ### Added

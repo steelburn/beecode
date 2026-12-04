@@ -257,6 +257,12 @@ async function bootstrap(): Promise<void> {
     configChanged: () => {
       void refreshBrowserConfig();
     },
+    // A workspace switch reaches the service through `beecode:invoke`, so the browser has to be
+    // told here: the download folder and the cookie partition both follow the workspace, and a
+    // tab born in the previous one would otherwise keep answering "no workspace".
+    workspaceChanged: () => {
+      void refreshBrowserConfig();
+    },
     restartService: async () => {
         await supervisor.stop();
       const ok = await supervisor.start();

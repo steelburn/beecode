@@ -99,6 +99,11 @@ rather than around it:
   the one exception, and it is bounded: it lands in `<workspace>/Downloads`
   (`src/main/browser/downloads.ts`) and nowhere else — no workspace means no download. The
   view is painted on top of the window at the rectangle the renderer reports for its dock.
+  Because that folder (and the cookie partition) hang off the workspace, every path that moves
+  it has to tell main: `config.set` reaches it directly, `workspace.set` / `workspace.forget`
+  only through `beecode:invoke`, which is why `changesWorkspace()` exists in
+  `src/shared/browser.ts`. A new way to switch folders must be wired the same way, or the tabs
+  silently keep the previous one.
 - **The service owns the decision.** `evaluateBrowser(url, action)` runs before the host
   call and before the audit entry, so a denial never reaches main
   (`src/service/browser/controller.ts`). Note the default is *permissive, not deny-by-default*:

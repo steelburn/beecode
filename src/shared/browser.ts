@@ -193,8 +193,13 @@ export interface BrowserDownloadInfo {
   filename: string;
   /** Absolute path actually written — absent when the download was refused or cancelled. */
   path?: string;
-  /** `refused` means there was no workspace folder to write into. */
+  /** `refused` means the page's file was not written at all — `reason` says why. */
   state: 'completed' | 'cancelled' | 'interrupted' | 'refused';
+  /**
+   * Cause of a refused download, for the dock and the agent: "no workspace" when there is no
+   * folder the user agreed to write into, otherwise the write error.
+   */
+  reason?: string;
   at: string;
 }
 
@@ -324,4 +329,23 @@ export interface BrowserPanelApi {
   setBounds(bounds: BrowserBounds): void;
   command(command: BrowserPanelCommand): void;
   onState(listener: (state: BrowserState) => void): () => void;
+}
+
+/* ------------------------------------------------------------ workspace switch */
+
+/**
+ * Service calls that move the workspace folder.
+ *
+ * They go straight to the service through `beecode:invoke`, which `config.set` — the call the
+ * main process watches — never sees. Everything the internal browser is confined to hangs off
+ * the workspace (downloads land in `<workspace>/Downloads`, cookies live in a per-workspace
+ * partition), so the main process has to re-read its config and drop the stale tabs after one
+ * of these returns; otherwise the dock keeps the previous folder's identity and a download is
+ * refused as if no workspace had been picked.
+ */
+const WORKSPACE_CHANGING_METHODS: readonly string[] = ['workspace.set', 'workspace.forget'];
+
+/** True when an RPC method changes the workspace folder the browser is confined to. */
+export function changesWorkspace(method: string): boolean {
+  return WORKSPACE_CHANGING_METHODS.includes(method);
 }

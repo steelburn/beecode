@@ -305,7 +305,7 @@ export function mountBrowserDock(host: HTMLElement, api: BrowserPanelApi): Brows
     const saved = download.state === 'completed' && download.path;
     downloadNote.textContent =
       download.state === 'refused'
-        ? '↓ blocked — no workspace'
+        ? `↓ blocked — ${download.reason ?? 'no workspace'}`
         : `↓ ${download.filename}${download.state === 'completed' ? '' : ` (${download.state})`}`;
     downloadNote.title = saved
       ? `Saved to ${download.path}`
