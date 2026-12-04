@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AgentInfo } from '../shared/protocol';
-import { galleryCollectionPrompt, usableAgents } from './panels';
+import { galleryCollectionPrompt } from './galleryPanel';
+import { usableAgents } from './panels';
 
 /**
  * The Subagents tab lists what the loop can delegate to *right now*: an agent has to be

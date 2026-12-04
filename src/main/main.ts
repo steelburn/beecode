@@ -1282,6 +1282,45 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           return out;
         })().catch((err) => ({ error: String(err) })),
         // Knowledge folders: attach a throwaway shelf, send the open file into it, create a
+        // The Skills & MCP gallery is a main-area tab of its own: Settings points at it, the
+        // strip offers it and the pane paints the catalog card — search box, kind filter and
+        // catalog filter — rather than the settings panel hosting the card inline.
+        gallery: await (async () => {
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const findOpener = () =>
+            Array.from(document.querySelectorAll("button")).find(
+              (b) => (b.textContent || "").trim() === "Open the gallery",
+            );
+          let opener = findOpener();
+          if (!opener) {
+            document.getElementById("open-settings")?.click();
+            await sleep(300);
+            opener = findOpener();
+          }
+          if (!opener) return { opener: false };
+          opener.click();
+          await sleep(500);
+          const tab = document.querySelector('.view-tab[data-tab="gallery"]');
+          const search = document.querySelector('input[placeholder="search the gallery"]');
+          const selects = Array.from(document.querySelectorAll("select"));
+          // The catalog filter is the one offering both sources; other selects in the app
+          // (MCP transport, kind) are not what this check is about.
+          const source = selects.find((s) =>
+            Array.from(s.options).some((o) => o.textContent === "Both catalogs"),
+          );
+          const sources = source ? Array.from(source.options).map((o) => o.textContent) : [];
+          // Back to chat: the tab stays in the strip, the panel stays out of the way.
+          document.querySelector('.view-tab[data-tab="chat"] .view-tab-label')?.click();
+          await sleep(200);
+          return {
+            opener: true,
+            tab: Boolean(tab),
+            label: tab ? (tab.querySelector(".view-tab-label")?.textContent || "") : "",
+            active: tab ? tab.classList.contains("active") : false,
+            card: Boolean(search),
+            sources,
+          };
+        })(),
         // subfolder, browse it, detach it — the read-only chain driven from the panel.
         knowledge: await (async () => {
           const shelf = ${JSON.stringify(smokeShelf)};

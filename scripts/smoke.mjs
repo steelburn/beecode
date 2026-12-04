@@ -320,6 +320,19 @@ const previewOk =
   preview.markdownSource === true &&
   htmlPreviewOk;
 
+// The Skills & MCP gallery is a main-area tab, not a panel: Settings points at it, the strip
+// offers it and the pane paints the catalog card with both catalogs on offer.
+const gallery = report.dom?.gallery ?? {};
+const galleryOk =
+  gallery.opener === true &&
+  gallery.tab === true &&
+  gallery.label === 'Gallery' &&
+  gallery.active === true &&
+  gallery.card === true &&
+  Array.isArray(gallery.sources) &&
+  gallery.sources.includes('agenticskills.io') &&
+  gallery.sources.includes('skills.sh');
+if (!galleryOk) console.error(`[smoke] gallery tab check failed: ${JSON.stringify(gallery)}`);
 // Main-area tabs: a rendered document opens in the column as a tab, and the browser tab
 // fills the column while the composer stays clear underneath. The document's own live bar is present for that page — with a Run
 // button and no consent switch, because a plain file's grant lasts only as long as the run —
@@ -751,6 +764,7 @@ const ok =
   previewOk &&
   knowledgeOk &&
   mainAreaOk &&
+  galleryOk &&
   browserTabOk &&
   tabsFitOk &&
   tabMenuOk &&

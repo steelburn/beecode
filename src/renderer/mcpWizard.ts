@@ -69,8 +69,8 @@ export function openMcpSetupWizard(deps: McpWizardDeps, item: GalleryItem): void
     overwritten: false,
   };
 
-  const body = h('div', { class: 'mcp-wizard-body' });
-  const steps = h('div', { class: 'mcp-wizard-steps' });
+  const body = h('div', { class: 'wizard-body' });
+  const steps = h('div', { class: 'wizard-steps' });
   const close = (): void => {
     document.removeEventListener('keydown', onKey);
     backdrop.remove();
@@ -83,7 +83,7 @@ export function openMcpSetupWizard(deps: McpWizardDeps, item: GalleryItem): void
     { class: 'modal-backdrop' },
     h(
       'div',
-      { class: 'modal mcp-wizard' },
+      { class: 'modal wizard' },
       h(
         'div',
         { class: 'modal-head' },
@@ -103,7 +103,7 @@ export function openMcpSetupWizard(deps: McpWizardDeps, item: GalleryItem): void
     steps.replaceChildren(
       ...labels.map((label, index) =>
         h('span', {
-          class: `mcp-wizard-step${index <= reached ? ' done' : ''}${index === reached ? ' current' : ''}`,
+          class: `wizard-step${index <= reached ? ' done' : ''}${index === reached ? ' current' : ''}`,
           text: `${index + 1} ${label}`,
         }),
       ),
@@ -111,10 +111,10 @@ export function openMcpSetupWizard(deps: McpWizardDeps, item: GalleryItem): void
   };
 
   const row = (label: string, ...content: Array<Node | string>): HTMLElement =>
-    h('div', { class: 'mcp-wizard-row' }, h('span', { text: label }), h('div', {}, ...content));
+    h('div', { class: 'wizard-row' }, h('span', { text: label }), h('div', {}, ...content));
 
   const field = (value: string, onInput: (next: string) => void, placeholder = ''): HTMLInputElement => {
-    const input = h('input', { class: 'mcp-wizard-input', type: 'text', value, placeholder });
+    const input = h('input', { class: 'wizard-input', type: 'text', value, placeholder });
     input.addEventListener('input', () => onInput(input.value));
     return input;
   };
@@ -139,10 +139,10 @@ export function openMcpSetupWizard(deps: McpWizardDeps, item: GalleryItem): void
           input.type = /TOKEN|KEY|SECRET|PASSWORD/i.test(key) ? 'password' : 'text';
           return h(
             'label',
-            { class: 'mcp-wizard-env' },
+            { class: 'wizard-env' },
             h('span', { text: key }),
             input,
-            placeholder ? h('span', { class: 'mcp-wizard-missing', text: 'needs a value' }) : null,
+            placeholder ? h('span', { class: 'wizard-missing', text: 'needs a value' }) : null,
           );
         }),
       ),
@@ -190,12 +190,12 @@ export function openMcpSetupWizard(deps: McpWizardDeps, item: GalleryItem): void
         },
         'the real value',
       );
-      return h('label', { class: 'mcp-wizard-env' }, h('span', { text: `argument ${arg.index + 1}` }), input);
+      return h('label', { class: 'wizard-env' }, h('span', { text: `argument ${arg.index + 1}` }), input);
     });
     return [
       row('Arguments', ...inputs),
       h('p', {
-        class: 'mcp-wizard-missing',
+        class: 'wizard-missing',
         text: `The page prints a stand-in for ${pending.length === 1 ? 'an argument' : 'arguments'} — replace it before installing, or the server exits on it.`,
       }),
     ];
@@ -269,7 +269,7 @@ export function openMcpSetupWizard(deps: McpWizardDeps, item: GalleryItem): void
       return;
     }
     const children: Array<Node | string> = [];
-    if (state.error) children.push(h('p', { class: 'mcp-wizard-fail', text: state.error }));
+    if (state.error) children.push(h('p', { class: 'wizard-fail', text: state.error }));
     if (state.busy) children.push(h('p', { class: 'note', text: state.busy }));
 
     if (state.result) {
@@ -284,14 +284,14 @@ export function openMcpSetupWizard(deps: McpWizardDeps, item: GalleryItem): void
       children.push(
         h(
           'div',
-          { class: 'mcp-wizard-foot' },
+          { class: 'wizard-foot' },
           h('button', {
             class: 'btn primary',
             text: state.server ? 'Install & verify' : 'Read definition',
             on: { click: () => void (state.server ? install() : readSnippet()) },
           }),
           h('span', {
-            class: 'mcp-wizard-hint',
+            class: 'wizard-hint',
             text: state.server
               ? 'Nothing is saved until the server answers.'
               : 'Paste the JSON block from the page to continue.',
@@ -308,16 +308,16 @@ export function openMcpSetupWizard(deps: McpWizardDeps, item: GalleryItem): void
       row('Name', field(state.name, (next) => {
         state.name = next;
       })),
-      row('Transport', h('span', { class: 'mcp-wizard-code', text: server.transport })),
+      row('Transport', h('span', { class: 'wizard-code', text: server.transport })),
       row(
         server.transport === 'http' ? 'URL' : 'Command',
-        h('code', { class: 'mcp-wizard-code', text: describeServer(server) }),
+        h('code', { class: 'wizard-code', text: describeServer(server) }),
       ),
       ...envRows(server),
       ...argRows(server),
       unresolved.length
         ? h('p', {
-            class: 'mcp-wizard-missing',
+            class: 'wizard-missing',
             text: `Still a placeholder: ${unresolved.join(', ')} — the server probably needs a real value.`,
           })
         : h('p', { class: 'note', text: 'The definition looks complete. Install and verify to prove it starts.' }),
@@ -326,7 +326,7 @@ export function openMcpSetupWizard(deps: McpWizardDeps, item: GalleryItem): void
 
   const snippetNodes = (): Array<Node | string> => {
     const area = h('textarea', {
-      class: 'mcp-wizard-input mcp-wizard-area',
+      class: 'wizard-input wizard-area',
       placeholder: '{"mcpServers": {"filesystem": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "D:\\\\data"]}}}',
       rows: 6,
     }) as HTMLTextAreaElement;
@@ -339,7 +339,7 @@ export function openMcpSetupWizard(deps: McpWizardDeps, item: GalleryItem): void
         class: 'note',
         text: `${item.name} has no definition this installer can adopt on its own. Open the page, copy its JSON block and paste it here.`,
       }),
-      h('a', { class: 'mcp-wizard-link', href: item.url, target: '_blank', rel: 'noreferrer', text: item.url }),
+      h('a', { class: 'wizard-link', href: item.url, target: '_blank', rel: 'noreferrer', text: item.url }),
       area,
     ];
   };
@@ -350,34 +350,34 @@ export function openMcpSetupWizard(deps: McpWizardDeps, item: GalleryItem): void
       const shown = result.tools.slice(0, TOOLS_SHOWN).map((tool) => tool.name);
       const more = result.tools.length - shown.length;
       return [
-        h('p', { class: 'mcp-wizard-ok', text: advice }),
-        row('Server', h('span', { class: 'mcp-wizard-code', text: `${result.serverName ?? state.name} ${result.version ?? ''}`.trim() })),
+        h('p', { class: 'wizard-ok', text: advice }),
+        row('Server', h('span', { class: 'wizard-code', text: `${result.serverName ?? state.name} ${result.version ?? ''}`.trim() })),
         row(
           'Tools',
           h(
             'div',
-            { class: 'mcp-wizard-tools' },
-            ...shown.map((name) => h('code', { class: 'mcp-wizard-code', text: name })),
+            { class: 'wizard-tools' },
+            ...shown.map((name) => h('code', { class: 'wizard-code', text: name })),
             more > 0 ? h('span', { class: 'note', text: `…and ${more} more` }) : null,
           ),
         ),
         state.overwritten ? h('p', { class: 'note', text: `Replaced the existing "${state.name}" definition.` }) : null,
         h(
           'div',
-          { class: 'mcp-wizard-foot' },
+          { class: 'wizard-foot' },
           h('button', { class: 'btn primary', text: 'Done', on: { click: close } }),
         ),
       ].filter(Boolean) as Array<Node | string>;
     }
     return [
-      h('p', { class: 'mcp-wizard-fail', text: advice }),
+      h('p', { class: 'wizard-fail', text: advice }),
       result.error ? h('p', { class: 'note', text: result.error }) : null,
       result.stderr.length
-        ? h('pre', { class: 'mcp-wizard-log', text: result.stderr.join('\n') })
+        ? h('pre', { class: 'wizard-log', text: result.stderr.join('\n') })
         : h('p', { class: 'note', text: 'The server printed nothing to stderr.' }),
       h(
         'div',
-        { class: 'mcp-wizard-foot' },
+        { class: 'wizard-foot' },
         h('button', {
           class: 'btn',
           text: 'Verify again',
@@ -410,7 +410,7 @@ export function openMcpSetupWizard(deps: McpWizardDeps, item: GalleryItem): void
             },
           },
         }),
-        h('span', { class: 'mcp-wizard-hint', text: `Saved as "${state.name}" — go back to the review step, or drop it again with Remove it.` }),
+        h('span', { class: 'wizard-hint', text: `Saved as "${state.name}" — go back to the review step, or drop it again with Remove it.` }),
       ),
     ].filter(Boolean) as Array<Node | string>;
   };

@@ -3,6 +3,8 @@ import type { WhatsNewView } from '../shared/changelog';
 import { updateNotice, type UpdateDownloadState, type UpdateStatus } from '../shared/update';
 import { paintUpdateBadge, renderUpdateSection } from './updateBadge';
 import { openMcpSetupWizard } from './mcpWizard';
+import { openSkillInstallWizard } from './skillWizard';
+import { renderGalleryCard, type GalleryCardCallbacks } from './galleryPanel';
 import {
   closeWhatsNew,
   isWhatsNewOpen,
@@ -51,7 +53,7 @@ import type { SlateDiff } from '../shared/slateDiff';
 import { slateDocFromPath, slateExportName } from './slateDoc';
 import { copyText } from './clipboard';
 import type { DocTab } from './docTabs';
-import { activeDoc, SLATE_TAB } from './docTabs';
+import { GALLERY_TAB, activeDoc, SLATE_TAB } from './docTabs';
 import { docLiveHoldsLive, fileDocLiveTarget, slateDocLiveTarget } from './slateDocLive';
 import type { SlateLiveState } from '../shared/slateSandbox';
 import { initColumns } from './columns';
@@ -402,6 +404,7 @@ let mainArea: MainArea | undefined;
 let split: Split | undefined;
 /** Whether the host currently has a browser panel on screen, so the tab list can offer it. */
 let browserShown = false;
+let galleryShown = false;
 /** The dock mode to restore when the user leaves the browser tab. */
 let dockModeBeforeTab: DockMode = 'normal';
 
@@ -456,6 +459,10 @@ async function boot(): Promise<void> {
     },
     {
       activate: activateMainTab,
+      renderGallery: (host: HTMLElement) => {
+        // The tab instance never offers to open itself.
+        host.append(renderGalleryCard({ ...galleryCallbacks, openGallery: undefined }));
+      },
       openSlate: (id, version) => void openSlate(id, version),
       diffSlate,
       removeSlate: (id) => void removeSlate(id),
@@ -2344,6 +2351,102 @@ function applyTerminal(next: TerminalState): void {
   if (state.terminalOpen) renderTerminalDrawer(next);
 }
 
+/**
+ * The gallery card's wiring. Settings → Integrations and the main-area Gallery tab mount the same
+ * card, so its callbacks live here rather than inside `renderPanels`.
+ */
+const galleryCallbacks: GalleryCardCallbacks = {
+  galleryList: (input: { query?: string; kind?: GalleryKind }) =>
+    api.invoke('gallery.list', input),
+  galleryDetail: (id: string) => api.invoke('gallery.detail', { id }),
+  openMcpWizard: (item: GalleryItem) => {
+    openMcpSetupWizard(
+      {
+        detail: (id: string) => api.invoke('gallery.detail', { id }),
+        fromSnippet: (snippet: string, name?: string) =>
+          api.invoke('mcp.fromSnippet', { snippet, ...(name ? { name } : {}) }),
+        add: (name: string, server: McpServerConfig) => api.invoke('mcp.add', { name, server }),
+        verify: (name: string) => api.invoke('mcp.verify', { name }),
+        remove: (name: string) => api.invoke('mcp.remove', { name }),
+        changed: async () => {
+          // The config too: mcp.add writes the file behind the renderer, and a stale snapshot
+          // leaves the new server as an orphan card with no way to edit or remove it.
+          const [mcp, tools, config] = await Promise.all([
+            api.invoke('mcp.list', {}),
+            api.invoke('tools.list', {}),
+            api.invoke('config.get', {}),
+          ]);
+          state.mcpServers = mcp.servers;
+          state.tools = tools;
+          state.config = config;
+          renderPanels();
+        },
+      },
+      item,
+    );
+  },
+  galleryInstall: async (id: string, confirm?: boolean) => {
+    const result = await api.invoke('gallery.install', {
+      id,
+      cwd: state.workspace?.root,
+      ...(confirm ? { confirm: true } : {}),
+    });
+    // A collection asks for confirmation and writes nothing, so there is nothing to re-read.
+    if (result.kind === 'confirm') return result;
+    // An MCP install rewrites the config, so re-read the servers and the config together.
+    const [mcp, config] = await Promise.all([
+      api.invoke('mcp.list', {}),
+      api.invoke('config.get', {}),
+    ]);
+    state.mcpServers = mcp.servers;
+    state.config = config;
+    return result;
+  },
+  openSkillWizard: (item: GalleryItem) => {
+    openSkillInstallWizard(
+      {
+        detail: (id: string) => api.invoke('gallery.detail', { id }),
+        install: (id: string, confirm?: boolean) =>
+          api.invoke('gallery.install', {
+            id,
+            cwd: state.workspace?.root,
+            ...(confirm ? { confirm: true } : {}),
+          }),
+        list: () => api.invoke('skill.list', { cwd: state.workspace?.root }),
+        read: (name: string) =>
+          api.invoke('skill.read', { name, cwd: state.workspace?.root }),
+        changed: async () => {
+          const skills = await api.invoke('skill.reload', { cwd: state.workspace?.root });
+          state.skills = skills.skills;
+          renderPanels();
+        },
+      },
+      item,
+    );
+  },
+  reloadIntegrations,
+  openGallery: () => openGalleryTab(),
+};
+
+async function reloadIntegrations(): Promise<void> {
+  const [mcp, skills, plugins] = await Promise.all([
+    api.invoke('mcp.reload', {}),
+    api.invoke('skill.reload', {}),
+    api.invoke('plugin.reload', {}),
+  ]);
+  state.mcpServers = mcp.servers;
+  state.skills = skills.skills;
+  state.plugins = plugins.plugins;
+  renderPanels();
+}
+
+/** Show the gallery in the main area: it is a tab, not a settings section. */
+function openGalleryTab(): void {
+  galleryShown = true;
+  if (state.settings.open) setSettingsOpen(false);
+  activateMainTab(GALLERY_TAB);
+}
+
 function renderPanels(): void {
   const callbacks = {
     savePolicy,
@@ -2365,52 +2468,7 @@ function renderPanels(): void {
       populateModels();
       return { status, config: state.config };
     },
-    galleryList: (input: { query?: string; kind?: GalleryKind }) =>
-      api.invoke('gallery.list', input),
-    galleryDetail: (id: string) => api.invoke('gallery.detail', { id }),
-    openMcpWizard: (item: GalleryItem) => {
-      openMcpSetupWizard(
-        {
-          detail: (id: string) => api.invoke('gallery.detail', { id }),
-          fromSnippet: (snippet: string, name?: string) =>
-            api.invoke('mcp.fromSnippet', { snippet, ...(name ? { name } : {}) }),
-          add: (name: string, server: McpServerConfig) => api.invoke('mcp.add', { name, server }),
-          verify: (name: string) => api.invoke('mcp.verify', { name }),
-          remove: (name: string) => api.invoke('mcp.remove', { name }),
-          changed: async () => {
-            // The config too: mcp.add writes the file behind the renderer, and a stale snapshot
-            // leaves the new server as an orphan card with no way to edit or remove it.
-            const [mcp, tools, config] = await Promise.all([
-              api.invoke('mcp.list', {}),
-              api.invoke('tools.list', {}),
-              api.invoke('config.get', {}),
-            ]);
-            state.mcpServers = mcp.servers;
-            state.tools = tools;
-            state.config = config;
-            renderPanels();
-          },
-        },
-        item,
-      );
-    },
-    galleryInstall: async (id: string, confirm?: boolean) => {
-      const result = await api.invoke('gallery.install', {
-        id,
-        cwd: state.workspace?.root,
-        ...(confirm ? { confirm: true } : {}),
-      });
-      // A collection asks for confirmation and writes nothing, so there is nothing to re-read.
-      if (result.kind === 'confirm') return result;
-      // An MCP install rewrites the config, so re-read the servers and the config together.
-      const [mcp, config] = await Promise.all([
-        api.invoke('mcp.list', {}),
-        api.invoke('config.get', {}),
-      ]);
-      state.mcpServers = mcp.servers;
-      state.config = config;
-      return result;
-    },
+    ...galleryCallbacks,
     removeMcpServer: async (name: string) => {
       await api.invoke('mcp.remove', { name });
       const [mcp, config] = await Promise.all([
@@ -2442,17 +2500,6 @@ function renderPanels(): void {
     },
     refreshAudit: async () => {
       state.audit = await api.invoke('audit.list', { limit: 80 });
-      renderPanels();
-    },
-    reloadIntegrations: async () => {
-      const [mcp, skills, plugins] = await Promise.all([
-        api.invoke('mcp.reload', {}),
-        api.invoke('skill.reload', {}),
-        api.invoke('plugin.reload', {}),
-      ]);
-      state.mcpServers = mcp.servers;
-      state.skills = skills.skills;
-      state.plugins = plugins.plugins;
       renderPanels();
     },
     installPlugins: async (paths: string[]) => {
@@ -3175,6 +3222,7 @@ function renderMainArea(): void {
   if (state.slateLive.visible && !liveOnScreen()) api.slateLive.hide();
   mainArea?.render(state.docs, {
     browserVisible: browserShown,
+    galleryVisible: galleryShown,
     slates: state.slates,
     error: state.slateError,
     live: liveSlateList(state.liveSlates),

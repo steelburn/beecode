@@ -1,0 +1,381 @@
+/**
+ * Skill install wizard — review → install → verify.
+ *
+ * A gallery skill used to be one click: the folder appeared and the panel said "installed", with
+ * nothing on screen saying what had actually been written or where. This walks the user through
+ * the `SKILL.md` that will land — the playbook the agent will be handed — then proves the install
+ * by reading the file back and checking the skill scanner picked it up.
+ */
+import type {
+  GalleryDetail,
+  GalleryInstallResult,
+  GalleryItem,
+  SkillInfo,
+  SkillListResult,
+  SkillReadResult,
+} from '../shared/protocol';
+import { h } from './dom';
+
+export interface SkillWizardDeps {
+  /** Read the gallery entry: description, upstream repo and the `SKILL.md` it links. */
+  detail(id: string): Promise<GalleryDetail>;
+  /** Copy the skill folder(s) in; `confirm` says yes to a whole collection. */
+  install(id: string, confirm?: boolean): Promise<GalleryInstallResult>;
+  /** Every skill on disk, to check the new one was picked up. */
+  list(): Promise<SkillListResult>;
+  /** Read the written `SKILL.md` back. */
+  read(name: string): Promise<SkillReadResult>;
+  /** The skill list changed on disk; the host re-scans and repaints. */
+  changed?(): void | Promise<void>;
+}
+
+interface WizardState {
+  loading: boolean;
+  error?: string;
+  busy?: string;
+  detail?: GalleryDetail;
+  /** A collection about to be written: nothing has landed yet. */
+  gate?: { count: number; files: string[]; declared: number };
+  installed?: SkillInfo[];
+  /** Installed names the skill scanner did not report back. */
+  missing?: string[];
+  preview?: string;
+}
+
+const PREVIEW_CHARS = 1400;
+const PREVIEW_LINES = 26;
+const GATED_FILES_SHOWN = 8;
+
+/** The head of a `SKILL.md`, so the review step shows the playbook rather than a promise. */
+export function skillPreviewHead(text: string, lines = PREVIEW_LINES, maxChars = PREVIEW_CHARS): string {
+  const clipped = text.length > maxChars ? text.slice(0, maxChars) : text;
+  const all = clipped.split(/\r?\n/);
+  const shown = all.slice(0, lines).join('\n');
+  return all.length > lines || text.length > maxChars ? `${shown}\n…` : shown;
+}
+
+/** Where a skill folder lands, as the review step should say it before anything is written. */
+export function skillTargetLabel(): string {
+  return 'your skills folder (~/.beecode/skills), or the project’s .beecode/skills';
+}
+
+export function openSkillInstallWizard(deps: SkillWizardDeps, item: GalleryItem): void {
+  const state: WizardState = { loading: true };
+
+  const body = h('div', { class: 'wizard-body' });
+  const steps = h('div', { class: 'wizard-steps' });
+  const close = (): void => {
+    document.removeEventListener('keydown', onKey);
+    backdrop.remove();
+  };
+  const onKey = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape') close();
+  };
+  const backdrop = h(
+    'div',
+    { class: 'modal-backdrop' },
+    h(
+      'div',
+      { class: 'modal wizard' },
+      h(
+        'div',
+        { class: 'modal-head' },
+        h('span', { text: `Install ${item.name}` }),
+        h('button', { class: 'btn', text: 'Close', on: { click: close } }),
+      ),
+      steps,
+      body,
+    ),
+  );
+  document.body.append(backdrop);
+  document.addEventListener('keydown', onKey);
+
+  const paintSteps = (): void => {
+    const reached = state.installed ? 3 : state.busy ? 2 : state.detail ? 1 : 0;
+    const labels = ['Review', 'Install', 'Verify'];
+    steps.replaceChildren(
+      ...labels.map((label, index) =>
+        h('span', {
+          class: `wizard-step${index <= reached ? ' done' : ''}${index === reached ? ' current' : ''}`,
+          text: `${index + 1} ${label}`,
+        }),
+      ),
+    );
+  };
+
+  const row = (label: string, ...content: Array<Node | string>): HTMLElement =>
+    h('div', { class: 'wizard-row' }, h('span', { text: label }), h('div', {}, ...content));
+
+  const catalogLabel = (detail?: GalleryDetail): string =>
+    ((detail?.item ?? item).source === 'skills.sh' ? 'skills.sh' : 'agenticskills.io');
+
+  const action = (text: string, primary: boolean, onClick: () => void): HTMLElement =>
+    h('button', {
+      class: primary ? 'btn primary small' : 'btn small',
+      text,
+      on: { click: onClick },
+    });
+
+  const load = (): void => {
+    state.loading = true;
+    state.error = undefined;
+    paint();
+    void deps.detail(item.id).then(
+      (detail) => {
+        state.loading = false;
+        state.detail = detail;
+        paint();
+      },
+      (error: unknown) => {
+        state.loading = false;
+        state.error = error instanceof Error ? error.message : String(error);
+        paint();
+      },
+    );
+  };
+
+  /**
+   * The site's own recipe is context, not a shell command this app runs — say so, because the
+   * install here is a copy of the folder, not `npx skills add`.
+   */
+  const reviewNodes = (detail: GalleryDetail): Array<Node | string> => {
+    const nodes: Array<Node | string> = [
+      row('Name', h('span', { text: detail.name || item.name })),
+      row(
+        'Catalog',
+        h('a', {
+          class: 'wizard-link',
+          href: detail.item.url,
+          target: '_blank',
+          rel: 'noreferrer',
+          text: `${catalogLabel(detail)} ↗`,
+        }),
+      ),
+    ];
+    if (detail.author) nodes.push(row('Author', h('span', { text: detail.author })));
+    if (detail.repo) nodes.push(row('Repository', h('code', { class: 'wizard-code', text: detail.repo })));
+    if (detail.skillPath) nodes.push(row('Skill folder', h('code', { class: 'wizard-code', text: detail.skillPath })));
+    if (detail.skillFiles && detail.skillFiles.length > 1) {
+      nodes.push(
+        row(
+          'Collection',
+          h('span', {
+            text: `${detail.skillFiles.length} SKILL.md files — installing this entry installs the whole collection`,
+          }),
+        ),
+      );
+    }
+    nodes.push(row('Written to', h('span', { text: skillTargetLabel() })));
+    if (detail.summary) nodes.push(h('p', { class: 'note', text: detail.summary }));
+    if (detail.description && detail.description !== detail.summary) {
+      nodes.push(h('p', { class: 'note', text: detail.description }));
+    }
+    if (detail.skillPreview) {
+      nodes.push(h('p', { class: 'wizard-hint', text: 'SKILL.md — what the agent will be handed:' }));
+      nodes.push(h('pre', { class: 'wizard-log', text: skillPreviewHead(detail.skillPreview) }));
+    } else {
+      nodes.push(
+        h('p', {
+          class: 'wizard-missing',
+          text: 'The page carries no SKILL.md, so the installer reads the repository itself — check the result on the verify step.',
+        }),
+      );
+    }
+    if (detail.installCommand) {
+      nodes.push(
+        row(
+          'Site recipe',
+          h('code', { class: 'wizard-code', text: detail.installCommand }),
+        ),
+      );
+      nodes.push(
+        h('p', {
+          class: 'wizard-hint',
+          text: 'Shown for reference: beeCode copies the skill folder itself and does not run that command.',
+        }),
+      );
+    }
+    return nodes;
+  };
+
+  const gateNodes = (gate: { count: number; files: string[]; declared: number }): Array<Node | string> => {
+    const shown = gate.files.slice(0, GATED_FILES_SHOWN);
+    const nodes: Array<Node | string> = [
+      h('p', {
+        class: 'wizard-missing',
+        text: `This entry installs ${gate.count} skill${gate.count === 1 ? '' : 's'} — more than the ${gate.declared} the page declared. Nothing has been written yet.`,
+      }),
+      ...shown.map((file) => h('code', { class: 'wizard-code', text: file })),
+    ];
+    if (gate.files.length > shown.length) {
+      nodes.push(h('p', { class: 'wizard-hint', text: `…and ${gate.files.length - shown.length} more files.` }));
+    }
+    nodes.push(
+      h(
+        'div',
+        { class: 'wizard-foot' },
+        action('Install them all', true, () => void runInstall(true)),
+        action('Cancel', false, close),
+      ),
+    );
+    return nodes;
+  };
+
+  const verifyNodes = (installed: SkillInfo[]): Array<Node | string> => {
+    const names = installed.map((skill) => skill.name);
+    const nodes: Array<Node | string> = [
+      h('p', {
+        class: 'wizard-ok',
+        text: `Installed ${names.length === 1 ? names[0] : `${names.length} skills`} — the agent can use ${names.length === 1 ? 'it' : 'them'} from the next turn.`,
+      }),
+    ];
+    for (const skill of installed) {
+      nodes.push(row(skill.name, h('code', { class: 'wizard-code', text: skill.path })));
+      if (skill.description) nodes.push(h('p', { class: 'note', text: skill.description }));
+      nodes.push(row('Loaded from', h('span', { text: skill.source === 'project' ? 'the project' : 'your user folder' })));
+    }
+    if (state.missing?.length) {
+      nodes.push(
+        h('p', {
+          class: 'wizard-missing',
+          text: `Written but not scanned yet: ${state.missing.join(', ')} — reload skills if the agent does not see ${state.missing.length === 1 ? 'it' : 'them'}.`,
+        }),
+      );
+    }
+    if (state.preview) {
+      nodes.push(h('p', { class: 'wizard-hint', text: 'SKILL.md on disk:' }));
+      nodes.push(h('pre', { class: 'wizard-log', text: skillPreviewHead(state.preview) }));
+    }
+    nodes.push(
+      h(
+        'div',
+        { class: 'wizard-foot' },
+        action('Done', true, close),
+        action('Install another', false, () => {
+          state.installed = undefined;
+          state.missing = undefined;
+          state.preview = undefined;
+          state.detail = undefined;
+          load();
+        }),
+      ),
+    );
+    return nodes;
+  };
+
+  /**
+   * Prove the install: the scanner should list what the writer returned, and the `SKILL.md` should
+   * read back. Both are courtesies — a failure here does not undo the copy.
+   */
+  const confirmLanded = async (installed: SkillInfo[]): Promise<void> => {
+    try {
+      const list = await deps.list();
+      const known = new Set(list.skills.map((skill) => skill.name));
+      state.missing = installed.filter((skill) => !known.has(skill.name)).map((skill) => skill.name);
+    } catch {
+      // The list is a cross-check only; the writer's answer is the install result.
+    }
+    const first = installed[0];
+    if (first) {
+      try {
+        const read = await deps.read(first.name);
+        state.preview = read.content;
+      } catch {
+        // A skill whose body cannot be read still shows its path above.
+      }
+    }
+    paint();
+  };
+
+  const runInstall = async (confirmed: boolean): Promise<void> => {
+    state.busy = confirmed ? 'Writing the collection…' : 'Copying the skill…';
+    state.error = undefined;
+    state.gate = undefined;
+    paint();
+    try {
+      const result = await deps.install(item.id, confirmed || undefined);
+      state.busy = undefined;
+      if (result.kind === 'confirm') {
+        state.gate = { count: result.count, files: result.files, declared: result.declared };
+        paint();
+        return;
+      }
+      if (result.kind === 'manual') {
+        state.error = `${result.reason} — install it from ${result.url}`;
+        paint();
+        return;
+      }
+      if (result.kind !== 'skill') {
+        state.error = 'That gallery entry is not a skill.';
+        paint();
+        return;
+      }
+      state.installed = result.skills;
+      paint();
+      try {
+        await deps.changed?.();
+      } catch {
+        // A stale panel is not a failed install.
+      }
+      await confirmLanded(result.skills);
+    } catch (error) {
+      state.busy = undefined;
+      state.error = error instanceof Error ? error.message : String(error);
+      paint();
+    }
+  };
+
+  const paint = (): void => {
+    paintSteps();
+    if (state.loading) {
+      body.replaceChildren(h('p', { class: 'note', text: `Reading ${item.name} from the gallery…` }));
+      return;
+    }
+    const children: Array<Node | string> = [];
+    if (state.error) children.push(h('p', { class: 'wizard-fail', text: state.error }));
+    if (state.installed) {
+      children.push(...verifyNodes(state.installed));
+    } else if (state.detail) {
+      children.push(...reviewNodes(state.detail));
+      if (state.gate) {
+        children.push(...gateNodes(state.gate));
+      } else {
+        if (state.busy) children.push(h('p', { class: 'note', text: state.busy }));
+        children.push(
+          h(
+            'div',
+            { class: 'wizard-foot' },
+            action(state.busy ? 'Installing…' : 'Install', true, () => {
+              if (!state.busy) void runInstall(false);
+            }),
+            action('Cancel', false, close),
+          ),
+        );
+      }
+    } else {
+      children.push(
+        h('p', {
+          class: 'note',
+          text: 'The gallery page could not be read. Try again, or open it in the browser to install by hand.',
+        }),
+        h(
+          'div',
+          { class: 'wizard-foot' },
+          action('Try again', true, load),
+          h('a', {
+            class: 'wizard-link',
+            href: item.url,
+            target: '_blank',
+            rel: 'noreferrer',
+            text: 'Open the page ↗',
+          }),
+          action('Close', false, close),
+        ),
+      );
+    }
+    body.replaceChildren(...children);
+  };
+
+  paint();
+  load();
+}

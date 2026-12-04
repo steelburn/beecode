@@ -20,6 +20,11 @@ export const BROWSER_TAB = 'browser';
  * slate needs no tab type of its own, only a path.
  */
 export const SLATE_TAB = 'slate';
+/**
+ * The Skills & MCP gallery is a singleton page too. It is not a document: it lists what the two
+ * catalogs publish, and installing from it opens a wizard rather than a tab.
+ */
+export const GALLERY_TAB = 'gallery';
 
 /** One open document, holding the text the service already read for the preview. */
 export interface DocTab {
@@ -113,7 +118,9 @@ export function setDocView(state: DocTabsState, path: string, view: FileView): D
  * leaving the main area on a document that is no longer there.
  */
 export function activateTab(state: DocTabsState, id: string): DocTabsState {
-  if (id === CHAT_TAB || id === BROWSER_TAB || id === SLATE_TAB) return { ...state, active: id };
+  if (id === CHAT_TAB || id === BROWSER_TAB || id === SLATE_TAB || id === GALLERY_TAB) {
+    return { ...state, active: id };
+  }
   const known = state.tabs.some((tab) => docId(tab.path) === id);
   return { ...state, active: known ? id : CHAT_TAB };
 }

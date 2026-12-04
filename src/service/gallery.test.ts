@@ -7,6 +7,7 @@ import {
   decodeEntities,
   deriveName,
   Gallery,
+  galleryItem,
   galleryUrl,
   mcpFromCommandLine,
   mcpFromRecipe,
@@ -15,7 +16,10 @@ import {
   parseSkillPage,
   parseSkillRecipe,
   parseSitemap,
+  parseSkillsShPage,
+  parseSkillsShSitemap,
   skillFileLabel,
+  skillsShItem,
   skillMarkdownUrl,
   skillMarkdownUrls,
   type GalleryLog,
@@ -137,12 +141,14 @@ test('parseMcpSnippet maps stdio servers, args and env', () => {
 
 /* ----------------------------------------------------------------- client */
 
-test('list reads the sitemap once and filters by query and kind', async () => {
-  const { impl, calls } = stubFetch(() => ({ body: fixture('sitemap.xml') }));
+test('list reads every sitemap once and filters by query and kind', async () => {
+  const { impl, calls } = stubFetch((url) => ({
+    body: fixture(url.includes('agenticskills.io') ? 'sitemap.xml' : 'sitemap-skills-sh.xml'),
+  }));
   const gallery = new Gallery(silent, { fetch: impl });
 
   const all = await gallery.list();
-  assert.equal(all.items.length, 6);
+  assert.equal(all.items.length, 8, 'six agenticskills entries and two from skills.sh');
   assert.equal(all.stale, undefined);
   assert.ok(all.fetchedAt);
 
@@ -158,42 +164,45 @@ test('list reads the sitemap once and filters by query and kind', async () => {
     ['ghostpaw-affinity'],
   );
 
-  assert.equal(calls.length, 1, 'the catalog must be cached across calls');
+  assert.equal(calls.length, 3, 'every sitemap is read once and then cached');
   assert.equal(calls[0], 'https://agenticskills.io/sitemap.xml');
+  assert.ok(calls.some((url) => url === 'https://skills.sh/sitemap-skills-1.xml'));
 });
 
 test('list refetches once the catalog TTL expires', async () => {
   let now = 1_000;
-  const { impl, calls } = stubFetch(() => ({ body: fixture('sitemap.xml') }));
+  const { impl, calls } = stubFetch((url) => ({
+    body: fixture(url.includes('agenticskills.io') ? 'sitemap.xml' : 'sitemap-skills-sh.xml'),
+  }));
   const gallery = new Gallery(silent, { fetch: impl, now: () => now, catalogTtlMs: 1_000 });
 
   await gallery.list();
   now += 500;
   await gallery.list();
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 3, 'three sitemaps, one per catalog file');
 
   now += 600;
   await gallery.list();
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 6);
 });
 
 test('list serves the stale catalog when a refresh fails', async () => {
   let now = 1_000;
   let fail = false;
-  const { impl } = stubFetch(() => {
+  const { impl } = stubFetch((url) => {
     if (fail) return { ok: false, status: 503, body: 'nope' };
-    return { body: fixture('sitemap.xml') };
+    return { body: fixture(url.includes('agenticskills.io') ? 'sitemap.xml' : 'sitemap-skills-sh.xml') };
   });
   const gallery = new Gallery(silent, { fetch: impl, now: () => now, catalogTtlMs: 1_000 });
 
   const first = await gallery.list();
-  assert.equal(first.items.length, 6);
+  assert.equal(first.items.length, 8);
 
   fail = true;
   now += 5_000;
   const stale = await gallery.list();
   assert.equal(stale.stale, true);
-  assert.equal(stale.items.length, 6, 'the last good catalog is still served');
+  assert.equal(stale.items.length, 8, 'the last good catalog is still served');
   assert.match(stale.error ?? '', /503/);
 });
 
@@ -207,11 +216,13 @@ test('list reports an error and no items when the first crawl fails', async () =
 });
 
 test('detail reads one page, enriches the catalog entry and caches it', async () => {
-  const { impl, calls } = stubFetch((url) =>
-    url.includes('/mcp/')
-      ? { body: fixture('mcp-page.html') }
-      : { body: fixture('skill-page.html') },
-  );
+  const { impl, calls } = stubFetch((url) => {
+    if (url.includes('/mcp/')) return { body: fixture('mcp-page.html') };
+    if (url.startsWith('https://raw.githubusercontent.com/')) {
+      return { body: '# Generate LUT\n\nTurns a curve list into a .cube file.' };
+    }
+    return { body: fixture('skill-page.html') };
+  });
   const gallery = new Gallery(silent, { fetch: impl });
 
   const skill = await gallery.detail('skill:generate-lut');
@@ -219,12 +230,87 @@ test('detail reads one page, enriches the catalog entry and caches it', async ()
   assert.equal(skill.name, 'Generate LUT');
   assert.equal(skill.repo, 'kaiyihe699-max/codex-skills');
   assert.equal(calls[0], 'https://agenticskills.io/skills/generate-lut');
+  assert.match(skill.skillUrl ?? '', /SKILL\.md$/);
+  assert.match(skill.skillPreview ?? '', /^# Generate LUT/);
 
+  const reads = calls.length;
   await gallery.detail('skill:generate-lut');
-  assert.equal(calls.length, 1, 'a detail page is fetched once per TTL');
+  assert.equal(calls.length, reads, 'a detail page is fetched once per TTL');
 
   const mcp = await gallery.detail('mcp:monday');
   assert.deepEqual(mcp.mcp, { transport: 'http', url: 'https://mcp.monday.com/mcp' });
+});
+
+/** A catalog stub where agenticskills serves its sitemap and skills.sh its own. */
+const bothCatalogs = (url: string) => ({
+  body: fixture(url.includes('agenticskills.io') ? 'sitemap.xml' : 'sitemap-skills-sh.xml'),
+});
+
+test('parseSkillsShSitemap keeps only /owner/repo/skill addresses', () => {
+  const items = parseSkillsShSitemap(fixture('sitemap-skills-sh.xml'));
+  assert.deepEqual(
+    items.map((entry) => entry.slug),
+    ['vercel-labs/skills/find-skills', 'heygen-com/hyperframes/hyperframes-cli'],
+  );
+  assert.ok(items.every((entry) => entry.source === 'skills.sh'));
+  assert.equal(items[0].id, 'skill:skills.sh/vercel-labs/skills/find-skills');
+  assert.equal(items[0].url, 'https://skills.sh/vercel-labs/skills/find-skills');
+  assert.equal(items[0].name, 'find-skills');
+});
+
+test('skillsShItem takes a bare path and refuses another host', () => {
+  assert.equal(skillsShItem('/acme/tools/lint')?.slug, 'acme/tools/lint');
+  assert.equal(skillsShItem('https://agenticskills.io/skills/generate-lut'), undefined);
+  assert.equal(skillsShItem('https://www.skills.sh/vercel-labs/skills'), undefined);
+});
+
+test('parseSkillsShPage reads the crawler block and the printed install line', () => {
+  const entry = galleryItem('skill', 'vercel-labs/skills/find-skills', 'skills.sh');
+  const parsed = parseSkillsShPage(fixture('skill-page-skills-sh.html'), entry);
+  assert.equal(parsed.name, 'find-skills');
+  assert.equal(parsed.repo, 'vercel-labs/skills');
+  assert.equal(parsed.author, 'vercel-labs');
+  assert.equal(parsed.skillPath, 'find-skills');
+  assert.match(parsed.summary ?? '', /discover and install agent skills/);
+});
+
+test('list merges both catalogs and keeps their sources apart', async () => {
+  const { impl } = stubFetch(bothCatalogs);
+  const gallery = new Gallery(silent, { fetch: impl });
+  const { items, total } = await gallery.list({ kind: 'skill' });
+  assert.equal(total, items.length);
+  const fromSkillsSh = items.filter((entry) => entry.source === 'skills.sh');
+  const fromAgentic = items.filter((entry) => entry.source === 'agenticskills');
+  assert.equal(fromSkillsSh.length, 2);
+  assert.equal(fromAgentic.length, 3);
+
+  const searched = await gallery.list({ query: 'find-skills' });
+  assert.deepEqual(
+    searched.items.map((entry) => entry.id),
+    ['skill:skills.sh/vercel-labs/skills/find-skills'],
+  );
+});
+
+test('a failing catalog leaves the other one usable', async () => {
+  const { impl } = stubFetch((url) =>
+    url.includes('skills.sh')
+      ? { ok: false, status: 500, body: 'down' }
+      : { body: fixture('sitemap.xml') },
+  );
+  const gallery = new Gallery(silent, { fetch: impl });
+  const result = await gallery.list();
+  assert.equal(result.items.length, 6);
+  assert.equal(result.error, undefined);
+});
+
+test('detail routes a skills.sh id to its own page', async () => {
+  const { impl, calls } = stubFetch(() => ({ body: fixture('skill-page-skills-sh.html') }));
+  const gallery = new Gallery(silent, { fetch: impl });
+  const detail = await gallery.detail('skill:skills.sh/vercel-labs/skills/find-skills');
+  assert.equal(calls[0], 'https://skills.sh/vercel-labs/skills/find-skills');
+  assert.equal(detail.item.source, 'skills.sh');
+  assert.equal(detail.name, 'find-skills');
+  assert.equal(detail.repo, 'vercel-labs/skills');
 });
 
 test('detail rejects an id it cannot address', async () => {

@@ -876,7 +876,13 @@ export interface SkillInstallResult {
 /** Which half of the MCP & Skills gallery an entry belongs to. */
 export type GalleryKind = 'skill' | 'mcp';
 
-/** One catalog entry. Ids are `skill:<slug>` or `mcp:<slug>`. */
+/** A catalog the gallery reads from. `agenticskills` is meant when the field is absent. */
+export type GallerySource = 'agenticskills' | 'skills.sh';
+
+/**
+ * One catalog entry. Ids are `skill:<slug>` or `mcp:<slug>` for agenticskills.io, and
+ * `skill:skills.sh/<owner>/<repo>/<skill>` for skills.sh — the prefix keeps one id space.
+ */
 export interface GalleryItem {
   id: string;
   kind: GalleryKind;
@@ -884,12 +890,16 @@ export interface GalleryItem {
   name: string;
   /** One-line summary, filled in once the entry's own page has been read. */
   summary?: string;
-  /** Canonical page on https://agenticskills.io. */
+  /** Canonical page on the catalog the entry came from. */
   url: string;
+  /** Which catalog the entry came from; `agenticskills` when absent. */
+  source?: GallerySource;
 }
 
 export interface GalleryListResult {
   items: GalleryItem[];
+  /** How many entries matched, before the result was capped for the wire. */
+  total?: number;
   /** When the catalog was last read (ISO-8601). */
   fetchedAt: string;
   /** True when a refresh failed and the previous catalog is being served. */
@@ -923,6 +933,8 @@ export interface GalleryDetail {
   skillFiles?: string[];
   /** Raw `SKILL.md` of a skill whose upstream repository is known. */
   skillUrl?: string;
+  /** The first lines of that `SKILL.md`, so a wizard can show what will land. */
+  skillPreview?: string;
   /** A verified server definition, when an MCP page carries one. */
   mcp?: GalleryMcpConfig;
 }

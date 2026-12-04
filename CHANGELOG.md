@@ -10,6 +10,20 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **A skill from the gallery installs through a wizard, and skills.sh is a second catalog.** A
+  skill used to land on disk on one click, which hid what the agent would actually be given.
+  Picking a skill now opens the same kind of sheet the MCP entries use. The review step names
+  the catalog it came from, the author, the upstream repository, the folder it will be written
+  to, and the head of the `SKILL.md` itself so the playbook can be read before it is trusted;
+  the `npx skills add ...` line the site prints is shown as reference only, because beeCode
+  copies the folder and never runs it. The install step carries the collection gate — how many
+  files, which ones — and writes nothing until the user accepts it, and the verify step re-reads
+  `skill.list`, flags a skill the scanner did not report and shows the written file back.
+  skills.sh joins agenticskills.io as a source: its numbered sitemaps are parsed into
+  `skill:skills.sh/<owner>/<repo>/<skill>` ids, its page supplies the description (ld+json) and
+  the repository (from the printed install command), both catalogs load with `allSettled` so one
+  outage leaves the other usable, and every entry records the catalog it came from so the card
+  can filter and label them (200 agenticskills entries plus roughly 20 000 skills.sh ones live).
 - **Browser tabs belong to a workspace, and the dock shows which workspaces hold them.** A tab
   took whatever folder was current when it was created and never recorded it, so every workspace
   shared one tab strip: a page opened for one project sat next to another project’s pages, and
@@ -46,6 +60,13 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Changed
 
+- **The Skills & MCP gallery is a main-area tab.** The card lived at the bottom of Settings, so
+  browsing twenty thousand skills meant scrolling a preferences panel and the catalogue was one
+  mis-click away from the switch next to it. It now opens as a Gallery tab beside Chat, the
+  browser and the documents: the strip gains the tab when Settings → Integrations points at it,
+  the pane paints the card, and closing the pane leaves the tab for next time. The card itself
+  gained a catalog filter and a per-row source badge, and one implementation serves both mount
+  points — the settings card is now a pointer, not a second copy.
 - **Opening a page splits the main area; turning the split off makes the page a tab.** A page the
   agent opened arrived in the browser dock whatever the layout was: without the split it took the
   whole main area, chat and all, or squeezed itself into a band above the conversation. The split

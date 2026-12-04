@@ -3,6 +3,7 @@ import { canShowFile, mountFileView } from './fileView';
 import {
   BROWSER_TAB,
   CHAT_TAB,
+  GALLERY_TAB,
   SLATE_TAB,
   activeDoc,
   docId,
@@ -75,11 +76,15 @@ diffSlate(id: string, from: number, to: number): Promise<SlateDiff>;
   copyDoc(path: string): void;
   /** Save a document tab's text to a path the user picks. */
   downloadDoc(path: string): void;
+  /** Paint the Skills & MCP gallery into the pane; the tab owns nothing else. */
+  renderGallery?(host: HTMLElement): void;
 }
 
 /** Everything below the strip needs besides the tab state itself. */
 export interface MainAreaView extends SlateGalleryView {
   browserVisible: boolean;
+  /** The Skills & MCP gallery is the open tab: a singleton page, not a document. */
+  galleryVisible?: boolean;
   /**
    * `config.browser.middleClickClosesTabs`: the middle mouse button closes a document tab,
    * exactly like a tab in the dock's strip. Off leaves the ✕ as the only way to close.
@@ -131,15 +136,24 @@ export function mountMainArea(host: MainAreaHost, handlers: MainAreaHandlers): M
     render(state, view) {
       const doc = activeDoc(state);
       const slateActive = state.active === SLATE_TAB;
+      const galleryActive = state.active === GALLERY_TAB && view.galleryVisible === true;
       const browserActive = state.active === BROWSER_TAB && view.browserVisible;
       renderStrip(host.strip, state, view, handlers);
-      host.workspace.classList.toggle('view-doc', Boolean(doc) || slateActive);
+      host.workspace.classList.toggle('view-doc', Boolean(doc) || slateActive || galleryActive);
       host.workspace.classList.toggle('view-browser', browserActive);
-      host.workspace.classList.toggle('view-chat', !doc && !slateActive && !browserActive);
-      host.onView?.(browserActive ? 'browser' : doc || slateActive ? 'doc' : 'chat');
-      host.pane.hidden = !doc && !slateActive;
+      host.workspace.classList.toggle(
+        'view-chat',
+        !doc && !slateActive && !browserActive && !galleryActive,
+      );
+      host.onView?.(browserActive ? 'browser' : doc || slateActive || galleryActive ? 'doc' : 'chat');
+      host.pane.hidden = !doc && !slateActive && !galleryActive;
       if (doc) renderDoc(host.pane, doc, state, view, handlers);
-      else if (slateActive) {
+      else if (galleryActive) {
+        liveStage?.stop();
+        liveStage = null;
+        clear(host.pane);
+        handlers.renderGallery?.(host.pane);
+      } else if (slateActive) {
         // The gallery keeps its own pane observer; nothing here owns a stage rectangle.
         liveStage?.stop();
         liveStage = null;
@@ -167,13 +181,28 @@ function renderStrip(
   // every tab open throws the view back to the first tab.
   const keptScroll = strip.querySelector('.view-tablist')?.scrollLeft ?? 0;
   clear(strip);
-  strip.hidden = state.tabs.length === 0 && !view.browserVisible && view.slates.length === 0;
+  strip.hidden =
+    state.tabs.length === 0 &&
+    !view.browserVisible &&
+    !view.galleryVisible &&
+    view.slates.length === 0;
   if (strip.hidden) return;
 
   const tabs = [
     tabButton(CHAT_TAB, 'Chat', 'The chat transcript', state.active === CHAT_TAB, () =>
       handlers.activate(CHAT_TAB),
     ),
+    ...(view.galleryVisible
+      ? [
+          tabButton(
+            GALLERY_TAB,
+            'Gallery',
+            'Skills & MCP from agenticskills.io and skills.sh',
+            state.active === GALLERY_TAB,
+            () => handlers.activate(GALLERY_TAB),
+          ),
+        ]
+      : []),
     ...(view.slates.length
       ? [
           tabButton(

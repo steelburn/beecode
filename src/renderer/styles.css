@@ -2579,12 +2579,12 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
 /* ------------------------------------------------------------ mcp wizard */
 /* Review → install → verify. A server is only "added" once it answered, and the wizard is where
    the user sees what will run and, when it fails, what the child itself complained about. */
-.mcp-wizard {
+.wizard {
   width: min(680px, 94vw);
   max-height: min(78vh, 720px);
 }
 
-.mcp-wizard-steps {
+.wizard-steps {
   display: flex;
   gap: 14px;
   padding: 10px 18px;
@@ -2593,10 +2593,10 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
   font-size: 12px;
 }
 
-.mcp-wizard-step.current { color: var(--text); font-weight: 600; }
-.mcp-wizard-step.done { color: var(--ok-text); }
+.wizard-step.current { color: var(--text); font-weight: 600; }
+.wizard-step.done { color: var(--ok-text); }
 
-.mcp-wizard-body {
+.wizard-body {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -2604,20 +2604,20 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
   overflow: auto;
 }
 
-.mcp-wizard-row {
+.wizard-row {
   display: grid;
   grid-template-columns: 96px 1fr;
   gap: 6px 12px;
   align-items: start;
 }
 
-.mcp-wizard-row > span:first-child {
+.wizard-row > span:first-child {
   color: var(--text-faint);
   font-size: 12px;
   padding-top: 5px;
 }
 
-.mcp-wizard-input {
+.wizard-input {
   width: 100%;
   padding: 6px 8px;
   border: 1px solid var(--border);
@@ -2627,13 +2627,13 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
   font-size: 13px;
 }
 
-.mcp-wizard-area {
+.wizard-area {
   font-family: var(--mono);
   font-size: 12px;
   resize: vertical;
 }
 
-.mcp-wizard-code {
+.wizard-code {
   display: inline-block;
   font-family: var(--mono);
   font-size: 12px;
@@ -2641,7 +2641,7 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
   word-break: break-all;
 }
 
-.mcp-wizard-env {
+.wizard-env {
   display: grid;
   grid-template-columns: minmax(120px, 1fr) 2fr auto;
   gap: 8px;
@@ -2652,11 +2652,11 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
   color: var(--text-dim);
 }
 
-.mcp-wizard-missing { color: var(--amber); font-size: 12px; }
-.mcp-wizard-ok { color: var(--ok-text); font-size: 13px; }
-.mcp-wizard-fail { color: var(--danger-text); font-size: 13px; }
+.wizard-missing { color: var(--amber); font-size: 12px; }
+.wizard-ok { color: var(--ok-text); font-size: 13px; }
+.wizard-fail { color: var(--danger-text); font-size: 13px; }
 
-.mcp-wizard-log {
+.wizard-log {
   max-height: 180px;
   margin: 0;
   padding: 8px 10px;
@@ -2670,19 +2670,19 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
   white-space: pre-wrap;
 }
 
-.mcp-wizard-tools {
+.wizard-tools {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
 
-.mcp-wizard-link {
+.wizard-link {
   color: var(--link);
   font-size: 12px;
   word-break: break-all;
 }
 
-.mcp-wizard-foot {
+.wizard-foot {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2690,4 +2690,4 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
   border-top: 1px solid var(--line-soft);
 }
 
-.mcp-wizard-hint { color: var(--text-faint); font-size: 11px; }
+.wizard-hint { color: var(--text-faint); font-size: 11px; }

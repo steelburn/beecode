@@ -4,6 +4,8 @@ import type { FsFile } from '../shared/protocol';
 import {
   BROWSER_TAB,
   CHAT_TAB,
+  GALLERY_TAB,
+  SLATE_TAB,
   activateTab,
   activeDoc,
   closeDoc,
@@ -95,11 +97,21 @@ test('setDocView only applies to kinds that offer both views', () => {
   assert.equal(activeDoc(state)?.path, '/ws/binary.png');
 });
 
-test('tab ids distinguish documents from the two fixed views', () => {
+test('tab ids distinguish documents from the fixed views', () => {
   assert.equal(isDocId(docId('/ws/a.md')), true);
   assert.equal(isDocId(CHAT_TAB), false);
   assert.equal(isDocId(BROWSER_TAB), false);
+  assert.equal(isDocId(SLATE_TAB), false);
+  assert.equal(isDocId(GALLERY_TAB), false);
   assert.equal(activeDoc(emptyDocTabs()), undefined);
+});
+
+test('the fixed views can be activated by id, and only those', () => {
+  for (const id of [CHAT_TAB, BROWSER_TAB, SLATE_TAB, GALLERY_TAB]) {
+    assert.equal(activateTab(emptyDocTabs(), id).active, id);
+  }
+  // An id that is not an open document falls back to chat instead of a blank pane.
+  assert.equal(activateTab(emptyDocTabs(), docId('/ws/never-opened.md')).active, CHAT_TAB);
 });
 
 test('the middle button closes a tab only where that setting is on', () => {
