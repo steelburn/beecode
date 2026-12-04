@@ -22,6 +22,7 @@
 import { createHash } from 'node:crypto';
 import { app, session, type Session } from 'electron';
 import { reserveDownloadPath } from './downloads';
+import { workspaceKey } from './workspaceScope';
 import { browserUserAgent, type BrowserDownloadInfo, type BrowserUserAgentPreset } from '../../shared/browser';
 
 /** Schemes a page may load. Everything else is cancelled before it hits the network. */
@@ -57,7 +58,9 @@ export interface BrowserSessionOptions {
  * name short and free of path separators and colons. No workspace means the plain default.
  */
 export function browserPartition(options: BrowserSessionOptions): string {
-  const root = (options.workspace ?? '').trim().replace(/\\/g, '/').toLowerCase();
+  // The same normalizer the tab sets use: a workspace whose path the two disagreed about would
+  // hand a tab a cookie jar it does not download into.
+  const root = workspaceKey(options.workspace);
   const key = root ? createHash('sha1').update(root).digest('hex').slice(0, 12) : '';
   const name = key ? `beecode-browser-${key}` : 'beecode-browser';
   return options.persistSession ? `persist:${name}` : name;

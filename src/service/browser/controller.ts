@@ -37,6 +37,13 @@ export interface BrowserAvailability {
 }
 
 export class BrowserController {
+  /**
+   * Last panel state per workspace. Per workspace because the tab sets are: a policy check must
+   * judge a tab against the page it is really on, and the page the dock shows may belong to a
+   * workspace the call has nothing to do with.
+   */
+  private readonly states = new Map<string, BrowserState>();
+  /** State of the most recent call, whichever workspace it ran in. */
   private state?: BrowserState;
 
   constructor(private readonly opts: BrowserControllerOptions) {}
@@ -62,13 +69,27 @@ export class BrowserController {
    * `params.url` decides the policy target for navigation; every other action is checked
    * against the URL of the tab it will touch, which is why the state is kept here.
    */
-  async exec(sessionId: string, tool: string, params: BrowserExecParams): Promise<BrowserExecResult> {
+  async exec(
+    sessionId: string,
+    tool: string,
+    params: BrowserExecParams,
+    workspace?: string,
+  ): Promise<BrowserExecResult> {
     const host = this.opts.host();
     if (!host) {
       return { ok: false, action: params.action, error: this.available().reason };
     }
 
-    const target = await this.policyTarget(params, host);
+    // `workspace` is the calling session's own, and it is what makes the tabs a private, per-run
+    // thing: the host keys the tab set by it — and with it the cookie partition and the download
+    // folder — so an action can only ever touch the pages of the workspace it came from.
+    const scoped: BrowserExecParams = {
+      ...params,
+      sessionId,
+      ...(workspace ? { workspace } : {}),
+    };
+
+    const target = await this.policyTarget(scoped, host);
     const decision = this.opts.policy.evaluateBrowser(target, params.action);
     if (!decision.allowed) {
       this.record(sessionId, tool, params, target, 'denied', decision.reason);
@@ -77,18 +98,21 @@ export class BrowserController {
 
     let result: BrowserExecResult;
     try {
-      result = await host('browser/exec', params);
+      result = await host('browser/exec', scoped);
     } catch (error) {
       const message = messageOf(error);
-      this.record(sessionId, tool, params, target, 'failed', message);
+      this.record(sessionId, tool, scoped, target, 'failed', message);
       return { ok: false, action: params.action, error: message };
     }
 
-    if (result.state) this.state = result.state;
+    if (result.state) {
+      this.state = result.state;
+      this.states.set(scoped.workspace ?? '', result.state);
+    }
     this.record(
       sessionId,
       tool,
-      params,
+      scoped,
       target,
       result.ok ? 'allowed' : 'failed',
       result.error ?? result.message ?? '',
@@ -105,15 +129,25 @@ export class BrowserController {
     if (params.action === 'open' || params.action === 'navigate') {
       return params.url?.trim() ? params.url.trim() : this.opts.config().homeUrl;
     }
-    if (!this.state) {
+    // The tab lives in the calling session's workspace, so the state to judge it against is that
+    // set's — asking the host for the set the dock shows would judge the wrong page.
+    const key = params.workspace ?? '';
+    if (!this.states.has(key)) {
       try {
-        const probe = await host('browser/exec', { action: 'tabs' });
-        if (probe.state) this.state = probe.state;
+        const probe = await host('browser/exec', {
+          action: 'tabs',
+          ...(params.workspace ? { workspace: params.workspace } : {}),
+        });
+        if (probe.state) {
+          this.states.set(key, probe.state);
+          this.state = probe.state;
+        }
       } catch {
         /* a missing host state only means "unknown tab"; the sandbox still holds */
       }
     }
-    const active = this.state?.tabs.find((tab) => tab.active) ?? this.state?.tabs[0];
+    const known = this.states.get(key);
+    const active = known?.tabs.find((tab) => tab.active) ?? known?.tabs[0];
     return active?.url ?? 'about:blank';
   }
 

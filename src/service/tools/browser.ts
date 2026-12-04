@@ -84,7 +84,10 @@ export function browserTools(deps: BrowserToolDeps): ToolDefinition[] {
     ctx: ToolContext,
     tool: string,
     params: BrowserExecParams,
-  ): Promise<ToolResult> => render(await controller.exec(ctx.sessionId, tool, params));
+  ): Promise<ToolResult> =>
+    // The session's workspace, not the app's: it picks the tab set the action runs in, so two
+    // sessions in different workspaces never share a tab, a cookie jar or a Downloads folder.
+    render(await controller.exec(ctx.sessionId, tool, params, ctx.workspaceRoots[0] ?? ctx.cwd));
 
   /**
    * Paint the masking rectangles onto the PNG the dock captured, replacing the original.
@@ -341,7 +344,7 @@ export function browserTools(deps: BrowserToolDeps): ToolDefinition[] {
       async handler(args, ctx) {
         const blocked = unavailable(controller);
         if (blocked) return blocked;
-        const result = await controller.exec(ctx.sessionId, 'browser_tabs', { action: 'tabs' });
+        const result = await controller.exec(ctx.sessionId, 'browser_tabs', { action: 'tabs' }, ctx.workspaceRoots[0] ?? ctx.cwd);
         if (!result.ok) return errorResult(result.error ?? 'could not list tabs');
         const tabs = (result.state?.tabs ?? []).map(
           (tab) => `${tab.active ? '*' : ' '} ${tab.id} ${tab.loading ? '(loading)' : ''} ${tab.title || '(untitled)'} — ${tab.url}`,

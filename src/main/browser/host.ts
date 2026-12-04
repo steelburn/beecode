@@ -35,9 +35,11 @@ import type {
   BrowserExecParams,
   BrowserExecResult,
   BrowserPanelCommand,
+  BrowserParkedSet,
   BrowserSnapshot,
   BrowserState,
   BrowserReveal,
+  BrowserTabInfo,
   BrowserUserAgentPreset,
 } from '../../shared/browser';
 import { browserUserAgent, isBrowserUserAgentPreset } from '../../shared/browser';
@@ -45,6 +47,7 @@ import { OFFSCREEN_ORIGIN, OFFSCREEN_SIZE, SURFACE_ACTIONS, surfaceTarget } from
 import type { BrowserConfig } from '../../shared/protocol';
 import { agentBootstrapSource, AGENT_WORLD_ID } from './agentScript';
 import { browserSession, isAllowedNavigation } from './session';
+import { workspaceKey, workspaceLabel } from './workspaceScope';
 import { tabMenuItems, type TabMenuCommand } from './tabMenu';
 import { attachStage, detachStage, stageCovered, stageRect } from '../nativeStage';
 
@@ -68,6 +71,12 @@ interface Tab {
   title: string;
   loading: boolean;
   lastUsed: number;
+  /** Tab set this tab belongs to — see `workspaceScope.ts`. Fixed at birth, never reassigned. */
+  owner: string;
+  /** The workspace root as the app spells it: display name and session-partition input. */
+  root?: string;
+  /** Session that opened the tab, so an abandoned tab can be traced to its run. */
+  sessionId?: string;
   /** UA preset this tab presents; the agent can change it, closing the tab resets it. */
   userAgentPreset: BrowserUserAgentPreset;
   /**
@@ -132,9 +141,31 @@ const POPUP_STALL_MS = 30_000;
 const OFFSCREEN_SETTLE_MS = 90;
 
 export class BrowserHost {
+  /** Every tab of every workspace; `Tab.owner` decides which tab set one belongs to. */
   private readonly tabs = new Map<string, Tab>();
   private readonly attached = new Set<string>();
-  private activeId?: string;
+  /** Active tab of each tab set, so switching workspaces brings back what was in front. */
+  private readonly activeByOwner = new Map<string, string>();
+  /**
+   * The tab set the dock is showing. Derived from the live workspace root rather than cached, so a
+   * switch can never leave the strip pointing at a set the app no longer works in.
+   */
+  private get owner(): string {
+    return workspaceKey(this.opts.workspaceRoot?.());
+  }
+  /** The tab set the exec call in flight is about: the calling session's workspace. */
+  private target = '';
+
+  /**
+   * Tab the user aimed at in another workspace. The click switches the workspace in the
+   * renderer, which main hears about asynchronously, so the aim waits here instead of being
+   * dropped on the way.
+   */
+  private pendingActivation?: { owner: string; tabId: string };
+  /** Active tab of the set on screen. */
+  private get activeId(): string | undefined {
+    return this.activeByOwner.get(this.owner);
+  }
   private bounds: BrowserBounds = { x: 0, y: 0, width: 0, height: 0 };
   private visible = false;
   /** Who brought the dock up last; the renderer splits the main area only for the agent. */
@@ -149,29 +180,108 @@ export class BrowserHost {
   private lastDownload?: BrowserState['lastDownload'];
   private disposed = false;
 
-  constructor(private readonly opts: BrowserHostOptions) {}
+  constructor(private readonly opts: BrowserHostOptions) {
+    this.target = this.owner;
+  }
 
   /* ------------------------------------------------------------------- state */
 
+  /** State of the tab set the dock is showing. */
   state(): BrowserState {
-    const tabs = [...this.tabs.values()].map((tab) => ({
-      id: tab.id,
-      url: tab.url,
-      title: tab.title,
-      loading: tab.loading,
-      active: tab.id === this.activeId,
-    }));
+    return this.stateFor(this.owner);
+  }
+
+  /**
+   * State of one tab set: its tabs, its active tab, and how many tabs are alive elsewhere.
+   *
+   * Per set rather than global on purpose. The agent reading `browser_state` must see the tabs of
+   * *its* workspace — never a page another session left open, and never a `tabId` it may not use.
+   */
+  private stateFor(owner: string): BrowserState {
+    const active = this.activeByOwner.get(owner);
+    const tabs = this.tabsOf(owner).map((tab) => this.tabInfo(tab, active));
+    const root = this.tabs.get(active ?? '')?.root;
+    const parked = this.parkedSets(owner);
     return {
       visible: this.visible,
       revealedBy: this.revealedBy,
       middleClickClosesTabs: this.opts.config().middleClickClosesTabs,
       tabs,
-      activeTabId: this.activeId,
-      userAgent: this.activeTab()?.userAgentPreset ?? this.opts.config().userAgent,
+      activeTabId: active,
+      ...(root ? { workspace: root } : {}),
+      otherTabs: this.tabs.size - tabs.length,
+      ...(parked.length ? { parked } : {}),
+      userAgent: this.tabs.get(active ?? '')?.userAgentPreset ?? this.opts.config().userAgent,
       cursor: { enabled: this.cursorOn(), label: this.lastAction?.label },
       lastAction: this.lastAction,
       lastDownload: this.lastDownload,
     };
+  }
+
+  /** Tabs of one set, oldest use first — the order the strip paints. */
+  /** One `BrowserTabInfo` — the shape both the strip and `browser_state` read a tab as. */
+  private tabInfo(tab: Tab, activeId: string | undefined): BrowserTabInfo {
+    return {
+      id: tab.id,
+      url: tab.url,
+      title: tab.title,
+      loading: tab.loading,
+      active: tab.id === activeId,
+    };
+  }
+
+  /**
+   * Sets parked in other workspaces, so the dock can offer a way back to them.
+   *
+   * A set with no workspace is left out on purpose: the app has no folder to switch to, so an
+   * entry could not be honoured — `otherTabs` still counts its tabs.
+   */
+  private parkedSets(owner: string): BrowserParkedSet[] {
+    const byOwner = new Map<string, Tab[]>();
+    for (const tab of this.tabs.values()) {
+      if (tab.owner === owner) continue;
+      const list = byOwner.get(tab.owner);
+      if (list) list.push(tab);
+      else byOwner.set(tab.owner, [tab]);
+    }
+    const sets: BrowserParkedSet[] = [];
+    for (const [key, tabs] of byOwner) {
+      const root = tabs[0]?.root;
+      if (!root) continue;
+      const activeId = this.activeByOwner.get(key);
+      sets.push({
+        workspace: root,
+        label: workspaceLabel(root),
+        tabs: tabs.map((tab) => this.tabInfo(tab, activeId)),
+        ...(activeId && tabs.some((tab) => tab.id === activeId) ? { activeTabId: activeId } : {}),
+      });
+    }
+    // Sorted by name so two identical repaints draw the entries in the same order.
+    return sets.sort((a, b) => a.label.localeCompare(b.label));
+  }
+
+  /** Apply a parked click once its workspace is on screen; a stale aim is just forgotten. */
+  private settlePendingActivation(): void {
+    const pending = this.pendingActivation;
+    if (!pending || pending.owner !== this.owner) return;
+    this.pendingActivation = undefined;
+    const tab = this.tabs.get(pending.tabId);
+    if (!tab || tab.owner !== this.owner) return;
+    this.activate(tab.id);
+  }
+
+  private tabsOf(owner: string): Tab[] {
+    return [...this.tabs.values()].filter((tab) => tab.owner === owner);
+  }
+
+  /** Active tab id of a set — `this.target` by default: the call in flight. */
+  private activeIdOf(owner = this.target): string | undefined {
+    return this.activeByOwner.get(owner);
+  }
+
+  /** State of the set this exec call is about — the agent's workspace, not necessarily the dock's. */
+  private scopedState(): BrowserState {
+    return this.stateFor(this.target);
   }
 
   private emit(): void {
@@ -227,6 +337,12 @@ export class BrowserHost {
         this.closeAll();
         return;
       case 'activate-tab':
+        // A tab of another workspace cannot come forward on its own: its workspace has to be
+        // on screen first, so remember the aim and let the switch settle it.
+        if (command.workspace && workspaceKey(command.workspace) !== this.owner) {
+          this.pendingActivation = { owner: workspaceKey(command.workspace), tabId: command.tabId };
+          return;
+        }
         this.activate(command.tabId);
         this.emit();
         return;
@@ -239,7 +355,7 @@ export class BrowserHost {
         return;
       case 'toggle-cursor':
         this.cursorOverride = command.enabled;
-        for (const tab of this.tabs.values()) void this.paintCursor(tab).catch(() => undefined);
+        for (const tab of this.tabsOf(this.owner)) void this.paintCursor(tab).catch(() => undefined);
         this.emit();
         return;
       default:
@@ -267,7 +383,7 @@ export class BrowserHost {
       this.opts.log?.('warn', `[browser] ${messageOf(error)}`);
       return;
     }
-    const tab = this.createTab(target);
+    const tab = this.createTab(target, this.opts.workspaceRoot?.());
     this.visible = true;
     this.revealedBy = 'user';
     this.activate(tab.id);
@@ -281,6 +397,9 @@ export class BrowserHost {
 
   async exec(params: BrowserExecParams): Promise<BrowserExecResult> {
     const action = params.action;
+    // One tab set for the whole call: the workspace of the session that asked. Fixed here, once,
+    // so no helper below can address the set the dock happens to be showing instead.
+    this.target = workspaceKey(params.workspace ?? this.opts.workspaceRoot?.());
     try {
       if (this.disposed) return { ok: false, action, error: 'the internal browser is closed' };
       if (!this.opts.config().enabled) {
@@ -293,7 +412,7 @@ export class BrowserHost {
       return result;
     } catch (error) {
       this.emit();
-      return { ok: false, action, tabId: this.activeId, error: messageOf(error) };
+      return { ok: false, action, tabId: this.activeIdOf(this.target), error: messageOf(error) };
     }
   }
 
@@ -307,7 +426,9 @@ export class BrowserHost {
     // `backgroundThrottling: false` in `createTab`. That is what lets the agent work while the
     // user is elsewhere in the app; `capture` is how it then sees the page. Actions that need
     // a painting surface still run: the tab is parked offscreen for the duration of the call.
-    if (action === 'open') {
+    // Only the set on screen can be revealed: an agent working in another workspace opens its
+    // tab behind the scenes and the dock keeps showing the workspace the user is looking at.
+    if (action === 'open' && this.target === this.owner) {
       this.visible = true;
       this.revealedBy = 'agent';
     }
@@ -315,7 +436,7 @@ export class BrowserHost {
     switch (action) {
       case 'open': {
         const url = this.normalizeUrl(params.url);
-        const tab = this.createTab(url);
+        const tab = this.createTab(url, params.workspace ?? this.opts.workspaceRoot?.(), params.sessionId);
         this.activate(tab.id);
         await this.load(tab, url);
         return await this.result(params, tab, `opened ${tab.url || 'a new tab'}`);
@@ -333,7 +454,7 @@ export class BrowserHost {
           ok: true,
           action,
           tabId: tab.id,
-          state: this.state(),
+          state: this.scopedState(),
           snapshot,
           message: `${snapshot.elements.length} interactive element(s), ${snapshot.text.length} characters of text`,
         };
@@ -397,18 +518,30 @@ export class BrowserHost {
           ok: true,
           action,
           tabId: tab.id,
-          state: this.state(),
+          state: this.scopedState(),
           screenshot: { mimeType: 'image/png', dataBase64 },
           message: `captured ${image.getSize().width}x${image.getSize().height} px`,
         };
       }
       case 'tabs':
-        return { ok: true, action, tabId: this.activeId, state: this.state(), message: `${this.tabs.size} tab(s)` };
+        return {
+          ok: true,
+          action,
+          tabId: this.activeIdOf(this.target),
+          state: this.scopedState(),
+          message: `${this.tabsOf(this.target).length} tab(s)`,
+        };
       case 'close': {
-        const tabId = params.tabId ?? this.activeId;
+        const tabId = params.tabId ?? this.activeIdOf(this.target);
         if (!tabId) return { ok: true, action, message: 'no tabs open' };
         this.closeTab(tabId);
-        return { ok: true, action, tabId: this.activeId, state: this.state(), message: `closed ${tabId}` };
+        return {
+          ok: true,
+          action,
+          tabId: this.activeIdOf(this.target),
+          state: this.scopedState(),
+          message: `closed ${tabId}`,
+        };
       }
       default:
         return { ok: false, action, error: `unsupported browser action "${action}"` };
@@ -606,8 +739,8 @@ export class BrowserHost {
     const result: BrowserExecResult = {
       ok: true,
       action: params.action,
-      tabId: tab?.id ?? this.activeId,
-      state: this.state(),
+      tabId: tab?.id ?? this.activeIdOf(this.target),
+      state: this.scopedState(),
       message,
     };
     // Reading the page back right after an action saves the agent a round trip and shows it
@@ -706,14 +839,17 @@ export class BrowserHost {
     return withScheme;
   }
 
-  private activeTab(): Tab | undefined {
-    return this.activeId ? this.tabs.get(this.activeId) : undefined;
+  private activeTab(owner = this.target): Tab | undefined {
+    const id = this.activeByOwner.get(owner);
+    return id ? this.tabs.get(id) : undefined;
   }
 
   private requireActive(tabId?: string): Tab {
     if (tabId) {
       const tab = this.tabs.get(tabId);
-      if (!tab) throw new Error(`unknown tab "${tabId}"`);
+      // A tab id of another workspace is *unknown* here, not merely hidden: an agent must not be
+      // able to drive a page — or read its snapshot — outside the workspace it works in.
+      if (!tab || tab.owner !== this.target) throw new Error(`unknown tab "${tabId}"`);
       return tab;
     }
     const tab = this.activeTab();
@@ -722,13 +858,24 @@ export class BrowserHost {
     return tab;
   }
 
-  private createTab(url: string): Tab {
+  /**
+   * Open a tab in one workspace's set.
+   *
+   * The workspace is fixed at birth because it decides the tab's cookie partition and its
+   * download folder; `owner` records it and every other operation is scoped to it. That is what
+   * keeps an agent from driving — or even seeing — the tabs of another workspace.
+   */
+  private createTab(url: string, root?: string, sessionId?: string): Tab {
+    // The set *is* the workspace, so the folder that names the partition names the set too; one
+    // value feeds both, which is what keeps `<workspace>/Downloads` and the cookie jar in step.
+    const workspace = root ?? this.opts.workspaceRoot?.();
+    const owner = workspaceKey(workspace);
     const config = this.opts.config();
     const view = new WebContentsView({
       webPreferences: {
         session: browserSession({
             persistSession: config.persistSession,
-            workspace: this.opts.workspaceRoot?.(),
+            workspace,
             userAgent: config.userAgent,
             onDownload: (download) => {
               this.lastDownload = download;
@@ -763,6 +910,9 @@ export class BrowserHost {
       lastUsed: Date.now(),
       userAgentPreset: config.userAgent,
       gestureUntil: 0,
+      owner,
+      ...(workspace ? { root: workspace } : {}),
+      ...(sessionId ? { sessionId } : {}),
     };
     const contents = view.webContents;
 
@@ -841,31 +991,36 @@ export class BrowserHost {
     });
 
     this.tabs.set(tab.id, tab);
-    this.enforceTabCap();
+    this.enforceTabCap(owner);
     return tab;
   }
 
   /** Close the least recently used inactive tab when the cap is exceeded. */
-  private enforceTabCap(): void {
+  private enforceTabCap(owner = this.target): void {
+    // The cap is per tab set: a busy workspace must not evict the tabs another one keeps open.
     const cap = Math.max(1, this.opts.config().maxTabs || 4);
-    while (this.tabs.size > cap) {
-      const victim = [...this.tabs.values()]
-        .filter((tab) => tab.id !== this.activeId)
+    let owned = this.tabsOf(owner);
+    while (owned.length > cap) {
+      const victim = owned
+        .filter((tab) => tab.id !== this.activeByOwner.get(owner))
         .sort((a, b) => a.lastUsed - b.lastUsed)[0];
       if (!victim) break;
       this.closeTab(victim.id);
+      owned = this.tabsOf(owner);
     }
   }
 
   private activate(tabId: string): void {
     const tab = this.tabs.get(tabId);
     if (!tab) return;
-    this.activeId = tabId;
+    // Activation is per tab set: bringing a tab forward in a background workspace must not move
+    // the page the user is looking at.
+    this.activeByOwner.set(tab.owner, tabId);
     tab.lastUsed = Date.now();
     this.syncView();
     // Only a page the user can actually see may take the keyboard: in a silent drive the view
     // is detached, and focusing it would pull every keystroke out of the composer.
-    if (this.visible) tab.view.webContents.focus();
+    if (this.visible && tab.owner === this.owner) tab.view.webContents.focus();
   }
 
   /**
@@ -904,30 +1059,59 @@ export class BrowserHost {
 
   /** Keep one tab and drop the rest — the tab menu's "Close other tabs". */
   private closeOthers(tabId: string): void {
-    if (!this.tabs.has(tabId)) return;
-    for (const id of [...this.tabs.keys()]) if (id !== tabId) this.closeTab(id);
+    const keep = this.tabs.get(tabId);
+    if (!keep) return;
+    for (const tab of this.tabsOf(keep.owner)) if (tab.id !== tabId) this.closeTab(tab.id);
     // Closing the active tab hands over to an LRU survivor; the tab the user aimed at has to win.
     this.activate(tabId);
     this.emit();
   }
 
   /**
-   * Close every tab — the renderer's window-control `✕`. Hiding alone would leave the
-   * sandboxed views alive with nothing on screen to reach them.
+   * Close every tab of the set on screen — the renderer's window-control `✕`. Hiding alone would
+   * leave the sandboxed views alive with nothing on screen to reach them. Other workspaces keep
+   * theirs: the user closed a strip, not a workspace.
    */
   private closeAll(): void {
-    for (const id of [...this.tabs.keys()]) this.closeTab(id);
+    for (const tab of this.tabsOf(this.owner)) this.closeTab(tab.id);
     this.hide();
     this.emit();
   }
 
   /**
-   * The workspace changed: drop every tab. A tab keeps the partition it was born with, so
-   * leaving one open would carry the previous workspace's cookies into the new one.
+   * The workspace changed: bring its tab set forward and park the previous one.
+   *
+   * Nothing is destroyed. A tab keeps the partition it was born with, so the old set simply stays
+   * attached to nothing — its cookies, page state and download folder remain that workspace's own
+   * — and comes back exactly as it was left when the user returns to it.
    */
   resetWorkspace(): void {
-    this.closeAll();
+    // The set on screen follows the workspace root, so a switch is only a re-render: the previous
+    // set is left detached with its cookies, page state and download folder untouched.
+    if (!this.activeTab(this.owner)) {
+      this.visible = false;
+      this.revealedBy = undefined;
+    }
+    // The set that just came on screen is where a click on a parked entry lands.
+    this.settlePendingActivation();
+    this.syncView();
+    this.emit();
   }
+
+  /** Close every tab of one workspace — `workspace.forget`, where the workspace itself is gone. */
+  forgetWorkspace(root?: string): void {
+    const owner = workspaceKey(root);
+    for (const tab of this.tabsOf(owner)) this.closeTab(tab.id);
+    this.activeByOwner.delete(owner);
+    if (this.pendingActivation?.owner === owner) this.pendingActivation = undefined;
+    if (owner === this.owner) {
+      this.visible = false;
+      this.revealedBy = undefined;
+      this.syncView();
+    }
+    this.emit();
+  }
+
 
   private closeTab(tabId: string): void {
     const tab = this.tabs.get(tabId);
@@ -947,12 +1131,14 @@ export class BrowserHost {
     } catch {
       /* already gone */
     }
-    if (this.activeId === tabId) {
-      const next = [...this.tabs.values()].sort((a, b) => b.lastUsed - a.lastUsed)[0];
-      this.activeId = next?.id;
+    if (this.activeByOwner.get(tab.owner) === tabId) {
+      // Hand the set over to its LRU survivor — inside that set, never across workspaces.
+      const next = this.tabsOf(tab.owner).sort((a, b) => b.lastUsed - a.lastUsed)[0];
       if (next) this.activate(next.id);
+      else this.activeByOwner.delete(tab.owner);
     }
-    if (this.tabs.size === 0) {
+    // A set that empties on screen leaves nothing to paint: fold the dock away.
+    if (this.tabsOf(this.owner).length === 0) {
       this.visible = false;
       this.revealedBy = undefined;
       this.syncView();

@@ -1,5 +1,12 @@
 import type { BrowserBounds, BrowserPanelApi, BrowserState } from '../shared/browser';
-import { activeTabPosition, middleClickClosesTab, tabLabel, tabsSignature } from './browserTabs';
+import {
+  activeTabPosition,
+  middleClickClosesTab,
+  parkedChipTitle,
+  tabCounterLabel,
+  tabLabel,
+  tabsSignature,
+} from './browserTabs';
 import { clear, h } from './dom';
 import { floatingSheet, stageBoundsOf, stageCovered, stageFreeBox,
   chromeStrips,
@@ -48,7 +55,13 @@ const BOUNDS_BACKSTOP_MS = 120;
 /** Collapsed to the title bar, filling the workspace column, or the size the user dragged. */
 export type DockMode = 'normal' | 'minimized' | 'maximized';
 
-export function mountBrowserDock(host: HTMLElement, api: BrowserPanelApi): BrowserDock {
+export function mountBrowserDock(
+  host: HTMLElement,
+  api: BrowserPanelApi,
+  /** How a parked entry switches workspace — the renderer owns that switch, not the dock. */
+  options: { openWorkspace?: (path: string) => void } = {},
+): BrowserDock {
+  const openWorkspace = options.openWorkspace;
   const tabsEl = h('div', { class: 'browser-tabs', role: 'tablist' });
   tabsEl.setAttribute('aria-label', 'Browser tabs');
   const urlEl = h('input', {
@@ -88,7 +101,10 @@ export function mountBrowserDock(host: HTMLElement, api: BrowserPanelApi): Brows
   maxBtn.setAttribute('aria-label', 'Maximize the internal browser');
   const splitter = h('div', { class: 'browser-splitter', title: 'Drag to resize the internal browser' });
   const surface = h('div', { class: 'browser-surface' });
-  const tabCounter = h('span', { class: 'browser-tab-counter', title: 'Which of the agent tabs is on screen' });
+  const tabCounter = h('span', {
+    class: 'browser-tab-counter',
+    title: 'Which of this workspace\'s tabs is on screen, and how many are parked elsewhere',
+  });
   tabCounter.hidden = true;
   // Downloads land in `<workspace>/Downloads`; this chip is how the user learns that, and where.
   const downloadNote = h('span', { class: 'browser-download-note' });
@@ -244,8 +260,11 @@ export function mountBrowserDock(host: HTMLElement, api: BrowserPanelApi): Brows
   const renderTabs = (next: BrowserState): void => {
     const signature = tabsSignature(next);
     const position = activeTabPosition(next);
-    tabCounter.hidden = next.tabs.length < 2 || position < 1;
-    tabCounter.textContent = tabCounter.hidden ? '' : `${position}/${next.tabs.length}`;
+    // One label for both facts: where the user is in this strip, and how many tabs are alive in
+    // other workspaces — those are never painted here, so the count is the only trace of them.
+    const counter = tabCounterLabel(next);
+    tabCounter.hidden = counter === '';
+    tabCounter.textContent = counter;
     if (signature === lastSignature) return;
     lastSignature = signature;
     stripScroll = tabsEl.scrollLeft;
@@ -289,6 +308,25 @@ export function mountBrowserDock(host: HTMLElement, api: BrowserPanelApi): Brows
         api.command({ kind: 'tab-menu', tabId: tab.id });
       });
       tabsEl.append(el);
+    }
+    // Parked sets: one entry per workspace that is not on screen. A tab cannot be re-parented,
+    // so the entry leads to its workspace instead — and that set comes back with it.
+    for (const set of next.parked ?? []) {
+      const open = set.activeTabId ?? set.tabs[0]?.id;
+      if (!open) continue;
+      const chip = h('button', {
+        type: 'button',
+        class: 'browser-workspace',
+        title: parkedChipTitle(set),
+      });
+      chip.append(h('span', { class: 'browser-workspace-name', text: set.label }));
+      chip.append(h('span', { class: 'browser-workspace-count', text: String(set.tabs.length) }));
+      chip.addEventListener('click', () => {
+        // Switch first, aim second: the host holds the aim until the workspace is on screen.
+        openWorkspace?.(set.workspace);
+        api.command({ kind: 'activate-tab', workspace: set.workspace, tabId: open });
+      });
+      tabsEl.append(chip);
     }
     // Restore the scroll the user chose, then make sure a newly activated tab is on screen.
     tabsEl.scrollLeft = stripScroll;

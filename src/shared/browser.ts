@@ -167,6 +167,24 @@ export interface BrowserTabInfo {
 }
 
 /**
+ * A tab set parked in a workspace that is not on screen.
+ *
+ * Tabs never move between workspaces — a tab's workspace fixes its cookie partition and its
+ * download folder when it is created — so the way back to a parked tab is the workspace it
+ * belongs to. The set travels whole for that reason: the dock draws one entry per set, and
+ * `tabs` is there so the entry says what is inside instead of only how many.
+ */
+export interface BrowserParkedSet {
+  /** Workspace folder the set belongs to: what a workspace switch is asked for. */
+  workspace: string;
+  /** The folder's own name, because a full path would crowd out the tabs it leads back to. */
+  label: string;
+  tabs: BrowserTabInfo[];
+  /** Tab that was in front when the workspace was left — what the entry opens. */
+  activeTabId?: string;
+}
+
+/**
  * Who brought the internal browser up. The layout that suits the page depends on it: the agent
  * opens one *because* the conversation continues, the user opens one to browse instead of it.
  */
@@ -185,8 +203,25 @@ export interface BrowserState {
    * the state so the strip needs no second call through the bridge to learn the setting.
    */
   middleClickClosesTabs: boolean;
+  /**
+   * The tab set this state describes: the tabs of *one* workspace. A tab lives in the workspace
+   * it was opened from, so an agent in another workspace gets its own strip, its own cookie
+   * partition and its own `<workspace>/Downloads` folder.
+   */
   tabs: BrowserTabInfo[];
   activeTabId?: string;
+  /**
+   * Workspace the tab set belongs to. Absent while the app is workspace-less (first-run setup):
+   * those tabs share one unowned set, as they always did.
+   */
+  workspace?: string;
+  /**
+   * Tabs alive in *other* workspaces right now. They are never in `tabs` and never painted — the
+   * strip only shows the set it belongs to — so this count is how the UI says they exist.
+   */
+  otherTabs?: number;
+  /** Sets parked in other workspaces, one entry each; empty or absent when none is parked. */
+  parked?: BrowserParkedSet[];
   /** UA preset the active tab presents, so a switch the agent made is visible here. */
   userAgent?: BrowserUserAgentPreset;
   /** Where the AI cursor overlay is drawn on the current page. */
@@ -242,6 +277,14 @@ export interface BrowserExecParams {
   includeSnapshot?: boolean;
   /** UA preset for `user-agent`; defaults to `config.browser.userAgent`. */
   userAgent?: BrowserUserAgentPreset;
+  /**
+   * Workspace the call belongs to. Filled in by the service from the calling session, never by
+   * the model: it picks the tab set — and with it the cookie partition and the download folder —
+   * the action runs against. Omitted, the call falls back to the set the dock is showing.
+   */
+  workspace?: string;
+  /** Session the call belongs to, so a tab can be traced to the run that opened it. */
+  sessionId?: string;
 }
 
 export interface BrowserExecResult {
@@ -329,7 +372,7 @@ export type BrowserPanelCommand =
   | { kind: 'focus' }
   | { kind: 'close' }
   | { kind: 'close-all' }
-  | { kind: 'activate-tab'; tabId: string }
+  | { kind: 'activate-tab'; tabId: string; workspace?: string }
   | { kind: 'close-tab'; tabId: string }
   /** Right-click menu on a dock tab; main pops a native menu for it. */
   | { kind: 'tab-menu'; tabId: string }

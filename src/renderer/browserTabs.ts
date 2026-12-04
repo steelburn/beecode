@@ -1,4 +1,4 @@
-import type { BrowserState, BrowserTabInfo } from '../shared/browser';
+import type { BrowserParkedSet, BrowserState, BrowserTabInfo } from '../shared/browser';
 
 /**
  * Middle-click closes a tab, like a desktop browser — but only where the user kept that on
@@ -32,11 +32,42 @@ export function tabsSignature(state: BrowserState): string {
   const tabs = state.tabs.map((tab) =>
     [tab.id, tab.title, tab.url, tab.loading ? 1 : 0, tab.active ? 1 : 0].join('\u0001'),
   );
-  return [state.activeTabId ?? '', ...tabs].join('\u0002');
+  // `otherTabs` is part of the signature: a tab opening in another workspace changes the label
+  // without changing this strip, and the strip has to repaint for it.
+  // Parked sets are part of it too: an entry appears, disappears or gains a tab without the
+  // visible strip changing at all.
+  const parked = (state.parked ?? []).flatMap((set) =>
+    [set.workspace, set.label, set.activeTabId ?? '', set.tabs.map((t) => t.id).join(',')].join(
+      '\u0003',
+    ),
+  );
+  return [state.activeTabId ?? '', String(state.otherTabs ?? 0), ...tabs, ...parked].join('\u0002');
 }
 
 /** 1-based position of the active tab, or 0 when there is none — the `2` in `2/5`. */
 export function activeTabPosition(state: BrowserState): number {
   const index = state.tabs.findIndex((tab) => tab.active || tab.id === state.activeTabId);
   return index < 0 ? 0 : index + 1;
+}
+
+/** What a parked entry promises: the workspace it switches to and the tabs waiting there. */
+export function parkedChipTitle(set: BrowserParkedSet): string {
+  const titles = set.tabs.map((tab) => tab.title || tab.url || 'untitled');
+  return ['Switch to ' + set.label, titles.join(', ')].filter(Boolean).join(' — ');
+}
+
+/**
+ * The label next to the strip: where the user is in *this* workspace's tabs, and how many tabs are
+ * being kept elsewhere. Empty means nothing worth saying — one tab here and none anywhere else.
+ *
+ * The parked count exists so a hidden tab set is never a silent one: work an agent left running in
+ * another workspace stays visible as a number, without one workspace's pages ever appearing in
+ * another's strip.
+ */
+export function tabCounterLabel(state: BrowserState): string {
+  const parked = state.otherTabs ?? 0;
+  const position = activeTabPosition(state);
+  const here = state.tabs.length < 2 || position < 1 ? '' : `${position}/${state.tabs.length}`;
+  const elsewhere = parked ? `${parked} in another workspace` : '';
+  return [here, elsewhere].filter(Boolean).join(' · ');
 }

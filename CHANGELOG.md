@@ -10,6 +10,17 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **Browser tabs belong to a workspace, and the dock shows which workspaces hold them.** A tab
+  took whatever folder was current when it was created and never recorded it, so every workspace
+  shared one tab strip: a page opened for one project sat next to another project’s pages, and
+  switching folders had to destroy the tabs to keep a tab’s cookie partition and its
+  `<workspace>/Downloads` folder honest. A tab now carries its workspace from birth and the host
+  keeps one set per workspace, attaching only the set on screen — so a switch detaches the
+  leaving set instead of closing it, and its cookies, page state and files come back exactly as
+  left. The dock lists the active set and adds one entry per parked workspace, named after its
+  folder; clicking an entry switches to that workspace and brings the set back on screen.
+  `browser/exec` carries the caller’s workspace, and a tab id from another set is refused
+  rather than merely hidden, so one session cannot drive or snapshot another workspace’s page.
 - **LLM configuration can come straight from an LLM access portal.** The endpoint, the
   key and the model list no longer have to be typed in when the org runs one: Settings →
   **LLM portal** takes an origin, an account e-mail and a password, and the service signs in
@@ -100,7 +111,8 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   config: a tab opened after a switch still belonged to the folder the app started in — the
   download was refused as "blocked — no workspace", or a file landed in the folder the user had
   just left, and the cookie partition stayed on the old workspace. The switch now refreshes that
-  config and drops the tabs belonging to the previous folder. A refused download also reports
+  config; the tabs belonging to the previous folder are no longer dropped but parked with their
+  own workspace (see the tab-isolation entry above). A refused download also reports
   the real cause instead of always claiming there is no workspace.
 
 ## [0.1.8] - 2026-12-03

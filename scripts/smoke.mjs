@@ -267,6 +267,18 @@ const downloadOk =
   downloadFiles.length === 2 &&
   downloadFiles.filter((name) => / \(1\)/.test(name)).length === 1;
 
+// Tabs are per workspace: a second workspace's tab is its own set with its own download
+// folder, never listed in the first one's strip, and its tab id is refused rather than driven.
+const isolation = download.isolation ?? {};
+const isolationOk =
+  isolation.separateSets === true &&
+  isolation.homeTabHidden === true &&
+  isolation.foreignCounted === true &&
+  isolation.separateDownload === true &&
+  isolation.refusedForeignTab === true &&
+  isolation.parkedOffered === true &&
+  isolation.parkedDeferred === true;
+
 const silent = report.browser?.silent ?? {};
 const silentOk =
   silent.reopened === true &&
@@ -735,6 +747,7 @@ const ok =
   splitColumnOk &&
   silentOk &&
   downloadOk &&
+  isolationOk &&
   previewOk &&
   knowledgeOk &&
   mainAreaOk &&
@@ -780,6 +793,10 @@ if (!integrationsOk)
   console.error(`[smoke] integrations section check failed: ${JSON.stringify(integrations)}`);
 if (!pluginsOk) console.error(`[smoke] plugins card check failed: ${JSON.stringify(integrations)}`);
 if (!silentOk) console.error(`[smoke] silent browser drive check failed: ${JSON.stringify(silent)}`);
+if (!isolationOk)
+  console.error(
+    `[smoke] per-workspace tab isolation check failed: ${JSON.stringify(isolation)}`,
+  );
 if (!downloadOk)
   console.error(`[smoke] download check failed: ${JSON.stringify(download)}`);
 if (!previewOk) console.error(`[smoke] files preview check failed: ${JSON.stringify(preview)}`);

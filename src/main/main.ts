@@ -2766,6 +2766,59 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           await host.exec({ action: 'open', url });
           const refused = await settle((info) => info.state === 'refused');
 
+          // A tab belongs to the workspace it was opened from. An agent working in a second
+          // workspace gets its own tab set — never painted, never listed for the first one — and
+          // its own download folder; a tab id of the other workspace is not merely hidden but
+          // refused, so nothing can be driven across the boundary.
+          browserWorkspace = root;
+          const home = await host.exec({ action: 'open', url: 'about:blank' });
+          const otherWs = await mkdtemp(join(tmpdir(), 'beecode-browser-ws-'));
+          const otherDownloads = join(otherWs, 'Downloads');
+          // A page URL, not the download: a download aborts its navigation (ERR_FAILED), which
+          // would leave no state to inspect. The download follows as a navigation of that tab.
+          const foreign = await host.exec({ action: 'open', url: 'about:blank', workspace: otherWs });
+          await host.exec({ action: 'navigate', url, workspace: otherWs });
+          const landed = await settle(
+            (info) => info.state === 'completed' && (info.path ?? '').startsWith(otherWs),
+          );
+          const shown = host.state();
+          const stolen = await host.exec({
+            action: 'snapshot',
+            tabId: home.tabId,
+            workspace: otherWs,
+          });
+          const isolation = {
+            // Relative, not absolute: earlier probes leave tabs in more than one set, so what
+            // matters is that the foreign open left the home set untouched, landed in a fresh
+            // set of exactly one tab, and showed up in the "other workspaces" tally.
+            separateSets:
+              foreign.state?.tabs.length === 1 &&
+              shown.tabs.length === (home.state?.tabs.length ?? -1),
+            homeTabHidden: shown.tabs.every((tab) => tab.id !== foreign.tabId),
+            otherTabs: shown.otherTabs ?? 0,
+            // The dock has to see the foreign set as a reachable entry, named after its folder.
+            parkedOffered:
+              shown.parked?.some((set) => set.tabs.some((tab) => tab.id === foreign.tabId)) === true &&
+              shown.parked?.some((set) => set.workspace === otherWs && set.label !== '') === true,
+            // Aiming at the parked tab from the home workspace must not steal it: the aim waits for the
+            // switch, so the home set keeps the tab it had on screen.
+            parkedDeferred: (() => {
+              const before = shown.activeTabId;
+              host.command({ kind: 'activate-tab', tabId: foreign.tabId ?? '', workspace: otherWs });
+              const after = host.state();
+              return after.activeTabId === before && after.tabs.every((tab) => tab.id !== foreign.tabId);
+            })(),
+            foreignCounted: shown.otherTabs === (home.state?.otherTabs ?? -1) + 1,
+            homeTabs: home.state?.tabs.length ?? null,
+            foreignTabs: foreign.state?.tabs.length ?? null,
+            shownTabs: shown.tabs.length,
+            separateDownload:
+              Boolean(landed?.path) &&
+              !relative(otherDownloads, landed?.path ?? '').startsWith('..'),
+            refusedForeignTab: stolen.ok === false,
+          };
+          await rm(otherWs, { recursive: true, force: true });
+
           return {
             state: first?.state ?? 'none',
             savedPath,
@@ -2773,6 +2826,7 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             content,
             distinct: Boolean(second?.path) && second?.path !== savedPath,
             refused: refused?.state === 'refused',
+            isolation,
             files: await readdir(downloads).catch(() => [] as string[]),
           };
         } finally {
