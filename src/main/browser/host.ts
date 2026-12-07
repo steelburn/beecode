@@ -31,6 +31,7 @@ import {
 } from 'electron';
 import type {
   BrowserAction,
+  BrowserAnnotationEvent,
   BrowserBounds,
   BrowserExecParams,
   BrowserExecResult,
@@ -46,6 +47,12 @@ import { browserUserAgent, isBrowserUserAgentPreset } from '../../shared/browser
 import { OFFSCREEN_ORIGIN, OFFSCREEN_SIZE, SURFACE_ACTIONS, surfaceTarget } from './surface';
 import type { BrowserConfig } from '../../shared/protocol';
 import { agentBootstrapSource, AGENT_WORLD_ID } from './agentScript';
+import { annotateSource, cancelAnnotateSource } from './annotator';
+import { ANNOTATION_MAX_MARKS } from '../../shared/browserAnnotation';
+import type { AnnotationDraft, BrowserAnnotation } from '../../shared/browserAnnotation';
+import type { PromptImage } from '../../shared/promptImages';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { browserSession, isAllowedNavigation } from './session';
 import { workspaceKey, workspaceLabel } from './workspaceScope';
 import { tabMenuItems, type TabMenuCommand } from './tabMenu';
@@ -61,6 +68,11 @@ export interface BrowserHostOptions {
    */
   workspaceRoot?: () => string | undefined;
   onState: (state: BrowserState) => void;
+  /**
+   * The user finished (or abandoned) a marked area. Main forwards it to the renderer,
+   * which turns it into a prompt — the host itself never talks to the chat.
+   */
+  onAnnotation?: (event: BrowserAnnotationEvent) => void;
   log?: (level: 'info' | 'warn' | 'error', message: string) => void;
 }
 
@@ -175,6 +187,9 @@ export class BrowserHost {
   /** Tabs parked on that holder right now; `syncView` must leave them alone. */
   private readonly parked = new Set<string>();
   private cursorOverride?: boolean;
+
+  /** The mark in flight: a second one, a tab switch or a hide tears the first down. */
+  private annotation?: { tabId: string; cancel: () => void };
   private sequence = 0;
   private lastAction?: BrowserState['lastAction'];
   private lastDownload?: BrowserState['lastDownload'];
@@ -326,7 +341,7 @@ export class BrowserHost {
         this.setBounds(command.bounds);
         return;
       case 'focus': {
-        const tab = this.activeTab();
+        const tab = this.activeTab(this.owner);
         tab?.view.webContents.focus();
         return;
       }
@@ -353,6 +368,9 @@ export class BrowserHost {
       case 'tab-menu':
         this.showTabMenu(command.tabId);
         return;
+      case 'annotate':
+        this.setAnnotation(command.enabled);
+        return;
       case 'toggle-cursor':
         this.cursorOverride = command.enabled;
         for (const tab of this.tabsOf(this.owner)) void this.paintCursor(tab).catch(() => undefined);
@@ -365,6 +383,7 @@ export class BrowserHost {
 
   /** Stop painting the view (the renderer collapsed the dock) without losing the tabs. */
   hide(): void {
+    this.cancelAnnotation();
     this.visible = false;
     this.revealedBy = undefined;
     this.syncView();
@@ -1013,6 +1032,8 @@ export class BrowserHost {
   private activate(tabId: string): void {
     const tab = this.tabs.get(tabId);
     if (!tab) return;
+    // The overlay lives in the page that had the focus; switching tabs abandons the mark.
+    if (this.activeIdOf(tab.owner) !== tabId) this.cancelAnnotation();
     // Activation is per tab set: bringing a tab forward in a background workspace must not move
     // the page the user is looking at.
     this.activeByOwner.set(tab.owner, tabId);
@@ -1116,6 +1137,7 @@ export class BrowserHost {
   private closeTab(tabId: string): void {
     const tab = this.tabs.get(tabId);
     if (!tab) return;
+    if (this.annotation?.tabId === tabId) this.cancelAnnotation();
     this.tabs.delete(tabId);
     this.attached.delete(tabId);
     const win = this.opts.getWindow();
@@ -1195,7 +1217,151 @@ export class BrowserHost {
   }
 
 
+  /* ------------------------------------------------------------- annotations */
+
+  /**
+   * Marked-area feedback: the user drags a rectangle over the page and says what is wrong
+   * with it, and the crop goes to the model beside the comment.
+   *
+   * This is the one page interaction that belongs to the user rather than the agent, so it
+   * runs against the live view: parking the tab on the offscreen surface (as every driver
+   * action does) would hide the very page being marked. Exactly one event is reported per
+   * invocation, whether the mark was sent, cancelled, or lost to a navigation.
+   */
+  private setAnnotation(enabled: boolean): void {
+    if (!enabled) {
+      const running = this.annotation !== undefined;
+      this.cancelAnnotation();
+      if (running) return; // the pending run reports its own `ended`
+      this.opts.onAnnotation?.({ kind: 'ended' });
+      return;
+    }
+    this.cancelAnnotation();
+    // A dock command is about the set on screen. `this.target` is the workspace of the agent
+    // call being served, so outside a call it is stale or empty and the mark would be lost
+    // with an immediate `ended` — the button flicking back with no overlay to be seen.
+    const tab = this.activeTab(this.owner);
+    if (!tab || tab.view.webContents.isDestroyed()) {
+      this.opts.onAnnotation?.({ kind: 'ended' });
+      return;
+    }
+    void this.runAnnotation(tab)
+      .then((event) => this.opts.onAnnotation?.(event))
+      .catch(() => this.opts.onAnnotation?.({ kind: 'ended' }));
+  }
+
+  private cancelAnnotation(): void {
+    const running = this.annotation;
+    this.annotation = undefined;
+    running?.cancel();
+  }
+
+  /** Run one mark to its end. Never rejects: a lost overlay is an event, not an error. */
+  private runAnnotation(tab: Tab): Promise<BrowserAnnotationEvent> {
+    const contents = tab.view.webContents;
+    return new Promise<BrowserAnnotationEvent>((resolve) => {
+      let settled = false;
+      const finish = (event: BrowserAnnotationEvent): void => {
+        if (settled) return;
+        settled = true;
+        contents.off('did-start-navigation', onNavigate);
+        if (this.annotation?.tabId === tab.id) this.annotation = undefined;
+        resolve(event);
+      };
+      // A page that navigates out from under the drag destroys the overlay mid-await, and
+      // the evaluate call never settles: treat that as an abandoned mark.
+      const onNavigate = (): void => finish({ kind: 'ended' });
+      contents.on('did-start-navigation', onNavigate);
+      this.annotation = {
+        tabId: tab.id,
+        cancel: () => {
+          void this.run(tab, cancelAnnotateSource()).catch(() => undefined);
+          finish({ kind: 'ended' });
+        },
+      };
+      void this.run<AnnotationDraft>(tab, annotateSource())
+        .then((draft) => this.captureAnnotation(tab, draft))
+        .then(finish)
+        .catch((error) => {
+          this.opts.log?.('warn', `[browser] annotation failed: ${messageOf(error)}`);
+          finish({ kind: 'ended' });
+        });
+    });
+  }
+
+  /**
+   * Crop every marked area and describe the set in one event.
+   *
+   * The overlay is still painted when this runs — without its dimming, so the crop is the page
+   * itself, but with the number badges, which is what lets the model match picture 3 to "3." in
+   * the prompt. A failed crop still sends the comment: words alone beat a lost mark.
+   */
+  private async captureAnnotation(
+    tab: Tab,
+    draft: AnnotationDraft,
+  ): Promise<BrowserAnnotationEvent> {
+    if (!draft.ok) return { kind: 'ended' };
+    const contents = tab.view.webContents;
+    // The drag is in page CSS pixels; capturePage wants device-independent pixels of the
+    // view, and those differ by the page zoom factor.
+    const zoom = contents.getZoomFactor() || 1;
+    const at = new Date().toISOString();
+    const annotations: BrowserAnnotation[] = [];
+    for (const mark of draft.marks.slice(0, ANNOTATION_MAX_MARKS)) {
+      let image: PromptImage | undefined;
+      let stored: string | undefined;
+      try {
+        const shot = await contents.capturePage({
+          x: Math.round(mark.rect.x * zoom),
+          y: Math.round(mark.rect.y * zoom),
+          width: Math.max(1, Math.round(mark.rect.width * zoom)),
+          height: Math.max(1, Math.round(mark.rect.height * zoom)),
+        });
+        const png = shot.toPNG();
+        if (!png.length) throw new Error('the page produced an empty crop');
+        image = { mime: 'image/png', data: png.toString('base64') };
+        stored = this.storeAnnotationShot(png);
+      } catch (error) {
+        // The words still carry the point; a text-only mark beats a lost one.
+        this.opts.log?.('warn', `[browser] annotation crop failed: ${messageOf(error)}`);
+      }
+      annotations.push({
+        image,
+        path: stored,
+        comment: mark.comment,
+        url: draft.url,
+        title: draft.title,
+        rect: mark.rect,
+        at,
+      });
+      this.opts.log?.(
+        'info',
+        `[browser] marked ${mark.rect.width}x${mark.rect.height} on ${draft.url}`,
+      );
+    }
+    // The page kept the overlay up so the badges would be in the crops; take it down now.
+    void this.run(tab, cancelAnnotateSource()).catch(() => undefined);
+    return annotations.length ? { kind: 'ready', annotations } : { kind: 'ended' };
+  }
+
+  /** Keep the crop on disk so the chip row and the file tools can point at one real file. */
+  private storeAnnotationShot(png: Buffer): string | undefined {
+    try {
+      const dir = join(app.getPath('temp'), 'beecode-annotations');
+      mkdirSync(dir, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const file = join(dir, `annotation-${stamp}.png`);
+      writeFileSync(file, png);
+      return file;
+    } catch (error) {
+      this.opts.log?.('warn', `[browser] could not store the annotation crop: ${messageOf(error)}`);
+      return undefined;
+    }
+  }
+
+
   /* ------------------------------------------------------------------ the page */
+
 
   /**
    * Evaluate `body` inside the page's isolated world. The bridge install is prepended, so a

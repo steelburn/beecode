@@ -72,6 +72,13 @@ export function mountBrowserDock(
     placeholder: 'about:blank',
     title: 'The page the agent has open — it navigates with its browser tools',
   });
+  const markBtn = h('button', {
+    type: 'button',
+    class: 'btn ghost small',
+    text: 'mark',
+    title: 'Mark areas of the page and tell the agent what is wrong with them — click again to stop',
+  });
+  markBtn.setAttribute('aria-pressed', 'false');
   const cursorBtn = h('button', {
     type: 'button',
     class: 'btn ghost small',
@@ -114,7 +121,7 @@ export function mountBrowserDock(
     { class: 'browser-bar' },
     tabsEl,
     tabCounter,
-    h('div', { class: 'browser-actions' }, downloadNote, urlEl, cursorBtn, minBtn, maxBtn, closeBtn),
+    h('div', { class: 'browser-actions' }, downloadNote, urlEl, markBtn, cursorBtn, minBtn, maxBtn, closeBtn),
   );
 
   clear(host);
@@ -495,6 +502,27 @@ export function mountBrowserDock(
   cursorBtn.addEventListener('click', () => {
     api.command({ kind: 'toggle-cursor', enabled: !current?.cursor?.enabled });
   });
+
+  // Marked-area feedback. The dock only arms the mode: the page draws the overlay and
+  // main reports what came of it, so the button follows the events instead of its click —
+  // Esc inside the page has to switch it back off too.
+  let marking = false;
+  const paintMark = (): void => {
+    markBtn.classList.toggle('active', marking);
+    markBtn.setAttribute('aria-pressed', String(marking));
+    markBtn.textContent = marking ? 'marking' : 'mark';
+  };
+  markBtn.addEventListener('click', () => {
+    marking = !marking;
+    paintMark();
+    api.command({ kind: 'annotate', enabled: marking });
+  });
+  api.onAnnotation(() => {
+    // Sent or abandoned: either way the mode is over and the button has to say so.
+    marking = false;
+    paintMark();
+  });
+  paintMark();
   minBtn.addEventListener('click', () => applyMode(mode === 'minimized' ? 'normal' : 'minimized'));
   maxBtn.addEventListener('click', () => applyMode(mode === 'maximized' ? 'normal' : 'maximized'));
   closeBtn.addEventListener('click', () => {

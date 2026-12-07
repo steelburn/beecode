@@ -16,6 +16,8 @@
  */
 
 /** Everything the agent can ask the internal browser to do. */
+import type { BrowserAnnotation } from './browserAnnotation';
+
 export type BrowserAction =
   | 'open'
   | 'navigate'
@@ -377,6 +379,11 @@ export type BrowserPanelCommand =
   /** Right-click menu on a dock tab; main pops a native menu for it. */
   | { kind: 'tab-menu'; tabId: string }
   | { kind: 'toggle-cursor'; enabled: boolean }
+  /**
+   * Mark an area of the page and comment on it. Main puts the page into annotation mode;
+   * the result arrives on `onAnnotation`, never as a return value.
+   */
+  | { kind: 'annotate'; enabled: boolean }
   | { kind: 'set-bounds'; bounds: BrowserBounds };
 
 /** Renderer-facing surface exposed on the preload bridge. */
@@ -384,7 +391,21 @@ export interface BrowserPanelApi {
   setBounds(bounds: BrowserBounds): void;
   command(command: BrowserPanelCommand): void;
   onState(listener: (state: BrowserState) => void): () => void;
+  /**
+   * Marked-area feedback. `ready` carries the crop and the comment the user wrote; `ended`
+   * means the mark went away without one (Esc, Cancel, a navigation), so the dock can drop
+   * its marking state instead of waiting forever.
+   */
+  onAnnotation(listener: (event: BrowserAnnotationEvent) => void): () => void;
 }
+
+/**
+ * What the dock learns about a mark: the areas arrived — one event for the whole send, in the
+ * order the user drew them — or nothing came back at all.
+ */
+export type BrowserAnnotationEvent =
+  | { kind: 'ready'; annotations: BrowserAnnotation[] }
+  | { kind: 'ended' };
 
 /* ------------------------------------------------------------ workspace switch */
 

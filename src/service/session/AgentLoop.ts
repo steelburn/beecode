@@ -16,6 +16,7 @@ import { fenceTitle, openPromotableFence, promotableFences } from '../../shared/
 import { buildSystemPrompt } from '../llm/prompts';
 import { pythonSummary } from '../python';
 import type { LlmChunk, LlmImage, LlmMessage, LlmToolSchema } from '../llm/types';
+import type { PromptImage } from '../../shared/promptImages';
 import type { Logger } from '../logger';
 import type { MemoryStore } from '../stores';
 import type { ToolRegistry } from '../tools/registry';
@@ -44,6 +45,8 @@ function slateRefFrom(meta: Record<string, unknown> | undefined): SlateRef | und
 export interface SteeringMessage {
   text: string;
   attachments: string[];
+  /** Images sent with the prompt; they follow the text into the conversation. */
+  images?: PromptImage[];
 }
 
 export interface SessionState {
@@ -164,7 +167,12 @@ export function promptWithAttachments(text: string, attachments: string[]): stri
 export class AgentLoop {
   constructor(private readonly deps: AgentLoopDeps) {}
 
-  async run(session: SessionState, userText: string, attachments: string[] = []): Promise<void> {
+  async run(
+    session: SessionState,
+    userText: string,
+    attachments: string[] = [],
+    images: PromptImage[] = [],
+  ): Promise<void> {
     const config = this.deps.config();
     const maxSteps = Math.max(1, config.agent.maxSteps);
     session.abort = new AbortController();
@@ -180,7 +188,11 @@ export class AgentLoop {
     // has to be broadcast like every other one. Without this, pressing Enter, clicking a
     // question option or starting from a quickstart example looks like it went nowhere.
     this.deps.emit({ type: 'session.entry', payload: { sessionId: session.id, entry: { ...userEntry } } });
-    session.messages.push({ role: 'user', content: promptWithAttachments(userText, attached) });
+    session.messages.push({
+      role: 'user',
+      content: promptWithAttachments(userText, attached),
+      ...(images.length ? { images } : {}),
+    });
     this.setStatus(session, 'thinking');
 
     try {
@@ -540,7 +552,11 @@ this.emitFenceDelta(session, entry);
         steering: true,
       });
       this.deps.emit({ type: 'session.entry', payload: { sessionId: session.id, entry: { ...entry } } });
-      session.messages.push({ role: 'user', content: promptWithAttachments(message.text, attached) });
+      session.messages.push({
+        role: 'user',
+        content: promptWithAttachments(message.text, attached),
+        ...(message.images?.length ? { images: message.images } : {}),
+      });
     }
   }
 

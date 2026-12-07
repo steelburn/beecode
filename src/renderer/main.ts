@@ -1,3 +1,5 @@
+import type { BrowserAnnotation } from '../shared/browserAnnotation';
+import { annotationsPromptText } from '../shared/browserAnnotation';
 import type { AppInfo, BeeCodeBridge, ServiceStatusPayload } from '../shared/bridge';
 import type { WhatsNewView } from '../shared/changelog';
 import { updateNotice, type UpdateDownloadState, type UpdateStatus } from '../shared/update';
@@ -265,6 +267,11 @@ interface State {
   entries: TranscriptEntry[];
   /** Absolute paths attached to the next prompt; cleared once it is sent. */
   attachments: string[];
+  /**
+   * Marked areas of the internal browser waiting for the next prompt. Each keeps its crop,
+   * so the picture travels with the words instead of only a file path going to the model.
+   */
+  marks: BrowserAnnotation[];
   approval?: ApprovalRequest;
   /** Pending `ask_user` question, shown above the composer until answered. */
   question?: PendingQuestion;
@@ -334,6 +341,7 @@ const state: State = {
   sessions: [],
   entries: [],
   attachments: [],
+  marks: [],
   todos: [],
   audit: [],
   subagents: [],
@@ -578,6 +586,12 @@ async function boot(): Promise<void> {
   // First run after an install or an update: say what changed since the version this app last
   // ran. The main process decides whether there is anything to announce, and marks it seen.
   void announceWhatsNew();
+
+  // A marked area of the internal browser becomes the next prompt: its comment goes into the
+  // composer and its crop rides along as an image part.
+  api.browser.onAnnotation((event) => {
+    if (event.kind === 'ready') addMarks(event.annotations);
+  });
 
   api.browser.onState((next) => {
     // Whether the dock was already up decides how much of the user's layout the page may move:
@@ -1313,7 +1327,37 @@ function addAttachments(paths: string[]): void {
 
 function renderAttachments(): void {
   clear(els.attachments);
-  els.attachments.classList.toggle('hidden', state.attachments.length === 0);
+  els.attachments.classList.toggle(
+    'hidden',
+    state.attachments.length === 0 && state.marks.length === 0,
+  );
+  // Marked areas first: they carry a thumbnail, so they read as the message being built.
+  for (const mark of state.marks) {
+    const size = `${Math.round(mark.rect.width)}×${Math.round(mark.rect.height)}`;
+    const label =
+      state.marks.length > 1 ? `mark ${state.marks.indexOf(mark) + 1} · ${size}` : `mark ${size}`;
+    const chip = h('span', { class: 'attachment-chip', title: mark.path ?? mark.url });
+    if (mark.image) {
+      chip.append(
+        h('img', {
+          class: 'attachment-thumb',
+          src: `data:${mark.image.mime};base64,${mark.image.data}`,
+          alt: label,
+        }),
+      );
+    }
+    chip.append(h('span', { class: 'attachment-name', text: label }));
+    chip.append(
+      h('button', {
+        class: 'attachment-remove',
+        text: '✕',
+        type: 'button',
+        'aria-label': `Remove ${label}`,
+        on: { click: () => removeMark(mark) },
+      }),
+    );
+    els.attachments.append(chip);
+  }
   for (const path of state.attachments) {
     const chip = h('span', { class: 'attachment-chip', title: path });
     chip.append(h('span', { class: 'attachment-name', text: attachmentLabel(path) }));
@@ -1321,12 +1365,45 @@ function renderAttachments(): void {
       h('button', {
         class: 'attachment-remove',
         text: '✕',
-        attrs: { type: 'button', 'aria-label': `Remove ${attachmentLabel(path)}` },
+        type: 'button',
+        'aria-label': `Remove ${attachmentLabel(path)}`,
         on: { click: () => setAttachments(state.attachments.filter((entry) => entry !== path)) },
       }),
     );
     els.attachments.append(chip);
   }
+}
+
+/**
+ * Take the marked areas of one send into the next prompt.
+ *
+ * A multi-mark send arrives as one event carrying every area in drawing order, so the
+ * composer gets one numbered paragraph and one chip per mark. Nothing is sent from here:
+ * the comment the user wrote is the point of the message and stays editable.
+ */
+function addMarks(annotations: BrowserAnnotation[]): void {
+  if (annotations.length === 0) return;
+  state.marks = [...state.marks, ...annotations];
+  const text = annotationsPromptText(annotations);
+  const existing = els.input.value.trim();
+  els.input.value = existing ? `${existing}\n\n${text}` : text;
+  els.input.style.height = 'auto';
+  els.input.style.height = `${Math.min(220, els.input.scrollHeight)}px`;
+  renderAttachments();
+  els.input.focus();
+  setHint('Marked area added — add a note or press Enter to send it.');
+}
+
+/** Drop one marked area from the next prompt; the cropped picture goes with it. */
+function removeMark(mark: BrowserAnnotation): void {
+  state.marks = state.marks.filter((entry) => entry !== mark);
+  renderAttachments();
+}
+
+function clearMarks(): void {
+  if (!state.marks.length) return;
+  state.marks = [];
+  renderAttachments();
 }
 
 /** Attach the files of a drop/selection; nothing to do when the OS gave no paths. */
@@ -1433,7 +1510,14 @@ async function copyDroppedPaths(paths: string[], targetDir?: string): Promise<vo
  */
 async function sendPrompt(delivery: 'auto' | 'queue' = 'auto'): Promise<void> {
   const text = els.input.value.trim();
-  const attachments = [...state.attachments];
+  const marks = [...state.marks];
+  // A mark is both a file (so the chip row and the file tools can point at it) and the
+  // pixels themselves (so a vision model does not have to spend a tool call on it).
+  const images = marks.flatMap((mark) => (mark.image ? [mark.image] : []));
+  const attachments = [
+    ...state.attachments,
+    ...marks.flatMap((mark) => (mark.path ? [mark.path] : [])),
+  ];
   // An attachment on its own is a valid prompt ("here is the file, look at it").
   if (!text && !attachments.length) return;
   if (!state.workspace?.configured) {
@@ -1451,20 +1535,25 @@ async function sendPrompt(delivery: 'auto' | 'queue' = 'auto'): Promise<void> {
   els.input.disabled = true;
   setHint('');
   // The chips move to the transcript with the prompt, so the composer starts empty.
+  const userAttachments = [...state.attachments];
   setAttachments([]);
+  clearMarks();
   const wasBusy = sessionBusy();
   try {
     const result = await api.invoke('session.prompt', {
       sessionId: session.id,
       text: text || '(see the attached file)',
       attachments: attachments.length ? attachments : undefined,
+      images: images.length ? images : undefined,
       delivery,
     });
     if (result.steered) setHint('Steering the running turn — it reaches the agent at its next step.');
     else if (wasBusy) setHint('Queued — this message starts a turn of its own afterwards.');
   } catch (err) {
-    // Nothing was accepted: put the paths back so the user does not re-attach them.
-    setAttachments(attachments);
+    // Nothing was accepted: put the chips and the marks back so nothing is redone.
+    setAttachments(userAttachments);
+    state.marks = marks;
+    renderAttachments();
     setHint(`could not send: ${(err as Error).message}`);
   } finally {
     els.input.disabled = !state.workspace?.configured;

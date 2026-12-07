@@ -1,4 +1,5 @@
 import type { BrowserUserAgentPreset } from './browser';
+import type { PromptImage } from './promptImages';
 import type { SlateDiff } from './slateDiff';
 import type { SlateSubmission, SlateSubmitError, SlateSubmitSchema } from './slateSubmit';
 import type { SlateRecipeStep } from './slateRecipe';
@@ -1123,6 +1124,12 @@ export interface HelloResult {
 export type PromptDelivery = 'auto' | 'steer' | 'queue';
 
 export interface PromptArgs {
+  /**
+   * Pictures that belong with the text — today the crops from the internal browser's
+   * marked-area feedback. They travel to the model as image parts rather than as paths,
+   * so a vision model sees them without a file-read round trip first.
+   */
+  images?: PromptImage[];
   /** How a message sent while the session is busy is delivered; omitted means `auto`. */
   delivery?: PromptDelivery;
   sessionId: string;

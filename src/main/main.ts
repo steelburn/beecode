@@ -483,6 +483,11 @@ function createBrowserHost(): BrowserHost {
     config: () => browserConfig,
     workspaceRoot: () => browserWorkspace,
     onState: sendBrowserState,
+    // The renderer turns a mark into a prompt; main only carries it across.
+    onAnnotation: (event) => {
+      const win = mainWindow;
+      if (win && !win.isDestroyed()) win.webContents.send('beecode:browser-annotation', event);
+    },
     log: (level, message) => console.log(`[${level}]`, message),
   });
 }

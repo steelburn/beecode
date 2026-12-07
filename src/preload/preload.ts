@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { BrowserState } from '../shared/browser';
+import type { BrowserAnnotationEvent, BrowserState } from '../shared/browser';
 import type {
   BeeCodeBridge,
   CopyIntoWorkspaceResult,
@@ -81,6 +81,11 @@ const bridge: BeeCodeBridge = {
   // positions over the rectangle the renderer reports. Commands and geometry go one way,
   // state comes back the other.
   browser: {
+    onAnnotation: (listener) => {
+      const handler = (_e: unknown, event: BrowserAnnotationEvent) => listener(event);
+      ipcRenderer.on('beecode:browser-annotation', handler);
+      return () => ipcRenderer.removeListener('beecode:browser-annotation', handler);
+    },
     setBounds: (bounds) => ipcRenderer.send('beecode:browser-command', { kind: 'set-bounds', bounds }),
 
     command: (command) => ipcRenderer.send('beecode:browser-command', command),

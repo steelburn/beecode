@@ -805,6 +805,11 @@ body.dragging-split { cursor: col-resize; user-select: none; }
   padding: 3px 8px; font-size: 11px; color: var(--text-dim);
 }
 .attachment-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A marked area shows what it looks like: the crop is the point of the chip. */
+.attachment-thumb {
+  width: 18px; height: 18px; object-fit: cover; border-radius: 3px;
+  border: 1px solid var(--line); background: var(--bg-inset);
+}
 .attachment-remove {
   border: 0; background: transparent; color: var(--text-faint); cursor: pointer;
   font-size: 11px; line-height: 1; padding: 0;

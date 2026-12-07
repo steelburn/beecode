@@ -10,6 +10,23 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **The internal browser can be pointed at — several times before sending.** A *mark* button
+  in the dock turns the page into a selection surface: drag a rectangle, type what is wrong
+  with it in the card that appears next to the selection, then *Add another* (or Ctrl+Enter)
+  and drag the next one. The overlay stays up between marks, *Undo* drops the last one, scroll
+  is frozen so a mark cannot drift off the region it described, and *Send N areas* reports the
+  whole set as one message. Each mark keeps its number badge inside its crop and the prompt
+  lists the comments in the same order, so the model can line picture 3 up with "3." instead of
+  guessing. The page script lives in the same isolated world as the AI cursor and draws into a
+  closed shadow root — and listens to its own key events from inside that root, because a key
+  event seen from outside is retargeted to the host element and Enter would vanish without a
+  trace. The page cannot style or read any of it; Esc, Cancel, a tab switch or a navigation all
+  tear it down. Main crops every rectangle with `capturePage`, writes the PNGs next to the other
+  screenshots, and the marks enter the composer as numbered thumbnails beside the comments — the
+  user still presses Enter, so nothing is sent behind their back. The prompt carries the pixels
+  as image parts as well as the paths (new `PromptArgs.images`), which is what lets a vision
+  model answer about regions without spending a file-read round trip on them.
+
 - **A created slate announces itself and is lit up where it is listed.** `slate.update` fires
   for a new version of an existing slate as well as for a new one, so the renderer compares the
   `slate.list` reading it already holds against the one it just read and only a genuinely new

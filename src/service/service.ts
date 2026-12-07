@@ -10,6 +10,7 @@ import {
   normalizeWorkspace,
 } from '../shared/defaults';
 import { installSecrets, SecretsStore } from './secrets';
+import { normalizePromptImages } from '../shared/promptImages';
 import type {
   BeeCodeConfig,
   LlmPortalStatus,
@@ -873,6 +874,8 @@ export class BeeCodeService {
             : [],
           // A message sent while the turn runs steers it unless the caller asks to queue.
           args.delivery === 'steer' || args.delivery === 'queue' ? args.delivery : 'auto',
+          // Unusable images are dropped rather than rejected: the words still belong.
+          normalizePromptImages(args.images),
         );
 
       case 'session.abort':

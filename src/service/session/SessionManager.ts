@@ -9,6 +9,7 @@ import type {
   SessionSummary,
   PromptDelivery,
 } from '../../shared/protocol';
+import type { PromptImage } from '../../shared/promptImages';
 import type { Logger } from '../logger';
 import type { GoalStore, TodoStore } from '../stores';
 import { AgentLoop, snapshotSession, summarizeSession } from './AgentLoop';
@@ -350,13 +351,14 @@ export class SessionManager {
     text: string,
     attachments: string[] = [],
     delivery: PromptDelivery = 'auto',
+    images: PromptImage[] = [],
   ): { accepted: boolean; steered: boolean } {
     const session = this.get(id);
     if (!text.trim()) throw new Error('prompt is empty');
     // While a turn is running this message steers it. Steering that arrives after the turn's
     // last step is re-queued as the next turn when that turn unwinds, never dropped.
     if (delivery !== 'queue' && session.busy) {
-      session.steering.push({ text, attachments });
+      session.steering.push({ text, attachments, images });
       return { accepted: true, steered: true };
     }
     if (session.entries.length === 0) {
@@ -365,7 +367,7 @@ export class SessionManager {
     const previous = this.queue.get(id) ?? Promise.resolve();
     const next = previous
       .catch(() => undefined)
-      .then(() => this.deps.loop.run(session, text, attachments))
+      .then(() => this.deps.loop.run(session, text, attachments, images))
       .catch((err) => {
         this.deps.log.error('session run failed', { sessionId: id, message: (err as Error).message });
       })
@@ -385,7 +387,9 @@ export class SessionManager {
    */
   private requeueSteering(session: SessionState): void {
     const pending = session.steering.splice(0);
-    for (const message of pending) this.prompt(session.id, message.text, message.attachments, 'queue');
+    for (const message of pending) {
+        this.prompt(session.id, message.text, message.attachments, 'queue', message.images ?? []);
+      }
   }
 
   abort(id: string): boolean {
