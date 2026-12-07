@@ -22,6 +22,18 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   count and connection state, and every `SKILL.md` folder with its source and path. Both lists
   paint from the service state Settings already holds, `Reload` re-reads the servers in place,
   and a removal asks once before it acts instead of leaving the card for Settings → Integrations.
+- **Workspace files and folders answer a right-click.** A row in the Files panel opens a menu —
+  *Open*, *Open in Explorer*, *Copy path* and, for a file, *Copy into a knowledge folder* — and
+  the card's folder opens the same menu for the folder being listed. Every item calls what the
+  panel's own controls call, the box is clamped inside the window instead of hanging off an edge,
+  and only one is ever on screen.
+- **A run that needs you reaches you when beeCode is not the window in front.** The main process
+  watches session status itself and raises a system notification when a run finishes or stops for
+  approval while the window is minimized, hidden or unfocused; a click brings it back. Nothing is
+  raised while the user is looking at the app — the corner notice already says it there.
+- **A scheduled run starts in the folder you choose.** The working-folder field is now a picker of
+  the open workspace and the recent ones, and *Choose…* opens the native folder dialog for a
+  folder that is not in that list yet (it can create one).
 
 ### Changed
 
@@ -29,6 +41,9 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   now closes it as well: while the gallery is on screen the button reads as pressed and the
   shortcut takes it away, landing back on Chat. The tab also carries a `✕` like a document tab,
   so it can be dismissed from the strip.
+- **Dual-panel mode no longer offers a Chat tab.** The conversation already has the left column to
+  itself, so the tab that would put it back in the right column is not drawn; turning the split
+  off brings it back.
 
 ### Fixed
 
@@ -37,6 +52,11 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   it holds — the folder row therefore floated into the middle of the header and its click target
   was the whole line. It is pinned to the start of the column instead, and the smoke probe now
   measures the offset so the row cannot drift back.
+- **Open in Explorer opens something.** `beecode:reveal-path` resolved the path against the
+  workspace string captured at startup, which is empty on a fresh launch and never followed a
+  folder picked afterwards, so every path was refused as outside the workspace and the button did
+  nothing. The handler now asks for the live root, and the same getter feeds the
+  copy-into-workspace guard and the folder dialogs' default path.
 
 ## [0.2.0] - 2026-12-07
 

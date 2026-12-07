@@ -1,8 +1,9 @@
-import { app, BrowserWindow, dialog, globalShortcut, Menu, nativeImage, nativeTheme, net, protocol, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, Menu, nativeImage, nativeTheme, net, Notification, protocol, shell, Tray } from 'electron';
 import { WINDOW_BACKGROUND } from '../shared/theme';
 import { UPDATE_CHECK_INTERVAL_MS, UPDATE_REPO, formatUpdateSize, updateNotice } from '../shared/update';
 import { UpdateChecker, githubJsonFetcher } from './updateCheck';
 import { UpdateDownloader } from './updateDownload';
+import type { RunNotice } from './runNotify';
 import { WindowTheme } from './windowTheme';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -243,6 +244,8 @@ async function bootstrap(): Promise<void> {
     supervisor,
     getWindow: () => mainWindow,
     workspace,
+    workspaceRoot: () => browserWorkspace || workspace,
+    notify: showRunNotification,
     terminal,
     updates,
     downloads,
@@ -274,6 +277,8 @@ async function bootstrap(): Promise<void> {
     supervisor,
     getWindow: () => mainWindow,
     workspace,
+    workspaceRoot: () => browserWorkspace || workspace,
+    notify: showRunNotification,
     browserCommand: (command) => browserHost?.command(command),
     terminal,
     updates,
@@ -441,6 +446,25 @@ function createWindow(): void {
   });
 
   void mainWindow.loadURL('app://beecode/index.html');
+}
+
+/**
+ * Reach the user while beeCode is not the window in front.
+ *
+ * The smoke run has no user and no notification daemon, so it stays silent; a click brings the
+ * window back instead of leaving the user hunting for it.
+ */
+function showRunNotification(notice: RunNotice): void {
+  if (isSmoke || !Notification.isSupported()) return;
+  const note = new Notification({ title: notice.title, body: notice.body });
+  note.on('click', () => {
+    const win = mainWindow;
+    if (!win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  });
+  note.show();
 }
 
 /** Push browser panel state (open tabs, active tab, cursor) to the renderer. */

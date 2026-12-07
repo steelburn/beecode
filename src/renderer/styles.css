@@ -1624,6 +1624,11 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
 }
 .view-tabs[hidden] { display: none; }
 
+/* Dual-panel: the chat already has the left column to itself, so the strip does not offer it
+   a second time. The tab stays in the document — the ✕ on the stage's own tab is the way back
+   to the chat alone — it simply never paints beside the conversation it belongs to. */
+.workspace.split .view-tab[data-tab="chat"] { display: none; }
+
 .view-tablist {
   display: flex;
   align-items: center;

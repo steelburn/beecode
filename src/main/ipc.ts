@@ -13,11 +13,12 @@ import {
   type SaveFileResult,
   type ServiceStatusPayload,
 } from '../shared/bridge';
-import type { BeeCodeConfig, PolicyDocument, RpcMethod, RpcRequests } from '../shared/protocol';
+import type { BeeCodeConfig, PolicyDocument, RpcMethod, RpcRequests, ServiceEvent } from '../shared/protocol';
 import { beeCodeHome } from '../shared/tools';
 import type { ServiceSupervisor } from './serviceSupervisor';
 import type { WorkspaceTerminal } from './terminal';
 import { isInsideWorkspace } from './terminal';
+import { RunNotifier, type RunNotice } from './runNotify';
 import { copyIntoWorkspace } from './workspaceFiles';
 import type { UpdateChecker } from './updateCheck';
 import type { UpdateDownloader } from './updateDownload';
@@ -28,7 +29,15 @@ export interface IpcDeps {
   /** The one workspace terminal the renderer drives; it owns the child process. */
   terminal: WorkspaceTerminal;
   getWindow: () => BrowserWindow | null;
+  /** The workspace folder this run started with; `workspaceRoot` is the live one. */
   workspace: string;
+  /**
+   * The workspace root right now. The user can pick or move the folder after launch, and every
+   * path check has to follow it — otherwise reveal and copy refuse paths that are plainly inside.
+   */
+  workspaceRoot?: () => string;
+  /** Raise a notice through the OS; the main process owns the Electron `Notification`. */
+  notify?: (notice: RunNotice) => void;
   restartService: () => Promise<{ ok: boolean }>;
   /**
    * The one update checker for this run. It holds the status the renderer renders, so a
@@ -169,6 +178,9 @@ async function installedApps(): Promise<InstalledApp[]> {
  * service methods that are not meant for it.
  */
 export function registerIpc(deps: IpcDeps): void {
+  /** The live workspace root: what the renderer has open now, not what it had at launch. */
+  const root = (): string => deps.workspaceRoot?.() || deps.workspace;
+
   ipcMain.handle('beecode:app-info', (): AppInfo => ({
     name: 'beeCode',
     version: app.getVersion(),
@@ -176,7 +188,7 @@ export function registerIpc(deps: IpcDeps): void {
     chrome: process.versions.chrome ?? '',
     node: process.versions.node,
     platform: process.platform,
-    workspace: deps.workspace,
+    workspace: root(),
     home: beeCodeHome(),
     servicePid: deps.supervisor.pid,
   }));
@@ -251,7 +263,7 @@ export function registerIpc(deps: IpcDeps): void {
     const win = deps.getWindow();
     const dialogOptions = {
       title: options?.title ?? 'Choose a working directory',
-      defaultPath: options?.defaultPath || deps.workspace || undefined,
+      defaultPath: options?.defaultPath || root() || undefined,
       properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'>,
     };
     const result = win ? await dialog.showOpenDialog(win, dialogOptions) : await dialog.showOpenDialog(dialogOptions);
@@ -344,9 +356,28 @@ export function registerIpc(deps: IpcDeps): void {
 
 /** Forward service events to the renderer, dropping them when the window is gone. */
 export function pipeServiceEvents(deps: Omit<IpcDeps, 'slateLive'>): void {
+  /** The live workspace root: reveal and copy are checked against what is open right now. */
+  const root = (): string => deps.workspaceRoot?.() || deps.workspace;
+
+  // A run that stops working while beeCode is behind another window has to reach the user: the
+  // in-app notice sits in a window they are not looking at.
+  const notifier = new RunNotifier({
+    isBackground: () => {
+      const win = deps.getWindow();
+      if (!win || win.isDestroyed()) return true;
+      return !win.isVisible() || win.isMinimized() || !win.isFocused();
+    },
+    show: (notice) => deps.notify?.(notice),
+  });
+
   deps.supervisor.on('event', (event) => {
     const win = deps.getWindow();
     if (win && !win.isDestroyed()) win.webContents.send('beecode:event', event);
+
+    const serviceEvent = event as ServiceEvent | undefined;
+    if (serviceEvent?.type === 'session.status') {
+      notifier.observe(serviceEvent.payload.sessionId, serviceEvent.payload.status);
+    }
   });
 
   // Terminal: one command at a time, always started inside the workspace root. Output is
@@ -360,7 +391,7 @@ export function pipeServiceEvents(deps: Omit<IpcDeps, 'slateLive'>): void {
       filters: options?.extensions?.length
         ? [{ name: 'Supported', extensions: options.extensions }]
         : undefined,
-      defaultPath: options?.defaultPath || deps.workspace || undefined,
+      defaultPath: options?.defaultPath || root() || undefined,
       properties: (options?.multiple === false
         ? ['openFile']
         : ['openFile', 'multiSelections']) as Array<'openFile' | 'multiSelections'>,
@@ -376,9 +407,10 @@ export function pipeServiceEvents(deps: Omit<IpcDeps, 'slateLive'>): void {
   // workspace is refused rather than opened, so a stale renderer cannot turn this into an
   // arbitrary file-manager launch.
   ipcMain.handle('beecode:reveal-path', async (_event, target: unknown): Promise<void> => {
-    const wanted = typeof target === 'string' && target.trim() ? target : deps.workspace;
+    const live = root();
+    const wanted = typeof target === 'string' && target.trim() ? target : live;
     const path = resolve(wanted);
-    if (!isInsideWorkspace(deps.workspace, path)) {
+    if (!isInsideWorkspace(live, path)) {
       throw new Error('that path is outside the workspace');
     }
     const info = await stat(path).catch(() => undefined);
@@ -399,7 +431,7 @@ export function pipeServiceEvents(deps: Omit<IpcDeps, 'slateLive'>): void {
       Array.isArray(payload?.paths)
         ? payload.paths.filter((entry): entry is string => typeof entry === 'string')
         : [],
-      deps.workspace,
+      root(),
       typeof payload?.targetDir === 'string' ? payload.targetDir : undefined,
     ),
   );

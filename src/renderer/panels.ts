@@ -50,6 +50,11 @@ export interface PanelCallbacks {
     apiKey?: string;
   }): Promise<{ models: string[]; warning?: string }>;
   pickDirectory?(options?: DirectoryPickerOptions): Promise<string | undefined>;
+  /**
+   * The workspaces a scheduled run can start in: the open root first, then the recent ones.
+   * A run pointed anywhere else simply arrives as a workspace of its own.
+   */
+  workspaceChoices?: () => string[];
   /** Applications installed on this computer, for the add-app picker. */
   listInstalledApps?(): Promise<InstalledApp[]>;
   /** Native "choose a program" dialog; undefined when it is cancelled. */
@@ -2713,12 +2718,58 @@ export function renderScheduler(host: HTMLElement, schedules: Schedule[], cb: Pa
     ...SCHEDULE_MODES.map((mode) => h('option', { value: mode, text: MODE_LABELS[mode].label })),
   ) as HTMLSelectElement;
   modeInput.value = 'act';
-  const cwdInput = h('input', {
-    class: 'settings-input',
-    type: 'text',
-    placeholder: 'working folder (optional)',
-  }) as HTMLInputElement;
+  // The working folder is chosen, never typed: the workspaces the app already knows are one
+  // click away, and anything else — a folder the user still has to create included — comes
+  // from the native picker the rest of the app uses.
+  const cwdInput = h('select', { class: 'settings-input' }) as HTMLSelectElement;
+  const cwdBrowse = h('button', {
+    class: 'btn ghost small',
+    type: 'button',
+    text: 'Choose…',
+    title: 'Start this run in another folder — pick an existing one or create a new one',
+  });
+
+  /** Two paths name the same folder when they differ only in case or in a trailing separator. */
+  function sameFolder(a: string, b: string): boolean {
+    const norm = (value: string) => value.replace(/[\\/]+$/, '').toLowerCase();
+    return norm(a) === norm(b);
+  }
+
+  /** Fill the picker: the default, every workspace the app knows, and the current choice. */
+  function paintCwd(selected: string): void {
+    const known = (cb.workspaceChoices?.() ?? []).filter((entry) => Boolean(entry));
+    clear(cwdInput);
+    cwdInput.append(h('option', { value: '', text: 'Workspace folder (default)' }));
+    for (const entry of [...known, ...(selected ? [selected] : [])]) {
+      const seen = Array.from(cwdInput.options).some((option) => sameFolder(option.value, entry));
+      if (seen) continue;
+      cwdInput.append(
+        h('option', {
+          value: entry,
+          text: entry,
+          title: entry,
+        }),
+      );
+    }
+    cwdInput.value = selected;
+    if (cwdInput.selectedIndex < 0) cwdInput.value = '';
+  }
+  paintCwd('');
   const feedback = h('div', { class: 'hint', text: '' });
+
+  cwdBrowse.addEventListener('click', () => {
+    void (async () => {
+      try {
+        const picked = await cb.pickDirectory?.({
+          title: 'Working folder for this run — pick an existing folder or create one',
+          defaultPath: cwdInput.value || undefined,
+        });
+        if (picked) paintCwd(picked);
+      } catch (error) {
+        feedback.textContent = scheduleError(error);
+      }
+    })();
+  });
 
   const submit = h('button', { class: 'btn primary small', text: 'Add schedule' });
   const cancel = h('button', { class: 'btn ghost small', text: 'Cancel edit' });
@@ -2732,7 +2783,7 @@ export function renderScheduler(host: HTMLElement, schedules: Schedule[], cb: Pa
     nameInput.value = '';
     promptInput.value = '';
     whenInput.value = DEFAULT_WHEN;
-    cwdInput.value = '';
+    paintCwd('');
     modeInput.value = 'act';
     feedback.textContent = '';
   }
@@ -2745,7 +2796,7 @@ export function renderScheduler(host: HTMLElement, schedules: Schedule[], cb: Pa
     nameInput.value = schedule.name;
     promptInput.value = schedule.prompt;
     whenInput.value = whenRule(schedule);
-    cwdInput.value = schedule.cwd ?? '';
+    paintCwd(schedule.cwd ?? '');
     modeInput.value = schedule.mode;
     feedback.textContent = '';
     nameInput.focus();
@@ -2878,7 +2929,11 @@ export function renderScheduler(host: HTMLElement, schedules: Schedule[], cb: Pa
         'div',
         { class: 'settings-field' },
         h('label', { text: 'Working folder' }),
-        cwdInput,
+        h('div', { class: 'settings-row' }, cwdInput, cwdBrowse),
+        h('p', {
+          class: 'hint',
+          text: 'The workspace this run starts in. A folder outside them becomes a workspace of its own.',
+        }),
       ),
       h('div', { class: 'actions' }, submit, cancel),
       feedback,

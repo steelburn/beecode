@@ -1,4 +1,4 @@
-import type { FsListing, KnowledgeFolder, KnowledgeRemoteKind } from '../shared/protocol';
+import type { FsEntry, FsListing, KnowledgeFolder, KnowledgeRemoteKind } from '../shared/protocol';
 import { clear, h } from './dom';
 
 /**
@@ -54,6 +54,12 @@ export interface ExplorerCallbacks {
    * The renderer cannot do this itself — the shell lives in the main process.
    */
   reveal: (path?: string) => void;
+  /**
+   * Right-click on a row, or — with no entry — on the folder the panel is listing. What the
+   * menu offers is the app's business, so a right-click reaches the same actions as the
+   * buttons do instead of a second, narrower set of them.
+   */
+  contextMenu: (entry: FsEntry | undefined, at: { x: number; y: number }) => void;
   /** Attach a folder as shared read-only knowledge. */
   addKnowledge: () => void;
   /** Detach a knowledge folder; nothing on disk is deleted. */
@@ -79,6 +85,12 @@ export interface ExplorerCallbacks {
 export function renderExplorer(host: HTMLElement, state: ExplorerState, cb: ExplorerCallbacks): void {
   clear(host);
   const card = h('div', { class: 'card explorer' });
+  // Right-click anywhere that is not a row is a right-click on the folder itself: the rows
+  // stop the event, so only the space between them reaches this.
+  card.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    cb.contextMenu(undefined, { x: event.clientX, y: event.clientY });
+  });
   card.append(
     h(
       'div',
@@ -150,7 +162,16 @@ export function renderExplorer(host: HTMLElement, state: ExplorerState, cb: Expl
               title: entry.path,
               // A file is read in the main area, never in a pane this narrow: the tab there
               // has the room a table, a log or a picture needs.
-              on: { click: () => (entry.dir ? cb.open(entry.path) : cb.openDoc(entry.path)) },
+              on: {
+                click: () => (entry.dir ? cb.open(entry.path) : cb.openDoc(entry.path)),
+                contextmenu: (event) => {
+                  const at = event as MouseEvent;
+                  event.preventDefault();
+                  // The list behind the row must not answer with its own folder menu as well.
+                  event.stopPropagation();
+                  cb.contextMenu(entry, { x: at.clientX, y: at.clientY });
+                },
+              },
             },
             h('span', { class: 'explorer-icon', text: entry.dir ? '▸' : '·' }),
             h('span', { class: 'explorer-name', text: entry.name }),

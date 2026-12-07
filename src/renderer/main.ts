@@ -2648,7 +2648,12 @@ function renderPanels(): void {
       renderPanels();
     },
     restartService: () => api.restartService(),
-    pickDirectory: async () => api.pickDirectory(),
+    pickDirectory: async (options?: { title?: string; defaultPath?: string }) => api.pickDirectory(options),
+    /** The workspaces a scheduled run may start in: the open root first, then the recents. */
+    workspaceChoices: () =>
+      [state.workspace?.root ?? '', ...(state.workspace?.recent ?? [])].filter(
+        (entry): entry is string => Boolean(entry),
+      ),
     listInstalledApps: () => api.listInstalledApps(),
     pickExecutable: () => api.pickExecutable(),
     cancelSubagent: async (runId: string) => {
@@ -2720,6 +2725,8 @@ function renderPanels(): void {
     open: (path?: string) => void openExplorer(path),
     openDoc: (path: string) => void openDocTab(path),
     reveal: (path?: string) => revealInExplorer(path),
+    contextMenu: (entry: { path: string; dir: boolean } | undefined, at: { x: number; y: number }) =>
+      showExplorerMenu(entry, at),
     addKnowledge: () => void addKnowledgeFolder(),
     removeKnowledge: (path: string) => void detachKnowledgeFolder(path),
     toggleKnowledgeSource: () => toggleKnowledgeSourceForm(),
@@ -3578,12 +3585,11 @@ function mountPopup(menu: HTMLElement, anchor: Element | null): void {
   // A native page is painted above the whole DOM, so a menu that reaches into one disappears
   // behind it; opting in here is what lets the page give up the band the menu covers.
   menu.setAttribute(STAGE_STRIP_ATTRIBUTE, '');
+  els.app.append(menu);
   if (anchor) {
     const rect = anchor.getBoundingClientRect();
-    menu.style.top = `${Math.round(rect.bottom + 6)}px`;
-    menu.style.left = `${Math.round(Math.min(rect.left, window.innerWidth - 320))}px`;
+    placePopup(menu, rect.left, rect.bottom + 6);
   }
-  els.app.append(menu);
   // One-shot dismissal: any click outside the menu closes it, like every other popup here.
   setTimeout(() => {
     const close = (event: Event): void => {
@@ -3593,6 +3599,73 @@ function mountPopup(menu: HTMLElement, anchor: Element | null): void {
     };
     document.addEventListener('click', close, true);
   }, 0);
+}
+
+/**
+ * Put a popup at a point on screen, pulled back inside the window.
+ *
+ * A context menu opens under the pointer, which may be a pixel from an edge, so the box is
+ * measured once it is in the DOM instead of assumed from the stylesheet.
+ */
+function placePopup(menu: HTMLElement, left: number, top: number): void {
+  const width = menu.offsetWidth || 260;
+  const height = menu.offsetHeight || 200;
+  const margin = 8;
+  menu.style.left = `${Math.round(Math.max(margin, Math.min(left, window.innerWidth - width - margin)))}px`;
+  menu.style.top = `${Math.round(Math.max(margin, Math.min(top, window.innerHeight - height - margin)))}px`;
+}
+
+/** A popup opened at the pointer: the same menu machinery, positioned where the user clicked. */
+function mountPopupAt(menu: HTMLElement, at: { x: number; y: number }): void {
+  mountPopup(menu, null);
+  placePopup(menu, at.x, at.y);
+}
+
+/**
+ * The right-click menu of the workspace explorer: one row's actions, or the listed folder's
+ * when the pointer was between rows. Every item calls what the panel's own buttons call, so
+ * the menu cannot drift away from them.
+ */
+function showExplorerMenu(
+  entry: { path: string; dir: boolean } | undefined,
+  at: { x: number; y: number },
+): void {
+  const folder = entry ? entry.dir : true;
+  const target = entry?.path ?? state.explorer.listing?.path ?? '';
+  if (!target) return;
+  // One menu at a time: a right-click is not a click, so an earlier popup would linger.
+  for (const stale of Array.from(document.querySelectorAll('.workspace-menu'))) stale.remove();
+  const menu = h('div', { class: 'workspace-menu', role: 'menu' });
+  menu.append(
+    h('div', {
+      class: 'workspace-menu-title',
+      text: target.split(/[\\/]/).filter(Boolean).pop() ?? target,
+    }),
+  );
+  const item = (label: string, run: () => void): void => {
+    const button = h('button', {
+      class: 'workspace-menu-item action',
+      type: 'button',
+      role: 'menuitem',
+    });
+    button.append(h('span', { class: 'workspace-menu-name', text: label }));
+    button.addEventListener('click', () => {
+      menu.remove();
+      run();
+    });
+    menu.append(button);
+  };
+
+  if (folder) item(entry ? 'Show its files' : 'Refresh', () => void openExplorer(target));
+  else item('Open', () => void openDocTab(target));
+  item('Open in Explorer', () => revealInExplorer(target));
+  item('Copy path', () => {
+    void copyText(target).then((ok) => {
+      if (!ok) setHint('The clipboard refused the copy.');
+    });
+  });
+  if (!folder) item('Copy into a knowledge folder', () => void copyFileToKnowledge(target));
+  mountPopupAt(menu, at);
 }
 
 function scrollToBottom(): void {
