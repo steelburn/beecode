@@ -1713,6 +1713,16 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
 .slate-gallery-empty { color: var(--text-faint); font-size: 13px; }
 .slate-gallery-error { color: var(--danger-text); font-size: 13px; }
 
+/* The slate a notice just announced. A gallery tile and a sidebar row both carry
+   `data-slate-id`, so this one class reaches whichever of the two is on screen. The
+   animation is timed to SLATE_PULSE_MS in renderer/slateNotice.ts; the class is dropped
+   afterwards and the slate looks like every other one again. */
+.slate-new { animation: slate-new 1.25s ease-in-out 4; }
+@keyframes slate-new {
+  0%, 100% { border-color: var(--line); background-color: var(--bg-raised); }
+  40% { border-color: var(--accent); background-color: var(--bg-active); }
+}
+
 /* The Slates panel lists the same slates as the gallery, with the version history as a
    picker instead of a tile per version. */
 .panel-section.slates .slate-rows { display: flex; flex-direction: column; gap: 6px; }
@@ -3025,3 +3035,69 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
   color: var(--amber);
 }
 
+/* ---------------------------------------------------------------- notices */
+
+/* Corner notices for what happened while the user was looking elsewhere: stacked above the
+   bottom-right corner, above the page but under a menu, never focused and never blocking
+   the composer — the stack itself is click-through, only the cards are not. */
+.notices {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: calc(var(--z-popup) - 1);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: min(360px, 45vw);
+  pointer-events: none;
+}
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-menu);
+  box-shadow: var(--shadow-menu);
+  color: var(--text);
+  font-size: 12px;
+  pointer-events: auto;
+  animation: notice-in 0.18s ease-out;
+}
+.notice-out { animation: notice-out 0.16s ease-in forwards; }
+.notice-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.notice-title { margin: 0; font-weight: 600; }
+.notice-body { margin: 0; color: var(--text-dim); overflow-wrap: anywhere; }
+.notice-action {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-hover);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.notice-action:hover { border-color: var(--accent); background: var(--bg-active); }
+.notice-close {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--text-faint);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.notice-close:hover { color: var(--text); }
+@keyframes notice-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes notice-out {
+  to { opacity: 0; transform: translateY(6px); }
+}

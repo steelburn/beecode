@@ -55,6 +55,13 @@ import type {
 import { slateCardVersionLabel, slateRefOf } from './slateRef';
 import { applySlateDelta, clearLiveSlates, liveSlateList, type LiveSlates } from './slateLive';
 import { applyLiveSlates } from './slateGallery';
+import { notify } from './notification';
+import {
+  createdSlates,
+  SLATE_NOTICE_MS,
+  SLATE_PULSE_MS,
+  slateCreatedNotice,
+} from './slateNotice';
 import type { SlateDiff } from '../shared/slateDiff';
 import { slateDocFromPath, slateExportName } from './slateDoc';
 import { copyText } from './clipboard';
@@ -293,6 +300,10 @@ interface State {
   slateLive: SlateLiveState;
   /** Slates of the current session, as the SLATE_TAB gallery lists them. */
   slates: SlateSummary[];
+  /** The session `slates` was read for, so the first read of a session creates nothing. */
+  slatesFor?: string;
+  /** A slate created moments ago, painted as new wherever it is listed. */
+  slatePulse?: string;
   /** Slates still streaming in, keyed by the transcript entry writing them. */
   liveSlates: LiveSlates;
   /** Origins granted per file path, so the live bar of a document tab survives a repaint. */
@@ -983,6 +994,8 @@ function startSessionDraft(): void {
   state.lastCwd = undefined;
   // Slate state belongs to the session that produced it, so the gallery goes with it.
   state.slates = [];
+  state.slatesFor = undefined;
+  state.slatePulse = undefined;
   state.slateError = undefined;
   state.liveSlates = {};
   applyLiveSlates(els.docPane, []);
@@ -1088,6 +1101,8 @@ async function openSession(sessionId: string): Promise<void> {
   // tiles of the session we just left must not survive the switch, or the gallery and the
   // Slates panel keep listing slates that the open session cannot reach.
   state.slates = [];
+  state.slatesFor = undefined;
+  state.slatePulse = undefined;
   state.slateError = undefined;
   state.liveSlates = {};
   applyLiveSlates(els.docPane, []);
@@ -1126,19 +1141,84 @@ async function diffSlate(id: string, from: number, to: number): Promise<SlateDif
   return api.invoke('slate.diff', { id, from, to, sessionId });
 }
 
+/** The pending end of the created-slate highlight. */
+let slatePulseTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Say that a slate was created and mark it wherever it is listed. Creation is measured here,
+ * not on the `slate.update` event: that event also fires for every later version of a slate.
+ */
+function announceCreatedSlates(created: SlateSummary[]): void {
+  const newest = created[created.length - 1];
+  if (!newest) return;
+  pulseSlate(newest.id);
+  const notice = slateCreatedNotice(created);
+  if (!notice) return;
+  notify({
+    ...notice,
+    timeout: SLATE_NOTICE_MS,
+    action: { label: 'Show', run: () => revealSlate(newest.id) },
+  });
+}
+
+/** Take the user to the slate: the gallery tab, scrolled to the tile that is still lit. */
+function revealSlate(id: string): void {
+  openGalleryTab();
+  pulseSlate(id);
+  for (const tile of document.querySelectorAll<HTMLElement>('.slate-tile')) {
+    if (tile.dataset.slateId === id) {
+      tile.scrollIntoView({ block: 'nearest' });
+      break;
+    }
+  }
+}
+
+/** Highlight one slate for a few seconds; the timer drops it even if nothing re-renders. */
+function pulseSlate(id: string): void {
+  state.slatePulse = id;
+  if (slatePulseTimer !== undefined) clearTimeout(slatePulseTimer);
+  slatePulseTimer = setTimeout(() => {
+    slatePulseTimer = undefined;
+    state.slatePulse = undefined;
+    applySlatePulse();
+  }, SLATE_PULSE_MS);
+  applySlatePulse();
+}
+
+/**
+ * Paint the highlight after a render. The class sits on nodes the renderer rebuilds, so every
+ * render that can replace a slate row or tile has to ask for it again. Slate tiles and the
+ * sidebar rows both carry `data-slate-id`, so one pass covers the pane on screen and the one
+ * that is not.
+ */
+function applySlatePulse(): void {
+  const id = state.slatePulse;
+  for (const node of document.querySelectorAll<HTMLElement>('[data-slate-id]')) {
+    node.classList.toggle('slate-new', id !== undefined && node.dataset.slateId === id);
+  }
+}
+
 /**
  * The gallery lists what the store holds right now rather than accumulating events: a
  * slate created before this window opened has to appear too.
+ *
+ * `announce` is off for a refresh the user caused themselves — a promotion already says
+ * what it did in the hint line, and a notice on top of it would be the second time.
  */
-async function loadSlates(sessionId: string): Promise<void> {
+async function loadSlates(sessionId: string, announce = true): Promise<void> {
   try {
     const { slates } = await api.invoke('slate.list', { sessionId });
     if (state.current?.id !== sessionId) return;
+    // A session read for the first time lists what it already holds: nothing was created.
+    const created = state.slatesFor === sessionId ? createdSlates(state.slates, slates) : [];
     state.slates = slates;
+    state.slatesFor = sessionId;
     state.slateError = undefined;
+    if (announce && created.length > 0) announceCreatedSlates(created);
   } catch (error) {
     if (state.current?.id !== sessionId) return;
     state.slates = [];
+    state.slatesFor = undefined;
     state.slateError = (error as Error).message;
   }
   renderMainArea();
@@ -1182,7 +1262,7 @@ async function promoteSlate(id: string, version: number): Promise<void> {
     setHint(
       `Promoted ${title} to a workspace app (${promoted.slate.id}) — every session can open it.`,
     );
-    await loadSlates(sessionId);
+    await loadSlates(sessionId, false);
     renderPanels();
     renderMainArea();
   } catch (error) {
@@ -2767,6 +2847,7 @@ function renderPanels(): void {
     renderSlates(host, state.slates, state.slateError, { ...callbacks, ...explorerCallbacks });
   }
   else renderActivity(host, state.audit, callbacks);
+  applySlatePulse();
 }
 
 /**
@@ -3312,6 +3393,7 @@ function renderMainArea(): void {
     // off for the dock, so a single setting governs both strips.
     middleClickClosesTabs: state.config?.browser?.middleClickClosesTabs !== false,
   });
+  applySlatePulse();
 }
 
 /**

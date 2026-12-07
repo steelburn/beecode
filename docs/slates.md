@@ -777,8 +777,26 @@ contract has exactly one implementation.
 | `mainArea.ts` | gallery pane for `SLATE_TAB` (`renderStrip` already special-cases the two singletons) and the `slate.update` subscription |
 | `panels.ts` | Slates section with a version picker |
 | `slateGallery.ts` | new — the gallery pane: list, version picker, promote/download. Individual slate docs need no renderer: a version file keeps its real extension (`002-<slug>.csv`), so `mountFileView` + `viewerKind()` open it |
+| `slateNotice.ts`, `notification.ts` | new — creation detection (`createdSlates`, the difference between two listings of one session) and the corner notice (`notify()`); `main.ts` paints the new slate through `applySlatePulse()` after every render that could replace a row or a tile |
 | `fileView.ts` | **no change** — `viewerKind()` (`:89`) maps the version file by extension, so `markdown`/`html`/`csv`/`log`/`image` slates all resolve, and the Code ⇄ Preview toggle is the existing `view: 'source'` option gated by `hasSourceView()` (`:96`). See *Resolved during review* |
 | transcript | one compact card per slate — `Slate · sales-summary.md · v3 · Open` — so the chat stays readable |
+
+### A created slate says so
+
+`slate.update` is not a creation event: it fires for every later version too. So the renderer
+never announces from the event. `loadSlates` — the one funnel every refresh goes through —
+keeps `state.slatesFor` to know that it is reading a session it has read before, and compares
+the listing it holds with the one it just read: `createdSlates()` returns the ids it had not
+seen, the newest of them is highlighted, and the batch produces one notice (named when it is
+a single slate, counted when it is several).
+
+Two cues, one lifetime each. The notice is a card in `.notices` at the bottom right: out of
+the flow, never focused, dismissed on its own after `SLATE_NOTICE_MS`, with a *Show* action
+that opens the gallery tab and scrolls the tile into view. The highlight is `state.slatePulse`,
+one class on the `[data-slate-id]` node — gallery tile and sidebar row both carry it — repainted
+after every render (the class lives on nodes the renderer rebuilds) and dropped after
+`SLATE_PULSE_MS`, when `pulseSlate()`'s timer fires. A highlight the user already passed is a
+stale cue, so it does not survive a switch to another session either.
 
 ### Version and tab coherence
 

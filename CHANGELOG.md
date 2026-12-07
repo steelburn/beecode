@@ -10,6 +10,13 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **A created slate announces itself and is lit up where it is listed.** `slate.update` fires
+  for a new version of an existing slate as well as for a new one, so the renderer compares the
+  `slate.list` reading it already holds against the one it just read and only a genuinely new
+  id is announced: a corner notice naming the kind and the slate, with a *Show* action that
+  opens the gallery at it, and a five-second pulse on the tile and on the sidebar row (both
+  carry `data-slate-id`, so one class reaches whichever is on screen). The first reading of a
+  session announces nothing — those slates predate the window.
 - **The gallery's card has an Installed pane.** `Browse` reads the catalog; `Installed` answers
   what that catalog has actually put on this machine — every MCP server with its transport, tool
   count and connection state, and every `SKILL.md` folder with its source and path. Both lists
