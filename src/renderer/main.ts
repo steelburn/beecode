@@ -536,6 +536,7 @@ async function boot(): Promise<void> {
         state.slateLive = { visible: false };
         renderMainArea();
       },
+      annotateSlateLive: (enabled) => api.slateLive.annotate(enabled),
       close: closeDocTab,
       closeGallery: closeGalleryTab,
       setView: setDocTabView,
@@ -586,6 +587,12 @@ async function boot(): Promise<void> {
   // First run after an install or an update: say what changed since the version this app last
   // ran. The main process decides whether there is anything to announce, and marks it seen.
   void announceWhatsNew();
+
+  // The same gesture on a running slate page: the crop lands in the composer beside a browser
+  // mark, so the two are one kind of message.
+  api.slateLive.onAnnotation((event) => {
+    if (event.kind === 'ready') addMarks(event.annotations);
+  });
 
   // A marked area of the internal browser becomes the next prompt: its comment goes into the
   // composer and its crop rides along as an image part.

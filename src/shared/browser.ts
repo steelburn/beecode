@@ -16,7 +16,7 @@
  */
 
 /** Everything the agent can ask the internal browser to do. */
-import type { BrowserAnnotation } from './browserAnnotation';
+import type { AnnotationEvent, BrowserAnnotation } from './browserAnnotation';
 
 export type BrowserAction =
   | 'open'
@@ -403,9 +403,7 @@ export interface BrowserPanelApi {
  * What the dock learns about a mark: the areas arrived — one event for the whole send, in the
  * order the user drew them — or nothing came back at all.
  */
-export type BrowserAnnotationEvent =
-  | { kind: 'ready'; annotations: BrowserAnnotation[] }
-  | { kind: 'ended' };
+export type BrowserAnnotationEvent = AnnotationEvent;
 
 /* ------------------------------------------------------------ workspace switch */
 

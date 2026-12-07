@@ -48,11 +48,8 @@ import { OFFSCREEN_ORIGIN, OFFSCREEN_SIZE, SURFACE_ACTIONS, surfaceTarget } from
 import type { BrowserConfig } from '../../shared/protocol';
 import { agentBootstrapSource, AGENT_WORLD_ID } from './agentScript';
 import { annotateSource, cancelAnnotateSource } from './annotator';
-import { ANNOTATION_MAX_MARKS } from '../../shared/browserAnnotation';
-import type { AnnotationDraft, BrowserAnnotation } from '../../shared/browserAnnotation';
-import type { PromptImage } from '../../shared/promptImages';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import type { AnnotationDraft } from '../../shared/browserAnnotation';
+import { cropMarks } from './annotationShots';
 import { browserSession, isAllowedNavigation } from './session';
 import { workspaceKey, workspaceLabel } from './workspaceScope';
 import { tabMenuItems, type TabMenuCommand } from './tabMenu';
@@ -1302,61 +1299,16 @@ export class BrowserHost {
   ): Promise<BrowserAnnotationEvent> {
     if (!draft.ok) return { kind: 'ended' };
     const contents = tab.view.webContents;
-    // The drag is in page CSS pixels; capturePage wants device-independent pixels of the
-    // view, and those differ by the page zoom factor.
-    const zoom = contents.getZoomFactor() || 1;
-    const at = new Date().toISOString();
-    const annotations: BrowserAnnotation[] = [];
-    for (const mark of draft.marks.slice(0, ANNOTATION_MAX_MARKS)) {
-      let image: PromptImage | undefined;
-      let stored: string | undefined;
-      try {
-        const shot = await contents.capturePage({
-          x: Math.round(mark.rect.x * zoom),
-          y: Math.round(mark.rect.y * zoom),
-          width: Math.max(1, Math.round(mark.rect.width * zoom)),
-          height: Math.max(1, Math.round(mark.rect.height * zoom)),
-        });
-        const png = shot.toPNG();
-        if (!png.length) throw new Error('the page produced an empty crop');
-        image = { mime: 'image/png', data: png.toString('base64') };
-        stored = this.storeAnnotationShot(png);
-      } catch (error) {
-        // The words still carry the point; a text-only mark beats a lost one.
-        this.opts.log?.('warn', `[browser] annotation crop failed: ${messageOf(error)}`);
-      }
-      annotations.push({
-        image,
-        path: stored,
-        comment: mark.comment,
-        url: draft.url,
-        title: draft.title,
-        rect: mark.rect,
-        at,
-      });
-      this.opts.log?.(
-        'info',
-        `[browser] marked ${mark.rect.width}x${mark.rect.height} on ${draft.url}`,
-      );
-    }
+    const annotations = await cropMarks(contents, draft, {
+      // The drag is in page CSS pixels; capturePage wants device-independent pixels of the
+      // view, and those differ by the page zoom factor.
+      zoom: contents.getZoomFactor() || 1,
+      origin: 'browser',
+      ...(this.opts.log ? { log: this.opts.log } : {}),
+    });
     // The page kept the overlay up so the badges would be in the crops; take it down now.
     void this.run(tab, cancelAnnotateSource()).catch(() => undefined);
     return annotations.length ? { kind: 'ready', annotations } : { kind: 'ended' };
-  }
-
-  /** Keep the crop on disk so the chip row and the file tools can point at one real file. */
-  private storeAnnotationShot(png: Buffer): string | undefined {
-    try {
-      const dir = join(app.getPath('temp'), 'beecode-annotations');
-      mkdirSync(dir, { recursive: true });
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const file = join(dir, `annotation-${stamp}.png`);
-      writeFileSync(file, png);
-      return file;
-    } catch (error) {
-      this.opts.log?.('warn', `[browser] could not store the annotation crop: ${messageOf(error)}`);
-      return undefined;
-    }
   }
 
 

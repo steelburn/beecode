@@ -115,6 +115,18 @@ offered for a plain workspace `.html` file — see the next section.
   the kind that most needs its scripts — the only kind that could not run. What it may reach is
   the CSP baked into the response, so an empty allowlist means the code runs and every
   connection is refused.
+* **The page can be marked, like the internal browser's.** A *mark* button appears in the bar
+  while the page runs: drag a rectangle, type what is wrong with it, *Add another* for the next
+  one, *Send N areas* to report the set. The overlay is the browser dock's own script
+  (`src/main/browser/annotator.ts`), evaluated in an isolated world, so a slate's scripts — which
+  run in the main world — can neither see it nor restyle it. `slate.live` grew the `annotate`
+  command and `annotating` in the published state, so the button follows the page itself: Esc
+  inside the page ends the mark and the host says so. Crops come from `capturePage` through
+  `cropMarks` (`src/main/browser/annotationShots.ts`), the same helper the browser host uses,
+  and land in the composer as numbered thumbnails. A mark belongs to the view it was drawn on, so
+  `hide`, a new `show`/`showFile` and a navigation all end it — the last of those because a
+  navigation never settles the page-side promise, which is why the host watches
+  `did-start-navigation` rather than waiting.
 
 ## A plain workspace file gets the same page
 

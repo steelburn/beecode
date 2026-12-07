@@ -18,7 +18,14 @@
  */
 
 import { createHash } from 'node:crypto';
-import { protocol, session, WebContentsView, type BrowserWindow, type Session } from 'electron';
+import {
+  protocol,
+  session,
+  WebContentsView,
+  type BrowserWindow,
+  type Session,
+  type WebContents,
+} from 'electron';
 import {
   SLATE_LIVE_FILE_SESSION,
   SLATE_LIVE_FILE_VERSION,
@@ -39,6 +46,17 @@ import {
 } from '../../shared/slateSandbox';
 import { SLATE_SUBMIT_LIMITS, type SlateSubmission, type SlateSubmitError, type SlateSubmitSchema } from '../../shared/slateSubmit';
 import { attachStage, detachStage, stageCovered, stageRect } from '../nativeStage';
+import { annotateSource, cancelAnnotateSource } from '../browser/annotator';
+import { cropMarks } from '../browser/annotationShots';
+import type { AnnotationDraft, AnnotationEvent } from '../../shared/browserAnnotation';
+
+/**
+ * The isolated world the annotator runs in.
+ *
+ * A slate's own scripts run in the main world, so they can neither reach the overlay nor restyle
+ * it: the marking UI is invisible to the page being marked, exactly as it is in the browser dock.
+ */
+const SLATE_ANNOTATE_WORLD_ID = 1004;
 
 export interface SlateLiveHostDeps {
   /** Read one version through the service — never from disk. */
@@ -51,6 +69,13 @@ export interface SlateLiveHostDeps {
   getWindow(): BrowserWindow | null;
   /** Called after every state change so the renderer can follow it. */
   onState?(state: SlateLiveState): void;
+  /**
+   * A finished mark: the areas the user drew on the live page, with their crops, or `ended` when
+   * the mark went away without one. The same shape the browser dock gets.
+   */
+  onAnnotation?(event: AnnotationEvent): void;
+  /** Something worth knowing that the user should not have to guess about. */
+  log?(level: 'info' | 'warn' | 'error', message: string): void;
   /**
    * Hand one form post to the sink. It goes through the service, so the store stays the
    * only thing that decides where a slate lives and which version is current.
@@ -92,6 +117,8 @@ export class SlateLiveHost {
   private covered = false;
   private bounds: SlateLiveBounds = { x: 0, y: 0, width: 1, height: 1 };
   private state: SlateLiveState = { visible: false };
+  /** The mark in progress, so a teardown can end it instead of leaving it hanging. */
+  private annotation: { cancel(): void } | null = null;
   /** Partitions already hardened — `setPermissionRequestHandler` is per session, once. */
   private readonly hardened = new Set<string>();
 
@@ -252,12 +279,17 @@ export class SlateLiveHost {
       case 'bounds':
         this.setBounds(command.bounds);
         return this.getState();
+      case 'annotate':
+        this.setAnnotation(command.enabled);
+        return this.getState();
       case 'hide':
         return this.hide();
     }
   }
 
   async show(command: Extract<SlateLiveCommand, { kind: 'show' }>): Promise<SlateLiveState> {
+    // A mark is drawn on one page: loading another replaces what the user was pointing at.
+    this.cancelAnnotation();
     this.bounds = normaliseBounds(command.bounds);
     const target = { sessionId: command.sessionId, id: command.id };
 
@@ -328,6 +360,7 @@ export class SlateLiveHost {
   private async showFile(
     command: Extract<SlateLiveCommand, { kind: 'showFile' }>,
   ): Promise<SlateLiveState> {
+    this.cancelAnnotation();
     this.bounds = normaliseBounds(command.bounds);
     const text = command.text;
     const id = slateFileLiveId(command.path, text);
@@ -372,6 +405,7 @@ export class SlateLiveHost {
   }
 
   hide(): SlateLiveState {
+    this.cancelAnnotation();
     this.detach();
     this.covered = false;
     this.hosted = null;
@@ -422,6 +456,142 @@ export class SlateLiveHost {
     this.state = { visible: false, slateId, error };
     this.publish();
     return this.getState();
+  }
+
+  /* ---------------------------------------------------------------- annotations */
+
+  /**
+   * Marked-area feedback on the live page.
+   *
+   * A live slate is a page the user is looking at, so "this number is wrong" is worth pointing
+   * at here exactly as it is in the internal browser. The page script is the browser dock's own,
+   * injected into an isolated world; the crops come back through `onAnnotation`.
+   *
+   * `annotating` lives in the published state so the bar's button follows the page itself: an Esc
+   * inside the page ends the mark, and the host says so.
+   */
+  private setAnnotation(enabled: boolean): void {
+    if (!enabled) {
+      const running = this.annotation !== null;
+      this.cancelAnnotation();
+      if (running) return; // the pending run reports its own `ended`
+      this.setAnnotating(false);
+      this.deps.onAnnotation?.({ kind: 'ended' });
+      return;
+    }
+    this.cancelAnnotation();
+    const view = this.view;
+    if (!view || view.webContents.isDestroyed() || !this.attached || !this.state.visible) {
+      // Nothing on screen to mark: answer at once rather than arming a button over nothing.
+      this.deps.onAnnotation?.({ kind: 'ended' });
+      return;
+    }
+    this.setAnnotating(true);
+    void this.runAnnotation(view.webContents)
+      .then((event) => {
+        this.setAnnotating(false);
+        this.deps.onAnnotation?.(event);
+      })
+      .catch(() => {
+        this.setAnnotating(false);
+        this.deps.onAnnotation?.({ kind: 'ended' });
+      });
+  }
+
+  /** Drop the overlay and let the pending run answer. Safe to call when nothing is armed. */
+  private cancelAnnotation(): void {
+    const running = this.annotation;
+    this.annotation = null;
+    if (!running) return;
+    running.cancel();
+  }
+
+  /**
+   * Run one mark to its end. Never rejects: a lost overlay is an event, not an error.
+   */
+  private runAnnotation(contents: WebContents): Promise<AnnotationEvent> {
+    return new Promise<AnnotationEvent>((resolve) => {
+      let settled = false;
+      const finish = (event: AnnotationEvent): void => {
+        if (settled) return;
+        settled = true;
+        contents.off('did-start-navigation', onNavigate);
+        if (this.annotation === runner) this.annotation = null;
+        resolve(event);
+      };
+      // A page that navigates out from under the drag destroys the overlay mid-await and the
+      // evaluation never settles: treat that as an abandoned mark rather than a pending one.
+      const onNavigate = (): void => finish({ kind: 'ended' });
+      contents.on('did-start-navigation', onNavigate);
+      const runner = {
+        cancel: () => {
+          void this.runAnnotator(contents, cancelAnnotateSource()).catch(() => undefined);
+          finish({ kind: 'ended' });
+        },
+      };
+      this.annotation = runner;
+      void this.runAnnotator<AnnotationDraft>(contents, annotateSource())
+        .then((draft) => this.captureAnnotation(contents, draft))
+        .then(finish)
+        .catch((error) => {
+          this.deps.log?.('warn', `[slate] annotation failed: ${messageOf(error)}`);
+          finish({ kind: 'ended' });
+        });
+    });
+  }
+
+  /**
+   * Evaluate page-side annotation code in its own world.
+   *
+   * `body` is written as a function body — the page scripts `return` their result — so it goes
+   * inside a function rather than standing on its own. `userGesture` is on because the overlay
+   * reads a real drag and draws a text input, and a page with no bridge and no agent world gets
+   * its isolated world created here, once.
+   */
+  private async runAnnotator<T>(contents: WebContents, body: string): Promise<T> {
+    return (await contents.executeJavaScriptInIsolatedWorld(
+      SLATE_ANNOTATE_WORLD_ID,
+      [{ code: `(function(){${body}})();` }],
+      true,
+    )) as T;
+  }
+
+  /**
+   * Crop every marked area and turn the draft into one event.
+   *
+   * The page keeps its overlay up until this returns — dimming dropped, number badges kept — so
+   * every crop carries the number the prompt refers to. A failed crop still sends the comment.
+   */
+  private async captureAnnotation(
+    contents: WebContents,
+    draft: AnnotationDraft,
+  ): Promise<AnnotationEvent> {
+    if (!draft.ok) return { kind: 'ended' };
+    // A slate page rarely titles itself in a way a prompt can use, so name the surface when it
+    // does not: the model should know what it is looking at.
+    const marked = { ...draft, title: draft.title.trim() || this.annotationTitle() };
+    const annotations = await cropMarks(contents, marked, {
+      zoom: contents.getZoomFactor() || 1,
+      origin: 'slate',
+      ...(this.deps.log ? { log: this.deps.log } : {}),
+    });
+    // The overlay was kept for the crops; take it down now.
+    void this.runAnnotator(contents, cancelAnnotateSource()).catch(() => undefined);
+    return annotations.length ? { kind: 'ready', annotations } : { kind: 'ended' };
+  }
+
+  /** What to call the page in the prompt when it does not title itself. */
+  private annotationTitle(): string {
+    const state = this.state;
+    if (state.filePath) return state.filePath.split(/[\\/]/).pop() ?? state.filePath;
+    if (state.slateId) return `slate ${state.slateId} v${state.version}`;
+    return state.url ?? '';
+  }
+
+  private setAnnotating(annotating: boolean): void {
+    if ((this.state.annotating ?? false) === annotating) return;
+    this.state = { ...this.state, annotating };
+    this.publish();
   }
 
   private publish(): void {

@@ -7,6 +7,7 @@ import type {
   ServiceStatusPayload,
 } from '../shared/bridge';
 import type { TerminalState } from '../shared/terminal';
+import type { AnnotationEvent } from '../shared/browserAnnotation';
 import type { SlateLiveState } from '../shared/slateSandbox';
 import type { UpdateDownloadState, UpdateStatus } from '../shared/update';
 import type { RpcMethod, RpcRequests, ServiceEvent } from '../shared/protocol';
@@ -110,10 +111,20 @@ const bridge: BeeCodeBridge = {
 
     hide: () => ipcRenderer.send('beecode:slate-live', { kind: 'hide' }),
 
+    // Mark an area of the live page and say what is wrong with it; the crops come back on
+    // `onAnnotation`, never as a return value.
+    annotate: (enabled) => ipcRenderer.send('beecode:slate-live', { kind: 'annotate', enabled }),
+
     onState: (listener: (state: SlateLiveState) => void) => {
       const handler = (_e: unknown, state: SlateLiveState) => listener(state);
       ipcRenderer.on('beecode:slate-live-state', handler);
       return () => ipcRenderer.removeListener('beecode:slate-live-state', handler);
+    },
+
+    onAnnotation: (listener: (event: AnnotationEvent) => void) => {
+      const handler = (_e: unknown, event: AnnotationEvent) => listener(event);
+      ipcRenderer.on('beecode:slate-live-annotation', handler);
+      return () => ipcRenderer.removeListener('beecode:slate-live-annotation', handler);
     },
   },
 

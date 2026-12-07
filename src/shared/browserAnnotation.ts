@@ -1,5 +1,6 @@
 /**
- * Marked-area feedback for the internal browser.
+ * Marked-area feedback for the pages beeCode shows: the internal browser and the live slate
+ * stage.
  *
  * The user drags a rectangle over the page, writes what is wrong with it, and the crop plus
  * the comment go to the model as one user message — the same loop as pointing at a screen
@@ -63,6 +64,19 @@ export interface BrowserAnnotation {
 }
 
 /**
+ * What a surface reports about a mark: the areas arrived — one event for the whole send, in the
+ * order the user drew them — or nothing came back at all. `ended` is also what a host says when
+ * a mark was armed and then torn down (Esc, a navigation, the page going away), so the button
+ * that armed it drops its state instead of waiting forever.
+ *
+ * Both surfaces share this: the internal browser reports it to the dock, the live slate stage to
+ * its own bar.
+ */
+export type AnnotationEvent =
+  | { kind: 'ready'; annotations: BrowserAnnotation[] }
+  | { kind: 'ended' };
+
+/**
  * The rectangle between two drag points, in viewport CSS pixels.
  *
  * Coordinates are clamped to the viewport when it is known, because a drag that ends past
@@ -86,6 +100,23 @@ export function normalizeAnnotationRect(
   const height = Math.round(Math.min(bottom, maxHeight) - y);
   if (width < ANNOTATION_MIN_SIZE || height < ANNOTATION_MIN_SIZE) return undefined;
   return { x, y, width, height };
+}
+
+/**
+ * The rectangle `capturePage` should take for a mark.
+ *
+ * A drag is in page CSS pixels; `capturePage` wants device-independent pixels of the view, and
+ * those differ by the page zoom factor. Never smaller than one pixel, because Electron refuses
+ * an empty crop outright.
+ */
+export function annotationCropRect(rect: AnnotationRect, zoom: number): AnnotationRect {
+  const scale = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  return {
+    x: Math.round(rect.x * scale),
+    y: Math.round(rect.y * scale),
+    width: Math.max(1, Math.round(rect.width * scale)),
+    height: Math.max(1, Math.round(rect.height * scale)),
+  };
 }
 
 /**

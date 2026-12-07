@@ -70,6 +70,11 @@ diffSlate(id: string, from: number, to: number): Promise<SlateDiff>;
   runFileLive(path: string, text: string, origins: string[], bounds: SlateLiveBounds): void;
   boundsSlateLive(bounds: SlateLiveBounds): void;
   stopSlateLive(): void;
+  /**
+   * Mark an area of the page running over this tab and comment on it. The crop lands in the
+   * composer through the same path a browser mark takes.
+   */
+  annotateSlateLive(enabled: boolean): void;
   /** Promote a draft slate into an app of the workspace. */
   promoteSlate(id: string, version: number): void;
   /** Write one slate version into a deployable archive. */
@@ -549,6 +554,21 @@ function docLiveBar(
       .catch(() => undefined);
   });
 
+  // Marking the page: the same gesture as the browser dock, landing in the composer the same
+  // way. Only a page that is actually running has something worth marking.
+  const annotating = running && liveView?.annotating === true;
+  const mark = running
+    ? h('button', {
+        type: 'button',
+        class: `btn ghost small doc-live-mark${annotating ? ' active' : ''}`,
+        text: annotating ? 'marking' : 'mark',
+        title: annotating
+          ? 'Stop marking — Esc inside the page does the same'
+          : 'Mark an area of this page and tell the agent what is wrong with it',
+        on: { click: () => handlers.annotateSlateLive(!annotating) },
+      })
+    : undefined;
+
   return h(
     'div',
     { class: `doc-live-bar${running ? ' running' : ''}` },
@@ -575,7 +595,7 @@ function docLiveBar(
             : "This page builds its content with JavaScript, which the inert preview strips. Run it live to see it.",
     }),
     origins,
-    h('div', { class: 'doc-live-actions' }, run),
+    h('div', { class: 'doc-live-actions' }, run, ...(mark ? [mark] : [])),
   );
 }
 

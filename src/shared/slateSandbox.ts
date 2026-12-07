@@ -218,6 +218,11 @@ export type SlateLiveCommand =
       bounds: SlateLiveBounds;
     }
   | { kind: 'bounds'; bounds: SlateLiveBounds }
+  /**
+   * Mark an area of the live page and comment on it. The host puts the page into annotation
+   * mode; the result arrives on `onAnnotation`, never as a return value.
+   */
+  | { kind: 'annotate'; enabled: boolean }
   | { kind: 'hide' };
 
 /** One version, read through the service, ready to serve. */
@@ -249,6 +254,11 @@ export interface SlateLiveState {
   /** Set when the page came from a plain file rather than a slate version. */
   filePath?: string;
   error?: string;
+  /**
+   * The user is marking areas of the page right now. It lives in the state so the bar's button
+   * can follow the page itself: Esc inside the page ends the mark, and the host publishes that.
+   */
+  annotating?: boolean;
 }
 
 export function isSlateOriginAllowed(raw: string, origins: readonly string[]): boolean {

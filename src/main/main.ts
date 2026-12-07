@@ -184,6 +184,16 @@ async function bootstrap(): Promise<void> {
       const win = mainWindow;
       if (win && !win.isDestroyed()) win.webContents.send('beecode:slate-live-state', state);
     },
+    // Marked-area feedback: the same landing as the browser dock, so the renderer turns both
+    // into one message with the crops attached.
+    onAnnotation: (event) => {
+      const win = mainWindow;
+      if (win && !win.isDestroyed()) win.webContents.send('beecode:slate-live-annotation', event);
+    },
+    log: (level, message) => {
+      const line = level === 'info' ? console.log : level === 'warn' ? console.warn : console.error;
+      line(message);
+    },
   });
   serveSlateLive(slateLiveHost);
 

@@ -27,6 +27,20 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   as image parts as well as the paths (new `PromptArgs.images`), which is what lets a vision
   model answer about regions without spending a file-read round trip on them.
 
+- **A live slate page takes marks as well.** The dock's *mark* now sits on the bar above a
+  running slate — and above a plain `.html` file run live — so a page that renders in its own
+  tab can be pointed at exactly like one in the internal browser: drag, comment, *Add another*,
+  *Send N areas*, and the crops land in the composer as numbered thumbnails. It is the same page
+  script in an isolated world, so a slate's own scripts (which run in the main world) can neither
+  see the overlay nor restyle it, and *Esc* inside the page ends the mark with the bar following
+  through `annotating`. Three things differ from the dock: the page source is a function body and
+  has to be evaluated inside one; a mark has no agent tab to hang from, so it is armed against
+  the host's own view and ended by `hide`, a new `show`/`showFile` or the view going away; and a
+  navigation never settles the page-side promise at all, so the host listens for
+  `did-start-navigation` instead of waiting on it. The crop loop is now `cropMarks` in
+  `src/main/browser/annotationShots.ts`, shared by both hosts, with the zoom correction covered
+  by its own test.
+
 - **A created slate announces itself and is lit up where it is listed.** `slate.update` fires
   for a new version of an existing slate as well as for a new one, so the renderer compares the
   `slate.list` reading it already holds against the one it just read and only a genuinely new

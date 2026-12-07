@@ -1,3 +1,4 @@
+import type { AnnotationEvent } from './browserAnnotation';
 import type { BrowserPanelApi } from './browser';
 import type { SlateLiveBounds, SlateLiveState } from './slateSandbox';
 import type { TerminalApi } from './terminal';
@@ -205,7 +206,13 @@ export interface SlateLiveApi {
   }): void;
   setBounds(bounds: SlateLiveBounds): void;
   hide(): void;
+  /**
+   * Put the live page into annotation mode: the user drags rectangles over it and says what is
+   * wrong with each. The crops arrive on `onAnnotation`, never as a return value.
+   */
+  annotate(enabled: boolean): void;
   onState(listener: (state: SlateLiveState) => void): () => void;
+  onAnnotation(listener: (event: AnnotationEvent) => void): () => void;
 }
 
 export interface UpdateApi {

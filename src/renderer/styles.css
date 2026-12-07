@@ -1934,6 +1934,9 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
   align-items: center;
   gap: 8px;
 }
+/* Marking a live page: the button reads the host state, so an Esc inside the page turns it
+   back off without the click that started it. */
+.doc-live-mark.active { border-color: var(--accent); color: var(--accent); }
 .doc-rendered { max-width: 900px; }
 
 /* A rendered document follows the app's colour scheme: the tokens below are derived
