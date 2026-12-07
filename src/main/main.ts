@@ -1396,10 +1396,62 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
               ).find((b) => (b.textContent || "").trim() === "Reload"),
             ),
           };
+          // Measured, not eyeballed: the card must fill the pane it was opened into, and the
+          // list itself must be the scroller. Read-only — toggling layout here would leave the
+          // stored column and split state changed for every probe that runs after this one.
+          const box = (sel) => {
+            const el = document.querySelector(sel);
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return {
+              left: Math.round(r.left), right: Math.round(r.right),
+              top: Math.round(r.top), bottom: Math.round(r.bottom),
+              w: Math.round(r.width), h: Math.round(r.height),
+              clientH: el.clientHeight, scrollH: el.scrollHeight,
+              clientW: el.clientWidth, scrollW: el.scrollWidth,
+            };
+          };
+          const hitAt = (x, y) => {
+            const el = document.elementFromPoint(x, y);
+            if (!el) return null;
+            const cn = el.className;
+            return typeof cn === "string" ? cn || el.tagName : el.tagName;
+          };
+          const resultsEl = document.querySelector(".gallery-results");
+          const laneEl = document.querySelector(".gallery-installed");
+          const laneRect = laneEl?.getBoundingClientRect();
+          const topRect = document.querySelector(".topbar")?.getBoundingClientRect();
+          installedView.geometry = {
+            app: document.querySelector(".app")?.className,
+            window: { w: window.innerWidth, h: window.innerHeight },
+            pane: box("#doc-pane"),
+            card: box(".gallery-card"),
+            browse: box(".gallery-browse"),
+            installed: box(".gallery-installed"),
+            results: box(".gallery-results"),
+            resultsMaxHeight: resultsEl ? window.getComputedStyle(resultsEl).maxHeight : null,
+            resultsHasTail: Boolean(resultsEl?.nextElementSibling),
+            strip: box(".col-reveal:not([hidden])"),
+            panel: box(".panel"),
+            laneHit: laneRect ? hitAt(Math.round(laneRect.right - 6), Math.round(laneRect.top + laneRect.height / 2)) : null,
+            // The scrollbar lane itself: the outermost 2px of the scroller, which is where a
+            // column resizer straddling the boundary would steal the drag.
+            scrollbarHit: laneRect ? hitAt(Math.round(laneRect.right - 2), Math.round(laneRect.top + laneRect.height / 2)) : null,
+            railEdgeHit: (() => {
+              const railEl = document.querySelector(".rail");
+              const paneEl = document.querySelector("#doc-pane");
+              if (!railEl || !paneEl) return null;
+              const railR = railEl.getBoundingClientRect();
+              const paneR = paneEl.getBoundingClientRect();
+              return hitAt(Math.round((railR.right + paneR.left) / 2), Math.round(paneR.top + 20));
+            })(),
+            gearHit: topRect ? hitAt(Math.round(topRect.right - 26), Math.round(topRect.top + 26)) : null,
+          };
           // Back to Browse, so the capture and the chat step below see the default pane.
           tabButton("Browse")?.click();
-          await sleep(150);
+          await sleep(200);
           installedView.backToBrowse = tabOn("Browse");
+          installedView.browse = { results: box(".gallery-results"), card: box(".gallery-card") };
           // Back to chat: the tab stays in the strip, the panel stays out of the way.
           document.querySelector('.view-tab[data-tab="chat"] .view-tab-label')?.click();
           await sleep(200);

@@ -47,6 +47,11 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- The side panel's resize grip no longer sits on top of the column beside it: a grip is a 10px
+  strip on the column boundary, so half of the neighbouring list's scrollbar answered the drag
+  instead of the scroll. Each grip now lives inside the column it resizes.
+- Both side columns collapsed at once left the collapsed rail's 240px track behind — a dead
+  strip beside the workspace. The pair now has its own grid rule.
 - **The workspace path sits under the session title.** `#workspace-btn` is a button inside the
   header's title column, and a button child is stretched across that column while centring what
   it holds — the folder row therefore floated into the middle of the header and its click target

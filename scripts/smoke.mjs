@@ -345,6 +345,27 @@ if (!galleryOk) console.error(`[smoke] gallery tab check failed: ${JSON.stringif
 // The card's second tab answers "what is already installed": the Installed pane lists the MCP
 // servers and skills the service reports, and going back to Browse restores the catalog.
 const installedView = gallery.installed ?? {};
+// Measured, not eyeballed: the gallery card fills the pane it was opened into, the list is the
+// scroller rather than a capped box, and the side panel does not sit on top of that scrollbar
+// or of the top-bar controls beside it.
+const galleryGeo = installedView.geometry ?? {};
+const panelCovers = (hit) => typeof hit === "string" && /^panel/.test(hit);
+const near = (a, b) => typeof a === "number" && typeof b === "number" && Math.abs(a - b) <= 1;
+const galleryFillOk =
+  Boolean(galleryGeo.pane && galleryGeo.card && galleryGeo.installed) &&
+  near(galleryGeo.card.bottom, galleryGeo.pane.bottom) &&
+  near(galleryGeo.installed.bottom, galleryGeo.pane.bottom) &&
+  galleryGeo.installed.scrollH > galleryGeo.installed.clientH &&
+  (galleryGeo.resultsMaxHeight === "none" || galleryGeo.resultsHasTail === true);
+const overGrip = (hit) => typeof hit === "string" && /resizer/.test(hit);
+const galleryCleanOk =
+  !panelCovers(galleryGeo.laneHit) &&
+  !panelCovers(galleryGeo.gearHit) &&
+  galleryGeo.panel?.left >= galleryGeo.pane?.right &&
+  !overGrip(galleryGeo.scrollbarHit) &&
+  galleryGeo.scrollbarHit !== null;
+if (!galleryFillOk) console.error(`[smoke] gallery fill check failed: ${JSON.stringify(galleryGeo)}`);
+if (!galleryCleanOk) console.error(`[smoke] gallery overlap check failed: ${JSON.stringify({ laneHit: galleryGeo.laneHit, gearHit: galleryGeo.gearHit, panel: galleryGeo.panel, pane: galleryGeo.pane })}`);
 const installedOk =
   installedView.tab === true &&
   installedView.on === true &&
@@ -804,6 +825,8 @@ const ok =
   knowledgeOk &&
   mainAreaOk &&
   galleryOk &&
+  galleryFillOk &&
+  galleryCleanOk &&
   installedOk &&
   workspaceRowOk &&
   browserTabOk &&
