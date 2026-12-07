@@ -8,6 +8,8 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
 ### Added
 
 - **The skill gallery is fed by a published snapshot and can be browsed by category.** The
@@ -45,6 +47,12 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   slate promoted from the workspace is listed for every session ahead of that session's
   drafts, so in a workspace that already held an app the probe asserted on the wrong slate
   and the check failed on data rather than on behaviour.
+- **The smoke report shows the gallery's real category names.** The dom probe is a template
+  literal handed to `executeJavaScript`, so a lone backslash in its regexes was eaten by the
+  template: `/\s+/g` reached the renderer as `/s+/g` and turned every "s" in a category name
+  into a space ("De ign & UI/UX", "DevOp  & Infra tructure"). The escapes are doubled now, so
+  the evidence a release is judged by reads like the screen.
+
 ## [0.1.9] - 2026-12-04
 
 ### Added

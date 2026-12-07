@@ -1138,11 +1138,11 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             listing: true,
             markdown:
               names.find((n) => n === 'beecode-smoke-preview.md') ||
-              names.find((n) => /\.(md|markdown)$/i.test(n)) ||
+              names.find((n) => /\\.(md|markdown)$/i.test(n)) ||
               null,
             html:
               names.find((n) => n === 'beecode-smoke-preview.html') ||
-              names.find((n) => /\.html?$/i.test(n)) ||
+              names.find((n) => /\\.html?$/i.test(n)) ||
               null,
           };
           if (out.markdown && pick(out.markdown)) {
@@ -1169,7 +1169,7 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
                 () =>
                   Array.from(document.querySelectorAll('.explorer-name')).some((n) => {
                     const text = n.textContent || '';
-                    return step.expect === '.html' ? /\.html?$/i.test(text) : text === step.expect;
+                    return step.expect === '.html' ? /\\.html?$/i.test(text) : text === step.expect;
                   }),
                 20000,
               );
@@ -1178,7 +1178,7 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             out.html =
               Array.from(document.querySelectorAll('.explorer-name'))
                 .map((n) => n.textContent || '')
-                .find((n) => /\.html?$/i.test(n)) || null;
+                .find((n) => /\\.html?$/i.test(n)) || null;
           }
           if (out.html && pick(out.html)) {
             // The rendered file lives in a shadow root, so the assertions look inside it;
@@ -1312,7 +1312,7 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           const search = document.querySelector('input[placeholder="search skills and MCP servers"]');
           const chips = () => Array.from(document.querySelectorAll(".gallery-chips .gallery-chip"));
           const names = () =>
-            chips().map((chip) => (chip.textContent || "").trim().replace(/\s+/g, " "));
+            chips().map((chip) => (chip.textContent || "").trim().replace(/\\s+/g, " "));
           // The card reads one bucket on mount: wait for it, then read the rows it painted. The
           // snapshot's index is megabytes, so the wait is generous — the bar covers the gap.
           let rows = 0;
