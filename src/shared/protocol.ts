@@ -680,6 +680,26 @@ export interface BeeCodeConfig {
   tools: ToolsConfig;
   /** Remote LLM access portal the key and endpoint are read from. */
   portal: LlmPortalConfig;
+  /**
+   * Where the Skill & MCP gallery comes from. Absent keeps the built-in default: the source
+   * sites are scraped while the app runs.
+   */
+  gallery?: GalleryConfig;
+}
+
+/**
+ * The Skill & MCP gallery source.
+ *
+ * `origin` points at an `ai-skill-gallery` snapshot — `npm run serve` from that repo locally, or
+ * the published one. A snapshot is one cached request against a finished catalog and a row opens
+ * without touching a third-party site. Scraping `agenticskills.io` and `skills.sh` while the app
+ * runs is the slow path: it is only a fallback now.
+ */
+export interface GalleryConfig {
+  /** Snapshot origin, `scheme://host[:port][/path]`. Empty means: scrape. */
+  origin: string;
+  /** Scrape the source sites when the snapshot cannot be read at all. */
+  scrapeFallback: boolean;
 }
 
 /* ------------------------------------------------------------ mcp & skills */
@@ -910,6 +930,44 @@ export interface GalleryListResult {
   fetchedAt: string;
   /** True when a refresh failed and the previous catalog is being served. */
   stale?: boolean;
+  error?: string;
+  /** The bucket these rows came from: `all` when the request named none. */
+  category?: string;
+  /** Every bucket the catalog publishes, so the card can paint its chips. */
+  categories?: GalleryCategory[];
+  /** Where this window starts, so the card can ask for the next one. */
+  offset?: number;
+}
+
+/**
+ * One browse bucket the snapshot publishes: the label of the chip and how much sits behind it.
+ * Counts are for the whole snapshot, not for a search result.
+ */
+export interface GalleryCategory {
+  id: string;
+  label: string;
+  items: number;
+  skills: number;
+  mcp: number;
+}
+
+/**
+ * A catalog read in flight. The card paints a bar from it, so the numbers are bytes where bytes
+ * are known and a step count where they are not (an install writes file after file).
+ */
+export interface GalleryProgress {
+  /** Which kind of download this is. */
+  phase: 'catalog' | 'install';
+  /** `manifest`, `categories`, `all`, a category id — or the entry id for an install. */
+  scope: string;
+  /** What the user is waiting for, in words. */
+  label: string;
+  received: number;
+  /** Absent when the length is not known up front. */
+  total?: number;
+  /** 0–100, when `total` is known. */
+  percent?: number;
+  done: boolean;
   error?: string;
 }
 
@@ -1280,7 +1338,17 @@ export interface RpcRequests {
   'skill.read': { params: { name: string; cwd?: string }; result: SkillReadResult };
   'skill.install': { params: SkillInstallInput; result: SkillInstallResult };
   'gallery.list': {
-    params: { query?: string; kind?: GalleryKind; source?: GallerySource; refresh?: boolean };
+    params: {
+      query?: string;
+      kind?: GalleryKind;
+      source?: GallerySource;
+      refresh?: boolean;
+      /** A category id from a previous response; `all` (or nothing) is the whole snapshot. */
+      category?: string;
+      /** How many rows to hand over. The card pages through a bucket with `offset`. */
+      offset?: number;
+      limit?: number;
+    };
     result: GalleryListResult;
   };
   'gallery.detail': { params: { id: string }; result: GalleryDetail };
@@ -1436,6 +1504,7 @@ export interface FsChange {
 
 export type ServiceEvent =
   | { type: 'session.snapshot'; payload: SessionSnapshot }
+  | { type: 'gallery.progress'; payload: GalleryProgress }
   | { type: 'fs.changed'; payload: FsChange }
   | { type: 'session.status'; payload: { sessionId: string; status: SessionStatus } }
   | { type: 'session.entry'; payload: { sessionId: string; entry: TranscriptEntry } }

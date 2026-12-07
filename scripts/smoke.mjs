@@ -108,8 +108,9 @@ const markdownOk =
 // and the scheduler live in the settings dialog and the terminal in the drawer, so a
 // regression that puts them back into the strip is caught here.
 const panelTabs = report.dom?.panelTabs ?? {};
-// The slate probe seeds one slate with two versions in the workspace: the RPC list and read
-// must agree with it, and the panel that lists slates must open.
+// The slate probe seeds one slate with two versions in the workspace and then picks *that*
+// slate out of the list by id. A workspace that already holds slate apps must not change the
+// outcome: every promoted slate is listed for every session, ahead of the drafts.
 const slates = report.dom?.slates ?? {};
 
 // A *live* slate is a real page: it must attach under its own allowlist on the slate scheme,
@@ -129,7 +130,7 @@ const liveSlateOk =
   typeof liveSlate.refused === 'string' &&
   liveSlate.refused.length > 0;
 const slatesOk =
-  slates.listed === 1 &&
+  slates.found === true &&
   slates.title === 'Smoke slate' &&
   slates.versions === 2 &&
   slates.current === 2 &&
@@ -320,20 +321,26 @@ const previewOk =
   preview.markdownSource === true &&
   htmlPreviewOk;
 
-// The Skills & MCP gallery is a main-area tab, not a panel: Settings points at it, the strip
-// offers it and the pane paints the catalog card with both catalogs on offer.
+// The Skills & MCP gallery is a main-area tab, not a panel: the top-bar icon offers it, the
+// strip holds it and the pane paints the catalog card. The card is fed by the ai-skill-gallery
+// snapshot, so what must hold is: one chip per category besides "All", a scrolling list of rows,
+// a progress bar the download reports into, and a chip that narrows the list to its category.
 const gallery = report.dom?.gallery ?? {};
 const galleryOk =
   gallery.opener === true &&
+  gallery.topbar === true &&
   gallery.tab === true &&
   gallery.label === 'Gallery' &&
   gallery.active === true &&
   gallery.card === true &&
   gallery.progress === true &&
-  (gallery.rows > 0 || gallery.failed === true) &&
-  Array.isArray(gallery.sources) &&
-  gallery.sources.includes('agenticskills.io') &&
-  gallery.sources.includes('skills.sh');
+  (gallery.failed === true ||
+    (gallery.rows > 0 &&
+      gallery.scrollable === true &&
+      Array.isArray(gallery.categories) &&
+      gallery.categories.length > 1 &&
+      gallery.categoryOn === true &&
+      gallery.categoryRows > 0));
 if (!galleryOk) console.error(`[smoke] gallery tab check failed: ${JSON.stringify(gallery)}`);
 // Main-area tabs: a rendered document opens in the column as a tab, and the browser tab
 // fills the column while the composer stays clear underneath. The document's own live bar is present for that page — with a Run

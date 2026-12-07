@@ -900,17 +900,21 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
               const cfg = await window.beeCode.invoke('config.get', {});
               const cwd = cfg.workspace.root;
               const listed = await window.beeCode.invoke('slate.list', { sessionId: 'smoke-slate', cwd });
-              const first = listed.slates[0];
-              const read = first
-                ? await window.beeCode.invoke('slate.read', { sessionId: 'smoke-slate', cwd, id: first.id })
+              // The workspace already holds the user's own slate apps, and a promoted slate
+              // is listed for every session — ahead of the drafts. The probe therefore never
+              // trusts the position of its seed: it picks its own slate out of the list by
+              // id and asserts on that one, whatever else the workspace happens to contain.
+              const own = listed.slates.find((s) => s.id === 'smoke-demo');
+              const read = own
+                ? await window.beeCode.invoke('slate.read', { sessionId: 'smoke-slate', cwd, id: own.id })
                 : undefined;
               // The diff RPC reads both versions in the service and diffs them there, so a
               // passing probe means the whole compare path works inside the real app.
-              const diff = first
+              const diff = own
                 ? await window.beeCode.invoke('slate.diff', {
                     sessionId: 'smoke-slate',
                     cwd,
-                    id: first.id,
+                    id: own.id,
                     from: 1,
                     to: 2,
                   })
@@ -920,9 +924,11 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
               const section = document.querySelector('#panel .panel-section.slates');
               return {
                 listed: listed.slates.length,
-                title: first?.title,
-                versions: first ? first.versions.length : 0,
-                current: first ? first.current : 0,
+                found: Boolean(own),
+                ownIndex: own ? listed.slates.indexOf(own) : -1,
+                title: own?.title,
+                versions: own ? own.versions.length : 0,
+                current: own ? own.current : 0,
                 path: read?.path,
                 content: read?.content,
                 panelTab: Boolean(tab),
@@ -1282,16 +1288,18 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           return out;
         })().catch((err) => ({ error: String(err) })),
         // Knowledge folders: attach a throwaway shelf, send the open file into it, create a
-        // The Skills & MCP gallery is a main-area tab of its own: Settings points at it, the
-        // strip offers it and the pane paints the catalog card — search box, kind filter and
-        // catalog filter — rather than the settings panel hosting the card inline.
+        // The Skills & MCP gallery is a main-area tab of its own: the top bar offers it, the
+        // strip holds it and the pane paints the catalog card — search box, kind filter and one
+        // chip per category — rather than the settings panel hosting the card inline.
         gallery: await (async () => {
           const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
           const findOpener = () =>
             Array.from(document.querySelectorAll("button")).find(
               (b) => (b.textContent || "").trim() === "Open the gallery",
             );
-          let opener = findOpener();
+          // The top-bar icon is the new way in; Settings still points at the tab as well.
+          const topbar = document.getElementById("open-gallery");
+          let opener = topbar || findOpener();
           if (!opener) {
             document.getElementById("open-settings")?.click();
             await sleep(300);
@@ -1301,36 +1309,53 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           opener.click();
           await sleep(500);
           const tab = document.querySelector('.view-tab[data-tab="gallery"]');
-          const search = document.querySelector('input[placeholder="search the gallery"]');
-          const selects = Array.from(document.querySelectorAll("select"));
-          // The catalog filter is the one offering both sources; other selects in the app
-          // (MCP transport, kind) are not what this check is about.
-          const source = selects.find((s) =>
-            Array.from(s.options).some((o) => o.textContent === "Both catalogs"),
-          );
-          const sources = source ? Array.from(source.options).map((o) => o.textContent) : [];
-          // The card loads on mount: wait for the first catalog to answer, then read the
-          // progress note and the rows it painted — no click, which is the whole point.
+          const search = document.querySelector('input[placeholder="search skills and MCP servers"]');
+          const chips = () => Array.from(document.querySelectorAll(".gallery-chips .gallery-chip"));
+          const names = () =>
+            chips().map((chip) => (chip.textContent || "").trim().replace(/\s+/g, " "));
+          // The card reads one bucket on mount: wait for it, then read the rows it painted. The
+          // snapshot's index is megabytes, so the wait is generous — the bar covers the gap.
           let rows = 0;
-          for (let attempt = 0; attempt < 25 && rows === 0; attempt += 1) {
+          for (let attempt = 0; attempt < 150 && rows === 0; attempt += 1) {
             rows = document.querySelectorAll(".gallery-results .row").length;
             if (rows === 0) await sleep(200);
           }
           const noteText = (document.querySelector(".gallery-note")?.textContent || "").trim();
-          const progress = /(entries|Reading|failed)/.test(noteText);
-          const failed = /failed/.test(noteText);
+          const list = document.querySelector(".gallery-results");
+          const scrollable = Boolean(list) && list.scrollHeight > list.clientHeight;
+          const progress = Boolean(document.querySelector(".gallery-progress .gallery-progress-track"));
+          const failed = /could not be read|failed/i.test(noteText);
+          // A chip narrows the list to one category: the browsing the catalog is for.
+          let categoryOn = false;
+          let categoryRows = 0;
+          const categoryNames = names();
+          const firstChip = chips()[1];
+          if (firstChip) {
+            firstChip.click();
+            for (let attempt = 0; attempt < 150; attempt += 1) {
+              await sleep(200);
+              const on = chips().filter((chip) => chip.classList.contains("on"));
+              categoryOn = on.length === 1 && on[0] === chips()[1];
+              categoryRows = document.querySelectorAll(".gallery-results .row").length;
+              if (categoryOn && categoryRows > 0) break;
+            }
+          }
           // Back to chat: the tab stays in the strip, the panel stays out of the way.
           document.querySelector('.view-tab[data-tab="chat"] .view-tab-label')?.click();
           await sleep(200);
           return {
             opener: true,
+            topbar: Boolean(topbar),
             tab: Boolean(tab),
             label: tab ? (tab.querySelector(".view-tab-label")?.textContent || "") : "",
             active: tab ? tab.classList.contains("active") : false,
             card: Boolean(search),
-            sources,
+            categories: categoryNames,
             rows,
+            scrollable,
             progress,
+            categoryOn,
+            categoryRows,
             failed,
             note: noteText.slice(0, 120),
           };

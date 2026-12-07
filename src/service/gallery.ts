@@ -61,6 +61,15 @@ export interface GalleryOptions {
 export interface GalleryListInput {
   query?: string;
   kind?: GalleryKind;
+  /**
+   * One browse bucket of the snapshot instead of the whole catalog. A client that has no
+   * buckets ignores it, so the row set stays the one its own catalog publishes.
+   */
+  category?: string;
+  /** Where a window of rows starts; the card pages a bucket instead of holding 20k rows. */
+  offset?: number;
+  /** How many rows to hand back. Absent means all of them. */
+  limit?: number;
   /** One catalog instead of both, so its rows can paint while the other still loads. */
   source?: GallerySource;
   /** Ignore the TTL and refetch even a fresh catalog. */
@@ -708,14 +717,16 @@ export class Gallery {
       // Nothing to show and nothing to fall back on: the caller has to know why.
       throw new Error(failure);
     }
+    const window = pageOf(items, input);
     const fetchedAt = Math.max(0, ...[...this.sources.values()].map((entry) => entry.fetchedAt));
     const aged = wanted.some((source) => {
       const held = this.sources.get(source);
       return Boolean(held) && this.now() - (held?.fetchedAt ?? 0) >= this.catalogTtlMs;
     });
     return {
-      items,
+      items: window.items,
       total: items.length,
+      offset: window.offset,
       fetchedAt: new Date(fetchedAt || now).toISOString(),
       ...(input.source ? { source: input.source } : {}),
       ...(wanted.every((source) => this.fromDisk.has(source)) ? { cached: true } : {}),
@@ -1034,7 +1045,21 @@ function isGalleryItem(value: unknown): value is GalleryItem {
   );
 }
 
-function filterItems(items: GalleryItem[], input: GalleryListInput): GalleryItem[] {
+/**
+ * Cut one window out of a filtered list. `total` stays the count before the cut, so the card can
+ * say "40 of 3206" without holding the other 3166 rows.
+ */
+export function pageOf(
+  items: GalleryItem[],
+  input: GalleryListInput,
+): { items: GalleryItem[]; offset: number } {
+  const offset = Math.max(0, input.offset ?? 0);
+  if (input.limit === undefined) return { items: offset ? items.slice(offset) : items, offset };
+  const limit = Math.max(0, input.limit);
+  return { items: items.slice(offset, offset + limit), offset };
+}
+
+export function filterItems(items: GalleryItem[], input: GalleryListInput): GalleryItem[] {
   const kind = input.kind;
   const query = input.query?.trim().toLowerCase() ?? '';
   return items.filter((item) => {

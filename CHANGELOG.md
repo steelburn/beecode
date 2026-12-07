@@ -8,6 +8,32 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Added
+
+- **The skill gallery is fed by a published snapshot and can be browsed by category.** The
+  card used to scrape the source sites' sitemaps, which meant a 20 200 row catalog had to be
+  assembled before anything could be painted. It now reads
+  `steelburn.github.io/ai-skill-gallery/v1`: a manifest naming every bucket with its byte
+  size and TTL, a small `categories.json`, and one file per category, so "All" is one request
+  and a category chip is one smaller one. Every bucket is cached on disk per scope, so a
+  re-visit and a restart cost no request at all; `BEECODE_GALLERY_SNAPSHOT_URL` (or
+  `gallery.origin` in the config) points the client at another copy.
+- **A gallery download reports how far along it is.** The bucket is read as a stream and the
+  bytes count against the size the manifest itself declares, so the bar is determinate
+  instead of a spinner, and a skill install reports a step per `SKILL.md` it writes.
+  `gallery.progress` carries the label, the byte counts and the fraction, throttled to a
+  handful of updates a second so a fast download cannot flood the renderer.
+- **The gallery opens from the top bar and its list scrolls and pages as you browse.** An
+  icon left of the settings gear (and `Ctrl+Shift+G`) opens the tab; the list shows 60 rows
+  at a time and asks for the next page as the sheet is scrolled, and the category chips
+  above it — counts included, largest first — narrow the list instead of reloading it.
+
+### Fixed
+
+- **The smoke's slate probe opens its own seeded slate instead of the first one listed.** A
+  slate promoted from the workspace is listed for every session ahead of that session's
+  drafts, so in a workspace that already held an app the probe asserted on the wrong slate
+  and the check failed on data rather than on behaviour.
 ## [0.1.9] - 2026-12-04
 
 ### Added

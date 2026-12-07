@@ -4,7 +4,12 @@ import { updateNotice, type UpdateDownloadState, type UpdateStatus } from '../sh
 import { paintUpdateBadge, renderUpdateSection } from './updateBadge';
 import { openMcpSetupWizard } from './mcpWizard';
 import { openSkillInstallWizard } from './skillWizard';
-import { renderGalleryCard, type GalleryCardCallbacks } from './galleryPanel';
+import {
+  galleryProgress,
+  renderGalleryCard,
+  type GalleryCardCallbacks,
+  type GalleryListQuery,
+} from './galleryPanel';
 import {
   closeWhatsNew,
   isWhatsNewOpen,
@@ -391,6 +396,7 @@ const els = {
   settingsModal: document.getElementById('settings-modal') as HTMLElement,
   settingsNav: document.getElementById('settings-nav') as HTMLElement,
   settingsBody: document.getElementById('settings-body') as HTMLElement,
+  openGallery: document.getElementById('open-gallery') as HTMLButtonElement,
   openSettings: document.getElementById('open-settings') as HTMLButtonElement,
   closeSettings: document.getElementById('close-settings') as HTMLButtonElement,
   drawer: document.getElementById('drawer') as HTMLElement,
@@ -846,6 +852,7 @@ function bindUi(): void {
     });
   }
 
+  els.openGallery.addEventListener('click', () => openGalleryTab());
   els.openSettings.addEventListener('click', () => setSettingsOpen(!state.settings.open));
   els.closeSettings.addEventListener('click', () => setSettingsOpen(false));
   // The backdrop is the dialog element itself, so only a click outside the card closes it.
@@ -892,6 +899,9 @@ function bindUi(): void {
       // Chat on the left, the document or the browser on the right.
       event.preventDefault();
       split?.toggle();
+    } else if (event.shiftKey && event.key.toLowerCase() === 'g') {
+      event.preventDefault();
+      openGalleryTab();
     } else if (event.shiftKey && event.key.toLowerCase() === 'b') {
       // The browser's own shortcut, next to the terminal's Ctrl+`.
       event.preventDefault();
@@ -1435,6 +1445,10 @@ function handleEvent(event: import('../shared/protocol').ServiceEvent): void {
       renderStatus();
       break;
 
+    case 'gallery.progress':
+      // The card that asked for the download paints the bar; nobody else listens.
+      galleryProgress(event.payload);
+      break;
     case 'session.snapshot':
       void api.invoke('session.list', {}).then((sessions) => {
         state.sessions = sessions;
@@ -2366,8 +2380,7 @@ function applyTerminal(next: TerminalState): void {
  * card, so its callbacks live here rather than inside `renderPanels`.
  */
 const galleryCallbacks: GalleryCardCallbacks = {
-  galleryList: (input: { query?: string; kind?: GalleryKind; source?: GallerySource; refresh?: boolean }) =>
-    api.invoke('gallery.list', input),
+  galleryList: (input: GalleryListQuery) => api.invoke('gallery.list', input),
   galleryDetail: (id: string) => api.invoke('gallery.detail', { id }),
   openMcpWizard: (item: GalleryItem) => {
     openMcpSetupWizard(

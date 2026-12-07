@@ -1,27 +1,44 @@
 /**
- * The Skills & MCP gallery card: search the catalogs, pick an entry, hand it to its wizard.
+ * The Skills & MCP gallery card: browse one category at a time, search it, and hand an entry to
+ * its wizard.
  *
  * Not nested in the settings panel because the same card is the main-area Gallery tab — one
  * implementation, two mount points.
+ *
+ * The service does the paging: a category holds thousands of entries, so the card asks for one
+ * window and keeps appending as the list is scrolled. Every wait is announced — the catalog
+ * download and a skill install both report through `gallery.progress`, which the service pushes.
  */
 import type {
+  GalleryCategory,
   GalleryDetail,
   GalleryInstallResult,
   GalleryItem,
   GalleryKind,
   GalleryListResult,
+  GalleryProgress,
   GallerySource,
 } from '../shared/protocol';
 import { clear, h } from './dom';
 
+/** Rows asked for at a time; the list keeps loading the next window as it is scrolled. */
+const PAGE = 60;
+
+/** The query the card sends: a bucket, a window and the filters in force. */
+export interface GalleryListQuery {
+  query?: string;
+  kind?: GalleryKind;
+  /** One catalog at a time, so the rows of each can paint as it lands. */
+  source?: GallerySource;
+  refresh?: boolean;
+  /** A browse bucket: `all`, or a category id from an earlier response. */
+  category?: string;
+  offset?: number;
+  limit?: number;
+}
+
 export interface GalleryCardCallbacks {
-  galleryList?(input: {
-    query?: string;
-    kind?: GalleryKind;
-    /** One catalog at a time, so the rows of each can paint as it lands. */
-    source?: GallerySource;
-    refresh?: boolean;
-  }): Promise<GalleryListResult>;
+  galleryList?(input: GalleryListQuery): Promise<GalleryListResult>;
   galleryDetail?(id: string): Promise<GalleryDetail>;
   galleryInstall?(id: string, confirm?: boolean): Promise<GalleryInstallResult>;
   openMcpWizard?(item: GalleryItem): void;
@@ -31,12 +48,23 @@ export interface GalleryCardCallbacks {
   openGallery?(): void;
 }
 
+/**
+ * The card that is currently waiting for a download.
+ *
+ * Only one card can be waiting at a time (the settings card and the tab mount the same panel but
+ * the user drives one of them), so the service's progress event goes to the last one that asked.
+ */
+let waiting: ((progress: GalleryProgress) => void) | undefined;
+
+/** Feed one `gallery.progress` event to the card that is waiting for it. */
+export function galleryProgress(progress: GalleryProgress): void {
+  waiting?.(progress);
+}
+
 const cardInputStyle = {
   width: '100%',
   marginTop: '6px',
   padding: '6px 8px',
-  background: 'var(--bg-inset)',
-  color: 'var(--text)',
   border: '1px solid var(--border)',
   borderRadius: '7px',
   fontFamily: 'inherit',
@@ -51,154 +79,304 @@ const textInput = (value: string, placeholder: string): HTMLInputElement => {
 };
 
 export function renderGalleryCard(cb: GalleryCardCallbacks): HTMLElement {
-  const search = textInput('', 'search the gallery');
+  const state = {
+    category: 'all',
+    query: '',
+    kind: '' as '' | GalleryKind,
+    items: [] as GalleryItem[],
+    categories: [] as GalleryCategory[],
+    total: 0,
+    loading: false,
+    /** The last window came back short: there is nothing left to page in. */
+    exhausted: false,
+  };
+  let requestSeq = 0;
+  let searchTimer: number | undefined;
+  let hideTimer: number | undefined;
+
+  const search = textInput('', 'search skills and MCP servers');
   const kind = h('select', {});
   Object.assign(kind.style, cardInputStyle, { width: 'auto', marginTop: '6px' });
   for (const [value, label] of [
-    ['', 'Skills & MCP'],
+    ['', 'Everything'],
     ['skill', 'Skills'],
     ['mcp', 'MCP servers'],
   ] as const) {
     kind.append(h('option', { value, text: label }));
   }
-  const source = h('select', {});
-  Object.assign(source.style, cardInputStyle, { width: 'auto', marginTop: '6px' });
-  for (const [value, label] of [
-    ['', 'Both catalogs'],
-    ['agenticskills', 'agenticskills.io'],
-    ['skills.sh', 'skills.sh'],
-  ] as const) {
-    source.append(h('option', { value, text: label }));
-  }
-  const note = h('p', {
-    class: 'sub gallery-note',
-    text: 'The catalog is cached on disk: rows paint as each catalog answers.',
-  });
-  // A collection install asks first, and this row is the answer: it is the only place
-  // `confirm` is set, which keeps one click on a gallery row from writing a whole pack.
-  const confirmRow = h('div', { class: 'row', style: 'display:none;gap:8px;margin:6px 0' });
-  const clearConfirm = (): void => {
-    confirmRow.hidden = true;
-    confirmRow.replaceChildren();
-  };
-  const results = h('div', { class: 'gallery-results' });
-  let items: GalleryItem[] = [];
-  let loaded = false;
+  const reload = h('button', { class: 'btn small ghost', type: 'button', text: 'Reload' });
+  const chips = h('div', { class: 'gallery-chips' });
 
-  const renderRows = (): void => {
-    clear(results);
-    if (!loaded) return;
-    const query = search.value.trim().toLowerCase();
-    const filtered = items.filter(
-      (item) =>
-        (!kind.value || item.kind === kind.value) &&
-        (!source.value || (item.source ?? 'agenticskills') === source.value) &&
-        (!query || `${item.name} ${item.slug} ${item.summary ?? ''}`.toLowerCase().includes(query)),
+  const fill = h('i', {});
+  const track = h('div', { class: 'gallery-progress-track' }, fill);
+  const barName = h('span', { class: 'gallery-progress-label' });
+  const barPct = h('span', { class: 'gallery-progress-pct' });
+  const bar = h(
+    'div',
+    { class: 'gallery-progress hidden' },
+    h('div', { class: 'gallery-progress-head' }, barName, barPct),
+    track,
+  );
+
+  const note = h('p', { class: 'sub gallery-note' });
+  const detailBox = h('div', { class: 'gallery-detail hidden' });
+  const confirmRow = h('div', { class: 'gallery-confirm hidden' });
+  const results = h('div', { class: 'gallery-results' });
+  const more = h('button', { class: 'btn small gallery-more hidden', type: 'button', text: 'Load more' });
+
+  /* --------------------------------------------------------------- progress */
+
+  const hideBar = (): void => {
+    bar.classList.add('hidden');
+    track.classList.remove('unknown');
+    fill.style.width = '0%';
+  };
+
+  const paintProgress = (progress: GalleryProgress): void => {
+    window.clearTimeout(hideTimer);
+    bar.classList.remove('hidden');
+    const percent =
+      typeof progress.percent === 'number' ? Math.max(0, Math.min(100, progress.percent)) : undefined;
+    track.classList.toggle('unknown', !progress.done && percent === undefined);
+    fill.style.width = `${percent ?? (progress.done ? 100 : 0)}%`;
+    const verb = progress.phase === 'install' ? 'Writing' : 'Downloading';
+    barName.textContent = progress.error
+      ? `${progress.label} — ${progress.error}`
+      : `${verb} ${progress.label}`;
+    barPct.textContent = progress.done
+      ? 'done'
+      : [
+          percent === undefined ? '' : `${percent}%`,
+          size(progress.received),
+          progress.total ? `of ${size(progress.total)}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+    if (progress.done || progress.error) hideTimer = window.setTimeout(hideBar, 900);
+  };
+
+  /* ------------------------------------------------------------------- list */
+
+  const labelOf = (id: string): string =>
+    state.categories.find((entry) => entry.id === id)?.label ?? (id === 'all' ? 'all categories' : id);
+
+  const paintRow = (item: GalleryItem): HTMLElement => {
+    const row = h('div', { class: 'row gallery-row' });
+    row.append(
+      h(
+        'div',
+        { class: 'gallery-row-head' },
+        h('span', { class: `gallery-badge ${item.kind}`, text: item.kind === 'mcp' ? 'MCP' : 'skill' }),
+        h('span', { class: 'gallery-name', text: item.name }),
+      ),
     );
-    if (!filtered.length) {
-      results.append(h('div', { class: 'empty', text: 'No entry matches that search.' }));
+    if (item.summary) row.append(h('div', { class: 'sub gallery-summary', text: item.summary }));
+    const actions = h('div', { class: 'gallery-row-actions' });
+    if (cb.galleryDetail) {
+      actions.append(
+        h('button', {
+          class: 'btn small ghost',
+          type: 'button',
+          text: 'Details',
+          on: { click: () => void showDetails(item) },
+        }),
+      );
+    }
+    if (cb.galleryInstall) {
+      actions.append(
+        h('button', {
+          class: 'btn small',
+          type: 'button',
+          text: 'Install',
+          on: { click: () => void install(item) },
+        }),
+      );
+    }
+    row.append(actions);
+    return row;
+  };
+
+  const paintResults = (): void => {
+    clear(results);
+    if (!state.items.length) {
+      results.append(
+        h('div', {
+          class: 'empty',
+          text: state.loading
+            ? 'Reading the gallery…'
+            : state.query
+              ? 'No entry matches that search.'
+              : 'This category is empty.',
+        }),
+      );
       return;
     }
-    for (const item of filtered.slice(0, 40)) {
-      results.append(
-        h(
-          'div',
-          { class: 'row', style: 'align-items:flex-start;gap:12px' },
-          h(
-            'div',
-            {},
-            h('strong', { text: item.name }),
-            ' ',
-            h('span', { class: 'badge', text: item.kind === 'mcp' ? 'MCP' : 'skill' }),
-            ' ',
-            h('span', {
-              class: 'badge',
-              text: (item.source ?? 'agenticskills') === 'skills.sh' ? 'skills.sh' : 'agenticskills',
-            }),
-            h('div', { class: 'sub', text: item.summary ?? item.url }),
-          ),
-          h('button', {
-            class: 'btn small',
-            text: 'Details',
-            on: { click: () => void showDetails(item) },
-          }),
-          h('button', {
-            class: 'btn small',
-            text: 'Install',
-            on: { click: () => void install(item) },
-          }),
-        ),
-      );
-    }
-    if (filtered.length > 40) {
-      results.append(
-        h('div', { class: 'sub', text: `showing 40 of ${filtered.length} — narrow the search` }),
-      );
+    for (const item of state.items) results.append(paintRow(item));
+    more.classList.toggle('hidden', state.exhausted || state.items.length >= state.total);
+    note.textContent = [
+      `${state.items.length} of ${state.total}`,
+      state.query ? `matching “${state.query}”` : '',
+      state.category === 'all' ? '' : `in ${labelOf(state.category)}`,
+      state.exhausted ? '— that is all of them' : '— scroll for more',
+    ]
+      .filter(Boolean)
+      .join(' ');
+  };
+
+  const paintChips = (): void => {
+    clear(chips);
+    const add = (id: string, label: string, count: number): void => {
+      const chip = h('button', {
+        type: 'button',
+        class: `gallery-chip${id === state.category ? ' on' : ''}`,
+        on: { click: () => selectCategory(id) },
+      });
+      chip.append(h('span', { text: label }));
+      if (count > 0) chip.append(h('span', { class: 'gallery-chip-count', text: count.toLocaleString() }));
+      chips.append(chip);
+    };
+    const total = state.categories.reduce((sum, entry) => sum + entry.items, 0);
+    add('all', 'All', total);
+    for (const entry of state.categories) add(entry.id, entry.label, entry.items);
+  };
+
+  const load = async (mode: { append?: boolean; refresh?: boolean } = {}): Promise<void> => {
+    if (!cb.galleryList) return;
+    const seq = ++requestSeq;
+    const offset = mode.append ? state.items.length : 0;
+    state.loading = true;
+    waiting = paintProgress;
+    if (!mode.append) note.textContent = 'Reading the gallery…';
+    try {
+      const result = await cb.galleryList({
+        ...(state.query ? { query: state.query } : {}),
+        ...(state.kind ? { kind: state.kind } : {}),
+        category: state.category,
+        offset,
+        limit: PAGE,
+        ...(mode.refresh ? { refresh: true } : {}),
+      });
+      // A newer request (another chip, another search) owns the list now.
+      if (seq !== requestSeq) return;
+      if (result.categories?.length) state.categories = result.categories;
+      const rows = result.items ?? [];
+      state.items = mode.append ? [...state.items, ...rows] : rows;
+      state.total = typeof result.total === 'number' ? result.total : state.items.length;
+      state.exhausted = rows.length < PAGE || state.items.length >= state.total;
+      paintChips();
+      paintResults();
+      if (result.stale) {
+        note.textContent = `${note.textContent ?? ''} — the snapshot could not be refreshed, this is the copy on hand`;
+      }
+    } catch (error) {
+      if (seq !== requestSeq) return;
+      note.textContent = `the gallery could not be read — ${message(error)}`;
+    } finally {
+      if (seq === requestSeq) {
+        state.loading = false;
+        waiting = undefined;
+      }
     }
   };
+
+  const selectCategory = (id: string): void => {
+    if (id === state.category) return;
+    state.category = id;
+    state.items = [];
+    state.total = 0;
+    state.exhausted = false;
+    clear(detailBox);
+    detailBox.classList.add('hidden');
+    paintChips();
+    void load();
+  };
+
+  /* ---------------------------------------------------------------- details */
 
   const showDetails = async (item: GalleryItem): Promise<void> => {
     if (!cb.galleryDetail) return;
-    note.textContent = `Reading ${item.name}…`;
+    clear(detailBox);
+    detailBox.classList.remove('hidden');
+    detailBox.append(
+      h('div', { class: 'gallery-row-head' }, h('span', { class: 'gallery-name', text: item.name })),
+      h('p', { class: 'sub', text: 'reading the entry…' }),
+    );
     try {
-      const detail = await cb.galleryDetail(item.id);
-      note.textContent = [
-        detail.name,
-        detail.author ? `by ${detail.author}` : '',
-        detail.summary || detail.description,
-        detail.installCommand ? `command: ${detail.installCommand}` : '',
-        detail.mcp ? 'verified server definition available' : '',
-        detail.item.url,
-      ]
-        .filter(Boolean)
-        .join(' · ');
+      const entry = await cb.galleryDetail(item.id);
+      clear(detailBox);
+      detailBox.append(
+        h(
+          'div',
+          { class: 'gallery-row-head' },
+          h('span', {
+            class: `gallery-badge ${item.kind}`,
+            text: item.kind === 'mcp' ? 'MCP' : 'skill',
+          }),
+          h('span', { class: 'gallery-name', text: entry.name }),
+          entry.author ? h('span', { class: 'sub', text: `by ${entry.author}` }) : null,
+        ),
+        h('p', { class: 'gallery-detail-text', text: entry.description || entry.summary || 'no description published' }),
+      );
+      if (entry.installCommand) {
+        detailBox.append(h('code', { class: 'gallery-cmd', text: entry.installCommand }));
+      }
+      if (entry.mcp) {
+        detailBox.append(
+          h('code', {
+            class: 'gallery-cmd',
+            text: [entry.mcp.command, ...(entry.mcp.args ?? [])].join(' '),
+          }),
+        );
+      }
+      if (entry.skillFiles?.length) {
+        detailBox.append(
+          h('div', {
+            class: 'sub',
+            text: `${entry.skillFiles.length} SKILL.md file${entry.skillFiles.length === 1 ? '' : 's'} — ${entry.skillFiles
+              .slice(0, 4)
+              .join(', ')}${entry.skillFiles.length > 4 ? ', …' : ''}`,
+          }),
+        );
+      }
+      const actions = h('div', { class: 'gallery-row-actions' });
+      if (cb.galleryInstall) {
+        actions.append(
+          h('button', {
+            class: 'btn small',
+            type: 'button',
+            text: 'Install',
+            on: { click: () => void install(item) },
+          }),
+        );
+      }
+      actions.append(
+        h('button', {
+          class: 'btn small ghost',
+          type: 'button',
+          text: 'Close',
+          on: { click: () => detailBox.classList.add('hidden') },
+        }),
+      );
+      detailBox.append(actions);
     } catch (error) {
-      note.textContent = `${item.name}: ${error instanceof Error ? error.message : String(error)}`;
+      clear(detailBox);
+      detailBox.append(
+        h('div', { class: 'error', text: `could not read ${item.name} — ${message(error)}` }),
+      );
     }
   };
 
-  /** One or two skills by name; a whole collection ("installs as a plugin") by its count. */
+  /* ---------------------------------------------------------------- install */
+
   const summary = (names: string[]): string => {
     if (!names.length) return 'skill';
     if (names.length <= 3) return names.join(', ');
     return `${names.length} skills (${names.slice(0, 3).join(', ')}, …)`;
   };
 
-  /**
-   * Paint the question a collection install needs. Nothing has been fetched or written at this
-   * point; only the button in this row repeats the call, with `confirm: true`.
-   */
-  const askConfirm = (
-    item: GalleryItem,
-    count: number,
-    files: string[],
-    declared: number,
-  ): void => {
-    clearConfirm();
-    confirmRow.hidden = false;
-    confirmRow.append(
-      h('span', { class: 'sub', text: galleryCollectionPrompt(item.name, count, files, declared) }),
-      h('button', {
-        class: 'btn small',
-        text: `Install ${count} skill${count === 1 ? '' : 's'}`,
-        on: {
-          click: () => {
-            clearConfirm();
-            void install(item, true);
-          },
-        },
-      }),
-      h('button', {
-        class: 'btn small',
-        text: 'Cancel',
-        on: {
-          click: () => {
-            clearConfirm();
-            note.textContent = `${item.name}: cancelled — nothing was written.`;
-          },
-        },
-      }),
-    );
+  const clearConfirm = (): void => {
+    clear(confirmRow);
+    confirmRow.classList.add('hidden');
   };
 
   const install = async (item: GalleryItem, confirmed = false): Promise<void> => {
@@ -209,163 +387,127 @@ export function renderGalleryCard(cb: GalleryCardCallbacks): HTMLElement {
     // handed them. Without a wizard the card still installs in one click.
     if (item.kind === 'mcp' && cb.openMcpWizard) {
       cb.openMcpWizard(item);
-      note.textContent = `${item.name}: review the definition, then verify the connection.`;
+      note.textContent = `${item.name}: review the definition, then verify the server.`;
       return;
     }
-    if (item.kind === 'skill' && cb.openSkillWizard) {
+    if (item.kind === 'skill' && cb.openSkillWizard && !confirmed) {
       cb.openSkillWizard(item);
-      note.textContent = `${item.name}: review the SKILL.md, then install and verify it.`;
+      note.textContent = `${item.name}: review the files, then write them.`;
       return;
     }
     note.textContent = `Installing ${item.name}…`;
+    waiting = paintProgress;
     try {
       const result = await cb.galleryInstall(item.id, confirmed);
       if (result.kind === 'confirm') {
-        // The entry is a collection that would seed ~/.beecode/skills with several skills.
-        note.textContent = `${item.name}: not installed yet.`;
-        askConfirm(item, result.count, result.files, result.declared);
+        confirmRow.classList.remove('hidden');
+        confirmRow.append(
+          h('p', { class: 'sub', text: galleryCollectionPrompt(item.name, result.files.length, result.files, result.declared) }),
+          h(
+            'div',
+            { class: 'gallery-row-actions' },
+            h('button', {
+              class: 'btn small',
+              type: 'button',
+              text: `Write ${summary(result.files.map(gallerySkillName))}`,
+              on: { click: () => void install(item, true) },
+            }),
+            h('button', {
+              class: 'btn small ghost',
+              type: 'button',
+              text: 'Cancel',
+              on: { click: () => { clearConfirm(); note.textContent = `${item.name}: cancelled — nothing was written.`; } },
+            }),
+          ),
+        );
+        note.textContent = `${item.name} installs as a collection — read the list before anything is written.`;
+        return;
+      }
+      if (result.kind === 'manual') {
+        note.textContent = `${item.name} has no installable definition — ${result.reason}`;
+        confirmRow.classList.remove('hidden');
+        confirmRow.append(
+          h('code', { class: 'gallery-cmd', text: result.installCommand || result.url }),
+          h('div', { class: 'sub', text: 'run that yourself, or open the entry’s page for what the site prints' }),
+        );
         return;
       }
       note.textContent =
-        result.kind === 'skill'
-          ? `${item.name}: installed ${summary(result.installed)} — see Skills below.`
-          : result.kind === 'mcp'
-            ? `${item.name}: added MCP server "${result.server}" — ${
-                result.verified
-                  ? `verified, ${result.verify.tools.length} tool${result.verify.tools.length === 1 ? '' : 's'}`
-                  : `did NOT start: ${result.verify.error ?? 'see the service log'}`
-              } — see MCP servers below.`
-            : `${item.name}: nothing installed — ${result.reason}${result.installCommand ? ` · ${result.installCommand}` : ` · ${result.url}`}`;
-      await cb.reloadIntegrations?.();
+        result.kind === 'mcp'
+          ? `${result.server} was added to the config${result.verified ? ' and answered its handshake' : ' — it never completed a handshake, so check its settings'}.`
+          : `${item.name}: wrote ${result.installed.join(', ') || 'nothing'}.`;
+      void cb.reloadIntegrations?.();
     } catch (error) {
-      note.textContent = `${item.name}: ${error instanceof Error ? error.message : String(error)}`;
+      note.textContent = `${item.name} failed — ${message(error)}`;
+    } finally {
+      waiting = undefined;
     }
   };
 
-  /** Rows already fetched, per catalog, so one site's rows paint while the other loads. */
-  const parts = new Map<GallerySource, GalleryItem[]>();
-  const status = new Map<GallerySource, string>();
-  const sync = (): void => {
-    items = [...parts.values()].flat();
-    renderRows();
-  };
-  const kindValue = (): GalleryKind | undefined =>
-    kind.value === 'skill' ? 'skill' : kind.value === 'mcp' ? 'mcp' : undefined;
-  const paintProgress = (): void => {
-    const skills = items.filter((entry) => entry.kind === 'skill').length;
-    const servers = items.length - skills;
-    const words = [...status].map(([name, state]) => `${name} ${state}`).join(' · ');
-    note.textContent = `${items.length} entries (${skills} skills, ${servers} MCP servers) · ${words}`;
-  };
+  /* ----------------------------------------------------------------- wiring */
 
-  /**
-   * One catalog at a time: whatever is on hand paints first, then each site's answer fills in
-   * as it lands, so the slower catalog never holds the faster one back. The service keeps the
-   * catalog on disk, so a warm start answers at once; only a stale answer costs a follow-up.
-   */
-  const load = async (force = false): Promise<void> => {
-    if (!cb.galleryList) return;
-    const picked: GallerySource[] =
-      source.value === 'skills.sh'
-        ? ['skills.sh']
-        : source.value === 'agenticskills'
-          ? ['agenticskills']
-          : ['agenticskills', 'skills.sh'];
-    status.clear();
-    for (const name of picked) status.set(name, 'loading…');
-    note.textContent = `Reading ${picked.join(' and ')}…`;
-    loaded = true;
+  search.addEventListener('input', () => {
+    window.clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(() => {
+      state.query = search.value.trim();
+      state.items = [];
+      void load();
+    }, 220);
+  });
 
-    await Promise.all(
-      picked.map(async (name) => {
-        try {
-          const result = await cb.galleryList!({
-            kind: kindValue(),
-            source: name,
-            refresh: force === true,
-          });
-          parts.set(name, result.items);
-          sync();
-          status.set(name, result.cached ? 'cached' : `${result.items.length} read`);
-          paintProgress();
-          if (result.refreshing) void followUp(name);
-        } catch (error) {
-          parts.set(name, []);
-          sync();
-          status.set(name, `failed — ${error instanceof Error ? error.message : String(error)}`);
-          paintProgress();
-        }
-      }),
-    );
-  };
+  kind.addEventListener('change', () => {
+    state.kind = kind.value as '' | GalleryKind;
+    state.items = [];
+    void load();
+  });
 
-  /** A stale copy came back while the service refetches: take the fresh rows when they land. */
-  const followUp = async (name: GallerySource, attempt = 0): Promise<void> => {
-    if (!cb.galleryList || attempt > 5) return;
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    try {
-      const result = await cb.galleryList({ kind: kindValue(), source: name });
-      parts.set(name, result.items);
-      sync();
-      status.set(name, result.cached ? 'cached' : `${result.items.length} read`);
-      paintProgress();
-      if (result.refreshing) await followUp(name, attempt + 1);
-    } catch {
-      // Keep the cached rows on screen: the next load reports the failure.
-    }
-  };
+  reload.addEventListener('click', () => void load({ refresh: true }));
+  more.addEventListener('click', () => void load({ append: true }));
 
-  search.oninput = renderRows;
-  kind.onchange = renderRows;
-  source.onchange = () => void load();
-  // The card paints from the cached catalog on mount: no click before the first row.
-  void load();
+  // Infinite scroll: the next window arrives before the list runs out, so browsing never stops
+  // at an arbitrary 40 rows.
+  results.addEventListener('scroll', () => {
+    if (state.loading || state.exhausted) return;
+    if (results.scrollTop + results.clientHeight < results.scrollHeight - 200) return;
+    void load({ append: true });
+  });
 
-  return h(
+  const card = h(
     'div',
-    { class: 'card' },
-    h('h4', { text: 'Gallery' }),
+    { class: 'gallery-card' },
     h(
       'div',
-      { class: 'row', style: 'gap:8px;align-items:center;margin:0 0 6px' },
-      h('button', {
-        class: 'btn small',
-        text: 'Refresh',
-        on: { click: () => void load(true) },
-      }),
-      h('span', {
-        class: 'sub',
-        text: 'the catalog is cached on disk — refresh only when you want the sites re-read',
-      }),
+      { class: 'gallery-toolbar' },
+      search,
+      kind,
+      reload,
+      h('span', { class: 'sub', text: 'the snapshot is cached on disk — reload only to re-read it' }),
     ),
+    chips,
+    bar,
+    detailBox,
+    confirmRow,
+    results,
+    more,
+    note,
     cb.openGallery
       ? h(
           'div',
-          { class: 'row', style: 'gap:8px;margin:4px 0 8px' },
+          { class: 'gallery-row-actions' },
           h('button', {
-            class: 'btn small',
+            class: 'btn small ghost',
+            type: 'button',
             text: 'Open in the main area',
             on: { click: () => cb.openGallery?.() },
           }),
           h('span', { class: 'sub', text: 'the gallery as a tab, next to Chat and Slates' }),
         )
       : null,
-    h('p', {
-      class: 'sub',
-      text: 'Browse the public MCP & Skills catalogs at agenticskills.io and skills.sh. Installing a skill writes it under ~/.beecode/skills; installing an MCP server adds it to the config and starts it, when its page carries a verified definition. Either way a wizard shows what will land before anything is written.',
-    }),
-    h(
-      'div',
-      { style: 'display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap' },
-      search,
-      kind,
-      source,
-      h('button', { class: 'btn small', text: 'Load gallery', on: { click: () => void load() } }),
-    ),
-    note,
-    confirmRow,
-    results,
   );
+
+  paintChips();
+  void load();
+  return card;
 }
 
 /** `skills/web-design/SKILL.md` → `web-design`, for naming what a collection writes. */
@@ -395,4 +537,15 @@ export function galleryCollectionPrompt(
       ? ` ${declared - count} of the ${declared} members it lists are gone from the repo.`
       : '';
   return `${name} writes ${count} skill${count === 1 ? '' : 's'} (${shown}) — nothing has been written yet.${stale}`;
+}
+
+/** `3.6 MB` — the bar's own units, kept short enough for a corner label. */
+function size(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 kB';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} kB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

@@ -51,7 +51,12 @@ import { SlateStore, type SlateLocation, type SlateMeta } from './slates';
 import { promoteFences } from './slatePromote';
 import { diffSlateText } from '../shared/slateDiff';
 import { installSkills } from './skills/install';
-import { Gallery, collectionGate, parseMcpSnippet } from './gallery';
+import { Gallery, collectionGate, parseMcpSnippet, skillFileLabel } from './gallery';
+import {
+  SnapshotGalleryCatalog,
+  snapshotOrigin,
+  type GalleryCatalog,
+} from './gallerySnapshot';
 import { serverNameFrom, serverNameFromCommand, uniqueServerName, unresolvedEnvKeys } from '../shared/mcpSetup';
 import { readZip } from './skills/zip';
 import { installPlugins } from './plugins/install';
@@ -128,7 +133,7 @@ export class BeeCodeService {
   private skills!: SkillStore;
   private readonly slates = new SlateStore();
   private mcp!: McpManager;
-  private gallery!: Gallery;
+  private gallery!: GalleryCatalog;
   private plugins!: PluginHost;
   /** Schedules on disk — the same list the `schedule` tool and the Scheduler panel edit. */
   private scheduler!: ScheduleStore;
@@ -250,14 +255,27 @@ export class BeeCodeService {
     // the registries are built, because a registry cannot grow tools after the fact.
     this.skills = new SkillStore();
     this.mcp = new McpManager({ servers: () => this.config.mcpServers ?? {}, log: this.log });
-    this.gallery = new Gallery(
-      {
-        info: (message, meta) => this.log.info(message, meta),
-        warn: (message, meta) => this.log.warn(message, meta),
-      },
-      // ~20k entries: the catalog lives beside the config so a restart paints at once.
-      { cachePath: paths().galleryCatalog },
-    );
+    const galleryLog = {
+      info: (message: string, meta?: unknown) => this.log.info(message, meta),
+      warn: (message: string, meta?: unknown) => this.log.warn(message, meta),
+    };
+    // ~20k entries: the catalog lives beside the config so a restart paints at once.
+    const scrape = new Gallery(galleryLog, { cachePath: paths().galleryCatalog });
+    const snapshot = snapshotOrigin(this.config.gallery?.origin, process.env);
+    this.gallery = snapshot
+      ? new SnapshotGalleryCatalog({
+          origin: snapshot,
+          cachePath: paths().galleryCatalog,
+          log: galleryLog,
+          // The card paints a bar from these; nothing else listens.
+          onProgress: (progress) => this.emit({ type: 'gallery.progress', payload: progress }),
+          // A category the snapshot cannot serve is still browsable by scraping the sites.
+          ...(this.config.gallery?.scrapeFallback === false ? {} : { fallback: scrape }),
+        })
+      : scrape;
+    this.log.info('gallery source', {
+      origin: snapshot || 'scraped (agenticskills.io, skills.sh)',
+    });
     await this.mcp.start();
     await this.scanSkills(this.config.agent.workingDir);
 
@@ -1130,6 +1148,9 @@ export class BeeCodeService {
           source:
             args.source === 'skills.sh' || args.source === 'agenticskills' ? args.source : undefined,
           refresh: args.refresh === true,
+          category: typeof args.category === 'string' ? args.category : undefined,
+          offset: typeof args.offset === 'number' ? args.offset : undefined,
+          limit: typeof args.limit === 'number' ? args.limit : undefined,
         });
 
       case 'gallery.detail':
@@ -1176,7 +1197,19 @@ export class BeeCodeService {
             };
           }
           const installed: string[] = [];
-          for (const url of urls) {
+          for (const [index, url] of urls.entries()) {
+            this.emit({
+              type: 'gallery.progress',
+              payload: {
+                phase: 'install',
+                scope: detail.item.id,
+                label: skillFileLabel(url),
+                received: index,
+                total: urls.length,
+                percent: Math.round((index / urls.length) * 100),
+                done: false,
+              },
+            });
             try {
               const result = await installSkills({ url });
               installed.push(...result.installed);
@@ -1186,6 +1219,18 @@ export class BeeCodeService {
               if (urls.length === 1) return manual(reason);
             }
           }
+          this.emit({
+            type: 'gallery.progress',
+            payload: {
+              phase: 'install',
+              scope: detail.item.id,
+              label: installed.length === 1 ? installed[0] : `${installed.length} skills`,
+              received: urls.length,
+              total: urls.length,
+              percent: 100,
+              done: true,
+            },
+          });
           if (!installed.length) return manual('the gallery entry names no readable SKILL.md');
           this.log.info('gallery skill installed', {
             id: detail.item.id,
