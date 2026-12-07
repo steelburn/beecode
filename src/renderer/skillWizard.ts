@@ -106,6 +106,8 @@ export function openSkillInstallWizard(deps: SkillWizardDeps, item: GalleryItem)
   const row = (label: string, ...content: Array<Node | string>): HTMLElement =>
     h('div', { class: 'wizard-row' }, h('span', { text: label }), h('div', {}, ...content));
 
+  // The label names the page this link opens, not where the data came from: the entry itself
+  // was read from the published snapshot and nothing on this screen fetches the site.
   const catalogLabel = (detail?: GalleryDetail): string =>
     ((detail?.item ?? item).source === 'skills.sh' ? 'skills.sh' : 'agenticskills.io');
 
@@ -142,7 +144,7 @@ export function openSkillInstallWizard(deps: SkillWizardDeps, item: GalleryItem)
     const nodes: Array<Node | string> = [
       row('Name', h('span', { text: detail.name || item.name })),
       row(
-        'Catalog',
+        'Source page',
         h('a', {
           class: 'wizard-link',
           href: detail.item.url,

@@ -197,7 +197,7 @@ function renderStrip(
           tabButton(
             GALLERY_TAB,
             'Gallery',
-            'Skills & MCP from agenticskills.io and skills.sh',
+            'Skills & MCP from the ai-skill-gallery snapshot',
             state.active === GALLERY_TAB,
             () => handlers.activate(GALLERY_TAB),
           ),

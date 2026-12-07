@@ -63,7 +63,7 @@ export interface PanelCallbacks {
   refreshAudit(): Promise<void>;
   /** Re-read MCP servers and skills from the service after a reload. */
   reloadIntegrations?(): Promise<void>;
-  /** Browse the agenticskills.io MCP & Skills gallery. */
+  /** Browse the skill gallery: the published ai-skill-gallery snapshot, filtered by category. */
   galleryList?(input: { query?: string; kind?: GalleryKind }): Promise<GalleryListResult>;
   /** Read one gallery entry (its description, install command and server definition). */
   galleryDetail?(id: string): Promise<GalleryDetail>;
@@ -1211,7 +1211,7 @@ export function renderIntegrations(
       h('h4', { text: 'Skills & MCP gallery' }),
       h('p', {
         class: 'sub',
-        text: 'Every skill and MCP server published on agenticskills.io and skills.sh, with a wizard that shows what will land before anything is written.',
+        text: 'Every skill and MCP server in the published gallery snapshot, browsable by category, with a wizard that shows what will land before anything is written.',
       }),
       cb.openGallery
         ? h(

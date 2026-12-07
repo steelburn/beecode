@@ -51,7 +51,7 @@ import { SlateStore, type SlateLocation, type SlateMeta } from './slates';
 import { promoteFences } from './slatePromote';
 import { diffSlateText } from '../shared/slateDiff';
 import { installSkills } from './skills/install';
-import { Gallery, collectionGate, parseMcpSnippet, skillFileLabel } from './gallery';
+import { SkillResolver, collectionGate, parseMcpSnippet, skillFileLabel } from './gallery';
 import {
   SnapshotGalleryCatalog,
   snapshotOrigin,
@@ -259,23 +259,19 @@ export class BeeCodeService {
       info: (message: string, meta?: unknown) => this.log.info(message, meta),
       warn: (message: string, meta?: unknown) => this.log.warn(message, meta),
     };
-    // ~20k entries: the catalog lives beside the config so a restart paints at once.
-    const scrape = new Gallery(galleryLog, { cachePath: paths().galleryCatalog });
-    const snapshot = snapshotOrigin(this.config.gallery?.origin, process.env);
-    this.gallery = snapshot
-      ? new SnapshotGalleryCatalog({
-          origin: snapshot,
-          cachePath: paths().galleryCatalog,
-          log: galleryLog,
-          // The card paints a bar from these; nothing else listens.
-          onProgress: (progress) => this.emit({ type: 'gallery.progress', payload: progress }),
-          // A category the snapshot cannot serve is still browsable by scraping the sites.
-          ...(this.config.gallery?.scrapeFallback === false ? {} : { fallback: scrape }),
-        })
-      : scrape;
-    this.log.info('gallery source', {
-      origin: snapshot || 'scraped (agenticskills.io, skills.sh)',
+    // ~20k entries: the snapshot is read from one origin and cached beside the config, so a
+    // restart paints at once and a category costs one small request.
+    const origin = snapshotOrigin(this.config.gallery?.origin, process.env);
+    this.gallery = new SnapshotGalleryCatalog({
+      origin,
+      cachePath: paths().galleryCatalog,
+      log: galleryLog,
+      // The card paints a bar from these; nothing else listens.
+      onProgress: (progress) => this.emit({ type: 'gallery.progress', payload: progress }),
+      // An install reads the entry's `SKILL.md` from GitHub: no other site is contacted.
+      resolver: new SkillResolver(galleryLog),
     });
+    this.log.info('gallery source', { origin });
     await this.mcp.start();
     await this.scanSkills(this.config.agent.workingDir);
 

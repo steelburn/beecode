@@ -1,5 +1,3 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
 import type {
   GalleryDetail,
   GalleryItem,
@@ -10,42 +8,39 @@ import type {
 } from '../shared/protocol';
 
 /**
- * Catalog client for the MCP & Skills galleries.
+ * The pure half of the skill gallery: filtering and paging, the recipe and preview helpers,
+ * and the resolver that turns an entry's GitHub repository into the `SKILL.md` URLs an
+ * install reads.
  *
- * Two sites are read: `https://agenticskills.io` (skills and MCP servers) and
- * `https://skills.sh` (skills, published across numbered sitemaps). Every entry keeps the
- * catalog it came from, so the same slug on both sites stays two different entries.
- *
- * The site publishes no API (`/api/*` answers `403 {"error":"forbidden"}`), so this module
- * reads the catalog from its `sitemap.xml` and enriches a single entry from its own page on
- * demand. Nothing is crawled in bulk: the sitemap is one request and a detail page is one
- * request per entry the user actually opens or installs. Both are cached with a TTL so a
- * session costs a handful of requests, and `robots.txt` explicitly allows the pages.
+ * Nothing here talks to agenticskills.io or skills.sh. The catalog now comes from the
+ * published snapshot (see `gallerySnapshot.ts`), and the snapshot's rows carry the recipe —
+ * repository, install command, skill path — so the only network this module reaches is
+ * GitHub: the tree that locates the skill folders, and the raw files an install needs.
  */
-export const GALLERY_ORIGIN = 'https://agenticskills.io';
 
-const CATALOG_TTL_MS = 30 * 60_000;
+
 const DETAIL_TTL_MS = 30 * 60_000;
 /** Bumped when the on-disk catalog shape changes: an older file is ignored, not migrated. */
-const CACHE_VERSION = 1;
-const ALL_SOURCES: GallerySource[] = ['agenticskills', 'skills.sh'];
+
 const FETCH_TIMEOUT_MS = 8_000;
-const MAX_DETAILS = 200;
+
 /** Verified-URL answers kept around, so a `SKILL.md` probe survives the confirm round trip. */
 const MAX_REACHABLE = 400;
+
 const USER_AGENT = 'beeCode-gallery/1.0 (+https://github.com/steelburn/beecode)';
-/** skills.sh splits its skills over numbered sitemaps; these are both of them. */
-const SKILLS_SH_ORIGIN = 'https://skills.sh';
-const SKILLS_SH_SITEMAPS = ['sitemap-skills-1.xml', 'sitemap-skills-2.xml'].map(
-  (name) => `${SKILLS_SH_ORIGIN}/${name}`,
-);
-/**
- * Marks an id as coming from skills.sh: `skill:skills.sh/<owner>/<repo>/<skill>`. The
- * segment lives inside the slug so both catalogs share one id space, no second lookup.
- */
-const SKILLS_SH_PREFIX = 'skills.sh/';
 /** Characters of `SKILL.md` kept as a preview, so a review step has something to read. */
 const PREVIEW_CHARS = 900;
+
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: '&',
+  apos: "'",
+  gt: '>',
+  lt: '<',
+  nbsp: ' ',
+  quot: '"',
+};
+
+/** Decode the HTML entities the gallery pages use inside text and `code` blocks. */
 
 export interface GalleryOptions {
   /** Injected for tests; defaults to the global `fetch`. */
@@ -53,6 +48,8 @@ export interface GalleryOptions {
   now?: () => number;
   catalogTtlMs?: number;
   detailTtlMs?: number;
+  /** How long a repository tree is trusted before the resolver reads it again. */
+  treeTtlMs?: number;
   timeoutMs?: number;
   /** JSON file the catalog is persisted to, so a restart does not refetch ~20k entries. */
   cachePath?: string;
@@ -83,15 +80,6 @@ export interface GalleryLog {
 
 /* ------------------------------------------------------------------ parsing */
 
-const NAMED_ENTITIES: Record<string, string> = {
-  amp: '&',
-  apos: "'",
-  gt: '>',
-  lt: '<',
-  nbsp: ' ',
-  quot: '"',
-};
-
 /** Decode the HTML entities the gallery pages use inside text and `code` blocks. */
 export function decodeEntities(value: string): string {
   return value.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (all, body: string) => {
@@ -112,6 +100,8 @@ export function decodeEntities(value: string): string {
 }
 
 /** `generate-lut` → `Generate LUT`-ish; the detail page refines it when one is read. */
+
+/** `generate-lut` → `Generate LUT`-ish; the detail page refines it when one is read. */
 export function deriveName(slug: string): string {
   const words = slug.split(/[-_.]+/).filter(Boolean);
   if (!words.length) return slug;
@@ -121,181 +111,15 @@ export function deriveName(slug: string): string {
 }
 
 /** The canonical page for one entry. */
-export function galleryUrl(kind: GalleryKind, slug: string): string {
-  return `${GALLERY_ORIGIN}/${kind === 'mcp' ? 'mcp' : 'skills'}/${slug}`;
-}
-
-/** The whole catalog: every `<loc>` that addresses a skill or an MCP server page. */
-export function parseSitemap(xml: string): GalleryItem[] {
-  const items: GalleryItem[] = [];
-  const seen = new Set<string>();
-  for (const match of xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)) {
-    const parsed = /^https?:\/\/agenticskills\.io\/(skills|mcp)\/([^/?#]+)\/?$/.exec(match[1]);
-    if (!parsed) continue;
-    const kind: GalleryKind = parsed[1] === 'mcp' ? 'mcp' : 'skill';
-    const slug = parsed[2];
-    const id = `${kind}:${slug}`;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    items.push(galleryItem(kind, slug));
-  }
-  return items;
-}
-
-/** The entry behind an id, built from the catalog address alone. */
-export function galleryItem(
-  kind: GalleryKind,
-  slug: string,
-  source: GallerySource = 'agenticskills',
-): GalleryItem {
-  if (source === 'skills.sh') {
-    const parts = slug.split('/').filter(Boolean);
-    const name = parts.length === 3 ? parts[2] : deriveName(parts[parts.length - 1] ?? slug);
-    return {
-      id: `skill:${SKILLS_SH_PREFIX}${slug}`,
-      kind: 'skill',
-      slug,
-      name,
-      url: `${SKILLS_SH_ORIGIN}/${slug}`,
-      source: 'skills.sh',
-    };
-  }
-  return {
-    id: `${kind}:${slug}`,
-    kind,
-    slug,
-    name: deriveName(slug),
-    url: galleryUrl(kind, slug),
-    source: 'agenticskills',
-  };
-}
-
-/** One skills.sh sitemap `<loc>`: `/<owner>/<repo>/<skill>` is the whole catalog key. */
-export function skillsShItem(loc: string): GalleryItem | undefined {
-  // Only this catalog's own addresses count: an absolute URL on another host is not a
-  // skills.sh entry, and a bare path is accepted so a captured sitemap also parses.
-  const onSite = /^https?:\/\/(?:www\.)?skills\.sh\//i.test(loc.trim());
-  const path = (onSite
-    ? loc.trim().replace(/^https?:\/\/(?:www\.)?skills\.sh\//i, '')
-    : loc.trim().startsWith('/')
-      ? loc.trim().replace(/^\/+/, '')
-      : '')
-    .replace(/[?#].*$/, '')
-    .replace(/^\/+|\/+$/g, '');
-  const parts = path.split('/').filter(Boolean);
-  if (parts.length !== 3) return undefined;
-  if (parts.some((part) => !/^[A-Za-z0-9_.-]+$/.test(part))) return undefined;
-  return galleryItem('skill', parts.join('/'), 'skills.sh');
-}
-
-/** Read one skills.sh sitemap file into entries; owners and misc pages are ignored. */
-export function parseSkillsShSitemap(xml: string): GalleryItem[] {
-  const items: GalleryItem[] = [];
-  for (const match of xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)) {
-    const item = skillsShItem(match[1]);
-    if (item) items.push(item);
-  }
-  return items;
-}
-
-/** The `SoftwareApplication` block skills.sh pages embed for crawlers. */
-export interface SkillsShApplication {
-  name?: string;
-  description?: string;
-  publisher?: string;
-}
-
-export function skillsShApplication(html: string): SkillsShApplication | undefined {
-  const blocks = html.matchAll(
-    /<script[^>]*type=["\']application\/ld\+json["\'][^>]*>([\s\S]*?)<\/script>/gi,
-  );
-  for (const block of blocks) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(block[1].trim());
-    } catch {
-      continue;
-    }
-    for (const node of Array.isArray(parsed) ? parsed : [parsed]) {
-      if (!isRecord(node) || node['@type'] !== 'SoftwareApplication') continue;
-      const publisher = isRecord(node.publisher) ? node.publisher.name : node.publisher;
-      return {
-        ...(typeof node.name === 'string' ? { name: node.name } : {}),
-        ...(typeof node.description === 'string' ? { description: node.description } : {}),
-        ...(typeof publisher === 'string' ? { publisher } : {}),
-      };
-    }
-  }
-  return undefined;
-}
-
-/**
- * Everything one skills.sh page tells us.
- *
- * The page is a Next.js document, but it carries the crawler JSON above and prints its
- * install line, which is all the gallery needs: the repository comes from that line, the
- * skill folder from the URL itself.
- */
-/**
- * The `npx skills add …` line skills.sh prints.
- *
- * It sits in the copy-command button, not in a `<pre>` block, so the page body is scanned
- * for the line itself rather than for a code block.
- */
-export function skillsShInstallCommand(html: string): string | undefined {
-  // The closing tag may be split over lines in the rendered page, so allow the whitespace.
-  for (const match of html.matchAll(/<code[^>]*>([\s\S]*?)<\/code\s*>/gi)) {
-    const text = decodeEntities(match[1].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
-    if (/npx\s+skills\s+add/.test(text)) return text.replace(/^\$\s*/, '');
-  }
-  return undefined;
-}
-
-export function parseSkillsShPage(html: string, item: GalleryItem): Partial<GalleryDetail> {
-  const application = skillsShApplication(html);
-  const installCommand =
-    skillsShInstallCommand(html) ??
-    codeBlocks(html).find((block) => /npx\s+skills\s+add/.test(block));
-  const repo = repoFromInstallCommand(installCommand);
-  const parts = item.slug.split('/');
-  const name = application?.name ?? parts[2] ?? item.name;
-  const description = (application?.description ?? metaContent(html, 'description') ?? '').trim();
-  const author = application?.publisher ?? parts[0];
-  return {
-    name,
-    summary: summarize(description) || item.name,
-    description,
-    ...(author ? { author } : {}),
-    ...(repo ? { repo } : {}),
-    ...(installCommand ? { installCommand } : {}),
-    skillPath: name,
-  };
-}
-
-function metaContent(html: string, key: string): string | undefined {
-  const tag = new RegExp(`<meta[^>]*(?:name|property)=["']${key}["'][^>]*>`, 'i').exec(html)?.[0];
-  if (!tag) return undefined;
-  const content = /content=["']([\s\S]*?)["']/i.exec(tag)?.[1];
-  const value = content ? decodeEntities(content).replace(/\s+/g, ' ').trim() : '';
-  return value || undefined;
-}
-
-function pageTitle(html: string): string | undefined {
-  const raw = /<title>([\s\S]*?)<\/title>/i.exec(html)?.[1];
-  const title = raw ? decodeEntities(raw).replace(/\s+/g, ' ').trim() : '';
-  return title || undefined;
-}
-
-/** The `<pre><code>` blocks of a detail page, as plain text. */
-export function codeBlocks(html: string): string[] {
-  return [...html.matchAll(/<pre[^>]*>([\s\S]*?)<\/pre>/gi)].map((match) =>
-    decodeEntities(match[1].replace(/<[^>]+>/g, '')).trim(),
-  );
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
+
+/**
+ * Turn a copy-pastable `{"mcpServers": {...}}` snippet into one server definition.
+ * Only `stdio` (command/args/env) and `http` (url) servers can be adopted.
+ */
 
 /**
  * Turn a copy-pastable `{"mcpServers": {...}}` snippet into one server definition.
@@ -348,6 +172,13 @@ export function parseMcpSnippet(code: string): GalleryMcpConfig | undefined {
  * skills.sh prints the longer `npx skills add https://github.com/<owner>/<repo> --skill
  * <name>`, so the repository also arrives as a URL.
  */
+
+/**
+ * `npx skills add <owner>/<repo>@<slug>` → `owner/repo`.
+ *
+ * skills.sh prints the longer `npx skills add https://github.com/<owner>/<repo> --skill
+ * <name>`, so the repository also arrives as a URL.
+ */
 export function repoFromInstallCommand(command: string | undefined): string | undefined {
   if (!command) return undefined;
   const match =
@@ -356,6 +187,8 @@ export function repoFromInstallCommand(command: string | undefined): string | un
     );
   return match ? match[1] : undefined;
 }
+
+/** `... --skill <name>` → `<name>`; the recipe-pinned `@name` form answers otherwise. */
 
 /** `... --skill <name>` → `<name>`; the recipe-pinned `@name` form answers otherwise. */
 export function skillNameFromInstallCommand(command: string | undefined): string | undefined {
@@ -367,10 +200,14 @@ export function skillNameFromInstallCommand(command: string | undefined): string
 }
 
 /** Where the raw `SKILL.md` of a listed skill lives, when the page names its repo. */
+
+/** Where the raw `SKILL.md` of a listed skill lives, when the page names its repo. */
 export function skillMarkdownUrl(repo: string | undefined, slug: string): string | undefined {
   if (!repo) return undefined;
   return `https://raw.githubusercontent.com/${repo}/HEAD/${slug}/SKILL.md`;
 }
+
+/** `owner/repo`, plus the `@name` a recipe pins when it pins one. */
 
 /** `owner/repo`, plus the `@name` a recipe pins when it pins one. */
 function splitRepoTarget(target: string): { repo: string; name?: string } | undefined {
@@ -378,6 +215,8 @@ function splitRepoTarget(target: string): { repo: string; name?: string } | unde
   if (!match) return undefined;
   return { repo: match[1], ...(match[2] ? { name: match[2] } : {}) };
 }
+
+/** A path from a page recipe, when it is repo-relative (`skills/foo`, not `/tmp/x/skills/foo`). */
 
 /** A path from a page recipe, when it is repo-relative (`skills/foo`, not `/tmp/x/skills/foo`). */
 function repoRelative(value: string | undefined): string | undefined {
@@ -400,66 +239,6 @@ function repoRelative(value: string | undefined): string | undefined {
  * `sparse-checkout set <path>` and `cp -R <scratch>/<path>/. <dest>` steps name the folder the
  * skill actually lives in. That folder is the part a plain `<slug>/SKILL.md` guess gets wrong.
  */
-export interface SkillRecipe {
-  /** The `npx` install line, when the page prints one. */
-  installCommand?: string;
-  /** `owner/repo`, from whichever recipe form the page uses. */
-  repo?: string;
-  /** The skill folder inside the repo, when a recipe names it. */
-  path?: string;
-  /** The skill name the recipe pins (`owner/repo@name`). */
-  name?: string;
-  /** The plugin a collection entry installs (`/plugin install <name>@<marketplace>`). */
-  plugin?: string;
-  /** Every `SKILL.md` the page links inside that repo — a collection links all of its members. */
-  files?: string[];
-}
-
-/**
- * Raw URLs of the `SKILL.md` files a page links inside `repo`.
- *
- * A collection page prints no download recipe, but it does link each member's file; those
- * links are the install list, and they are cheaper and more precise than a repo tree walk.
- */
-function linkedSkillFiles(html: string, repo: string): string[] {
-  const escaped = repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const found = new Set<string>();
-  const patterns = [
-    new RegExp(`https://github\\.com/${escaped}/blob/([^"'\\s)]+?/SKILL\\.md)`, 'gi'),
-    new RegExp(`https://raw\\.githubusercontent\\.com/${escaped}/([^"'\\s)]+?/SKILL\\.md)`, 'gi'),
-  ];
-  for (const pattern of patterns) {
-    for (const match of html.matchAll(pattern)) {
-      found.add(`https://raw.githubusercontent.com/${repo}/${match[1]}`);
-    }
-  }
-  return [...found].slice(0, 24);
-}
-
-export function parseSkillRecipe(html: string): SkillRecipe {
-  const all = codeBlocks(html).join('\n');
-  const target = /\bnpx\s+skills\s+add\s+([^\s"'`]+)/.exec(all);
-  const pinned = target ? splitRepoTarget(target[1]) : undefined;
-  const installLine = /\/plugin\s+install\s+[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+/.exec(all)?.[0];
-  const repo =
-    pinned?.repo ??
-    /\/plugin\s+marketplace\s+add\s+([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)/.exec(all)?.[1] ??
-    /github\.com[:/]([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?(?:[\s"'`]|$)/.exec(all)?.[1];
-  const copied = /cp\s+-R\s+(\S+?)\/\.\s/.exec(all)?.[1];
-  const sparse = /sparse-checkout\s+set\s+(\S+)/.exec(all)?.[1];
-  const path = repoRelative(copied) ?? repoRelative(sparse);
-  const plugin = installLine ? /\/plugin\s+install\s+([A-Za-z0-9_.-]+)@/.exec(installLine)?.[1] : undefined;
-  const files = repo ? linkedSkillFiles(html, repo) : [];
-  const installCommand = target?.[0] ?? installLine;
-  return {
-    ...(installCommand ? { installCommand } : {}),
-    ...(repo ? { repo } : {}),
-    ...(path ? { path } : {}),
-    ...(pinned?.name ? { name: pinned.name } : {}),
-    ...(plugin ? { plugin } : {}),
-    ...(files.length ? { files } : {}),
-  };
-}
 
 /**
  * Raw `SKILL.md` URLs worth trying for one skill, most specific first.
@@ -495,116 +274,6 @@ export function skillMarkdownUrls(
  * `claude mcp add [--transport http] <name> <url>` line for a hosted server, and
  * `npx -y <pkg>` for a published one.
  */
-export function mcpFromRecipe(html: string): GalleryMcpConfig | undefined {
-  const blocks = codeBlocks(html);
-  const json = blocks.find((block) => /"(?:mcpServers|servers)"\s*:/.test(block));
-  if (json) {
-    const parsed = parseMcpSnippet(json);
-    if (parsed) return parsed;
-  }
-  for (const block of blocks) {
-    for (const raw of block.split('\n')) {
-      const config = mcpFromCommandLine(raw.trim());
-      if (config) return config;
-    }
-  }
-  return undefined;
-}
-
-/**
- * `claude mcp add [--transport http] <name> <url|command>` and plain `npx -y <pkg>` lines.
- *
- * Only a command that pins `-y`/`--yes` or a scoped package counts: a bare `npx <pkg> setup` is
- * the vendor's own installer, not the server invocation, and installing one is not something a
- * gallery click should do.
- */
-export function mcpFromCommandLine(line: string): GalleryMcpConfig | undefined {
-  const tokens = line.split(/\s+/).filter((token) => token && token !== '\\');
-  const add = tokens.indexOf('mcp');
-  const tail = add >= 0 && tokens[add + 1] === 'add' ? tokens.slice(add + 2) : tokens;
-  const after = tail.includes('--') ? tail.slice(tail.indexOf('--') + 1) : tail;
-  const url = after.find((token) => /^https?:\/\//.test(token));
-  if (url) return { transport: 'http', url: url.replace(/["'`]/g, '') };
-  const index = after.findIndex((token) => token === 'npx' || token === 'npx.cmd');
-  if (index < 0) return undefined;
-  const args = after.slice(index + 1).map((arg) => arg.replace(/["'`]/g, ''));
-  if (!args.length) return undefined;
-  const pinned = args.some((arg) => arg === '-y' || arg === '--yes') || args.some((arg) => /^@[A-Za-z0-9_.-]+\//.test(arg));
-  if (!pinned) return undefined;
-  return { transport: 'stdio', command: after[index], args };
-}
-
-function titleParts(title: string | undefined): { name?: string; author?: string } {
-  if (!title) return {};
-  const head = title.split('|')[0];
-  const [name, rest] = head.split('—').map((part) => part.trim());
-  const author = rest ? /\bby\s+([A-Za-z0-9_.-]+)/.exec(rest)?.[1] : undefined;
-  return { name: name || undefined, author };
-}
-
-function summarize(text: string | undefined): string {
-  if (!text) return '';
-  const firstSentence = text.split(/(?<=\.)\s/)[0] ?? text;
-  const value = firstSentence.length > 200 ? `${firstSentence.slice(0, 197).trimEnd()}…` : firstSentence;
-  return value.trim();
-}
-
-/** Everything one skill page tells us. */
-export function parseSkillPage(html: string, item: GalleryItem): Partial<GalleryDetail> {
-  const title = pageTitle(html);
-  const { name, author } = titleParts(title);
-  const recipe = parseSkillRecipe(html);
-  const installCommand = recipe.installCommand;
-  const repo = recipe.repo;
-  const description =
-    metaContent(html, 'og:description') ?? metaContent(html, 'description') ?? '';
-  return {
-    name: name ?? item.name,
-    summary: summarize(description),
-    description,
-    ...(author ? { author } : {}),
-    ...(installCommand ? { installCommand } : {}),
-    ...(repo ? { repo } : {}),
-    ...(recipe.path ? { skillPath: recipe.path } : {}),
-    ...(recipe.files?.length ? { skillFiles: recipe.files } : {}),
-    ...(skillMarkdownUrl(repo, item.slug) ? { skillUrl: skillMarkdownUrl(repo, item.slug) } : {}),
-  };
-}
-
-/** Everything one MCP server page tells us, including its config when it has one. */
-export function parseMcpPage(html: string, item: GalleryItem): Partial<GalleryDetail> {
-  const title = pageTitle(html);
-  const { name } = titleParts(title);
-  const description =
-    metaContent(html, 'og:description') ?? metaContent(html, 'description') ?? '';
-  const mcp = mcpFromRecipe(html);
-  return {
-    name: name ?? item.name,
-    summary: summarize(description),
-    description,
-    ...(mcp ? { mcp } : {}),
-  };
-}
-
-/** Keeps `[<n>]`-style list keys and blank summaries out of the UI. */
-/** An id, split into the catalog it came from and the slug inside that catalog. */
-interface GalleryTarget {
-  kind: GalleryKind;
-  slug: string;
-  source: GallerySource;
-}
-
-function splitId(id: string): GalleryTarget | undefined {
-  const match = /^(skill|mcp):(.+)$/.exec(id.trim());
-  if (!match) return undefined;
-  const kind = match[1] as GalleryKind;
-  const slug = match[2];
-  // Only skills come from skills.sh, and only their ids carry the source segment.
-  if (kind === 'skill' && slug.startsWith(SKILLS_SH_PREFIX)) {
-    return { kind, slug: slug.slice(SKILLS_SH_PREFIX.length), source: 'skills.sh' };
-  }
-  return { kind, slug, source: 'agenticskills' };
-}
 
 /**
  * `skills/web-design/SKILL.md` for a raw URL, so a confirmation can name the files it would
@@ -614,6 +283,14 @@ export function skillFileLabel(url: string): string {
   const match = /^https?:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[^/]+\/(.+)$/.exec(url);
   return match?.[1] ?? url;
 }
+
+/**
+ * The gate in front of a collection install.
+ *
+ * A plugin pack writes every member in one go, so a single click on a gallery row must not seed a
+ * dozen skills. `undefined` means "go ahead"; otherwise these are the files the caller has to
+ * confirm, and the service writes nothing until it does.
+ */
 
 /**
  * The gate in front of a collection install.
@@ -636,36 +313,64 @@ export function collectionGate(
 
 /* ------------------------------------------------------------------- client */
 
-export class Gallery {
-  /** What each catalog last returned, so one slow site never holds the other back. */
-  private readonly sources = new Map<GallerySource, { items: GalleryItem[]; fetchedAt: number }>();
-  private readonly pendingSources = new Map<GallerySource, Promise<GalleryItem[]>>();
-  /** Sources whose entries on hand came from the disk cache, not from this run. */
-  private readonly fromDisk = new Set<GallerySource>();
-  private readonly failures = new Map<GallerySource, string>();
-  private readonly cachePath?: string;
-  private hydrated?: Promise<void>;
-  private persistDirty = false;
-  private persisting?: Promise<void>;
-  private readonly details = new Map<string, { at: number; value: GalleryDetail }>();
-  private readonly trees = new Map<string, { at: number; paths: string[] }>();
-  /** Whether a `SKILL.md` answers, cached: confirming a collection probes the same files twice. */
-  private readonly verified = new Map<string, { at: number; ok: boolean }>();
-  private readonly treeTtlMs = 10 * 60_000;
-  private readonly fetchImpl: typeof fetch;
-  private readonly now: () => number;
-  private readonly catalogTtlMs: number;
-  private readonly detailTtlMs: number;
-  private readonly timeoutMs: number;
+/**
+ * Cut one window out of a filtered list. `total` stays the count before the cut, so the card can
+ * say "40 of 3206" without holding the other 3166 rows.
+ */
+export function pageOf(
+  items: GalleryItem[],
+  input: GalleryListInput,
+): { items: GalleryItem[]; offset: number } {
+  const offset = Math.max(0, input.offset ?? 0);
+  if (input.limit === undefined) return { items: offset ? items.slice(offset) : items, offset };
+  const limit = Math.max(0, input.limit);
+  return { items: items.slice(offset, offset + limit), offset };
+}
 
-  constructor(private readonly log: GalleryLog, options: GalleryOptions = {}) {
-    this.fetchImpl = options.fetch ?? ((input, init) => fetch(input, init));
-    this.now = options.now ?? (() => Date.now());
-    this.catalogTtlMs = options.catalogTtlMs ?? CATALOG_TTL_MS;
-    this.detailTtlMs = options.detailTtlMs ?? DETAIL_TTL_MS;
-    this.timeoutMs = options.timeoutMs ?? FETCH_TIMEOUT_MS;
-    this.cachePath = options.cachePath;
-  }
+export function filterItems(items: GalleryItem[], input: GalleryListInput): GalleryItem[] {
+  const kind = input.kind;
+  const query = input.query?.trim().toLowerCase() ?? '';
+  return items.filter((item) => {
+    if (kind && item.kind !== kind) return false;
+    if (input.source && item.source !== input.source) return false;
+    if (!query) return true;
+    return `${item.name} ${item.slug} ${item.summary ?? ''}`.toLowerCase().includes(query);
+  });
+}
+
+/**
+ * What the catalog needs of a resolver, so a test can hand it a fake.
+ *
+ * Keyed on behaviour rather than on the class, which keeps the snapshot free of any network
+ * of its own.
+ */
+export interface SkillFileResolver {
+  resolveSkillUrls(detail: GalleryDetail): Promise<string[]>;
+  resolveSkillUrl(detail: GalleryDetail): Promise<string | undefined>;
+  attachSkillSource(detail: GalleryDetail): Promise<void>;
+}
+
+/**
+ * Resolves an entry to the files a skill install reads.
+ *
+ * A snapshot row names a repository and an install command but rarely the folder the skill
+ * lives in, so the repository tree is fetched once (and cached), the SKILL.md files are
+ * collected from it, and only a URL that answers is offered — a 404 in an install recipe is
+ * worse than no recipe at all.
+ */
+export class SkillResolver {
+  /** Details resolved this run, and the trees and reachability answers they relied on. */
+  private readonly trees = new Map<string, { at: number; paths: string[] }>();
+  private readonly verified = new Map<string, { at: number; ok: boolean }>();
+  private readonly treeTtlMs: number;
+
+  private readonly fetchImpl: typeof fetch;
+
+  private readonly now: () => number;
+
+  private readonly detailTtlMs: number;
+
+  private readonly timeoutMs: number;
 
   private async get(url: string): Promise<string> {
     const response = await this.fetchImpl(url, {
@@ -684,211 +389,9 @@ export class Gallery {
    * that has aged out is served at once while the network catches up behind the request —
    * the response then says `refreshing`, and asking again shortly returns the fresh rows.
    */
-  async list(input: GalleryListInput = {}): Promise<GalleryListResult> {
-    await this.hydrate();
-    const now = this.now();
-    const wanted: GallerySource[] = input.source ? [input.source] : ALL_SOURCES;
-    let refreshing = false;
 
-    for (const source of wanted) {
-      const held = this.sources.get(source);
-      const age = held ? now - held.fetchedAt : Number.POSITIVE_INFINITY;
-      if (held && !input.refresh && age < this.catalogTtlMs) continue;
-      if (held) {
-        refreshing = true;
-        this.refreshSource(source);
-        continue;
-      }
-      try {
-        await this.readSource(source);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        this.failures.set(source, `${source}: ${message}`);
-        this.log.warn?.('gallery source failed', { source, error: message });
-      }
-    }
-
-    const items = filterItems(this.allItems(), input);
-    const failure = wanted
-      .map((source) => this.failures.get(source) ?? '')
-      .filter(Boolean)
-      .join('; ');
-    if (failure && !items.length) {
-      // Nothing to show and nothing to fall back on: the caller has to know why.
-      throw new Error(failure);
-    }
-    const window = pageOf(items, input);
-    const fetchedAt = Math.max(0, ...[...this.sources.values()].map((entry) => entry.fetchedAt));
-    const aged = wanted.some((source) => {
-      const held = this.sources.get(source);
-      return Boolean(held) && this.now() - (held?.fetchedAt ?? 0) >= this.catalogTtlMs;
-    });
-    return {
-      items: window.items,
-      total: items.length,
-      offset: window.offset,
-      fetchedAt: new Date(fetchedAt || now).toISOString(),
-      ...(input.source ? { source: input.source } : {}),
-      ...(wanted.every((source) => this.fromDisk.has(source)) ? { cached: true } : {}),
-      ...(refreshing ? { refreshing: true } : {}),
-      ...(failure ? { error: failure } : {}),
-      ...(aged ? { stale: true } : {}),
-    };
-  }
-
-  /** Every entry on hand, deduped across catalogs: the same slug stays two entries. */
-  private allItems(): GalleryItem[] {
-    const byId = new Map<string, GalleryItem>();
-    for (const source of ALL_SOURCES) {
-      for (const item of this.sources.get(source)?.items ?? []) byId.set(item.id, item);
-    }
-    return [...byId.values()];
-  }
-
-  /** Read the on-disk catalog once: the first paint then costs no network at all. */
-  private hydrate(): Promise<void> {
-    if (!this.cachePath) return Promise.resolve();
-    this.hydrated ??= this.readCache();
-    return this.hydrated;
-  }
-
-  private async readCache(): Promise<void> {
-    const path = this.cachePath;
-    if (!path) return;
-    try {
-      const parsed = JSON.parse(await readFile(path, 'utf8')) as {
-        version?: number;
-        sources?: Record<string, { fetchedAt?: number; items?: GalleryItem[] }>;
-      };
-      if (parsed.version !== CACHE_VERSION || !parsed.sources) return;
-      for (const source of ALL_SOURCES) {
-        const entry = parsed.sources[source];
-        if (!Array.isArray(entry?.items)) continue;
-        const items = entry.items.filter(isGalleryItem);
-        if (!items.length) continue;
-        this.sources.set(source, { items, fetchedAt: entry.fetchedAt ?? 0 });
-        this.fromDisk.add(source);
-      }
-      if (this.sources.size) {
-        this.log.info('gallery catalog read from disk', { items: this.allItems().length });
-      }
-    } catch {
-      // No cache yet, or one from another version: the fetch below fills it in.
-    }
-  }
-
-  /** Write the catalog behind the request: a failed write only costs the next load its speed. */
-  private persist(): Promise<void> {
-    const path = this.cachePath;
-    if (!path) return Promise.resolve();
-    this.persistDirty = true;
-    this.persisting ??= this.writeCache(path);
-    return this.persisting;
-  }
-
-  private async writeCache(path: string): Promise<void> {
-    while (this.persistDirty) {
-      this.persistDirty = false;
-      const sources = Object.fromEntries(this.sources);
-      try {
-        await mkdir(dirname(path), { recursive: true });
-        const temp = `${path}.${process.pid}.tmp`;
-        await writeFile(temp, JSON.stringify({ version: CACHE_VERSION, sources }), 'utf8');
-        await rename(temp, path);
-      } catch (error) {
-        this.log.warn?.('gallery cache write failed', {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
-    this.persisting = undefined;
-  }
-
-  /** One catalog, deduped: a list plus a refresh share a single fetch. */
-  private readSource(source: GallerySource): Promise<GalleryItem[]> {
-    const running = this.pendingSources.get(source);
-    if (running) return running;
-    const task = this.fetchSource(source)
-      .then(async (items) => {
-        this.sources.set(source, { items, fetchedAt: this.now() });
-        this.fromDisk.delete(source);
-        this.failures.delete(source);
-        await this.persist();
-        return items;
-      })
-      .finally(() => this.pendingSources.delete(source));
-    this.pendingSources.set(source, task);
-    return task;
-  }
-
-  private async fetchSource(source: GallerySource): Promise<GalleryItem[]> {
-    const byId = new Map<string, GalleryItem>();
-    if (source === 'agenticskills') {
-      for (const item of parseSitemap(await this.get(`${GALLERY_ORIGIN}/sitemap.xml`))) {
-        byId.set(item.id, item);
-      }
-    } else {
-      const pages = await Promise.all(SKILLS_SH_SITEMAPS.map((url) => this.get(url)));
-      for (const xml of pages) {
-        for (const item of parseSkillsShSitemap(xml)) byId.set(item.id, item);
-      }
-    }
-    this.log.info('gallery catalog loaded', { source, items: byId.size });
-    return [...byId.values()];
-  }
-
-  private refreshSource(source: GallerySource): void {
-    void this.readSource(source).catch((error) => {
-      const message = error instanceof Error ? error.message : String(error);
-      this.failures.set(source, `${source}: ${message}`);
-      this.log.warn?.('gallery catalog refresh failed', { source, error: message });
-    });
-  }
-
-
-  /** One entry, read from its own page (cached). Throws only when the page cannot be read. */
-  async detail(id: string): Promise<GalleryDetail> {
-    const target = splitId(id);
-    if (!target) throw new Error(`unknown gallery id "${id}"`);
-    const item = galleryItem(target.kind, target.slug, target.source);
-    const key = item.id;
-    const cached = this.details.get(key);
-    if (cached && this.now() - cached.at < this.detailTtlMs) return cached.value;
-
-    const html = await this.get(item.url);
-    const parsed =
-      target.source === 'skills.sh'
-        ? parseSkillsShPage(html, item)
-        : target.kind === 'mcp'
-          ? parseMcpPage(html, item)
-          : parseSkillPage(html, item);
-    const value: GalleryDetail = {
-      item,
-      name: parsed.name ?? item.name,
-      summary: parsed.summary ?? '',
-      description: parsed.description ?? '',
-      ...parsed,
-    };
-    // A skill wizard reviews what will land, so the page is read while the entry is fresh.
-    if (item.kind === 'skill') await this.attachSkillSource(value);
-    if (this.details.size >= MAX_DETAILS) {
-      const oldest = [...this.details.entries()].sort((a, b) => a[1].at - b[1].at)[0];
-      if (oldest) this.details.delete(oldest[0]);
-    }
-    this.details.set(key, { at: this.now(), value });
-    return value;
-  }
-
-  /* ------------------------------------------------------------- resolution */
-
-  /**
-   * Fill in `skillUrl` / `skillPreview` for a skill.
-   *
-   * The wizard has to show what is about to land inside the skills folder, and the probe it
-   * costs is cached, so the install that follows reuses the answer instead of repeating it.
-   * A preview is a nicety: when the repository cannot be read the entry still works.
-   */
-  private async attachSkillSource(detail: GalleryDetail): Promise<void> {
+  /** Fills `skillUrl` and a short `skillPreview` from the repository, so a sheet shows the file. */
+  async attachSkillSource(detail: GalleryDetail): Promise<void> {
     try {
       const url = detail.skillUrl ?? (await this.resolveSkillUrl(detail));
       if (!url) return;
@@ -903,6 +406,7 @@ export class Gallery {
   }
 
   /** Read a probe URL; `undefined` on any failure, so a miss costs one request and no throw. */
+
   private async probe(url: string): Promise<string | undefined> {
     try {
       return await this.get(url);
@@ -912,6 +416,7 @@ export class Gallery {
   }
 
   /** Whether a URL answers, remembered for the detail TTL so a second pass costs no requests. */
+
   private async reachable(url: string): Promise<boolean> {
     const cached = this.verified.get(url);
     if (cached && this.now() - cached.at < this.detailTtlMs) return cached.ok;
@@ -931,6 +436,7 @@ export class Gallery {
    * and when none of them answers we ask GitHub for the repo tree and look for the folder that
    * carries the skill — the layout a plain `<slug>/SKILL.md` guess gets wrong.
    */
+
   async resolveSkillUrls(detail: GalleryDetail): Promise<string[]> {
     const repo = detail.repo;
     if (!repo) return [];
@@ -968,6 +474,7 @@ export class Gallery {
   }
 
   /** The first document `resolveSkillUrls` finds, for callers that only need one. */
+
   async resolveSkillUrl(detail: GalleryDetail): Promise<string | undefined> {
     return (await this.resolveSkillUrls(detail))[0];
   }
@@ -976,6 +483,7 @@ export class Gallery {
    * Every path in the repo, cached: the tree API is rate limited (60/h anonymous) while the
    * answer for a repo barely changes, and one install may need it twice.
    */
+
   private async repoTree(repo: string): Promise<string[]> {
     const cached = this.trees.get(repo);
     if (cached && this.now() - cached.at < this.treeTtlMs) return cached.paths;
@@ -996,6 +504,7 @@ export class Gallery {
   }
 
   /** The repo's skill documents, minus the ones that are test fixtures. */
+
   private async skillDocuments(repo: string): Promise<string[]> {
     return (await this.repoTree(repo)).filter(
       (path) => path.endsWith('/SKILL.md') && !/\/(tests?|fixtures|__fixtures__)\//.test(path),
@@ -1006,6 +515,7 @@ export class Gallery {
    * Every `SKILL.md` of a plugin, for the collection entries the site ships as a pack: the
    * page links them one by one, and one that does not is resolved from the repo tree instead.
    */
+
   private async skillMembers(repo: string, plugin: string): Promise<string[]> {
     const documents = await this.skillDocuments(repo);
     const wanted = plugin.toLowerCase();
@@ -1017,6 +527,7 @@ export class Gallery {
   }
 
   /** Folders in the repo that carry a `SKILL.md`, best match for `slug` first. */
+
   private async skillFolders(repo: string, slug: string): Promise<string[]> {
     const folders = (await this.skillDocuments(repo)).map((path) => path.slice(0, -'/SKILL.md'.length));
     const want = slug.toLowerCase();
@@ -1032,40 +543,12 @@ export class Gallery {
       .sort((a, b) => a[1] - b[1] || a[0].length - b[0].length)
       .map(([folder]) => folder);
   }
-}
 
-/** A cache entry only survives the trip if it still looks like an entry. */
-function isGalleryItem(value: unknown): value is GalleryItem {
-  if (!value || typeof value !== 'object') return false;
-  const item = value as Partial<GalleryItem>;
-  return (
-    typeof item.id === 'string' &&
-    typeof item.name === 'string' &&
-    (item.kind === 'skill' || item.kind === 'mcp')
-  );
-}
-
-/**
- * Cut one window out of a filtered list. `total` stays the count before the cut, so the card can
- * say "40 of 3206" without holding the other 3166 rows.
- */
-export function pageOf(
-  items: GalleryItem[],
-  input: GalleryListInput,
-): { items: GalleryItem[]; offset: number } {
-  const offset = Math.max(0, input.offset ?? 0);
-  if (input.limit === undefined) return { items: offset ? items.slice(offset) : items, offset };
-  const limit = Math.max(0, input.limit);
-  return { items: items.slice(offset, offset + limit), offset };
-}
-
-export function filterItems(items: GalleryItem[], input: GalleryListInput): GalleryItem[] {
-  const kind = input.kind;
-  const query = input.query?.trim().toLowerCase() ?? '';
-  return items.filter((item) => {
-    if (kind && item.kind !== kind) return false;
-    if (input.source && item.source !== input.source) return false;
-    if (!query) return true;
-    return `${item.name} ${item.slug} ${item.summary ?? ''}`.toLowerCase().includes(query);
-  });
+  constructor(private readonly log: GalleryLog, options: GalleryOptions = {}) {
+    this.fetchImpl = options.fetch ?? fetch;
+    this.now = options.now ?? Date.now;
+    this.detailTtlMs = options.detailTtlMs ?? DETAIL_TTL_MS;
+    this.timeoutMs = options.timeoutMs ?? FETCH_TIMEOUT_MS;
+    this.treeTtlMs = options.treeTtlMs ?? DETAIL_TTL_MS;
+  }
 }

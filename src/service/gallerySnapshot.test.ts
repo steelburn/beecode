@@ -68,6 +68,25 @@ const INDEX = {
   ],
 };
 
+const CATALOG = {
+  schema: SCHEMA,
+  items: [
+    row('skill:figma', 'Figma helper', 'skill', 'design', {
+      summary: 'Figma helper summary',
+      description: 'Figma helper summary',
+      repo: 'acme/skills',
+      installCommand: 'npx skills add acme/skills --skill figma',
+      skillPath: 'skills/figma',
+    }),
+    row('skill:oklch', 'OKLCH helper', 'skill', 'design', {
+      summary: 'OKLCH helper summary',
+      description: 'OKLCH helper summary',
+      repo: 'acme/skills',
+      installCommand: 'npx skills add acme/skills --skill oklch',
+    }),
+  ],
+};
+
 const MCP = {
   schema: SCHEMA,
   kind: 'mcp',
@@ -88,6 +107,7 @@ const ROUTES: Record<string, unknown> = {
   '/v1/index.json': INDEX,
   '/v1/categories/design.json': DESIGN,
   '/v1/mcp.json': MCP,
+  '/v1/catalog.json': CATALOG,
 };
 
 /** A snapshot as a fetch implementation, recording the paths it was asked for. */
@@ -109,7 +129,7 @@ async function catalog(options: {
   progress?: GalleryProgress[];
   routes?: Record<string, unknown>;
   cachePath?: string;
-  fallback?: ConstructorParameters<typeof SnapshotGalleryCatalog>[0]['fallback'];
+  resolver?: ConstructorParameters<typeof SnapshotGalleryCatalog>[0]['resolver'];
 } = {}): Promise<SnapshotGalleryCatalog> {
   const cachePath = options.cachePath ?? join(await mkdtemp(join(tmpdir(), 'gallery-snapshot-')), 'catalog.json');
   return new SnapshotGalleryCatalog({
@@ -118,7 +138,7 @@ async function catalog(options: {
     fetch: server(options.routes ?? ROUTES, options.seen),
     now: () => 1_000,
     ...(options.progress ? { onProgress: (progress) => options.progress?.push(progress) } : {}),
-    ...(options.fallback ? { fallback: options.fallback } : {}),
+    ...(options.resolver ? { resolver: options.resolver } : {}),
   });
 }
 
@@ -236,15 +256,24 @@ test('an mcp row gains its server definition from the definitions file', async (
   assert.equal(detail.description, 'Draw on an infinite canvas.');
 });
 
-test('a skill row is answered without any request', async () => {
+test('a detail reads the catalog bucket once, and only when an entry is opened', async () => {
   const seen: string[] = [];
   const gallery = await catalog({ seen });
   await gallery.list({ category: 'design' });
-  const before = seen.length;
+  assert.deepEqual(seen, ['/v1/manifest.json', '/v1/categories.json', '/v1/categories/design.json']);
+
   const detail = await gallery.detail('skill:figma');
   assert.equal(detail.name, 'Figma helper');
   assert.equal(detail.summary, 'Figma helper summary');
-  assert.equal(seen.length, before, 'no request: the row already carried its summary');
+
+  const reads = seen.filter((path) => path === '/v1/catalog.json').length;
+  assert.equal(reads, 1, 'opening a row reads the catalog');
+  await gallery.detail('skill:oklch');
+  assert.equal(
+    seen.filter((path) => path === '/v1/catalog.json').length,
+    reads,
+    'the second row is answered from the catalog already on hand',
+  );
 });
 
 test('an unlisted row falls back to the index', async () => {
@@ -255,29 +284,21 @@ test('an unlisted row falls back to the index', async () => {
   assert.ok(seen.includes('/v1/index.json'));
 });
 
-test('a skill install asks the scraping client for the recipe, not the catalog', async () => {
-  const asked: string[] = [];
-  const gallery = await catalog({
-    fallback: {
-      list: async () => EMPTY,
-      detail: async () => {
-        throw new Error('not used');
-      },
-      resolveSkillUrls: async (detail) => {
-        asked.push(detail.item.id);
-        return ['https://raw.githubusercontent.com/acme/skills/HEAD/figma/SKILL.md'];
-      },
-      resolveSkillUrl: async () => undefined,
-    },
-  });
+test('a skill install takes its recipe from the snapshot catalog', async () => {
+  const seen: string[] = [];
+  const gallery = await catalog({ seen });
   await gallery.list({ category: 'design' });
+
   const detail = await gallery.detail('skill:figma');
-  const urls = await gallery.resolveSkillUrls(detail);
-  assert.deepEqual(asked, ['skill:figma']);
-  assert.deepEqual(urls, ['https://raw.githubusercontent.com/acme/skills/HEAD/figma/SKILL.md']);
+
+  assert.ok(seen.includes('/v1/catalog.json'), 'the recipe comes from the catalog bucket');
+  assert.equal(detail.repo, 'acme/skills');
+  assert.equal(detail.installCommand, 'npx skills add acme/skills --skill figma');
+  assert.equal(detail.skillPath, 'skills/figma');
 });
 
-test('a declared skill file outranks a page read', async () => {
+test('the files a row names travel to the resolver untouched', async () => {
+  const handed: string[][] = [];
   const gallery = await catalog({
     routes: {
       ...ROUTES,
@@ -291,36 +312,25 @@ test('a declared skill file outranks a page read', async () => {
         ],
       },
     },
-    fallback: {
-      list: async () => EMPTY,
-      detail: async () => {
-        throw new Error('not used');
-      },
-      resolveSkillUrls: async () => {
-        throw new Error('the row already names its files');
+    resolver: {
+      resolveSkillUrls: async (detail) => {
+        handed.push(detail.skillFiles ?? []);
+        return ['skills/canvas/SKILL.md'];
       },
       resolveSkillUrl: async () => undefined,
+      attachSkillSource: async () => {},
     },
   });
   await gallery.list({ category: 'design' });
   const detail = await gallery.detail('mcp:excalidraw');
+
   assert.deepEqual(await gallery.resolveSkillUrls(detail), ['skills/canvas/SKILL.md']);
+  assert.deepEqual(handed, [['skills/canvas/SKILL.md']]);
 });
 
-test('an unreachable snapshot scrapes instead of failing the panel', async () => {
-  const gallery = await catalog({
-    routes: {},
-    fallback: {
-      list: async () => ({ ...EMPTY, error: 'scraped' }),
-      detail: async () => {
-        throw new Error('not used');
-      },
-      resolveSkillUrls: async () => [],
-      resolveSkillUrl: async () => undefined,
-    },
-  });
-  const result = await gallery.list({ category: 'design' });
-  assert.equal(result.error, 'scraped');
+test('an unreachable snapshot reports the failure instead of scraping the old sites', async () => {
+  const gallery = await catalog({ routes: {} });
+  await assert.rejects(() => gallery.list({ category: 'design' }), /snapshot|404|missing/i);
 });
 
 test('the snapshot origin defaults to the published gallery', () => {
@@ -335,7 +345,6 @@ test('the snapshot origin defaults to the published gallery', () => {
     snapshotOrigin(undefined, { BEECODE_GALLERY_SNAPSHOT_URL: 'https://example.test' }),
     'https://example.test',
   );
-  assert.equal(snapshotOrigin('scrape', {}), '', 'an explicit scrape opts out of the snapshot');
 });
 
 async function waitFor(predicate: () => boolean, timeoutMs = 2_000): Promise<void> {

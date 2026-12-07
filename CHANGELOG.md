@@ -28,6 +28,17 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   at a time and asks for the next page as the sheet is scrolled, and the category chips
   above it — counts included, largest first — narrow the list instead of reloading it.
 
+### Changed
+
+- **The gallery no longer reads agenticskills.io or skills.sh.** Both sites are left alone
+  while the app runs: the published snapshot is the only catalog, and the page scrapers are
+  deleted rather than kept as a fallback, because a fallback would quietly reinstate the slow
+  path the snapshot replaced. A browse row carries no recipe, so an entry's install command
+  now comes from the snapshot's own `catalog.json` (23 MB), streamed with the progress bar
+  the first time a recipe is needed and then cached against the snapshot id. A skill's
+  `SKILL.md` is still resolved from `raw.githubusercontent.com`, which is where the content
+  lives — but no page is turned into data any more.
+
 ### Fixed
 
 - **The smoke's slate probe opens its own seeded slate instead of the first one listed.** A

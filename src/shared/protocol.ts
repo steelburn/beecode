@@ -681,8 +681,8 @@ export interface BeeCodeConfig {
   /** Remote LLM access portal the key and endpoint are read from. */
   portal: LlmPortalConfig;
   /**
-   * Where the Skill & MCP gallery comes from. Absent keeps the built-in default: the source
-   * sites are scraped while the app runs.
+   * Where the Skill & MCP gallery comes from. Absent keeps the built-in default: the published
+   * ai-skill-gallery snapshot — the catalog sites are never read while the app runs.
    */
   gallery?: GalleryConfig;
 }
@@ -691,15 +691,12 @@ export interface BeeCodeConfig {
  * The Skill & MCP gallery source.
  *
  * `origin` points at an `ai-skill-gallery` snapshot — `npm run serve` from that repo locally, or
- * the published one. A snapshot is one cached request against a finished catalog and a row opens
- * without touching a third-party site. Scraping `agenticskills.io` and `skills.sh` while the app
- * runs is the slow path: it is only a fallback now.
+ * the published one. A snapshot is one cached request against a finished catalog, and it is the
+ * only source: `agenticskills.io` and `skills.sh` are never read while the app runs.
  */
 export interface GalleryConfig {
-  /** Snapshot origin, `scheme://host[:port][/path]`. Empty means: scrape. */
+  /** Snapshot origin, `scheme://host[:port][/path]`. Empty means the published snapshot. */
   origin: string;
-  /** Scrape the source sites when the snapshot cannot be read at all. */
-  scrapeFallback: boolean;
 }
 
 /* ------------------------------------------------------------ mcp & skills */
@@ -896,7 +893,7 @@ export interface SkillInstallResult {
 /** Which half of the MCP & Skills gallery an entry belongs to. */
 export type GalleryKind = 'skill' | 'mcp';
 
-/** A catalog the gallery reads from. `agenticskills` is meant when the field is absent. */
+/** The catalog an entry was published from. Attribution only — the entry is served by the snapshot. */
 export type GallerySource = 'agenticskills' | 'skills.sh';
 
 /**
@@ -908,11 +905,11 @@ export interface GalleryItem {
   kind: GalleryKind;
   slug: string;
   name: string;
-  /** One-line summary, filled in once the entry's own page has been read. */
+  /** One-line summary, filled in from the snapshot's catalog bucket. */
   summary?: string;
   /** Canonical page on the catalog the entry came from. */
   url: string;
-  /** Which catalog the entry came from; `agenticskills` when absent. */
+  /** Which catalog the entry was published from; `agenticskills` when absent. */
   source?: GallerySource;
 }
 

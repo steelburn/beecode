@@ -8,30 +8,47 @@ import type {
   GalleryMcpConfig,
   GalleryProgress,
 } from '../shared/protocol';
-import { filterItems, pageOf, type GalleryListInput, type GalleryLog } from './gallery';
+import {
+  SkillResolver,
+  filterItems,
+  type SkillFileResolver,
+  pageOf,
+  type GalleryListInput,
+  type GalleryLog,
+} from './gallery';
 
 /** Where the published snapshot lives; `BEECODE_GALLERY_SNAPSHOT_URL` or the config overrides it. */
 export const DEFAULT_SNAPSHOT_ORIGIN = 'https://steelburn.github.io/ai-skill-gallery';
 
+/** The one bucket that carries an entry's recipe rather than only the row it is listed by. */
+const CATALOG_FILE = 'catalog.json';
+const CATALOG_LABEL = 'the catalog';
+
+/** A resolver built without a log still has to answer; its warnings go nowhere. */
+const QUIET_LOG: GalleryLog = { info: () => {}, warn: () => {} };
+
 /**
  * Gallery client for a pre-built `ai-skill-gallery` snapshot.
  *
- * The scraping client in `./gallery` reads a sitemap and then one page per entry the user opens.
- * The snapshot instead publishes a finished catalog, split so that opening the gallery costs one
- * small request rather than a whole harvest:
+ * The two sites the catalog is built from are never read: this client reads only the snapshot, and
+ * `./gallery` resolves the `SKILL.md` an install needs from the repository on GitHub. The snapshot
+ * is split so that opening the gallery costs one small request rather than a whole harvest:
  *
  *   `/v1/manifest.json`          ids, counts, ttl and the byte size of every other file
  *   `/v1/categories.json`        the chips: id, label, how many entries each holds (~2 kB)
  *   `/v1/categories/<id>.json`   one bucket's rows (~0.1–1.4 MB), the browse path
  *   `/v1/index.json`             every row (8.6 MB), for the "all" bucket
  *   `/v1/mcp.json`               every MCP entry with its server definition (100 kB)
+ *   `/v1/catalog.json`           the same rows with their install recipe (23 MB), opened only
+ *                                when an entry is opened, then kept on disk
  *
  * So a category paints in one small request and the manifest's byte counts make the wait
  * measurable: the card shows a bar instead of a spinner. Copies are kept on disk per bucket, so
  * a restart costs no traffic at all.
  *
- * Rows carry no install recipe — that is what the scraping client is still for. It is asked only
- * when a skill is installed, and only for that entry's own page.
+ * A browse row carries no install recipe, so opening an entry reads the catalog bucket — once per
+ * snapshot, since it is cached beside the others. Which files inside the repository hold the
+ * skill is the one thing no snapshot can know; the resolver reads that from GitHub.
  */
 
 /** The bucket that means "every entry"; served from `/v1/index.json`. */
@@ -117,8 +134,11 @@ export interface SnapshotGalleryOptions {
   ttlMs?: number;
   /** Called while a file downloads, so the card can paint a bar. */
   onProgress?: (progress: GalleryProgress) => void;
-  /** The scraping client, asked only for a skill's install recipe (and when nothing loads). */
-  fallback?: GalleryCatalog;
+  /**
+   * The client that turns an entry into the `SKILL.md` files an install reads. It talks to
+   * GitHub only: the two sites the snapshot was built from are never contacted.
+   */
+  resolver?: SkillFileResolver;
 }
 
 export class SnapshotGalleryCatalog implements GalleryCatalog {
@@ -128,12 +148,15 @@ export class SnapshotGalleryCatalog implements GalleryCatalog {
   private readonly now: () => number;
   private readonly log?: GalleryLog;
   private readonly timeoutMs: number;
-  private readonly fallback?: GalleryCatalog;
+  private readonly resolver: SkillFileResolver;
   private readonly onProgress?: (progress: GalleryProgress) => void;
   private ttlMs: number;
 
   private manifest?: SnapshotManifest;
   private snapshotId = '';
+  /** The catalog behind the browse rows, indexed by id once it has been read. */
+  private catalogIndex?: Map<string, SnapshotItem>;
+  private catalogLoad?: Promise<Map<string, SnapshotItem>>;
   private failure?: string;
 
   private categories: GalleryCategory[] = [];
@@ -157,7 +180,9 @@ export class SnapshotGalleryCatalog implements GalleryCatalog {
     this.log = options.log;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
-    this.fallback = options.fallback;
+    this.resolver =
+      options.resolver ??
+      new SkillResolver(options.log ?? QUIET_LOG, { fetch: options.fetch, now: options.now });
     this.onProgress = options.onProgress;
   }
 
@@ -191,44 +216,36 @@ export class SnapshotGalleryCatalog implements GalleryCatalog {
         stale: this.failure !== undefined,
       };
     } catch (error) {
-      if (!this.fallback) throw error;
       this.failure = message(error);
-      this.log?.warn?.('gallery snapshot unavailable — scraping the source sites instead', {
-        error: this.failure,
-      });
-      return await this.fallback.list(input);
+      this.log?.warn?.('gallery snapshot unavailable', { error: this.failure });
+      throw error;
     }
   }
 
   async detail(id: string): Promise<GalleryDetail> {
-    const row = await this.find(id);
+    const row = (await this.find(id)) ?? (await this.catalog()).get(id);
     if (!row) {
-      if (this.fallback) return await this.fallback.detail(id);
       throw new Error(`gallery entry ${id} is not in snapshot ${this.snapshotId || '(none)'}`);
     }
-    return this.toDetail(await this.enrich(row));
+    const detail = this.toDetail(await this.enrich(row));
+    await this.resolver.attachSkillSource(detail);
+    return detail;
   }
 
   /**
-   * The `SKILL.md` an install can read.
+   * The `SKILL.md` files an install can read.
    *
-   * A row from the browse buckets names none — the install recipe is the one part of an entry
-   * the snapshot leaves to the source page, so the scraping client resolves it for this entry
-   * alone. An entry that does carry its files (an MCP row's definition, a detail read) is
-   * answered without any request at all.
+   * The snapshot names the repository and the install command, but which files sit in that
+   * repository is the one thing it cannot know, so the resolver reads the repository tree —
+   * GitHub, cached per repository — and offers only the URLs that answer. The sites the
+   * snapshot was built from are never read.
    */
   async resolveSkillUrls(detail: GalleryDetail): Promise<string[]> {
-    const declared = [detail.skillUrl, ...(detail.skillFiles ?? [])].filter(
-      (url): url is string => typeof url === 'string' && url.length > 0,
-    );
-    if (declared.length) return declared;
-    if (this.fallback) return await this.fallback.resolveSkillUrls(detail);
-    return [];
+    return await this.resolver.resolveSkillUrls(detail);
   }
 
   async resolveSkillUrl(detail: GalleryDetail): Promise<string | undefined> {
-    const [first] = await this.resolveSkillUrls(detail);
-    return first;
+    return await this.resolver.resolveSkillUrl(detail);
   }
 
   /* --------------------------------------------------------------- buckets */
@@ -292,14 +309,35 @@ export class SnapshotGalleryCatalog implements GalleryCatalog {
   }
 
   /** MCP rows keep their server definition in `mcp.json`, which browse never reads. */
+  /**
+   * The recipe behind a browse row.
+   *
+   * A bucket carries only what a row is listed by — name, summary, category — so the
+   * repository, install command and file list come from the snapshot's own catalog. One file
+   * serves the whole snapshot, which is why it is read when an entry is opened and then kept
+   * on disk instead of being fetched together with every bucket.
+   */
   private async enrich(row: SnapshotItem): Promise<SnapshotItem> {
-    if (row.kind !== 'mcp') return row;
+    const merged = (await this.withRecipe(row)) ?? row;
+    if (merged.kind !== 'mcp' || merged.mcp) return merged;
     try {
       const entries = await this.bucket(MCP_SCOPE);
-      return entries.find((entry) => entry.id === row.id) ?? row;
+      return entries.find((entry) => entry.id === row.id) ?? merged;
     } catch (error) {
       this.log?.warn?.('gallery mcp definitions unavailable', { error: message(error) });
-      return row;
+      return merged;
+    }
+  }
+
+  private async withRecipe(row: SnapshotItem): Promise<SnapshotItem | undefined> {
+    if (row.repo && (row.installCommand || row.skillPath || row.skillFiles?.length)) return row;
+    try {
+      const full = (await this.catalog()).get(row.id);
+      if (!full) return undefined;
+      return { ...full, ...row };
+    } catch (error) {
+      this.log?.warn?.('gallery catalog unavailable', { error: message(error) });
+      return undefined;
     }
   }
 
@@ -326,6 +364,40 @@ export class SnapshotGalleryCatalog implements GalleryCatalog {
       });
     await this.categoriesLoad;
     return this.categories;
+  }
+
+  /**
+   * The snapshot's catalog, indexed by id.
+   *
+   * An order of magnitude larger than a bucket and only needed once an entry is opened, so it
+   * is read on demand, streamed like every other bucket (the bar keeps moving) and cached
+   * beside them together with the snapshot id it belongs to.
+   */
+  private async catalog(): Promise<Map<string, SnapshotItem>> {
+    if (this.catalogIndex) return this.catalogIndex;
+    this.catalogLoad ??= this.loadCatalog().finally(() => {
+      this.catalogLoad = undefined;
+    });
+    return await this.catalogLoad;
+  }
+
+  private async loadCatalog(): Promise<Map<string, SnapshotItem>> {
+    const cached = await this.readCache<{ id: string; items: SnapshotItem[] }>(CATALOG_FILE);
+    if (cached && cached.value.id === this.snapshotId && cached.value.items.length) {
+      this.catalogIndex = new Map(cached.value.items.map((item) => [item.id, item]));
+      return this.catalogIndex;
+    }
+    const path = '/v1/catalog.json';
+    const text = await this.download(path, CATALOG_FILE, CATALOG_LABEL, fileBytes(this.manifest, path));
+    const items = parseItems((JSON.parse(text) as { items?: unknown }).items);
+    if (!items.length) throw new Error('the snapshot catalog carries no entries');
+    this.catalogIndex = new Map(items.map((item) => [item.id, item]));
+    void this.writeCache(CATALOG_FILE, { id: this.snapshotId, items }, this.now()).catch(
+      (error: unknown) => {
+        this.log?.warn?.('gallery catalog cache write failed', { error: message(error) });
+      },
+    );
+    return this.catalogIndex;
   }
 
   private async loadCategories(force: boolean): Promise<void> {
@@ -669,7 +741,7 @@ export function snapshotOrigin(configured: string | undefined, env: NodeJS.Proce
   const fromEnv = (env.BEECODE_GALLERY_SNAPSHOT_URL ?? '').trim();
   const explicit = fromEnv || (configured ?? '').trim();
   if (!explicit) return DEFAULT_SNAPSHOT_ORIGIN;
-  if (/^(scrape|off|none|false|0)$/i.test(explicit)) return '';
+  if (/^(off|none|false|0)$/i.test(explicit)) return '';
   return explicit.replace(/\/+$/, '');
 }
 

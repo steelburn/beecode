@@ -20,3 +20,4 @@ docs/images/capture-report.json
 resources/python/*
 !resources/python/README.md
 resources/.cache/
+.tmp-*
