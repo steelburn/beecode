@@ -18,6 +18,8 @@ import type {
   GalleryListResult,
   GalleryProgress,
   GallerySource,
+  McpServerStatus,
+  SkillInfo,
 } from '../shared/protocol';
 import { clear, h } from './dom';
 
@@ -46,6 +48,19 @@ export interface GalleryCardCallbacks {
   reloadIntegrations?(): Promise<void>;
   /** Switch the main area to the Gallery tab (the settings card is a pointer to it). */
   openGallery?(): void;
+  /** What is installed right now — the Installed pane paints from the live service state. */
+  installed?(): GalleryInstalled;
+  /** Remove one installed entry; the pane repaints itself when the promise settles. */
+  removeServer?(name: string): Promise<unknown>;
+  removeSkill?(name: string): Promise<unknown>;
+}
+
+/** The Installed pane's input: the service's current view of this machine. */
+export interface GalleryInstalled {
+  /** Whether `servers`/`skills` have been read at least once — empty is not the same as unread. */
+  loaded?: boolean;
+  servers?: McpServerStatus[];
+  skills?: SkillInfo[];
 }
 
 /**
@@ -472,9 +487,32 @@ export function renderGalleryCard(cb: GalleryCardCallbacks): HTMLElement {
     void load({ append: true });
   });
 
-  const card = h(
+  /* ------------------------------------------------------------------ panes */
+
+  // One tab strip, two panes: the catalog, and what is already on this machine. Browsing is the
+  // default because installing is what the card is opened for; the Installed pane then answers
+  // "what did that actually write?" without leaving the card for Settings.
+  const tabBrowse = h('button', {
+    class: 'gallery-tab on',
+    type: 'button',
+    text: 'Browse',
+    on: { click: () => setTab('browse') },
+  });
+  const tabInstalled = h('button', {
+    class: 'gallery-tab',
+    type: 'button',
+    text: 'Installed',
+    on: { click: () => setTab('installed') },
+  });
+  const tabs = h(
     'div',
-    { class: 'gallery-card' },
+    { class: 'gallery-tabs', role: 'tablist' },
+    tabBrowse,
+    tabInstalled,
+  );
+  const browse = h(
+    'div',
+    { class: 'gallery-browse' },
     h(
       'div',
       { class: 'gallery-toolbar' },
@@ -490,6 +528,171 @@ export function renderGalleryCard(cb: GalleryCardCallbacks): HTMLElement {
     results,
     more,
     note,
+  );
+  const installedPane = h('div', { class: 'gallery-installed hidden' });
+
+  /** The last thing the Installed pane said; it outlives the repaint that follows a removal. */
+  let installedMessage = '';
+
+  /** The installed pane is a view of the live service state, never a copy of it. */
+  const snapshot = (): GalleryInstalled => cb.installed?.() ?? {};
+
+  /**
+   * Nothing on the installed pane is undoable, so the button arms on the first click and removes
+   * on the second — no modal, and a stray click changes nothing.
+   */
+  const removeButton = (label: string, run: (name: string) => Promise<unknown>): HTMLElement => {
+    const button = h('button', { class: 'btn small ghost', type: 'button', text: 'Remove' });
+    let armed = false;
+    button.addEventListener('click', () => {
+      if (!armed) {
+        armed = true;
+        button.classList.add('danger');
+        button.textContent = `Remove ${label}?`;
+        return;
+      }
+      button.disabled = true;
+      button.textContent = 'Removing…';
+      void (async () => {
+        try {
+          await run(label);
+          installedMessage = `${label} removed.`;
+        } catch (error) {
+          installedMessage = `${label} could not be removed — ${message(error)}`;
+        } finally {
+          paintInstalled();
+        }
+      })();
+    });
+    return button;
+  };
+
+  const serverRow = (server: McpServerStatus): HTMLElement => {
+    const tools = server.tools.length;
+    const facts = [
+      server.transport,
+      tools ? `${tools} ${tools === 1 ? 'tool' : 'tools'}` : 'no tools listed',
+      server.serverName && server.serverName !== server.name ? server.serverName : '',
+      server.version ?? '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    return h(
+      'div',
+      { class: 'gallery-row' },
+      h(
+        'div',
+        { class: 'gallery-row-head' },
+        h('span', { class: 'gallery-name', text: server.name }),
+        h('span', { class: `gallery-badge ${server.state}`, text: server.state }),
+        h('span', { class: 'sub', text: facts }),
+      ),
+      server.error ? h('p', { class: 'sub gallery-error', text: server.error }) : null,
+      cb.removeServer
+        ? h('div', { class: 'gallery-row-actions' }, removeButton(server.name, cb.removeServer))
+        : null,
+    );
+  };
+
+  const skillRow = (skill: SkillInfo): HTMLElement =>
+    h(
+      'div',
+      { class: 'gallery-row' },
+      h(
+        'div',
+        { class: 'gallery-row-head' },
+        h('span', { class: 'gallery-name', text: skill.name }),
+        h('span', { class: 'badge', text: skill.source }),
+        h('span', { class: 'sub', text: skill.description }),
+      ),
+      h('code', { class: 'gallery-cmd', text: skill.path }),
+      cb.removeSkill
+        ? h('div', { class: 'gallery-row-actions' }, removeButton(skill.name, cb.removeSkill))
+        : null,
+    );
+
+  const group = (title: string, rows: HTMLElement[], empty: string): HTMLElement =>
+    h(
+      'div',
+      { class: 'gallery-installed-group' },
+      h('div', { class: 'gallery-installed-title', text: title }),
+      ...(rows.length ? rows : [h('p', { class: 'sub', text: empty })]),
+    );
+
+  /** Paint the Installed pane from the service state; called on every switch to that tab. */
+  const paintInstalled = (): void => {
+    clear(installedPane);
+    const { loaded, servers, skills } = snapshot();
+    // An empty list and an unread one look the same, so the caller states which it is. Without
+    // the flag, fall back to presence — the pane must never claim "0 installed" it has not seen.
+    const read = loaded ?? (servers !== undefined && skills !== undefined);
+    const head = h('div', { class: 'gallery-installed-head' });
+    const reloadInstalled = h('button', {
+      class: 'btn small ghost',
+      type: 'button',
+      text: 'Reload',
+    });
+    reloadInstalled.addEventListener('click', () => {
+      if (!cb.reloadIntegrations) return;
+      reloadInstalled.disabled = true;
+      reloadInstalled.textContent = 'Reloading…';
+      installedMessage = '';
+      void cb
+        .reloadIntegrations()
+        .then(() => {
+          installedMessage = 'Re-read from the service.';
+        })
+        .catch((error: unknown) => {
+          installedMessage = `Could not reload — ${message(error)}`;
+        })
+        .finally(() => paintInstalled());
+    });
+    head.append(
+      h('span', {
+        class: 'sub',
+        text: read
+          ? `${servers?.length ?? 0} MCP ${servers?.length === 1 ? 'server' : 'servers'} · ${skills?.length ?? 0} ${skills?.length === 1 ? 'skill' : 'skills'} on this machine`
+          : 'Reading what is installed…',
+      }),
+      ...(cb.reloadIntegrations ? [reloadInstalled] : []),
+    );
+    installedPane.append(
+      head,
+      group(
+        'MCP servers',
+        (servers ?? []).map(serverRow),
+        read ? 'No MCP server is installed — install one from the MCP category.' : 'Reading…',
+      ),
+      group(
+        'Skills',
+        (skills ?? []).map(skillRow),
+        read ? 'No skill is installed — install one from the catalog.' : 'Reading…',
+      ),
+      ...(installedMessage ? [h('p', { class: 'sub gallery-note', text: installedMessage })] : []),
+    );
+  };
+
+  const setTab = (tab: 'browse' | 'installed'): void => {
+    const browsing = tab === 'browse';
+    tabBrowse.classList.toggle('on', browsing);
+    tabInstalled.classList.toggle('on', !browsing);
+    tabBrowse.setAttribute('aria-selected', String(browsing));
+    tabInstalled.setAttribute('aria-selected', String(!browsing));
+    browse.classList.toggle('hidden', !browsing);
+    installedPane.classList.toggle('hidden', browsing);
+    if (browsing) {
+      if (!state.items.length && !state.loading) void load();
+      return;
+    }
+    paintInstalled();
+  };
+
+  const card = h(
+    'div',
+    { class: 'gallery-card' },
+    tabs,
+    browse,
+    installedPane,
     cb.openGallery
       ? h(
           'div',
@@ -506,7 +709,7 @@ export function renderGalleryCard(cb: GalleryCardCallbacks): HTMLElement {
   );
 
   paintChips();
-  void load();
+  setTab('browse');
   return card;
 }
 

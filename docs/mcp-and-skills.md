@@ -165,6 +165,15 @@ an existing global skill of the same name makes the call fail unless `overwrite`
 the button is not rendered at all once a global copy exists. The agent can do the same with
 the `skill_promote` tool, which is mutating and therefore asks for approval first.
 
+The same two lists are reachable without opening Settings: the **Gallery** tab in the main area
+mounts the skills & MCP catalog card, and its **Installed** pane shows what the catalog has
+actually put on this machine — every server with its transport, tool count and connection state,
+every skill with its source and the folder it lives in. The pane paints from the same service
+state as the settings section, so it is never a stale copy; *Reload* re-reads the servers in
+place, and *Remove* arms on the first click and acts on the second. `npm run smoke` drives it: it
+switches to `Installed`, asserts both groups and the rows they list, then switches back to
+`Browse`.
+
 `npm run smoke` asserts the panel renders in a real Electron window (headings present, no
 renderer errors), alongside the markdown/chart check.
 

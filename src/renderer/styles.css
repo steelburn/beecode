@@ -556,7 +556,12 @@ body.dragging-split { cursor: col-resize; user-select: none; }
 .topbar-title h1 { font-size: 15px; margin: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The session's folder, under its title: a folder icon and the path, one click target. */
 .workspace-row {
-  display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%;
+  /* A <button> is stretched across the column by the flex default and lays what it holds out
+     in the middle, so the path floated into the header instead of sitting under the title.
+     Pin the row to the title's left edge (`align-self`) and keep icon + path there
+     (`justify-content`) — the click target stays the width of the text it shows. */
+  display: flex; align-items: center; justify-content: flex-start; gap: 5px;
+  align-self: flex-start; min-width: 0; max-width: 100%;
   padding: 0; border: 0; background: none; text-align: left; cursor: pointer;
   color: var(--text-faint); font: inherit; font-size: 11px; line-height: 1.45;
 }
@@ -2931,3 +2936,92 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
 .gallery-more {
   align-self: flex-start;
 }
+
+/* The card is two panes behind one tab strip: the catalog, and what is already on this
+   machine. Both are columns of their own so the browse scroller keeps its height. */
+.gallery-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.gallery-tab {
+  padding: 6px 10px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.gallery-tab:hover {
+  color: var(--text);
+}
+
+.gallery-tab.on {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+.gallery-browse {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.gallery-installed {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 160px;
+  max-height: min(52vh, 560px);
+  padding: 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.gallery-installed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gallery-installed-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gallery-installed-title {
+  color: var(--text-faint);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.gallery-error {
+  margin: 0;
+  color: var(--danger-text);
+}
+
+.gallery-badge.connected {
+  border-color: var(--line-ok);
+  color: var(--ok-text);
+}
+
+.gallery-badge.error {
+  border-color: var(--line-danger);
+  color: var(--danger-text);
+}
+
+.gallery-badge.starting {
+  border-color: var(--line);
+  color: var(--amber);
+}
+

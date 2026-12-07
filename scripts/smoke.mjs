@@ -342,6 +342,23 @@ const galleryOk =
       gallery.categoryOn === true &&
       gallery.categoryRows > 0));
 if (!galleryOk) console.error(`[smoke] gallery tab check failed: ${JSON.stringify(gallery)}`);
+// The card's second tab answers "what is already installed": the Installed pane lists the MCP
+// servers and skills the service reports, and going back to Browse restores the catalog.
+const installedView = gallery.installed ?? {};
+const installedOk =
+  installedView.tab === true &&
+  installedView.on === true &&
+  installedView.visible === true &&
+  installedView.browseHidden === true &&
+  installedView.reload === true &&
+  /MCP server/.test(installedView.head) &&
+  !/Reading what is installed/.test(installedView.head) &&
+  Array.isArray(installedView.groups) &&
+  installedView.groups.includes('MCP servers') &&
+  installedView.groups.includes('Skills') &&
+  installedView.backToBrowse === true;
+if (!installedOk)
+  console.error(`[smoke] gallery installed tab check failed: ${JSON.stringify(installedView)}`);
 // Main-area tabs: a rendered document opens in the column as a tab, and the browser tab
 // fills the column while the composer stays clear underneath. The document's own live bar is present for that page — with a Run
 // button and no consent switch, because a plain file's grant lasts only as long as the run —
@@ -704,9 +721,12 @@ const modelPickerOk =
 // The session's workspace is answered under its title: the folder icon moved there and the
 // path is printed beside it, instead of living in a tooltip at the far end of the bar.
 const workspaceRow = report.dom?.folderButton ?? {};
+// ...and it starts on the title's own left edge, at no more than the title's width: the
+// centred-in-a-stretched-button row was the alignment bug.
 const workspaceRowOk =
   workspaceRow.tag === 'BUTTON' &&
   workspaceRow.under === true &&
+  workspaceRow.aligned === true &&
   typeof workspaceRow.path === 'string' &&
   workspaceRow.path.length > 0;
 if (!workspaceRowOk)
@@ -784,6 +804,7 @@ const ok =
   knowledgeOk &&
   mainAreaOk &&
   galleryOk &&
+  installedOk &&
   workspaceRowOk &&
   browserTabOk &&
   tabsFitOk &&

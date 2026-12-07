@@ -1340,11 +1340,49 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
               if (categoryOn && categoryRows > 0) break;
             }
           }
+          // The Installed pane: the same card, second tab — switch and read what it says.
+          const tabButton = (label) =>
+            Array.from(document.querySelectorAll(".gallery-tabs .gallery-tab")).find(
+              (b) => (b.textContent || "").trim() === label,
+            );
+          const tabOn = (label) => Boolean(tabButton(label)?.classList.contains("on"));
+          const installedTab = tabButton("Installed");
+          installedTab?.click();
+          await sleep(300);
+          const installedPaneEl = document.querySelector(".gallery-installed");
+          const installedView = {
+            tab: Boolean(installedTab),
+            on: tabOn("Installed"),
+            visible: Boolean(installedPaneEl) && !installedPaneEl.classList.contains("hidden"),
+            browseHidden: Boolean(
+              document.querySelector(".gallery-browse")?.classList.contains("hidden"),
+            ),
+            head: (document.querySelector(".gallery-installed-head")?.textContent || "")
+              .trim()
+              .slice(0, 120),
+            groups: Array.from(
+              document.querySelectorAll(".gallery-installed-title"),
+            ).map((el) => (el.textContent || "").trim()),
+            rows: Array.from(
+              document.querySelectorAll(".gallery-installed .gallery-row .gallery-name"),
+            ).map((el) => (el.textContent || "").trim()),
+            reload: Boolean(
+              Array.from(
+                document.querySelectorAll(".gallery-installed-head button"),
+              ).find((b) => (b.textContent || "").trim() === "Reload"),
+            ),
+          };
+          // Back to Browse, so the capture and the chat step below see the default pane.
+          tabButton("Browse")?.click();
+          await sleep(150);
+          installedView.backToBrowse = tabOn("Browse");
           // Back to chat: the tab stays in the strip, the panel stays out of the way.
           document.querySelector('.view-tab[data-tab="chat"] .view-tab-label')?.click();
           await sleep(200);
           return {
+            installed: installedView,
             opener: true,
+
             topbar: Boolean(topbar),
             tab: Boolean(tab),
             label: tab ? (tab.querySelector(".view-tab-label")?.textContent || "") : "",
@@ -1868,11 +1906,23 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           // The folder icon belongs under the session title now, with the path beside it.
           // Its tooltip is no longer the only answer, so both halves are reported.
           const under = !!button && button.closest('.topbar-title') !== null;
+          // Where the row really starts, measured against the title's own left edge. A button
+          // is stretched across the column by the flex default and lays what it holds out in
+          // the middle, which floated the path into the header instead of under the title.
+          const row = button?.getBoundingClientRect();
+          const head = document.getElementById('session-title')?.getBoundingClientRect();
+          const left = row && head ? Math.round(row.left - head.left) : null;
+          const width = row ? Math.round(row.width) : 0;
+          const titleWidth = head ? Math.round(head.width) : 0;
           return {
             tag: button?.tagName ?? '',
             title: button?.getAttribute('title') ?? '',
             path,
             under,
+            left,
+            width,
+            titleWidth,
+            aligned: left !== null && Math.abs(left) <= 1 && width > 0 && width <= titleWidth,
           };
         })(),
         health: await window.beeCode.serviceStatus().catch((e) => String(e)),

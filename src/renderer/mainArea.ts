@@ -46,6 +46,8 @@ export interface MainAreaHandlers {
   activate(id: string): void;
   close(path: string): void;
   setView(path: string, view: FileView): void;
+  /** Take the gallery tab away again: the gallery is a toggle, not a tab you are stuck in. */
+  closeGallery(): void;
   /** Open one version of a slate as a document tab; without a version, the current one. */
   openSlate(id: string, version?: number): void;
   removeSlate(id: string): void;
@@ -197,9 +199,10 @@ function renderStrip(
           tabButton(
             GALLERY_TAB,
             'Gallery',
-            'Skills & MCP from the ai-skill-gallery snapshot',
+            'Skills & MCP from the ai-skill-gallery snapshot — the ✕ hides the tab again',
             state.active === GALLERY_TAB,
             () => handlers.activate(GALLERY_TAB),
+            () => handlers.closeGallery(),
           ),
         ]
       : []),
@@ -254,11 +257,22 @@ function tabButton(
   title: string,
   active: boolean,
   onClick: () => void,
+  /** Given when the tab can be taken away again: the gallery toggles, documents are files. */
+  onClose?: () => void,
 ): HTMLElement {
   return h(
     'div',
     { class: `view-tab${active ? ' active' : ''}`, role: 'tab', title, dataset: { tab: id } },
     h('button', { type: 'button', class: 'view-tab-label', text: label, on: { click: onClick } }),
+    onClose
+      ? h('button', {
+          type: 'button',
+          class: 'view-tab-close',
+          title: `Close ${label}`,
+          text: '✕',
+          on: { click: onClose },
+        })
+      : null,
   );
 }
 

@@ -275,6 +275,8 @@ interface State {
   tools: ToolInfo[];
   mcpServers: McpServerStatus[];
   skills: SkillInfo[];
+  /** Whether the two lists above have been read from the service at least once. */
+  integrationsLoaded: boolean;
   plugins: PluginInfo[];
   /**
    * Status of every live session. A background session keeps running while another one is
@@ -330,6 +332,7 @@ const state: State = {
   tools: [],
   mcpServers: [],
   skills: [],
+  integrationsLoaded: false,
   plugins: [],
   statuses: {},
   unread: new Set<string>(),
@@ -515,6 +518,7 @@ async function boot(): Promise<void> {
         renderMainArea();
       },
       close: closeDocTab,
+      closeGallery: closeGalleryTab,
       setView: setDocTabView,
       copyDoc: (path) => void copyDocToClipboard(path),
       downloadDoc: (path) => void saveDocAs(path),
@@ -679,6 +683,7 @@ async function loadAll(): Promise<void> {
     state.tools = tools;
     state.mcpServers = mcp.servers;
     state.skills = skills.skills;
+    state.integrationsLoaded = true;
     state.plugins = plugins.plugins;
     state.workspace = workspace;
     state.sessions = sessions;
@@ -852,7 +857,7 @@ function bindUi(): void {
     });
   }
 
-  els.openGallery.addEventListener('click', () => openGalleryTab());
+  els.openGallery.addEventListener('click', () => toggleGalleryTab());
   els.openSettings.addEventListener('click', () => setSettingsOpen(!state.settings.open));
   els.closeSettings.addEventListener('click', () => setSettingsOpen(false));
   // The backdrop is the dialog element itself, so only a click outside the card closes it.
@@ -901,7 +906,7 @@ function bindUi(): void {
       split?.toggle();
     } else if (event.shiftKey && event.key.toLowerCase() === 'g') {
       event.preventDefault();
-      openGalleryTab();
+      toggleGalleryTab();
     } else if (event.shiftKey && event.key.toLowerCase() === 'b') {
       // The browser's own shortcut, next to the terminal's Ctrl+`.
       event.preventDefault();
@@ -2382,6 +2387,28 @@ function applyTerminal(next: TerminalState): void {
 const galleryCallbacks: GalleryCardCallbacks = {
   galleryList: (input: GalleryListQuery) => api.invoke('gallery.list', input),
   galleryDetail: (id: string) => api.invoke('gallery.detail', { id }),
+  // The Installed pane of the gallery card reads the same state Settings does.
+  installed: () => ({
+    loaded: state.integrationsLoaded,
+    servers: state.mcpServers,
+    skills: state.skills,
+  }),
+  removeServer: async (name: string) => {
+    await api.invoke('mcp.remove', { name });
+    const [mcp, config] = await Promise.all([
+      api.invoke('mcp.list', {}),
+      api.invoke('config.get', {}),
+    ]);
+    state.mcpServers = mcp.servers;
+    state.config = config;
+    state.integrationsLoaded = true;
+    renderPanels();
+  },
+  removeSkill: async (name: string) => {
+    state.skills = (await api.invoke('skill.remove', { name })).skills;
+    state.integrationsLoaded = true;
+    renderPanels();
+  },
   openMcpWizard: (item: GalleryItem) => {
     openMcpSetupWizard(
       {
@@ -2460,6 +2487,7 @@ async function reloadIntegrations(): Promise<void> {
   state.mcpServers = mcp.servers;
   state.skills = skills.skills;
   state.plugins = plugins.plugins;
+  state.integrationsLoaded = true;
   renderPanels();
 }
 
@@ -2468,6 +2496,31 @@ function openGalleryTab(): void {
   galleryShown = true;
   if (state.settings.open) setSettingsOpen(false);
   activateMainTab(GALLERY_TAB);
+  paintGalleryToggle();
+}
+
+/** Take the gallery tab away again, landing on the chat when it was the tab on screen. */
+function closeGalleryTab(): void {
+  if (!galleryShown) return;
+  galleryShown = false;
+  if (state.docs.active === GALLERY_TAB) activateMainTab(CHAT_TAB);
+  else renderMainArea();
+  paintGalleryToggle();
+}
+
+/**
+ * The toolbar button and Ctrl+Shift+G are the gallery's switch, not its opener: pressed again
+ * while the gallery is on screen they take the tab away, the same way the ✕ in the tab does.
+ */
+function toggleGalleryTab(): void {
+  if (galleryShown && state.docs.active === GALLERY_TAB) closeGalleryTab();
+  else openGalleryTab();
+}
+
+/** The switch shows its state: the button reads as on while the gallery tab exists. */
+function paintGalleryToggle(): void {
+  els.openGallery.classList.toggle('on', galleryShown);
+  els.openGallery.setAttribute('aria-pressed', String(galleryShown));
 }
 
 function renderPanels(): void {

@@ -8,6 +8,29 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Added
+
+- **The gallery's card has an Installed pane.** `Browse` reads the catalog; `Installed` answers
+  what that catalog has actually put on this machine — every MCP server with its transport, tool
+  count and connection state, and every `SKILL.md` folder with its source and path. Both lists
+  paint from the service state Settings already holds, `Reload` re-reads the servers in place,
+  and a removal asks once before it acts instead of leaving the card for Settings → Integrations.
+
+### Changed
+
+- **The Gallery tab toggles.** The top-bar icon (and `Ctrl+Shift+G`), which only opened the tab,
+  now closes it as well: while the gallery is on screen the button reads as pressed and the
+  shortcut takes it away, landing back on Chat. The tab also carries a `✕` like a document tab,
+  so it can be dismissed from the strip.
+
+### Fixed
+
+- **The workspace path sits under the session title.** `#workspace-btn` is a button inside the
+  header's title column, and a button child is stretched across that column while centring what
+  it holds — the folder row therefore floated into the middle of the header and its click target
+  was the whole line. It is pinned to the start of the column instead, and the smoke probe now
+  measures the offset so the row cannot drift back.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added
