@@ -69,6 +69,7 @@ import { slateDocFromPath, slateExportName } from './slateDoc';
 import { copyText } from './clipboard';
 import type { DocTab } from './docTabs';
 import { GALLERY_TAB, activeDoc, SLATE_TAB } from './docTabs';
+import { readGalleryOpen, readGalleryReturn, writeGalleryOpen, writeGalleryReturn } from './galleryTab';
 import { docLiveHoldsLive, fileDocLiveTarget, slateDocLiveTarget } from './slateDocLive';
 import type { SlateLiveState } from '../shared/slateSandbox';
 import { initColumns } from './columns';
@@ -440,7 +441,8 @@ let mainArea: MainArea | undefined;
 let split: Split | undefined;
 /** Whether the host currently has a browser panel on screen, so the tab list can offer it. */
 let browserShown = false;
-let galleryShown = false;
+// Read from storage at load: the tab is a layout choice and outlives the window.
+let galleryShown = readGalleryOpen();
 /** The dock mode to restore when the user leaves the browser tab. */
 let dockModeBeforeTab: DockMode = 'normal';
 
@@ -482,8 +484,12 @@ function bindTheme(): void {
 void boot();
 
 async function boot(): Promise<void> {
+  // A gallery tab the user left open comes back with the window, the tab strip and the topbar
+  // switch included; the chat stays the landing view unless the gallery was the tab on screen.
+  if (galleryShown && readGalleryReturn()) state.docs = activateTab(state.docs, GALLERY_TAB);
   paintTheme();
   bindUi();
+  paintGalleryToggle();
   bindTheme();
   dock = mountBrowserDock(els.browserDock, api.browser);
   mainArea = mountMainArea(
@@ -2670,6 +2676,7 @@ async function reloadIntegrations(): Promise<void> {
 /** Show the gallery in the main area: it is a tab, not a settings section. */
 function openGalleryTab(): void {
   galleryShown = true;
+  writeGalleryOpen(true);
   if (state.settings.open) setSettingsOpen(false);
   activateMainTab(GALLERY_TAB);
   paintGalleryToggle();
@@ -2679,6 +2686,7 @@ function openGalleryTab(): void {
 function closeGalleryTab(): void {
   if (!galleryShown) return;
   galleryShown = false;
+  writeGalleryOpen(false);
   if (state.docs.active === GALLERY_TAB) activateMainTab(CHAT_TAB);
   else renderMainArea();
   paintGalleryToggle();
@@ -3506,6 +3514,10 @@ function renderMainArea(): void {
 function activateMainTab(id: string): void {
   const previous = state.docs.active;
   state.docs = activateTab(state.docs, id);
+  // Remember where the window was left, so the gallery comes back on the tab it was on. Only
+  // the stable tabs write here: a document or a dock page cannot be replayed from storage.
+  if (id === GALLERY_TAB) writeGalleryReturn(true);
+  else if (id === CHAT_TAB) writeGalleryReturn(false);
   if (dock && previous !== state.docs.active) {
     if (state.docs.active === BROWSER_TAB) {
       dockModeBeforeTab = dock.currentMode();

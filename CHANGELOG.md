@@ -8,6 +8,17 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Changed
+
+- **The gallery tab is remembered across launches.** Opening the gallery (the topbar switch
+  or Ctrl+Shift+G) now keeps it in the tab strip for the next run, and closing it keeps it
+  closed; when the gallery was the tab on screen the window reopens on it, otherwise the chat
+  stays the landing view. Two `localStorage` flags carry it beside the split and column widths
+  (`beecode.gallery.open`, `beecode.gallery.return`), both read at boot and both written behind
+  a `try` so a window with storage disabled simply forgets the tab. Before, the flag lived only
+  in memory: the tab vanished on restart with no trace of where it went, and the only way back
+  was a keyboard shortcut the user had to know about.
+
 ## [0.2.1] - 2026-12-08
 
 ### Added
