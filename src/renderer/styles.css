@@ -2812,6 +2812,25 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
   cursor: pointer;
 }
 
+/* Placeholders while the first answer is in flight: same footprint, no label. */
+.gallery-chip.skeleton {
+  width: 76px;
+  height: 26px;
+  border-style: dashed;
+  background: transparent;
+  animation: gallery-chip-wait 1.2s ease-in-out infinite;
+}
+
+@keyframes gallery-chip-wait {
+  0%,
+  100% {
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 0.65;
+  }
+}
+
 .gallery-chip:hover {
   border-color: var(--border);
   background: var(--bg-hover);

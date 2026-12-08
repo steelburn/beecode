@@ -19,6 +19,14 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   in memory: the tab vanished on restart with no trace of where it went, and the only way back
   was a keyboard shortcut the user had to know about.
 
+### Fixed
+
+- **The gallery's category row no longer looks empty while it is loading.** A cold start
+  painted a single chip labelled "All" with no count, which reads as "the categories are gone"
+  rather than "still reading"; the row now holds four dashed placeholders (`aria-busy` on the
+  row) until the first `gallery.list` answer arrives, and falls back to the bare row when that
+  read fails, so a dead service is still distinguishable from a slow one.
+
 ## [0.2.1] - 2026-12-08
 
 ### Added

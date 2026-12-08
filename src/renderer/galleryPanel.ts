@@ -105,6 +105,11 @@ export function renderGalleryCard(cb: GalleryCardCallbacks): HTMLElement {
     /** The last window came back short: there is nothing left to page in. */
     exhausted: false,
   };
+  /**
+   * Whether a list answer (or its failure) has arrived. Until then the chip row has nothing to
+   * measure: a lone "All" chip reads as "the categories are gone", so it paints placeholders.
+   */
+  let categoriesSeen = !cb.galleryList;
   let requestSeq = 0;
   let searchTimer: number | undefined;
   let hideTimer: number | undefined;
@@ -240,6 +245,16 @@ export function renderGalleryCard(cb: GalleryCardCallbacks): HTMLElement {
 
   const paintChips = (): void => {
     clear(chips);
+    // A cold start has no buckets to measure yet: placeholders say "still reading", where one
+    // chip labelled "All" with no count would say "the categories are gone".
+    if (!categoriesSeen) {
+      chips.setAttribute('aria-busy', 'true');
+      for (let index = 0; index < 4; index += 1) {
+        chips.append(h('span', { class: 'gallery-chip skeleton' }));
+      }
+      return;
+    }
+    chips.removeAttribute('aria-busy');
     const add = (id: string, label: string, count: number): void => {
       const chip = h('button', {
         type: 'button',
@@ -274,6 +289,7 @@ export function renderGalleryCard(cb: GalleryCardCallbacks): HTMLElement {
       // A newer request (another chip, another search) owns the list now.
       if (seq !== requestSeq) return;
       if (result.categories?.length) state.categories = result.categories;
+      categoriesSeen = true;
       const rows = result.items ?? [];
       state.items = mode.append ? [...state.items, ...rows] : rows;
       state.total = typeof result.total === 'number' ? result.total : state.items.length;
@@ -290,6 +306,11 @@ export function renderGalleryCard(cb: GalleryCardCallbacks): HTMLElement {
       if (seq === requestSeq) {
         state.loading = false;
         waiting = undefined;
+        // A failed first read would leave the placeholders behind: swap in the bare row.
+        if (!categoriesSeen) {
+          categoriesSeen = true;
+          paintChips();
+        }
       }
     }
   };

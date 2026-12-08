@@ -481,8 +481,8 @@ function bindTheme(): void {
 
 /* ------------------------------------------------------------------ boot */
 
-void boot();
-
+// Called by the final statement of this module, once every binding below exists: boot() mounts
+// the main area, and a restored Gallery tab renders through callbacks declared further down.
 async function boot(): Promise<void> {
   // A gallery tab the user left open comes back with the window, the tab strip and the topbar
   // switch included; the chat stays the landing view unless the gallery was the tab on screen.
@@ -3817,8 +3817,8 @@ function rememberMode(mode: SessionSnapshot['mode'] | undefined): void {
  */
 function fillModeOptions(): void {
   clear(els.modeSelect);
-  // AGENT_MODES is imported, so this also works while boot() is still running: the
-  // module-level MODES list below is declared after the boot call.
+  // AGENT_MODES is imported, so this also works while boot() is still running: the options
+  // come from the import, not from module-level state.
   for (const mode of AGENT_MODES) {
     const entry = MODE_LABELS[mode];
     const option = h('option', { text: entry.label });
@@ -3853,3 +3853,10 @@ async function refreshAgentCatalogue(): Promise<void> {
     setHint(`Could not probe the external agents: ${(error as Error).message}`);
   }
 }
+
+
+/* ------------------------------------------------------------------ boot */
+
+// Last statement in the module: nothing above is left in its temporal dead zone when boot()
+// reaches renderMainArea() and paints the tab it restored.
+void boot();
