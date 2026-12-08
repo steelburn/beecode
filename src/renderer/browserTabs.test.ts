@@ -73,10 +73,11 @@ test('the counter counts inside the workspace and reports tabs parked elsewhere'
   const here = state([tab('a', { active: true }), tab('b')], 'a');
   assert.equal(tabCounterLabel(here), '1/2');
   // Two workspaces' worth of tabs, but only this set is ever painted — so the rest is a number.
-  assert.equal(tabCounterLabel({ ...here, otherTabs: 3 } as BrowserState), '1/2 \u00b7 3 in another workspace');
+  // Kept to one short word: the counter shares the bar with the strip it describes.
+  assert.equal(tabCounterLabel({ ...here, otherTabs: 3 } as BrowserState), '1/2 \u00b7 3 parked');
   assert.equal(
     tabCounterLabel({ ...state([tab('a', { active: true })], 'a'), otherTabs: 1 } as BrowserState),
-    '1 in another workspace',
+    '1 parked',
   );
 });
 

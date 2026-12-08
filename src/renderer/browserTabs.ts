@@ -68,6 +68,6 @@ export function tabCounterLabel(state: BrowserState): string {
   const parked = state.otherTabs ?? 0;
   const position = activeTabPosition(state);
   const here = state.tabs.length < 2 || position < 1 ? '' : `${position}/${state.tabs.length}`;
-  const elsewhere = parked ? `${parked} in another workspace` : '';
+  const elsewhere = parked ? `${parked} parked` : '';
   return [here, elsewhere].filter(Boolean).join(' · ');
 }

@@ -491,7 +491,11 @@ async function boot(): Promise<void> {
   bindUi();
   paintGalleryToggle();
   bindTheme();
-  dock = mountBrowserDock(els.browserDock, api.browser);
+  // A parked chip is a workspace switch, so the dock needs the renderer’s own switch path:
+  // without it the chip aims a tab at a workspace that never comes on screen.
+  dock = mountBrowserDock(els.browserDock, api.browser, {
+    openWorkspace: (path) => void applyWorkspace(path),
+  });
   mainArea = mountMainArea(
     {
       workspace: els.workspace,

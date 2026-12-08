@@ -58,8 +58,11 @@ export type DockMode = 'normal' | 'minimized' | 'maximized';
 export function mountBrowserDock(
   host: HTMLElement,
   api: BrowserPanelApi,
-  /** How a parked entry switches workspace — the renderer owns that switch, not the dock. */
-  options: { openWorkspace?: (path: string) => void } = {},
+  /**
+   * How a parked entry switches workspace — the renderer owns that switch, not the dock.
+   * Required rather than optional: a dock mounted without it draws chips that do nothing.
+   */
+  options: { openWorkspace: (path: string) => void },
 ): BrowserDock {
   const openWorkspace = options.openWorkspace;
   const tabsEl = h('div', { class: 'browser-tabs', role: 'tablist' });
@@ -119,8 +122,7 @@ export function mountBrowserDock(
   const bar = h(
     'div',
     { class: 'browser-bar' },
-    tabsEl,
-    tabCounter,
+    h('div', { class: 'browser-tab-row' }, tabsEl, tabCounter),
     h('div', { class: 'browser-actions' }, downloadNote, urlEl, markBtn, cursorBtn, minBtn, maxBtn, closeBtn),
   );
 
@@ -330,7 +332,7 @@ export function mountBrowserDock(
       chip.append(h('span', { class: 'browser-workspace-count', text: String(set.tabs.length) }));
       chip.addEventListener('click', () => {
         // Switch first, aim second: the host holds the aim until the workspace is on screen.
-        openWorkspace?.(set.workspace);
+        openWorkspace(set.workspace);
         api.command({ kind: 'activate-tab', workspace: set.workspace, tabId: open });
       });
       tabsEl.append(chip);

@@ -19,7 +19,25 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   in memory: the tab vanished on restart with no trace of where it went, and the only way back
   was a keyboard shortcut the user had to know about.
 
+- **The internal browser bar is two fixed rows, Chrome-style.** The tab strip, the tab counter
+  and the URL field with its five buttons all shared one line, so the second or third tab was
+  pushed into a scroller the user could not read — and the parked-workspace chips plus the
+  "3 in another workspace" counter spent the width a tab needed. The strip now owns the top row
+  at the full width of the bar and the address line sits on the row below, so the two no longer
+  compete for width and the strip never shrinks to make room for the URL field. The URL field
+  takes the leftover width of its row instead of a fixed 200px, tabs and parked chips are
+  narrower (176px / 128px), and the counter reads "3 parked" with the longer sentence kept in
+  its tooltip.
+
 ### Fixed
+
+- **A parked workspace chip switches back to that workspace.** The chip told the dock which
+  tab to aim at, but nothing asked the renderer to switch workspace, so the click went
+  nowhere and the tabs of the other workspaces could not be reached from the bar at all. The
+  dock now receives the renderer’s own switch path (`applyWorkspace`), and the option is
+  required rather than optional so a future caller cannot mount a bar whose chips do
+  nothing: the host holds the aim until that workspace is on screen, then brings its active
+  tab forward.
 
 - **The gallery's category row no longer looks empty while it is loading.** A cold start
   painted a single chip labelled "All" with no count, which reads as "the categories are gone"
