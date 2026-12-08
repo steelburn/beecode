@@ -94,6 +94,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   nothing. The handler now asks for the live root, and the same getter feeds the
   copy-into-workspace guard and the folder dialogs' default path.
 
+- **The dependency alerts the build toolchain can clear in-range are cleared.** Dependabot
+  flagged 22 advisories on `main`; all of them sit under `electron-builder` as development
+  dependencies and none ship in the app (the packaged `app.asar` carries only `dist/`,
+  `resources/` and `package.json`). `cross-spawn` 7.0.6 → 7.1.2, `minimatch` 11.0.9 →
+  11.0.11 and `tar` 7.5.23 → 7.5.24 are patched to versions their parents already allowed,
+  which removes the one critical and two high command-injection advisories on Windows. The
+  remaining `tar` and `glob` alerts need `electron-builder` 27 (a `tar` 8 / `@electron/asar` 4
+  upgrade) and are left until that release leaves alpha rather than forced through an
+  override that neither `app-builder-lib` nor `node-gyp` declares.
 ## [0.2.0] - 2026-12-07
 
 ### Added
