@@ -8,6 +8,8 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-08
+
 ### Changed
 
 - **The gallery tab is remembered across launches.** Opening the gallery (the topbar switch
