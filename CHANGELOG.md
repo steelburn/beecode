@@ -8,6 +8,8 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-08
+
 ### Added
 
 - **The internal browser can be pointed at — several times before sending.** A *mark* button
