@@ -99,10 +99,21 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   dependencies and none ship in the app (the packaged `app.asar` carries only `dist/`,
   `resources/` and `package.json`). `cross-spawn` 7.0.6 → 7.1.2, `minimatch` 11.0.9 →
   11.0.11 and `tar` 7.5.23 → 7.5.24 are patched to versions their parents already allowed,
-  which removes the one critical and two high command-injection advisories on Windows. The
-  remaining `tar` and `glob` alerts need `electron-builder` 27 (a `tar` 8 / `@electron/asar` 4
-  upgrade) and are left until that release leaves alpha rather than forced through an
-  override that neither `app-builder-lib` nor `node-gyp` declares.
+  which removes the one critical and two high command-injection advisories on Windows.
+
+- **The 17 alerts that remained are closed by lifting the vulnerable majors, not the builder.**
+  `tar` 8.1.5, `@electron/asar` 4.3.4, `@electron/universal` 3.0.6 and `glob` 14.0.8 are pinned
+  through `overrides`, which takes the lockfile from 11 vulnerable packages to none while
+  `electron-builder` stays on the released 26.18.0. `electron-builder` 27.0.0-alpha.17 would
+  have closed the same alerts upstream, but that release also makes update-manifest signing
+  mandatory (`publisherName`, or opting out of update signature verification), which an
+  unsigned build cannot satisfy — a release decision, not a dependency fix. The forced majors
+  were checked against the code that actually calls them: `tar.create` / `tar.extract` (the
+  only members `app-builder-lib` and `node-gyp` use), `asar.extractFile`,
+  `universal.makeUniversalApp`, and the `glob.sync` that `rimraf` 2 calls. The release
+  pipeline was then re-run end to end — `--dir` packaging, the NSIS installer, and
+  `verify:installer` at 23/23 including booting the installed app.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added
