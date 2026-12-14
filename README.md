@@ -54,6 +54,12 @@ beeCode ships **no model presets**: the first run opens a setup wizard that eith
 you in to the LLM portal or asks for a provider and its key. Nothing is configured for you,
 and nothing can answer until that step is done.
 
+The last two pages of that wizard look like this — what it may do, and what it recorded:
+
+![The permissions page: four modes with Ask first preselected](docs/images/setup-permissions.png)
+
+![The ready page: the workspace, model and starting mode setup recorded](docs/images/setup-ready.png)
+
 Prefer to configure it yourself? A key in the environment works too — keys are read from the
 service's environment and never written to disk:
 
