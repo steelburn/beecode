@@ -637,6 +637,8 @@ export interface MemoryNoteInfo {
   tags: string[];
   refs: string[];
   expires?: string;
+  /** Set when another note superseded this one: hidden from the prompt, still a file. */
+  supersededBy?: string;
   /** File name relative to the notes folder. */
   path: string;
 }

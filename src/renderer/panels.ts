@@ -398,6 +398,13 @@ export function renderMemory(
       }),
     );
     if (note.scope === 'user') meta.append(h('span', { class: 'badge', text: 'all workspaces' }));
+    // A superseded note is hidden from the prompt but still on disk — say so, or the row
+    // looks like any other and the user cannot tell why the agent stopped recalling it.
+    if (note.supersededBy) {
+      meta.append(
+        h('span', { class: 'badge', text: `superseded by ${note.supersededBy}` }),
+      );
+    }
     row.append(meta);
     row.append(h('span', { class: 'memory-when', text: memoryAge(note.updated) }));
     row.append(h('span', { class: 'sub memory-summary', text: note.summary || '—' }));

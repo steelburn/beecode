@@ -34,6 +34,16 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   log. The Memory panel also lists `[[key]]` references that point at a note which does
   not exist.
 
+- **A replaced note says what replaced it, and notes can be linked.** `supersedes` was
+  parsed and then honoured only in one direction: the older note vanished from the prompt
+  with nothing in the file to explain why the agent had stopped recalling it. The replaced
+  note now gets `superseded_by` written into its front matter, is hidden from the prompt
+  blocks exactly like an expired note, and the Memory panel marks the row "superseded by …"
+  so the note is visibly still a file rather than a memory that quietly disappeared. A new
+  `memory_link` tool appends one `[[key]]` ref to a note; backlinks stay computed rather
+  than stored, so linking twice is a no-op and a stale link cannot outlive the note it
+  points at.
+
 - **MCP servers and skills can be added straight from the chat.** Installing one meant
   leaving the conversation for Settings → MCP & Skills and filling in a wizard, so asking the
   agent for a tool it did not have yet ended in a manual detour. Two mutating agent tools now

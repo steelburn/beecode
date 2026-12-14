@@ -15,7 +15,8 @@ What has landed, and what has not:
 | `memory_list` / `memory_search` / `memory_write` / `memory_read` / `memory_delete` tools (§7, phase 1) | done — `tools/control.ts` over `NoteStore.search()`; the legacy map is reachable only behind `memory.legacy` |
 | `maxNotes` cap per scope (§5.4) and `indexBudget` (§4.3) | done — the cap is counted from disk before the write; the budget sizes both prompt blocks |
 | dangling `[[key]]` refs shown in the Memory panel (§8) | done — `MemoryListing.dangling` |
-| `supersedes`, `expires` back-writes, ref attachment, `index.md` (§6, phase 2) | **not yet** — the fields parse and are honoured, but nothing back-writes them and no attached block is emitted |
+| `supersedes` back-write and `memory_link` (§3.3, §6, phase 2) | done — `superseded_by` is in the contract, written into the replaced note and hidden from the prompt blocks; `memory_link` appends one `[[key]]` ref |
+| ref attachment and the `index.md` file (§4.4, §6, phase 2) | **not yet** — no attached block is emitted and `memory.writeIndexFile` is still unread |
 | skill / knowledge-folder indexing on the same scanner (phase 3) | **not yet** |
 
 The feature flag is `config.memory` (`shared/protocol.ts` `MemoryConfig`): `legacy: true`
@@ -616,10 +617,10 @@ Two consequences decide this design:
 | `memory_write` | `true` | `{ requiresApproval: false }` | plan mode must not write; act mode must not nag |
 | `memory_write` with `scope: 'user'` | `true` | `{ requiresApproval: true }` | every workspace reads a user note |
 | `memory_delete` | `true` | **none** | falls through to the default card; destructive, no undo |
-| `memory_link` | — | — | **no tool yet** |
+| `memory_link` | `true` | `{ requiresApproval: false }` | appends one ref to a note the panel already shows; undo by removing the ref |
 
-`memory_write` and `memory_delete` are wired as above and record `memory-write` /
-`memory-delete` in the audit log.
+`memory_write`, `memory_delete` and `memory_link` are wired as above and record
+`memory-write` / `memory-delete` / `memory-link` in the audit log.
 
 Handlers additionally call
 `audit.record({ action: 'memory-write' | 'memory-delete' | 'memory-link', target: <note path>, outcome: 'allowed' })`

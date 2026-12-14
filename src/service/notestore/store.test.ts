@@ -421,3 +421,60 @@ test('describe: a roomy indexBudget shows the agent block in full', async () => 
     box.done();
   }
 });
+
+test('link: [[key]] refs are appended once and the backlink is never stored', async () => {
+  const box = sandbox();
+  try {
+    const store = new NoteStore();
+    await store.write(box.cwd, { key: 'build-commands', category: 'context', body: 'npm run check' });
+    await store.write(box.cwd, { key: 'smoke-notes', category: 'context', body: 'the smoke gate' });
+
+    const first = await store.link(box.cwd, 'build-commands', 'smoke-notes');
+    assert.equal(first.linked, true);
+    assert.equal(first.added, true);
+    assert.deepEqual(first.refs, ['[[smoke-notes]]']);
+
+    const again = await store.link(box.cwd, 'build-commands', 'smoke-notes');
+    assert.equal(again.added, false, 'linking twice must not duplicate the ref');
+    assert.deepEqual(again.refs, ['[[smoke-notes]]']);
+
+    const missing = await store.link(box.cwd, 'nope', 'smoke-notes');
+    assert.equal(missing.linked, false, 'a missing source note is reported, not invented');
+    await assert.rejects(
+      () => store.link(box.cwd, 'build-commands', 'build-commands'),
+      /cannot link to itself/,
+    );
+  } finally {
+    box.done();
+  }
+});
+
+test('supersedes: the replaced note is hidden and gets superseded_by back-written', async () => {
+  const box = sandbox();
+  try {
+    const store = new NoteStore();
+    await store.write(box.cwd, { key: 'old-toggle', category: 'context', body: 'the old toggle' });
+    await store.write(box.cwd, {
+      key: 'new-toggle',
+      category: 'context',
+      body: 'the new toggle',
+      supersedes: ['old-toggle'],
+    });
+
+    const root = await store.workspaceRoot(box.cwd);
+    assert.match(
+      readFileSync(join(root, 'old-toggle.md'), 'utf8'),
+      /superseded_by: new-toggle/,
+      'the file itself must say what replaced it',
+    );
+    // Hiding is about the prompt: the note is still a file the user can list and open.
+    const listing = await store.list(box.cwd);
+    assert.equal(listing.notes.find((note) => note.key === 'old-toggle')?.supersededBy, 'new-toggle');
+
+    const text = await store.describe(box.cwd, { indexBudget: 4000 });
+    assert.match(text, /new-toggle/);
+    assert.doesNotMatch(text, /old-toggle/, 'a superseded note must not reach the prompt');
+  } finally {
+    box.done();
+  }
+});

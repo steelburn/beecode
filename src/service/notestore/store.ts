@@ -38,6 +38,8 @@ export interface NoteMeta {
   refs: string[];
   supersedes: string[];
   expires?: string;
+  /** Written by another note's `supersedes` (§3.3) — the file says what replaced it. */
+  supersededBy?: string;
   /** Path relative to the notes root — what the user sees when they open the folder. */
   path: string;
 }
@@ -102,6 +104,7 @@ const KNOWN_FIELDS = new Set([
   'tags',
   'refs',
   'supersedes',
+  'superseded_by',
   'expires',
 ]);
 
@@ -322,6 +325,12 @@ export class NoteStore {
     await writeFile(file, serializeNote(data, input.body), 'utf8');
     this.cache.delete(this.cacheKey(cwd, options));
 
+    // §3.3: a superseded note is hidden and gets `superseded_by` back-written, so opening
+    // that file shows what replaced it. Best effort — a target that is gone is not an error.
+    for (const target of data.supersedes as string[]) {
+      await this.backwriteSuperseded(root, target, key);
+    }
+
     return {
       meta: {
         key,
@@ -365,6 +374,68 @@ export class NoteStore {
   }
 
   /**
+   * §4.4 / §6: `[[key]]` refs are the only link that is stored — the backlink is computed,
+   * never written. Linking twice is a no-op that reports `added: false`.
+   */
+  async link(
+    cwd: string,
+    from: string,
+    to: string,
+    options: NoteOptions & { scope?: NoteScope } = {},
+  ): Promise<{ linked: boolean; added: boolean; refs: string[] }> {
+    const fromKey = normalizeKey(from);
+    const toKey = normalizeKey(to);
+    if (!KEY_RE.test(fromKey)) throw new Error(`invalid note key "${from}"`);
+    if (!KEY_RE.test(toKey)) throw new Error(`invalid note key "${to}"`);
+    if (fromKey === toKey) throw new Error('a note cannot link to itself');
+
+    const roots = await this.roots(cwd, options);
+    const wanted = options.scope
+      ? roots.filter((root) => root.scope === options.scope)
+      : roots;
+    const ref = `[[${toKey}]]`;
+    for (const root of wanted) {
+      const file = join(root.dir, `${fromKey}.md`);
+      if (!within(root.dir, file)) continue;
+      let parsed;
+      try {
+        parsed = parseNote(await readFile(file, 'utf8'));
+      } catch {
+        continue;
+      }
+      const refs = readList(parsed.data, 'refs');
+      if (refs.some((entry) => entry.toLowerCase() === ref.toLowerCase())) {
+        return { linked: true, added: false, refs };
+      }
+      parsed.data.refs = [...refs, ref];
+      await writeFile(file, serializeNote(parsed.data, parsed.body), 'utf8');
+      this.cache.delete(this.cacheKey(cwd, options));
+      return { linked: true, added: true, refs: parsed.data.refs as string[] };
+    }
+    return { linked: false, added: false, refs: [] };
+  }
+
+  /**
+   * Back-writes `superseded_by` into the note named by another note's `supersedes`.
+   * Silent by design: a target that is missing, quarantined or unreadable must not fail
+   * the write that named it.
+   */
+  private async backwriteSuperseded(root: string, target: string, by: string): Promise<void> {
+    const key = normalizeKey(target);
+    if (!KEY_RE.test(key) || key === by) return;
+    const file = join(root, `${key}.md`);
+    if (!within(root, file)) return;
+    try {
+      const parsed = parseNote(await readFile(file, 'utf8'));
+      if (readScalar(parsed.data, 'superseded_by') === by) return;
+      parsed.data.superseded_by = by;
+      await writeFile(file, serializeNote(parsed.data, parsed.body), 'utf8');
+    } catch {
+      // Nothing to back-write.
+    }
+  }
+
+  /**
    * The two prompt blocks (§4.3): user-trust notes first, agent-trust notes second, each
    * with a hard budget. Every dropped note is counted in the block, and quarantined or
    * skipped files are reported — silence is what made the old `describe()` untrustworthy.
@@ -374,6 +445,8 @@ export class NoteStore {
     const now = Date.now();
     const live = (meta: NoteMeta): boolean => {
       if (meta.expires && Date.parse(meta.expires) < now) return false;
+      // §4.3: superseded notes are hidden from the prompt blocks, never deleted.
+      if (meta.supersededBy) return false;
       return !listing.shadowed.includes(`${meta.scope}:${meta.key}`);
     };
     const user = listing.notes.filter((note) => note.trust === 'user' && live(note)).sort(compareNotes);
@@ -589,6 +662,9 @@ function metaOf(data: Record<string, NoteValue>, scope: NoteScope, path: string)
     refs: readList(data, 'refs'),
     supersedes: readList(data, 'supersedes'),
     ...(readScalar(data, 'expires') ? { expires: readScalar(data, 'expires') } : {}),
+    ...(readScalar(data, 'superseded_by')
+      ? { supersededBy: readScalar(data, 'superseded_by') }
+      : {}),
     path,
   };
 }

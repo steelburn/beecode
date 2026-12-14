@@ -412,6 +412,72 @@ export function controlTools(deps: ControlToolDeps): ToolDefinition[] {
       },
     },
     {
+      name: 'memory_link',
+      description:
+        'Link one memory note to another by appending [[to]] to the "from" note\'s refs. Backlinks are computed, so one direction is enough.',
+      // A mutation like the other note tools, but it edits a single ref list that the user
+      // can see and undo in the Memory panel, so it runs without an approval card.
+      mutating: true,
+      preview(args) {
+        const from = str(args, 'from') ?? '';
+        const to = str(args, 'to') ?? '';
+        return {
+          requiresApproval: false,
+          summary: `Link note "${from}" to "${to}"`,
+          reason: 'appends one [[key]] ref to a note the Memory panel already shows',
+        };
+      },
+      group: 'control',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          from: { type: 'string', description: 'The note that gains the ref.' },
+          to: { type: 'string', description: 'The note it points at.' },
+          scope: {
+            type: 'string',
+            enum: ['workspace', 'user'],
+            description: 'Where "from" lives; omit to try the workspace first, then user.',
+          },
+        },
+        required: ['from', 'to'],
+        additionalProperties: false,
+      },
+      async handler(args, ctx) {
+        const from = str(args, 'from') ?? '';
+        const to = str(args, 'to') ?? '';
+        if (!from.trim()) return errorResult('from is required');
+        if (!to.trim()) return errorResult('to is required');
+        if (memoryLegacy()) {
+          return errorResult('memory_link needs the note store (memory.legacy is on)');
+        }
+        try {
+          const scope = scopeArg(args);
+          const result = await notes.link(ctx.cwd, from, to, {
+            ...noteOptions(),
+            ...(scope ? { scope } : {}),
+          });
+          if (!result.linked) {
+            return jsonResult({
+              linked: false,
+              from,
+              to,
+              hint: `no note has the key "${from}" — memory_list shows what exists`,
+            });
+          }
+          audit.record({
+            sessionId: ctx.sessionId,
+            tool: 'memory_link',
+            action: 'memory-link',
+            target: `${normalizeKey(from)} -> ${normalizeKey(to)}`,
+            outcome: 'allowed',
+          });
+          return jsonResult({ linked: true, added: result.added, from, to, refs: result.refs });
+        } catch (err) {
+          return errorResult(err instanceof Error ? err.message : String(err));
+        }
+      },
+    },
+    {
       name: 'ask_user',
       description:
         'Ask the user a question and end this turn. Use it when the task is ambiguous or a needed capability is denied by policy.',

@@ -215,3 +215,26 @@ test('memory tools: a full scope refuses a new key and the error names the way o
     box.done();
   }
 });
+
+test('memory tools: memory_link appends a ref once and reports a missing source', async () => {
+  const box = sandbox();
+  try {
+    const api = tools(box.cwd);
+    await api.memory_write({ key: 'build-gate', value: 'npm run check is the gate.' });
+    await api.memory_write({ key: 'smoke-quirk', value: 'The smoke gate opens the browser tab.' });
+
+    const linked = payload(await api.memory_link({ from: 'build-gate', to: 'smoke-quirk' }));
+    assert.equal(linked.linked, true);
+    assert.equal(linked.added, true);
+    assert.deepEqual(linked.refs, ['[[smoke-quirk]]']);
+
+    const again = payload(await api.memory_link({ from: 'build-gate', to: 'smoke-quirk' }));
+    assert.equal(again.added, false);
+
+    const missing = payload(await api.memory_link({ from: 'nope', to: 'smoke-quirk' }));
+    assert.equal(missing.linked, false);
+    assert.match(String(missing.hint), /memory_list/);
+  } finally {
+    box.done();
+  }
+});
