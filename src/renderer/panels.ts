@@ -22,8 +22,10 @@ import type {
   Schedule,
   ScheduleInput,
   PluginInfo,
+  SkillAuthorResult,
   SkillInfo,
   SkillInstallInput,
+  SkillReadResult,
   SlateSummary,
   SubagentRunInfo,
   ToolInfo,
@@ -112,6 +114,10 @@ export interface PanelCallbacks {
   installSkill?(input: SkillInstallInput): Promise<string[]>;
   /** Install a plugin folder or .zip (`plugin.install`); returns the refreshed catalogue. */
   installPlugins?(paths: string[]): Promise<PluginInstallResult>;
+  /** Read one skill's playbook for the inline editor (`skill.read`). */
+  readSkill?(name: string): Promise<SkillReadResult>;
+  /** Save an edited playbook back to the file the scan found (`skill.author`). */
+  authorSkill?(name: string, body: string, description?: string): Promise<SkillAuthorResult>;
   /** Delete one installed skill (`skill.remove`); returns the re-scanned list. */
   removeSkill?(name: string): Promise<SkillInfo[]>;
   /** Copy a project skill into the user root (`skill.promote`); returns the rescanned list. */
@@ -730,6 +736,132 @@ function renderAddApp(
     h('div', { class: 'actions-grid', style: 'margin-top:8px' }, add),
     note,
   );
+}
+
+/* ----------------------------------------------------- skill authoring */
+
+/**
+ * The edit control for one skill.
+ *
+ * Pressing it swaps the row for the stored playbook: `skill.read` fetches the markdown, Save
+ * hands it back through `skill.author`. The file path never crosses the wire — the service
+ * writes the one the scan found — so the same button edits a project skill in place and a user
+ * skill in `~/.beecode/skills`.
+ */
+function renderSkillEdit(
+  skill: SkillInfo,
+  row: HTMLElement,
+  cb: PanelCallbacks,
+  note: HTMLElement,
+): HTMLElement {
+  const button = h('button', {
+    class: 'btn ghost small skill-edit',
+    type: 'button',
+    text: 'Edit',
+    on: {
+      click: async () => {
+        if (!cb.readSkill || !cb.authorSkill) return;
+        // One editor per row: a second press while the first read is in flight must not stack.
+        if (row.querySelector('.skill-editor')) return;
+        button.disabled = true;
+        try {
+          const read = await cb.readSkill(skill.name);
+          openSkillEditor(skill, read.content, row, cb, note);
+        } catch (error) {
+          note.textContent = `Could not open ${skill.name}: ${
+            error instanceof Error ? error.message : String(error)
+          }`;
+        } finally {
+          button.disabled = false;
+        }
+      },
+    },
+  }) as HTMLButtonElement;
+  return button;
+}
+
+/**
+ * The inline editor for one skill's playbook.
+ *
+ * Mounted into the row rather than a dialog: the summary being rewritten is one line away from
+ * the instructions. A successful save re-renders the card, which replaces the row this editor
+ * lives in — so it closes by being replaced, and the refreshed description is the receipt.
+ */
+function openSkillEditor(
+  skill: SkillInfo,
+  content: string,
+  row: HTMLElement,
+  cb: PanelCallbacks,
+  note: HTMLElement,
+): void {
+  const summary = h('input', {
+    class: 'settings-input skill-editor-summary',
+    type: 'text',
+    placeholder: 'One line: when the agent should use this skill',
+  }) as HTMLInputElement;
+  summary.value = skill.description;
+
+  const body = h('textarea', {
+    class: 'settings-input skill-editor-body',
+    rows: 14,
+    placeholder: 'The instructions the agent follows when it loads this skill…',
+  }) as HTMLTextAreaElement;
+  // Set after creation: `h` skips a false prop, so spellcheck cannot arrive through props.
+  body.spellcheck = false;
+  body.value = content.endsWith('\n') ? content : `${content}\n`;
+
+  const problem = h('p', { class: 'sub skill-editor-note', text: '' });
+
+  const close = (): void => {
+    editor.remove();
+  };
+
+  const save = h('button', {
+    class: 'btn primary small',
+    type: 'button',
+    text: 'Save skill',
+    on: {
+      click: async () => {
+        const text = body.value.trim();
+        if (!text) {
+          problem.textContent = 'Nothing to save — a skill needs instructions.';
+          return;
+        }
+        save.disabled = true;
+        try {
+          const result = await cb.authorSkill?.(skill.name, text, summary.value.trim() || undefined);
+          close();
+          note.textContent = result?.created
+            ? `Created ${skill.name} ✓`
+            : `Saved ${skill.name} ✓`;
+        } catch (error) {
+          problem.textContent = `Could not save ${skill.name}: ${
+            error instanceof Error ? error.message : String(error)
+          }`;
+          save.disabled = false;
+        }
+      },
+    },
+  }) as HTMLButtonElement;
+
+  const cancel = h('button', {
+    class: 'btn ghost small',
+    type: 'button',
+    text: 'Cancel',
+    on: { click: close },
+  });
+
+  const editor = h(
+    'div',
+    { class: 'skill-editor' },
+    h('div', { class: 'skill-editor-head', text: `Editing ${skill.name} · ${skill.path}` }),
+    summary,
+    body,
+    h('div', { class: 'actions' }, save, cancel),
+    problem,
+  );
+  row.append(editor);
+  body.focus();
 }
 
 /* ------------------------------------------------------------- mcp & skills */
@@ -1370,6 +1502,7 @@ function renderSkillsCard(skills: SkillInfo[], cb: PanelCallbacks): HTMLElement 
     if (cb.promoteSkill && skill.source !== 'user' && !globallyNamed.has(skill.name)) {
       row.append(renderSkillPromote(skill, cb, note));
     }
+    if (cb.readSkill && cb.authorSkill) row.append(renderSkillEdit(skill, row, cb, note));
     if (cb.removeSkill) row.append(renderSkillRemove(skill, cb, note));
     card.append(row);
   }

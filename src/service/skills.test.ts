@@ -374,3 +374,97 @@ test('skill_create is left out when no writer is wired', () => {
   const names = skillTools({ store, scan: () => Promise.resolve([]) }).map((t) => t.name);
   assert.ok(!names.includes('skill_create'));
 });
+
+test('skill.author rewrites an installed skill where it lives', async () => {
+  await withHome(async (home) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'beecode-skills-cwd-'));
+    try {
+      await mkdir(join(home, 'skills', 'release'), { recursive: true });
+      await writeFile(
+        join(home, 'skills', 'release', 'SKILL.md'),
+        ['---', 'name: release-notes', 'description: Write the notes', '---', '', '# Release notes', ''].join('\n'),
+      );
+      await mkdir(join(cwd, '.beecode', 'skills', 'flat'), { recursive: true });
+      await writeFile(join(cwd, '.beecode', 'skills', 'flat', 'SKILL.md'), '# Flat\n\nDo the flat thing.');
+
+      const store = new SkillStore();
+      await store.load({ cwd });
+
+      // A user skill is saved back into ~/.beecode, keeping the name the scanner knows it by.
+      const edited = await store.author(
+        { name: 'release-notes', description: 'Write and send the notes', body: 'New instructions.' },
+        { cwd },
+      );
+      assert.equal(edited.created, false);
+      assert.equal(edited.skill.source, 'user');
+      assert.equal(edited.skill.path, join(home, 'skills', 'release', 'SKILL.md'));
+      assert.equal(edited.skill.description, 'Write and send the notes');
+      const text = await readFile(edited.skill.path, 'utf8');
+      assert.match(text, /^---\nname: release-notes\n/);
+      assert.match(text, /New instructions\./);
+      // The rescan makes the edit visible to the very next tool call.
+      assert.equal(store.get('release-notes')?.body.trim(), 'New instructions.');
+
+      // A project skill stays in the project — never copied into the user root.
+      const project = await store.author({ name: 'flat', body: 'Scoped edit.' }, { cwd });
+      assert.equal(project.skill.source, 'project');
+      assert.equal(project.skill.path, join(cwd, '.beecode', 'skills', 'flat', 'SKILL.md'));
+      assert.match(await readFile(project.skill.path, 'utf8'), /Scoped edit\./);
+      await assert.rejects(() => readFile(join(home, 'skills', 'flat', 'SKILL.md'), 'utf8'), /ENOENT/);
+
+      // An edit that carries no description keeps the summary already on the front matter. A
+      // skill with no front matter has its summary read out of the body, so that one follows it.
+      const again = await store.author({ name: 'release-notes', body: 'Third pass.' }, { cwd });
+      assert.equal(again.skill.description, 'Write and send the notes');
+      assert.equal(again.skill.path, edited.skill.path);
+      assert.match(await readFile(again.skill.path, 'utf8'), /Third pass\./);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+test('skill.author spares a README, creates unknown names, and refuses a bad playbook', async () => {
+  await withHome(async (home) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'beecode-skills-cwd-'));
+    try {
+      const readme = join(cwd, '.beecode', 'skills', 'docs', 'README.md');
+      await mkdir(join(cwd, '.beecode', 'skills', 'docs'), { recursive: true });
+      await writeFile(readme, '# Docs\n\nThe project readme.');
+
+      const store = new SkillStore();
+      await store.load({ cwd });
+      assert.equal(store.get('docs')?.info.path, readme);
+
+      // The scan fell back to a README: the playbook lands beside it, the README is untouched.
+      const authored = await store.author({ name: 'docs', body: 'Use the docs skill.' }, { cwd });
+      assert.equal(authored.skill.path, join(cwd, '.beecode', 'skills', 'docs', 'SKILL.md'));
+      assert.equal(await readFile(readme, 'utf8'), '# Docs\n\nThe project readme.');
+      assert.match(await readFile(authored.skill.path, 'utf8'), /Use the docs skill\./);
+
+      // A name no root matched is created in the user root rather than rejected.
+      const created = await store.author(
+        { name: 'Brand New', description: 'First run.', body: 'Brand new body.' },
+        { cwd },
+      );
+      assert.equal(created.created, true);
+      assert.equal(created.skill.source, 'user');
+      assert.equal(created.skill.path, join(home, 'skills', 'brand-new', 'SKILL.md'));
+      assert.equal(created.skill.description, 'First run.');
+
+      // Nothing is written for an empty playbook or one over the cap.
+      const before = await readFile(authored.skill.path, 'utf8');
+      await assert.rejects(
+        () => store.author({ name: 'docs', body: '   \n  ' }, { cwd }),
+        /needs instructions/,
+      );
+      await assert.rejects(
+        () => store.author({ name: 'docs', body: 'x'.repeat(400) }, { cwd, maxBytes: 120 }),
+        /over the 120-byte cap/,
+      );
+      assert.equal(await readFile(authored.skill.path, 'utf8'), before);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});

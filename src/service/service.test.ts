@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
-import type { FsFile, FsListing, McpListResult, McpRemoveResult, PluginInstallResult, SkillInstallResult, SkillListResult, SkillReadResult, WorkspaceState } from '../shared/protocol';
+import type { FsFile, FsListing, McpListResult, McpRemoveResult, PluginInstallResult, SkillAuthorResult, SkillInstallResult, SkillListResult, SkillReadResult, WorkspaceState } from '../shared/protocol';
 
 /** A real stdio MCP server with one read-only and one mutating tool. */
 const FAKE_MCP_SERVER = `
@@ -174,6 +174,28 @@ test('background service answers JSON-RPC over loopback HTTP', async () => {
     const detail = (await rpc('skill.read', { name: 'release', cwd: workspace })).result as SkillReadResult;
     assert.match(detail.content, /^# Release/);
     assert.match(detail.content, /Tag, build, publish\./);
+
+    // Authoring from the renderer: it sends the markdown, the service picks the file. A project
+    // skill is rewritten in the workspace and the answer already carries the re-scanned list.
+    const authored = (
+      await rpc('skill.author', {
+        name: 'release',
+        body: '# Release\n\nTag, build, publish and announce.',
+        description: 'Cut and announce a release',
+        cwd: workspace,
+      })
+    ).result as SkillAuthorResult;
+    assert.equal(authored.created, false);
+    assert.equal(authored.skill.source, 'project');
+    assert.equal(authored.skill.path, join(workspace, '.beecode', 'skills', 'release', 'SKILL.md'));
+    assert.equal(authored.skill.description, 'Cut and announce a release');
+    assert.deepEqual(
+      authored.skills.map((skill) => skill.name),
+      ['release'],
+    );
+    assert.match(await readFile(authored.skill.path, 'utf8'), /^---\nname: release\n/);
+    const reread = (await rpc('skill.read', { name: 'release', cwd: workspace })).result as SkillReadResult;
+    assert.match(reread.content, /announce/);
 
     // Skills drag-and-drop: a dropped SKILL.md installs as a user skill, and a ZIP installs
     // every folder inside it that carries a SKILL.md — scripts included.

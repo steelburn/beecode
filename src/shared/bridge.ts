@@ -162,6 +162,7 @@ export const RENDERER_METHODS: RpcMethod[] = [
   'skill.remove',
   'skill.promote',
   'skill.read',
+  'skill.author',
   'gallery.list',
   'gallery.detail',
   'gallery.install',

@@ -918,6 +918,28 @@ export interface SkillReadResult {
 }
 
 /**
+ * A playbook the renderer saves back with `skill.author`. The renderer names the skill, never
+ * the file: the service resolves the name against its own scan, so only a playbook inside a
+ * scanned root can be written.
+ */
+export interface SkillAuthorInput {
+  name: string;
+  /** The markdown playbook — the same body `skill.read` handed out, front matter excluded. */
+  body: string;
+  /** Replace the one-line summary; the existing description stays when omitted. */
+  description?: string;
+}
+
+export interface SkillAuthorResult {
+  skill: SkillInfo;
+  /** The body as stored. Front matter stays the service's business. */
+  content: string;
+  /** True when the name was new and the skill was created in the user root. */
+  created: boolean;
+  skills: SkillInfo[];
+}
+
+/**
  * A skill to install: the text of a `SKILL.md`, the base64 of a ZIP that carries one or
  * more skill folders, or an `https://` URL the service downloads and installs the same way.
  */
@@ -1399,6 +1421,10 @@ export interface RpcRequests {
   'skill.list': { params: { cwd?: string }; result: SkillListResult };
   'skill.reload': { params: { cwd?: string }; result: SkillListResult };
   'skill.read': { params: { name: string; cwd?: string }; result: SkillReadResult };
+  'skill.author': {
+    params: SkillAuthorInput & { cwd?: string };
+    result: SkillAuthorResult;
+  };
   'skill.install': { params: SkillInstallInput; result: SkillInstallResult };
   'gallery.list': {
     params: {

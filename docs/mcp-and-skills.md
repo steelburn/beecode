@@ -171,6 +171,15 @@ an existing global skill of the same name makes the call fail unless `overwrite`
 the button is not rendered at all once a global copy exists. The agent can do the same with
 the `skill_promote` tool, which is mutating and therefore asks for approval first.
 
+Every row also carries an *Edit* button. It reads the playbook with `skill.read` and mounts the
+editor in the row itself — a one-line summary field, the markdown beneath it, *Save skill* and
+*Cancel* — so the text being changed never leaves the page it belongs to. Saving calls
+`skill.author`, which writes the markdown back to the file the last scan found: a project skill
+is edited in the project, a user skill in `~/.beecode/skills`, and no path crosses the wire. An
+empty playbook or one over the size cap is refused with nothing written, and a folder whose
+playbook the scan only found through its `README.md` gains a `SKILL.md` beside it rather than
+having the README rewritten. The rescan on save means the next turn already loads the new text.
+
 ### Installing from the chat
 
 Nothing here needs a settings form. The composer's wrench button (`#composer-ext`, tooltip
@@ -214,6 +223,7 @@ renderer errors), alongside the markdown/chart check.
 | `skill.list` | `{ cwd? }` | `{ skills: SkillInfo[] }` |
 | `skill.reload` | `{ cwd? }` | `{ skills: SkillInfo[] }` — forgets the cache and rescans |
 | `skill.read` | `{ name, cwd? }` | `{ skill: SkillInfo, content }` — the raw playbook |
+| `skill.author` | `{ name, body, description?, cwd? }` | `{ skill, content, created, skills }` — rewrites an installed playbook where it lives and rescans; a new name is created in `~/.beecode/skills` |
 | `skill.remove` | `{ name, cwd? }` | `{ removed: string, skills: SkillInfo[] }` — deletes the skill folder and rescans |
 | `skill.promote` | `{ name, cwd?, overwrite? }` | `{ name, path, skills: SkillInfo[] }` — copies a project skill into `~/.beecode/skills` and rescans |
 
@@ -228,8 +238,8 @@ renderer errors), alongside the markdown/chart check.
 | `src/shared/defaults.ts` | `normalizeMcpServers`, `normalizeSkills`, default config |
 | `src/shared/protocol.ts` | config + RPC types |
 | `src/shared/bridge.ts` | `RENDERER_METHODS` — the renderer may call the RPC methods above |
-| `src/renderer/panels.ts` | `renderIntegrations` — the MCP & skills section and its server editor |
+| `src/renderer/panels.ts` | `renderIntegrations` — the MCP & skills section, the server editor and the inline skill editor |
 | `src/renderer/main.ts` | passes the config into the panel and re-reads `mcp.list` after a save |
 
-| `src/service/skills/store.ts` | discovery roots, the root fingerprint and the rescan on change; `create()` writes an authored skill |
+| `src/service/skills/store.ts` | discovery roots, the root fingerprint and the rescan on change; `create()` writes an authored skill, `author()` rewrites an installed one where it lives |
 | `src/service/tools/mcpAdd.ts` | the `mcp_add` tool: paste → save → connect → report |

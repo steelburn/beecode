@@ -2,6 +2,18 @@
    Skills drop target and rows.
 */
 
+/* --------------------------------------------------------------- skill editor */
+.skill-editor { display: flex; flex-direction: column; gap: var(--space-8); margin-top: var(--space-10); }
+
+.skill-editor-head {
+  font-family: var(--mono); font-size: var(--font-size-12); color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+
+.skill-editor-body { min-height: 180px; resize: vertical; font-family: var(--mono); line-height: 1.5; }
+
+.skill-editor-note { margin: 0; }
+
 /* ---------------------------------------------------------------- skills drop */
 .skill-drop.over {
   border-color: var(--amber);

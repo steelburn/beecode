@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { cp, copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { SkillInfo } from '../../shared/protocol';
 import { paths } from '../../shared/tools';
 
@@ -27,6 +27,20 @@ export interface SkillCreateInput {
   body: string;
   /** Replace an existing user skill of the same name (default: refuse rather than clobber). */
   overwrite?: boolean;
+}
+
+/**
+ * An edit to an installed skill — what `skill.author` hands to the store.
+ *
+ * Only a name travels: the file to write is the one the last scan found, so a project skill
+ * stays in the project and no caller can aim a write outside the scanned roots.
+ */
+export interface SkillAuthorInput {
+  name: string;
+  /** The markdown playbook — the body `skill.read` handed out, front matter excluded. */
+  body: string;
+  /** Replace the one-line summary; the stored description stays when omitted. */
+  description?: string;
 }
 
 interface SkillRoot {
@@ -251,6 +265,55 @@ export class SkillStore {
 
     const skills = await this.load(options);
     return { name, path: join(target, 'SKILL.md'), overwritten, skills };
+  }
+
+  /**
+   * Rewrites an installed skill's playbook where it already lives.
+   *
+   * The path comes from the scan, never from the caller: a project skill is saved back into the
+   * project, a user skill into `~/.beecode/skills`. A folder the scan only found through its
+   * `README.md` gains a `SKILL.md` beside it rather than having somebody's README shredded —
+   * `SKILL.md` wins the candidate order, so the folder then reads from the new file. A name no
+   * root matched falls through to `create` in the user root, which makes "save this playbook
+   * as X" a single call from the editor.
+   */
+  async author(
+    input: SkillAuthorInput,
+    options: SkillScanOptions,
+  ): Promise<{ skill: SkillInfo; content: string; created: boolean; skills: SkillInfo[] }> {
+    const body = input.body.replace(/\r\n/g, '\n').trim();
+    if (!body) throw new Error('a skill needs instructions — the body the model follows');
+
+    await this.load(options);
+    const record = this.get(input.name);
+
+    if (!record) {
+      const made = await this.create(
+        { name: input.name, description: input.description, body },
+        options,
+      );
+      const created = this.get(made.name)?.info;
+      if (!created) throw new Error(`skill "${input.name}" could not be read back after saving`);
+      return { skill: created, content: body, created: true, skills: made.skills };
+    }
+
+    const text = skillFile(record.info.name, input.description ?? record.info.description, body);
+    const maxBytes = options.maxBytes ?? DEFAULT_SKILL_MAX_BYTES;
+    if (text.length > maxBytes) {
+      throw new Error(
+        `the playbook is ${text.length} bytes, over the ${maxBytes}-byte cap — shorten it`,
+      );
+    }
+
+    const target = /^readme\.md$/i.test(basename(record.info.path))
+      ? join(dirname(record.info.path), 'SKILL.md')
+      : record.info.path;
+    await writeFile(target, text, 'utf8');
+
+    const skills = await this.load(options);
+    const skill = this.get(record.info.name)?.info;
+    if (!skill) throw new Error(`skill "${record.info.name}" could not be read back after saving`);
+    return { skill, content: body, created: false, skills };
   }
 
   /** System-prompt section; empty string when no skill is installed. */

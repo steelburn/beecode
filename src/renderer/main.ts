@@ -2910,6 +2910,20 @@ function renderPanels(): void {
       renderPanels();
       return result;
     },
+    // The inline skill editor: read the playbook out, write the edited one back. Both carry
+    // the workspace root, so a project skill resolves in the project it belongs to.
+    readSkill: (name: string) => api.invoke('skill.read', { name, cwd: state.workspace?.root }),
+    authorSkill: async (name: string, body: string, description?: string) => {
+      const result = await api.invoke('skill.author', {
+        name,
+        body,
+        cwd: state.workspace?.root,
+        ...(description ? { description } : {}),
+      });
+      state.skills = result.skills;
+      renderPanels();
+      return result;
+    },
     removeSkill: async (name: string) => {
       const result = await api.invoke('skill.remove', { name });
       state.skills = result.skills;

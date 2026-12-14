@@ -21,6 +21,14 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   without `overwrite`, and flag env values that are still placeholders. The composer's wrench
   button opens a menu with the three ways in — the Gallery tab, *Install an MCP server*,
   *Create a skill* — the last two seeding the composer instead of a form.
+- **Skills are edited inline instead of recreated by hand.** The skills list could install,
+  promote and delete a playbook but never open one, so fixing a wrong instruction meant
+  finding the file on disk. `skill.author` is the RPC behind the new *Edit* button: the
+  renderer sends the name and the markdown, the service writes the file the scan found — a
+  project skill stays in the project, a user skill in `~/.beecode/skills` — and returns the
+  rescanned list, so the next turn loads the new text. It refuses an empty or oversized
+  playbook without writing, creates a skill when the name is new, and gives a folder that was
+  only a `README.md` a real `SKILL.md` beside it instead of shredding the README.
 
 - **Skills installed while the app is running are picked up without a restart.**
   `SkillStore.ensure()` rescanned the skill roots only when the working directory changed,

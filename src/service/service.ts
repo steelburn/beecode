@@ -1330,6 +1330,34 @@ export class BeeCodeService {
         return { skill: record.info, content: record.body };
       }
 
+      /**
+       * Authoring from the gallery card and the gallery's Installed pane. The renderer sends
+       * the markdown it holds; the store decides the file, so this RPC can no more write
+       * outside a scanned root than `skill.read` can read one. The rescan comes back with the
+       * answer, which is why the list is returned here rather than asked for again.
+       */
+      case 'skill.author': {
+        const result = await this.skills.author(
+          {
+            name: this.requireString(args, 'name'),
+            body: this.requireString(args, 'body'),
+            description:
+              typeof args.description === 'string'
+                ? args.description.trim() || undefined
+                : undefined,
+          },
+          this.skillScanOptions(this.skillsCwd(args)),
+        );
+        this.log.info('skill authored', {
+          skill: result.skill.name,
+          source: result.skill.source,
+          path: result.skill.path,
+          created: result.created,
+          bytes: result.content.length,
+        });
+        return result;
+      }
+
       case 'session.setMode':
         return this.sessions.setMode(this.requireString(args, 'sessionId'), args.mode as never);
 
