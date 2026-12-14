@@ -89,7 +89,9 @@ Three extension points sit beside the built-in tools:
   be added, edited, enabled and removed in that same section.
 - **Skills** — drop a `SKILL.md` playbook into `~/.beecode/skills/<name>/` (or
   `.beecode/skills/` in the workspace). The agent sees its name and description, and loads
-  the instructions with the `skill` tool only when the task matches.
+  the instructions with the `skill` tool only when the task matches. A skill installed
+  while the app is running is picked up on the next turn — the store fingerprints its
+  roots and rescans when one changes, so no restart is needed.
 
 See [docs/plugins.md](docs/plugins.md) for the plugin contract, permissions and host
 methods, and [docs/mcp-and-skills.md](docs/mcp-and-skills.md) for the MCP and skill config
@@ -377,12 +379,19 @@ A preview is arbitrary workspace content, so the HTML is sanitised instead of tr
 wrapper are dropped, while styles, tables, images and links survive. Markdown is rendered
 by the same code the chat transcript uses.
 
+Files dragged from the desktop onto the panel are copied into the open folder. The drop
+note breathes while a drag is over the window and the rows the drop just created fade in,
+so a copy that leaves the tree otherwise unchanged is still visible.
+
 Under the file tree sits the **Knowledge** section: folders the agent may read but never
 write. A source is either a local folder or a remote one — **add remote** takes a **URL**
 (one page or file, HTML reduced to Markdown), a **WebDAV** folder (walked recursively, with
-an optional user/password) or a **git repository** (shallow clone, optional branch). A
-remote is mirrored into `knowledge-cache/` under the beeCode home and then attached like any
-local folder, so the file tools, the search and the policy roots only ever see plain files;
+an optional user/password), a **git repository** (shallow clone, optional branch) or a
+**SharePoint** library (walked through Graph, sharing links included). An authenticated
+remote names an entry in the **Safe Wallet** instead of carrying its own secret — Basic,
+API key, JWT, two-step sign-in or the SharePoint/Graph variants. A remote is mirrored into
+`knowledge-cache/` under the beeCode home and then attached like any local folder, so the
+file tools, the search and the policy roots only ever see plain files;
 ⟳ re-mirrors on demand and a failed fetch keeps the last good snapshot. Each row is badged
 with its origin and file count.
 
@@ -472,6 +481,11 @@ and a to-do list, plus its transcript. Sessions are persisted per id under
 `~/.beecode/sessions/`, so they survive a restart; the 50 most recently used stay live in
 memory and older ones are reloaded from disk on demand. `BEECODE_HOME` moves that folder
 elsewhere.
+
+The transcript follows the newest output only while you are at the tail. Scroll up to read
+something earlier and the column stays where you are; output that arrives meanwhile raises
+a **New messages** pill over the transcript, and clicking it — or sending a prompt — glides
+back to the bottom and arms the auto-follow again.
 
 The fork button on a session row — a branch glyph, one node fanning out to two — **forks** it: a
 new session that starts from a copy of the parent's transcript, goal and to-dos, with folder,

@@ -52,10 +52,25 @@ export interface MirrorRequest {
   dest: string;
   /** WebDAV password, read from the secrets store by the caller. */
   password?: string;
+  /** Credentials resolved from the Safe Wallet by the caller (see src/service/remoteAuth.ts). */
+  auth?: MirrorAuth;
   /** Test seam; defaults to the global `fetch`. */
   fetchImpl?: FetchLike;
   /** Test seam: resolves the `git` executable (a path is used verbatim). */
   gitCommand?: string;
+}
+
+/**
+ * What a Safe Wallet entry resolved to. The mirror never reads the wallet itself: it is handed
+ * the finished headers (and, for the Graph mirror, the bearer token) so this module stays a
+ * pure fetch-and-write step that tests can drive offline.
+ */
+export interface MirrorAuth {
+  headers?: Record<string, string>;
+  /** Query parameters every request URL gets, for an API key that lives in the query string. */
+  query?: Record<string, string>;
+  /** Bearer token for Microsoft Graph, when the entry produced one. */
+  token?: string;
 }
 
 export interface MirrorResult {
@@ -110,6 +125,15 @@ export function assertSourceUrl(kind: KnowledgeRemoteKind, url: string): string 
     }
     return trimmed;
   }
+  if (kind === 'sharepoint') {
+    // A library URL pasted from the browser may still carry the raw space of "Shared Documents";
+    // encoding it here is what makes that paste work instead of asking the user to edit it.
+    const encoded = trimmed.replace(/ /g, '%20');
+    if (!/^https?:\/\/\S+$/i.test(encoded)) {
+      throw new Error(`a ${kind} source needs an http:// or https:// URL`);
+    }
+    return encoded;
+  }
   if (!/^https?:\/\/\S+$/i.test(trimmed)) {
     throw new Error(`a ${kind} source needs an http:// or https:// URL`);
   }
@@ -135,6 +159,8 @@ export async function mirrorKnowledgeSource(request: MirrorRequest): Promise<Mir
       await mirrorGit({ ...request, source, dest: staging });
     } else if (source.kind === 'webdav') {
       await mirrorWebdav({ ...request, source, dest: staging });
+    } else if (source.kind === 'sharepoint') {
+      await mirrorSharePoint({ ...request, source, dest: staging });
     } else {
       await mirrorUrl({ ...request, source, dest: staging });
     }
@@ -195,7 +221,12 @@ async function mirrorUrl(request: MirrorRequest & { dest: string; source: Knowle
   if (typeof fetchImpl !== 'function') throw new Error('this build cannot fetch URLs');
   const url = request.source.url;
   if (url.endsWith('/')) throw new Error('point the source at a page or a file, not at a folder');
-  const response = await withTimeout((signal) => fetchImpl(url, { redirect: 'follow', signal }), FETCH_TIMEOUT_MS, url);
+  const target = withAuth(url, {}, request.auth);
+  const response = await withTimeout(
+    (signal) => fetchImpl(target.url, { redirect: 'follow', headers: target.headers, signal }),
+    FETCH_TIMEOUT_MS,
+    target.url,
+  );
   if (!response.ok) throw new Error(`the server answered ${response.status} for ${url}`);
   const type = (response.headers.get('content-type') ?? '').toLowerCase();
   const body = await response.arrayBuffer();
@@ -290,12 +321,15 @@ async function mirrorWebdav(request: MirrorRequest & { dest: string; source: Kno
   if (request.source.username && request.password) {
     headers.authorization = `Basic ${Buffer.from(`${request.source.username}:${request.password}`).toString('base64')}`;
   }
+  Object.assign(headers, request.auth?.headers ?? {});
   const body =
     '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/></d:prop></d:propfind>';
 
   let files = 0;
   let bytes = 0;
-  const queue: { url: string; dir: string; depth: number }[] = [{ url: base, dir: '', depth: 0 }];
+  const queue: { url: string; dir: string; depth: number }[] = [
+    { url: withAuth(base, {}, request.auth).url, dir: '', depth: 0 },
+  ];
 
   while (queue.length > 0) {
     const current = queue.shift()!;
@@ -478,4 +512,185 @@ async function withTimeout<T>(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/* ----------------------------------------------------------- sharepoint */
+
+/**
+ * A SharePoint Online / OneDrive library walked through Microsoft Graph.
+ *
+ * Graph is the door that takes a token — app-only, delegated or pasted — so this is the path for
+ * a library that does not answer anonymous WebDAV. SharePoint's own WebDAV endpoint still works
+ * through `kind: 'webdav'` with a `cookie` wallet entry, and a sharing link is resolved through
+ * Graph's `/shares` endpoint, which is the only thing that reads one.
+ */
+async function mirrorSharePoint(
+  request: MirrorRequest & { dest: string; source: KnowledgeRemoteSource },
+): Promise<void> {
+  const fetchImpl = request.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
+  if (typeof fetchImpl !== 'function') throw new Error('this build cannot reach SharePoint');
+  const headers: Record<string, string> = { ...(request.auth?.headers ?? {}) };
+  if (!headers.authorization && request.auth?.token) headers.authorization = `Bearer ${request.auth.token}`;
+  if (!headers.authorization) {
+    throw new Error('SharePoint needs a Safe Wallet entry that produces a Microsoft Graph token');
+  }
+
+  const root = await resolveSharePointRoot(fetchImpl, request.source.url, headers);
+  let files = 0;
+  let bytes = 0;
+  const queue: { itemId: string; dir: string }[] = [{ itemId: root.itemId, dir: '' }];
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const child of await graphChildren(fetchImpl, root.driveId, current.itemId, headers)) {
+      const name = sanitizeSegment(String(child.name ?? 'untitled'));
+      const target = current.dir ? join(current.dir, name) : name;
+      if (child.folder) {
+        await mkdir(join(request.dest, target), { recursive: true });
+        queue.push({ itemId: String(child.id), dir: target });
+        continue;
+      }
+      files += 1;
+      if (files > MAX_MIRROR_FILES) throw new Error(`the library holds more than ${MAX_MIRROR_FILES} files`);
+      const download =
+        typeof child['@microsoft.graph.downloadUrl'] === 'string'
+          ? child['@microsoft.graph.downloadUrl']
+          : `https://graph.microsoft.com/v1.0/drives/${root.driveId}/items/${child.id}/content`;
+      const response = await withTimeout(
+        (signal) => fetchImpl(download, { redirect: 'follow', headers, signal }),
+        FETCH_TIMEOUT_MS,
+        download,
+      );
+      if (!response.ok) throw new Error(`SharePoint answered ${response.status} for ${name}`);
+      const body = Buffer.from(await response.arrayBuffer());
+      bytes += body.byteLength;
+      if (bytes > MAX_MIRROR_BYTES) throw new Error(`the library is larger than ${MAX_MIRROR_BYTES} bytes`);
+      await writeFile(join(request.dest, target), body);
+    }
+  }
+}
+
+/** The drive and folder item a SharePoint URL points at (the root item when it names a library). */
+async function resolveSharePointRoot(
+  fetchImpl: FetchLike,
+  url: string,
+  headers: Record<string, string>,
+): Promise<{ driveId: string; itemId: string }> {
+  if (isSharingLink(url)) {
+    // Graph reads a sharing link only in this encoded form: u! + base64url of the link.
+    const encoded = `u!${Buffer.from(url, 'utf8').toString('base64url')}`;
+    const shared = (await graphJson(
+      fetchImpl,
+      `https://graph.microsoft.com/v1.0/shares/${encoded}/driveItem`,
+      headers,
+    )) as GraphItem;
+    const remote = (shared.remoteItem ?? shared) as GraphItem;
+    const driveId = remote.parentReference?.driveId ?? shared.parentReference?.driveId;
+    const itemId = remote.id ?? shared.id;
+    if (!driveId || !itemId) throw new Error('SharePoint returned a sharing link without a drive');
+    return { driveId: String(driveId), itemId: String(itemId) };
+  }
+
+  const parsed = new URL(url);
+  const decoded = decodeURIComponent(parsed.pathname).replace(/\/+$/, '');
+  const site = /^\/sites\/[^/]+/i.exec(decoded)?.[0] ?? /^\/teams\/[^/]+/i.exec(decoded)?.[0] ?? '';
+  const found = await graphJson(
+    fetchImpl,
+    `https://graph.microsoft.com/v1.0/sites/${parsed.host}:${site || '/'}`,
+    headers,
+  );
+  if (!found.id) throw new Error(`SharePoint did not recognise ${parsed.host}${site}`);
+  const listed = await graphJson(fetchImpl, `https://graph.microsoft.com/v1.0/sites/${found.id}/drives`, headers);
+  const drives = (listed.value ?? []) as GraphDrive[];
+  if (!drives.length) throw new Error('this SharePoint site has no document library');
+  const wanted = `${parsed.origin}${decoded}`.toLowerCase();
+  const drive =
+    drives.find((candidate) => wanted.startsWith(decodeURIComponent(String(candidate.webUrl ?? '')).toLowerCase())) ??
+    drives.find((candidate) => candidate.driveType === 'documentLibrary') ??
+    drives[0];
+  const rootUrl = decodeURIComponent(String(drive.webUrl ?? '')).toLowerCase();
+  const rest = wanted.startsWith(rootUrl) ? wanted.slice(rootUrl.length).replace(/^\/+/, '') : '';
+  if (!rest) return { driveId: String(drive.id), itemId: 'root' };
+  const folder = await graphJson(
+    fetchImpl,
+    `https://graph.microsoft.com/v1.0/drives/${drive.id}/root:/${encodeURI(rest)}`,
+    headers,
+  );
+  if (!folder.id) throw new Error(`SharePoint has no folder ${rest}`);
+  return { driveId: String(drive.id), itemId: String(folder.id) };
+}
+
+/** One page of a folder's children, following Graph's paging until the folder is exhausted. */
+async function graphChildren(
+  fetchImpl: FetchLike,
+  driveId: string,
+  itemId: string,
+  headers: Record<string, string>,
+): Promise<GraphItem[]> {
+  const children: GraphItem[] = [];
+  let next: string | undefined =
+    `https://graph.microsoft.com/v1.0/drives/${driveId}/items/${itemId === 'root' ? 'root' : itemId}/children?$top=200`;
+  let pages = 0;
+  while (next && pages < 50) {
+    pages += 1;
+    const page = await graphJson(fetchImpl, next, headers);
+    children.push(...((page.value ?? []) as GraphItem[]));
+    next = typeof page['@odata.nextLink'] === 'string' ? page['@odata.nextLink'] : undefined;
+    if (children.length > MAX_MIRROR_FILES) break;
+  }
+  return children;
+}
+
+async function graphJson(
+  fetchImpl: FetchLike,
+  url: string,
+  headers: Record<string, string>,
+): Promise<Record<string, unknown>> {
+  const response = await withTimeout(
+    (signal) => fetchImpl(url, { redirect: 'follow', headers: { ...headers, accept: 'application/json' }, signal }),
+    FETCH_TIMEOUT_MS,
+    url,
+  );
+  if (response.status === 401 || response.status === 403) {
+    throw new Error(`Microsoft Graph refused the credentials (${response.status})`);
+  }
+  if (!response.ok) throw new Error(`Microsoft Graph answered ${response.status} for ${url}`);
+  return JSON.parse(await response.text()) as Record<string, unknown>;
+}
+
+interface GraphItem {
+  id?: string;
+  name?: string;
+  folder?: Record<string, unknown>;
+  parentReference?: { driveId?: string };
+  remoteItem?: GraphItem;
+  '@microsoft.graph.downloadUrl'?: string;
+}
+
+interface GraphDrive {
+  id?: string;
+  driveType?: string;
+  webUrl?: string;
+}
+
+/** A SharePoint sharing link (`:w:`, `:x:`, `guestaccess.aspx`, `?share=`) rather than a library URL. */
+function isSharingLink(url: string): boolean {
+  return /\/:(?:w|x|p|b|t|f|o|u|i):\//i.test(url) || /guestaccess\.aspx/i.test(url) || /[?&]share=/i.test(url);
+}
+
+/**
+ * Add the credentials a Safe Wallet entry resolved to: headers on every request, and query
+ * parameters where an API key lives in the URL. Shared by the URL and WebDAV mirrors.
+ */
+export function withAuth(
+  url: string,
+  headers: Record<string, string>,
+  auth?: MirrorAuth,
+): { url: string; headers: Record<string, string> } {
+  const merged = { ...headers, ...(auth?.headers ?? {}) };
+  const query = Object.entries(auth?.query ?? {});
+  if (!query.length) return { url, headers: merged };
+  const parsed = new URL(url);
+  for (const [name, value] of query) parsed.searchParams.set(name, value);
+  return { url: parsed.toString(), headers: merged };
 }

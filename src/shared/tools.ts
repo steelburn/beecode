@@ -72,6 +72,10 @@ export function paths() {
     home,
     config: join(home, 'config.json'),
     secrets: join(home, 'secrets.json'),
+    /** Safe Wallet: sealed credentials for authenticated remotes (src/service/wallet.ts). */
+    wallet: join(home, 'wallet.json'),
+    /** Fallback sealing key, used only when the host could not supply one from the OS keychain. */
+    walletKey: join(home, 'wallet.key'),
 
     policy: join(home, 'policy.json'),
     audit: join(home, 'audit.jsonl'),

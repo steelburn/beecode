@@ -36,6 +36,14 @@
      waiting rather than as a blink. */
   .gallery-chip.skeleton { animation-duration: 3.6s; }
 
+  /* The drop zone keeps its tint for as long as the drag is over the window; the breathing
+     pulse is what goes. */
+  body.drag-files .explorer-note { animation: none; background: var(--bg-warn-soft); }
+
+  /* A row a drop just created keeps the accent tint while the class is on it — the fade is
+     what goes, not the highlight. */
+  .explorer-row.fresh { animation: none; background: var(--sheen); }
+
   /* Toasts arrive and leave in place. notification.ts removes the card on its own 160ms
      timer, so the exit never depends on the animation actually running. */
   .notice,

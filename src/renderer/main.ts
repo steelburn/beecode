@@ -54,6 +54,9 @@ import type {
   SlateDelta,
   SlateRef,
   SlateSummary,
+  WalletEntryInput,
+  WalletEntryView,
+  WalletTestResult,
 } from '../shared/protocol';
 import { slateCardVersionLabel, slateRefOf } from './slateRef';
 import { applySlateDelta, clearLiveSlates, liveSlateList, type LiveSlates } from './slateLive';
@@ -296,6 +299,8 @@ interface State {
   /** Whether the two lists above have been read from the service at least once. */
   integrationsLoaded: boolean;
   plugins: PluginInfo[];
+  /** Safe Wallet entries — shapes only; secret values never leave the service. */
+  wallet: WalletEntryView[];
   /**
    * Status of every live session. A background session keeps running while another one is
    * on screen, so the list is painted from this map rather than from the current session.
@@ -357,6 +362,7 @@ const state: State = {
   skills: [],
   integrationsLoaded: false,
   plugins: [],
+  wallet: [],
   statuses: {},
   unread: new Set<string>(),
   explorer: {},
@@ -377,6 +383,7 @@ const els = {
   app: document.getElementById('app') as HTMLElement,
   sessionList: document.getElementById('session-list') as HTMLElement,
   transcript: document.getElementById('transcript') as HTMLElement,
+  tailPill: document.getElementById('tail-pill') as HTMLButtonElement,
   chatCol: document.getElementById('chat-col') as HTMLElement,
   browserDock: document.getElementById('browser-dock') as HTMLElement,
   workspace: document.querySelector('.workspace') as HTMLElement,
@@ -716,6 +723,7 @@ async function readAll(): Promise<void> {
       skills,
       plugins,
       workspace,
+      wallet,
     ] =
       await Promise.all([
       api.invoke('session.list', {}),
@@ -730,6 +738,7 @@ async function readAll(): Promise<void> {
       api.invoke('skill.list', {}),
       api.invoke('plugin.list', {}),
       api.invoke('workspace.state', {}),
+      api.invoke('wallet.list', {}),
     ]);
     state.config = config;
     state.policy = policy;
@@ -747,6 +756,7 @@ async function readAll(): Promise<void> {
     state.skills = skills.skills;
     state.integrationsLoaded = true;
     state.plugins = plugins.plugins;
+    state.wallet = wallet.entries;
     state.workspace = workspace;
     state.sessions = sessions;
     state.ready = true;
@@ -789,6 +799,8 @@ function fitInput(): void {
 function bindUi(): void {
   // Before any paint: the options live in shared/modes, not in index.html.
   fillModeOptions();
+  els.tailPill.addEventListener('click', () => jumpToLatest());
+  els.transcript.addEventListener('scroll', () => watchTranscriptScroll(), { passive: true });
   els.composer.addEventListener('submit', (event) => {
     event.preventDefault();
     void sendPrompt();
@@ -1556,7 +1568,16 @@ async function copyDroppedPaths(paths: string[], targetDir?: string): Promise<vo
       parts.push(`${result.errors.length} could not be copied: ${result.errors[0]?.error ?? 'unknown error'}`);
     }
     setHint(parts.join(' · '));
-    if (state.panel === 'explorer') await openExplorer(state.explorer.path);
+    if (state.panel === 'explorer') {
+      // Mark what just landed so the rows play their arrival animation exactly once.
+      state.explorer = { ...state.explorer, fresh: result.copied.map((file) => file.to) };
+      await openExplorer(state.explorer.path);
+      window.setTimeout(() => {
+        if (!state.explorer.fresh) return;
+        state.explorer = { ...state.explorer, fresh: undefined };
+        if (state.panel === 'explorer') renderPanels();
+      }, 1200);
+    }
   } catch (error) {
     setHint(`Could not copy those files: ${(error as Error).message}`, 'error');
   }
@@ -1578,6 +1599,8 @@ async function sendPrompt(delivery: 'auto' | 'queue' = 'auto'): Promise<void> {
   ];
   // An attachment on its own is a valid prompt ("here is the file, look at it").
   if (!text && !attachments.length) return;
+  // Sending is the user asking for the latest, wherever they had scrolled to.
+  scrollToBottom();
   if (!state.workspace?.configured) {
     setHint('Choose a workspace folder first — beeCode will not work in an unset directory.');
     paintWorkspaceGate();
@@ -2260,13 +2283,22 @@ function renderBusy(): void {
 }
 
 function renderTranscript(scroll = true): void {
+  // A rebuild must not move a reader who scrolled up: clear() clamps scrollTop to 0, so the
+  // offset is captured first and put back once the entries are in.
+  const keepOffset = followingTail ? 0 : els.transcript.scrollTop;
+  rebuildingTranscript = true;
   clear(els.transcript);
   if (!state.entries.length) {
     els.transcript.append(renderWelcome());
+    rebuildingTranscript = false;
+    renderTailPill();
     return;
   }
   for (const entry of state.entries) appendEntryElement(entry);
-  if (scroll) scrollToBottom();
+  rebuildingTranscript = false;
+  if (scroll && followingTail) scrollToBottom();
+  else if (keepOffset) els.transcript.scrollTo({ top: keepOffset, behavior: 'instant' });
+  renderTailPill();
 }
 
 function renderWelcome(): HTMLElement {
@@ -2333,7 +2365,7 @@ function upsertEntry(entry: TranscriptEntry): void {
     }
   }
   appendEntryElement(entry);
-  if (entry.role === 'assistant' || entry.role === 'tool' || entry.role === 'system') scrollToBottom();
+  if (entry.role === 'assistant' || entry.role === 'tool' || entry.role === 'system') noteNewOutput();
 }
 
 function buildEntry(entry: TranscriptEntry): HTMLElement {
@@ -2522,14 +2554,14 @@ function appendDelta(entryId: string, text: string): void {
     );
     entryNodes.set(entryId, node);
     els.transcript.append(node);
-    scrollToBottom();
+    noteNewOutput();
   }
   const body = node.querySelector('.body') as HTMLElement | null;
   if (!body) return;
   const accumulated = (body.dataset.raw ?? '') + text;
   body.dataset.raw = accumulated;
   body.innerHTML = renderMarkdown(accumulated);
-  scrollToBottom();
+  noteNewOutput();
 }
 
 function addSystemEntry(text: string): void {
@@ -2540,7 +2572,7 @@ function addSystemEntry(text: string): void {
     at: new Date().toISOString(),
   };
   appendEntryElement(entry);
-  scrollToBottom();
+  noteNewOutput();
 }
 
 function clearQuestion(): void {
@@ -2758,14 +2790,16 @@ const galleryCallbacks: GalleryCardCallbacks = {
 };
 
 async function reloadIntegrations(): Promise<void> {
-  const [mcp, skills, plugins] = await Promise.all([
+  const [mcp, skills, plugins, wallet] = await Promise.all([
     api.invoke('mcp.reload', {}),
     api.invoke('skill.reload', {}),
     api.invoke('plugin.reload', {}),
+    api.invoke('wallet.list', {}),
   ]);
   state.mcpServers = mcp.servers;
   state.skills = skills.skills;
   state.plugins = plugins.plugins;
+  state.wallet = wallet.entries;
   state.integrationsLoaded = true;
   renderPanels();
 }
@@ -2897,6 +2931,17 @@ function renderPanels(): void {
       renderPanels();
       return result.installed;
     },
+    saveWallet: async (input: WalletEntryInput) => {
+      const result = await api.invoke('wallet.save', input);
+      state.wallet = result.entries;
+      renderPanels();
+    },
+    removeWallet: async (id: string) => {
+      const result = await api.invoke('wallet.remove', { id });
+      state.wallet = result.entries;
+      renderPanels();
+    },
+    testWallet: async (id: string) => api.invoke('wallet.test', { id }),
     detectAgents: async () => {
       const result = await api.invoke('agents.detect', {});
       state.detectedAgents = result.agents;
@@ -3011,7 +3056,7 @@ function renderPanels(): void {
       return;
     }
     if (section === 'integrations') {
-      renderIntegrations(host, state.mcpServers, state.skills, state.plugins, state.config, callbacks);
+      renderIntegrations(host, state.mcpServers, state.skills, state.plugins, state.config, callbacks, state.wallet);
       return;
     }
     if (section === 'automation') {
@@ -3048,7 +3093,7 @@ function renderPanels(): void {
     if (state.explorer.listing || state.explorer.error) {
       renderExplorer(
         host,
-        { ...state.explorer, knowledge: state.workspace?.knowledge ?? [] },
+        { ...state.explorer, knowledge: state.workspace?.knowledge ?? [], wallet: state.wallet },
         explorerCallbacks,
       );
     } else void openExplorer(state.explorer.path);
@@ -3464,7 +3509,7 @@ function applyKnowledge(next: WorkspaceState): void {
 
 /** The form starts as a URL source: it is the one kind that needs nothing but a location. */
 function emptyKnowledgeSourceForm(): KnowledgeSourceForm {
-  return { kind: 'url', url: '', label: '', ref: '', username: '', password: '' };
+  return { kind: 'url', url: '', label: '', ref: '', username: '', password: '', auth: '' };
 }
 
 /** Open or close the "add a remote source" form in the knowledge panel. */
@@ -3505,13 +3550,15 @@ async function attachKnowledgeSource(): Promise<void> {
   state.explorer = { ...state.explorer, sourceForm: { ...form, busy: true, error: undefined } };
   renderPanels();
   try {
+    const auth = form.auth ?? '';
     const next = await api.invoke('knowledge.addSource', {
       kind: form.kind,
       url,
       label: form.label.trim() || undefined,
       ref: form.kind === 'git' ? form.ref.trim() || undefined : undefined,
-      username: form.kind === 'webdav' ? form.username.trim() || undefined : undefined,
-      password: form.kind === 'webdav' ? form.password || undefined : undefined,
+      username: auth ? undefined : form.username.trim() || undefined,
+      password: auth ? undefined : form.password || undefined,
+      auth: auth || undefined,
     });
     const attached = (next.knowledge ?? []).find((folder) => folder.source?.url === url);
     state.explorer = { ...state.explorer, sourceForm: undefined };
@@ -3992,8 +4039,77 @@ function showExplorerMenu(
   mountPopupAt(menu, at);
 }
 
+/** How close to the tail (px) the view still counts as "reading the latest output". */
+const TAIL_SLACK_PX = 24;
+/**
+ * Whether the transcript follows new output. The reader's position wins: scrolling up into the
+ * history stops the follow, new output is then announced by the tail pill, and clicking that
+ * pill (or sending a prompt) re-arms it.
+ */
+let followingTail = true;
+/** New output arrived while the reader was in the history; the pill is offering the jump. */
+let tailUnseen = false;
+/** A pill click is gliding to the bottom; the scroll events it produces are not the reader's. */
+let tailGliding = false;
+/** renderTranscript is rebuilding the list; the appends it makes are not new output. */
+let rebuildingTranscript = false;
+
+function atTail(): boolean {
+  const el = els.transcript;
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= TAIL_SLACK_PX;
+}
+
+function renderTailPill(): void {
+  els.tailPill.classList.toggle('is-hidden', followingTail || !tailUnseen);
+}
+
+/**
+ * New output arrived: follow it while the reader is at the tail, otherwise leave the view where
+ * it is and let the pill offer the jump.
+ */
+function noteNewOutput(): void {
+  if (rebuildingTranscript) return;
+  if (followingTail) {
+    scrollToBottom();
+    return;
+  }
+  tailUnseen = true;
+  renderTailPill();
+}
+
+/** Scrolls to the tail and re-arms following. Instant even under scroll-behavior: smooth, so
+ *  the scroll events it fires land on the tail and are not mistaken for the reader leaving. */
 function scrollToBottom(): void {
-  els.transcript.scrollTop = els.transcript.scrollHeight;
+  followingTail = true;
+  tailUnseen = false;
+  els.transcript.scrollTo({ top: els.transcript.scrollHeight, behavior: 'instant' });
+  renderTailPill();
+}
+
+/** Pill click: glide to the tail and follow new output again from there. */
+function jumpToLatest(): void {
+  followingTail = true;
+  tailUnseen = false;
+  renderTailPill();
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    scrollToBottom();
+    return;
+  }
+  tailGliding = true;
+  els.transcript.scrollTo({ top: els.transcript.scrollHeight, behavior: 'smooth' });
+  window.setTimeout(() => {
+    tailGliding = false;
+  }, 700);
+}
+
+/** The transcript scrolled: scrolling away from the tail stops following, back to it resumes. */
+function watchTranscriptScroll(): void {
+  if (tailGliding) return;
+  const tail = atTail();
+  if (tail === followingTail) return;
+  followingTail = tail;
+  if (tail) tailUnseen = false;
+  renderTailPill();
 }
 
 /**

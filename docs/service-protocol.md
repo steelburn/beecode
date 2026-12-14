@@ -59,12 +59,16 @@ curl -s -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:4870/events
 | `workspace.set` | `{ path }` | `WorkspaceState` |
 | `workspace.forget` | `{ path }` | `WorkspaceState` |
 | `knowledge.add` | `{ path, label? }` | `WorkspaceState` |
-| `knowledge.addSource` | `{ kind, url, label?, ref?, username?, password? }` | `WorkspaceState` — mirrors a `url` / `webdav` / `git` location, then attaches the mirror |
+| `knowledge.addSource` | `{ kind, url, label?, ref?, username?, password?, auth? }` | `WorkspaceState` — mirrors a `url` / `webdav` / `git` / `sharepoint` location, then attaches the mirror |
 | `knowledge.sync` | `{ path? }` | `WorkspaceState` — re-mirrors one source, or all of them |
 | `knowledge.remove` | `{ path }` | `WorkspaceState` |
 | `knowledge.rename` | `{ path, label }` | `WorkspaceState` |
 | `knowledge.mkdir` | `{ path, name }` | `{ path }` |
 | `knowledge.copy` | `{ from, to, overwrite? }` | `{ path }` |
+| `wallet.list` | `{}` | `{ entries: WalletEntryView[] }` — ids, labels, kinds and the *names* of secret fields; secrets never leave the service |
+| `wallet.save` | `{ entry: WalletEntryInput }` | `{ entry: WalletEntryView }` — an empty secret keeps the stored one |
+| `wallet.remove` | `{ id }` | `{ removed: boolean }` |
+| `wallet.test` | `{ id }` | `WalletTestResult` — resolves the entry the way a mirror would and says what answered |
 | `audit.list` | `{ limit? }` | `AuditEntry[]` |
 | `agents.list` | `{}` | `AgentInfo[]` |
 | `subagent.list` | `{}` | `SubagentRunInfo[]` |
@@ -167,8 +171,8 @@ retried from another angle.
 ### Remote knowledge sources
 
 A knowledge entry may also be the **local mirror of a remote location**. `knowledge.addSource`
-takes a `kind` of `url`, `webdav` or `git` plus its `url`, downloads it once, and then attaches
-the result exactly like a local folder — so policy roots, the explorer, the file tools and the
+takes a `kind` of `url`, `webdav`, `git` or `sharepoint` plus its `url`, downloads it once,
+and then attaches the result exactly like a local folder — so policy roots, the explorer, the
 search index all keep working on plain files.
 
 - Mirrors live under `<beeCodeHome>/knowledge-cache/<sha1(kind|url|ref)>`, never in the user's
@@ -195,6 +199,39 @@ afterwards. `url` sources mirror a single page or file — HTML is stored as Mar
 
 Every one of these calls returns the new `WorkspaceState`, and the service also pushes it as
 a `workspace.state` event, so a panel — or a second window — repaints without asking.
+
+### The Safe Wallet (`wallet.*`)
+
+Remote credentials live in one encrypted file, `~/.beecode/wallet.json`. Each entry is
+AES-256-GCM sealed with a key the host unwraps through Electron's `safeStorage` and passes to
+the service as `BEECODE_WALLET_KEY`; without a key the service refuses to write the file
+rather than park secrets in the clear.
+
+- `wallet.list` returns `WalletEntryView[]` — id, label, kind, the non-secret `settings`, and
+  the *names* of the fields holding a secret. A secret is never sent to the renderer.
+- `wallet.save` takes a `WalletEntryInput`. A secret field left empty keeps the value already
+  stored, so re-labelling cannot wipe a password; changing any secret drops the cached session.
+- `wallet.remove` deletes the entry; a source still naming it falls back to anonymous.
+- `wallet.test` resolves the entry the way a mirror would and reports what answered.
+
+`src/service/remoteAuth.ts` resolves an entry into HTTP headers, query parameters and — for
+Graph — a bearer token. Kinds: `basic`, `apikey` (header or `query:<name>`), `jwt` (refresh
+token renewal, JWT `exp` respected), `twoStep` (a sign-in POST whose token or cookie is
+reused) and `sharepoint` (client credentials, delegated token, sharing link or a pasted
+`FedAuth`/`rtFa` cookie pair). A token obtained at run time is cached on the entry with its
+expiry, so the next sync does not sign in again.
+
+### Authenticated remote sources
+
+A source that needs credentials names a wallet entry in `auth` (`KnowledgeRemoteSource.auth`,
+set through `knowledge.addSource`); the mirror is handed the resolved headers and never the
+secret. The legacy `username` / `password` pair still works for `webdav` and is still parked
+in `knowledge-secrets.json`.
+
+`sharepoint` sources walk a Microsoft 365 document library through Graph `/drives`, so the
+`url` may be either a library URL or a sharing link — the latter is resolved through
+`/shares/u!<base64url(token)>/driveItem`. Files are fetched by content, and the walk stops at
+the same 64 MB / 4000-file caps as the other kinds.
 
 ## Events (`GET /events`, or `method: "event"` on stdio)
 

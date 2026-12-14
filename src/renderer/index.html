@@ -95,7 +95,21 @@
              and the pane behave exactly like siblings of the chat column. -->
         <div class="work-body" id="work-body">
           <div class="chat-col" id="chat-col">
-            <section class="transcript" id="transcript" aria-live="polite"></section>
+            <!-- The transcript and the jump-to-latest pill share one box: the pill floats over
+                 the bottom of the scroll area, out of the flow. The renderer keeps the view still
+                 while the reader is up in the history and shows the pill instead. -->
+            <div class="transcript-wrap" id="transcript-wrap">
+              <section class="transcript" id="transcript" aria-live="polite"></section>
+              <button
+                class="tail-pill is-hidden"
+                id="tail-pill"
+                type="button"
+                title="Jump to the latest message"
+              >
+                <span>New messages</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14" /><path d="m5.5 12.5 6.5 6.5 6.5-6.5" /></svg>
+              </button>
+            </div>
 
             <div class="question-slot" id="question-slot"></div>
             <div class="approval-slot" id="approval-slot"></div>

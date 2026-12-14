@@ -24,6 +24,8 @@ import type {
   AuditEntry,
   KnowledgeFolder,
   KnowledgeRemoteSource,
+  WalletEntryKind,
+  WalletTestResult,
   WorkspaceState,
   FsEntry,
   FsFile,
@@ -35,6 +37,9 @@ import type {
 import type { HostCall } from '../shared/browser';
 import { paths } from '../shared/tools';
 import { assertSourceUrl, deriveSourceLabel, mirrorCacheKey, mirrorKnowledgeSource } from './knowledgeMirror';
+import type { MirrorAuth } from './knowledgeMirror';
+import { resolveRemoteAuth } from './remoteAuth';
+import { WalletStore } from './wallet';
 import { BUILTIN_PLUGINS } from '../plugins/builtin';
 import { PluginHost } from '../plugins/host';
 import type { PluginDesktopBridge, PluginLlmBridge } from '../plugins/types';
@@ -165,6 +170,8 @@ export class BeeCodeService {
 
   /** WebDAV passwords, keyed by the mirror path so they never reach config.json. */
   private readonly knowledgeSecrets = new SecretsStore(join(paths().home, 'knowledge-secrets.json'));
+  /** Safe Wallet: sealed credentials a remote source points at (see wallet.ts). */
+  private readonly wallet = new WalletStore({ warn: (message) => this.log?.warn(message) });
 
   private constructor(private readonly options: ServiceOptions) {}
 
@@ -783,6 +790,31 @@ export class BeeCodeService {
       case 'workspace.forget':
         return this.forgetWorkspace(resolve(this.requireString(args, 'path').trim()));
 
+      case 'wallet.list':
+        return { entries: this.wallet.list() };
+
+      case 'wallet.save': {
+        const entry = this.wallet.save({
+          id: typeof args.id === 'string' && args.id.trim() ? args.id.trim() : undefined,
+          label: typeof args.label === 'string' ? args.label : '',
+          kind: (typeof args.kind === 'string' ? args.kind : 'basic') as WalletEntryKind,
+          settings: asTextMap(args.settings),
+          secrets: asTextMap(args.secrets),
+        });
+        this.log.info('safe wallet entry saved', { id: entry.id, kind: entry.kind });
+        return { entries: this.wallet.list(), id: entry.id };
+      }
+
+      case 'wallet.remove': {
+        const id = this.requireString(args, 'id');
+        this.wallet.remove(id);
+        this.log.info('safe wallet entry removed', { id });
+        return { entries: this.wallet.list() };
+      }
+
+      case 'wallet.test':
+        return this.testWalletEntry(this.requireString(args, 'id'));
+
       case 'knowledge.add':
         return this.addKnowledgeFolder(
           resolve(this.requireString(args, 'path').trim()),
@@ -797,6 +829,7 @@ export class BeeCodeService {
           ref: typeof args.ref === 'string' ? args.ref : undefined,
           username: typeof args.username === 'string' ? args.username : undefined,
           password: typeof args.password === 'string' ? args.password : undefined,
+          auth: typeof args.auth === 'string' ? args.auth : undefined,
         });
 
       case 'knowledge.sync':
@@ -1903,6 +1936,38 @@ export class BeeCodeService {
     return this.workspaceState();
   }
 
+  /**
+   * Credentials for a remote source: the Safe Wallet entry it names, resolved to the headers
+   * (and Graph token) the mirror sends. No entry named means the source is anonymous or still
+   * on the legacy user-name + password pair, and the mirror gets nothing extra.
+   */
+  private async remoteAuth(source: KnowledgeRemoteSource): Promise<MirrorAuth | undefined> {
+    const id = source.auth?.trim();
+    if (!id) return undefined;
+    const entry = this.wallet.get(id);
+    if (!entry) throw new Error(`Safe Wallet entry "${id}" no longer exists`);
+    return resolveRemoteAuth(entry, { wallet: this.wallet });
+  }
+
+  /**
+   * `wallet.test`: resolve the entry once and report what it produced, so the settings panel can
+   * say whether the credentials work before a remote folder depends on them.
+   */
+  private async testWalletEntry(id: string): Promise<WalletTestResult> {
+    const entry = this.wallet.get(id);
+    if (!entry) throw new Error(`no Safe Wallet entry with id "${id}"`);
+    try {
+      const auth = await resolveRemoteAuth(entry, { wallet: this.wallet });
+      const session = this.wallet.session(id);
+      const expiresIn = session?.expiresAt
+        ? Math.max(0, Math.round((Date.parse(session.expiresAt) - Date.now()) / 1000))
+        : undefined;
+      return { ok: true, detail: describeAuth(auth), expiresIn };
+    } catch (error) {
+      return { ok: false, detail: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
   /** Where remote sources are mirrored: beeCode's own cache, never a user directory. */
   private knowledgeCacheRoot(): string {
     return join(paths().home, 'knowledge-cache');
@@ -1921,8 +1986,10 @@ export class BeeCodeService {
     ref?: string;
     username?: string;
     password?: string;
+    /** Safe Wallet entry holding the credentials; replaces `username`/`password`. */
+    auth?: string;
   }): Promise<WorkspaceState> {
-    if (input.kind !== 'url' && input.kind !== 'webdav' && input.kind !== 'git') {
+    if (input.kind !== 'url' && input.kind !== 'webdav' && input.kind !== 'git' && input.kind !== 'sharepoint') {
       throw new Error(`unsupported knowledge source kind: ${input.kind || '(missing)'}`);
     }
     const source: KnowledgeRemoteSource = { kind: input.kind, url: assertSourceUrl(input.kind, input.url) };
@@ -1930,6 +1997,11 @@ export class BeeCodeService {
     if (ref) source.ref = ref;
     const username = input.username?.trim();
     if (input.kind === 'webdav' && username) source.username = username;
+    const walletId = input.auth?.trim();
+    if (walletId) {
+      if (!this.wallet.get(walletId)) throw new Error(`no Safe Wallet entry with id "${walletId}"`);
+      source.auth = walletId;
+    }
 
     const existing = this.config.workspace.knowledge ?? [];
     const dest = join(this.knowledgeCacheRoot(), mirrorCacheKey(source));
@@ -1940,7 +2012,8 @@ export class BeeCodeService {
       throw new Error(`at most ${MAX_KNOWLEDGE_FOLDERS} knowledge folders can be attached`);
     }
 
-    const outcome = await mirrorKnowledgeSource({ source, dest, password: input.password });
+    const auth = await this.remoteAuth(source);
+    const outcome = await mirrorKnowledgeSource({ source, dest, password: input.password, auth });
     if (source.kind === 'webdav' && input.password) this.knowledgeSecrets.set(dest, input.password);
     const folder: KnowledgeFolder = {
       path: dest,
@@ -1974,7 +2047,8 @@ export class BeeCodeService {
       const source = entry.source as KnowledgeRemoteSource;
       try {
         const password = source.kind === 'webdav' ? this.knowledgeSecrets.get(entry.path) : undefined;
-        const outcome = await mirrorKnowledgeSource({ source, dest: entry.path, password });
+        const auth = await this.remoteAuth(source);
+        const outcome = await mirrorKnowledgeSource({ source, dest: entry.path, password, auth });
         outcomes.set(entry.path, { syncedAt: new Date().toISOString(), fileCount: outcome.files });
         this.log.info('knowledge source synced', { url: source.url, files: outcome.files });
       } catch (error) {
@@ -2118,3 +2192,26 @@ export class BeeCodeService {
 }
 
 export type { RpcMethod };
+
+/** One line on what a resolved entry will send, for the Safe Wallet panel. */
+function describeAuth(auth: MirrorAuth): string {
+  if (auth.token) return 'signed in — the token is cached and reused until it expires';
+  const headers = auth.headers ?? {};
+  const named = Object.keys(headers).find((name) => /^(authorization|cookie)$/i.test(name));
+  if (named) return `credentials ready (${named})`;
+  const [key] = Object.keys(headers);
+  if (key) return `credentials ready (header ${key})`;
+  const [query] = Object.keys(auth.query ?? {});
+  if (query) return `credentials ready (query ${query})`;
+  return 'nothing to send: this entry needs no credentials';
+}
+
+/** A params bag as a flat string map; anything that is not an object contributes nothing. */
+function asTextMap(value: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof raw === 'string') out[key] = raw;
+  }
+  return out;
+}

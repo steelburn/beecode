@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { cp, copyFile, mkdir, readdir, readFile, rm } from 'node:fs/promises';
+import { cp, copyFile, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { SkillInfo } from '../../shared/protocol';
 import { paths } from '../../shared/tools';
@@ -40,12 +40,34 @@ const CANDIDATE_FILES = ['SKILL.md', 'skill.md', 'README.md'];
  * A flat `<root>/<name>.md` works too. Front matter is a small `key: value` subset
  * (`name`, `description`) — no YAML parser is pulled in for that.
  */
+/** Entry names of a directory, sorted; an unreadable or missing root simply contributes none. */
+async function readDirNames(dir: string): Promise<string[]> {
+  try {
+    return (await readdir(dir)).sort().slice(0, 200);
+  } catch {
+    return [];
+  }
+}
+
+/** `mtime:kind` stamp used by the root fingerprint. */
+async function statStamp(path: string): Promise<string> {
+  try {
+    const info = await stat(path);
+    return `${Math.round(info.mtimeMs)}:${info.isDirectory() ? 'd' : 'f'}`;
+  } catch {
+    return '?';
+  }
+}
+
 export class SkillStore {
   private skills = new Map<string, SkillRecord>();
   private scannedCwd = '';
+  /** Digest of the roots at the last scan; a change means a skill appeared or changed on disk. */
+  private scannedPrint = '';
 
   /** Re-scans every root. Cheap enough to run once per session/tool call. */
   async load(options: SkillScanOptions): Promise<SkillInfo[]> {
+    const print = await this.fingerprint(options);
     const maxBytes = options.maxBytes ?? DEFAULT_SKILL_MAX_BYTES;
     const found = new Map<string, SkillRecord>();
     for (const root of this.roots(options)) {
@@ -56,13 +78,44 @@ export class SkillStore {
     }
     this.skills = found;
     this.scannedCwd = options.cwd;
+    this.scannedPrint = print;
     return this.list();
   }
 
-  /** Scans only when the working directory changed since the last scan. */
+  /**
+   * Scans only when the working directory, the root set or the files in the roots changed since
+   * the last scan — so a skill installed while a session runs is picked up by the next step.
+   */
   async ensure(options: SkillScanOptions): Promise<SkillInfo[]> {
-    if (this.scannedCwd === options.cwd) return this.list();
+    if (this.scannedCwd === options.cwd && this.scannedPrint === (await this.fingerprint(options))) {
+      return this.list();
+    }
     return this.load(options);
+  }
+
+  /**
+   * Cheap digest of every root: the directory, each entry's name/kind/mtime and, for a skill
+   * folder, the same one level deeper. Installing, editing or removing a skill changes it.
+   */
+  private async fingerprint(options: SkillScanOptions): Promise<string> {
+    const parts: string[] = [];
+    for (const root of this.roots(options)) {
+      const entries: string[] = [];
+      for (const name of await readDirNames(root.dir)) {
+        const dir = join(root.dir, name);
+        const stamp = await statStamp(dir);
+        entries.push(`${name}=${stamp}`);
+        if (stamp.endsWith(':d')) {
+          const inner: string[] = [];
+          for (const child of await readDirNames(dir)) {
+            inner.push(`${child}=${await statStamp(join(dir, child))}`);
+          }
+          entries.push(`{${inner.join(',')}}`);
+        }
+      }
+      parts.push(`${root.dir}@${await statStamp(root.dir)}[${entries.join(',')}]`);
+    }
+    return parts.join('|');
   }
 
   list(): SkillInfo[] {

@@ -18,7 +18,8 @@
 /* Reveal-in-Explorer sits next to the title, at the same weight as the row actions. */
 .explorer-head-actions { display: flex; align-items: center; gap: var(--space-6); }
 
-/* One line that says the panel is a drop target — the drop itself needs no affordance. */
+/* The standing line that says the panel takes a drop; while a file drag is over the window it
+   becomes the target itself (see "drop zone and landing" below). */
 .explorer-note {
   margin-top: var(--space-8); padding-top: var(--space-8); border-top: 1px dashed var(--line-soft);
   font-size: var(--font-size-12); color: var(--text-faint);
@@ -96,6 +97,39 @@
 .explorer-row.dir .explorer-name {
   font-weight: 600;
 }
+
+/* ------------------------------------------------------ drop zone and landing
+
+   A drag is the one moment the panel has to answer before the drop: the standing hint swaps
+   to what releasing will do, the box tints amber and breathes, and the dashed rule it sits on
+   turns amber with it. A row that a drop just created then fades its accent tint away, so the
+   eye finds what arrived. Both cues are colour only — no travel — and 32-motion.css keeps
+   the colour while dropping the pulse. */
+
+.explorer-note-hint { display: inline; }
+.explorer-note-drop { display: none; }
+
+body.drag-files .explorer-note {
+  border-top-color: var(--amber-dim);
+  color: var(--amber);
+  animation: explorer-dropzone 900ms ease-in-out infinite alternate;
+}
+
+body.drag-files .explorer-note-hint { display: none; }
+body.drag-files .explorer-note-drop { display: inline; }
+
+@keyframes explorer-dropzone {
+  from { background: transparent; }
+  to { background: var(--bg-warn-soft); }
+}
+
+.explorer-row.fresh { animation: explorer-land 1200ms ease-out 1; }
+
+@keyframes explorer-land {
+  from { background: var(--sheen); }
+  to { background: transparent; }
+}
+
 
 .explorer-icon {
   width: 12px;

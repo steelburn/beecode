@@ -17,6 +17,10 @@ renderer (sandboxed)  →  main (Node, full API)  →  service (child process, n
 * Plain TypeScript + CSS. DOM built with `h()`; model output is escaped before it becomes
   markup (`renderMarkdown` in `src/renderer/dom.ts`: headings, nested lists, GFM tables,
   blockquotes, labelled code fences, safe links).
+* The transcript is **tail-following, not always-scrolling**: `followingTail` tracks whether
+  the reader is at the bottom (24 px slack), a rebuild restores the previous `scrollTop`, and
+  output that lands while they are up in the history raises a floating **New messages** pill
+  instead of yanking the viewport. Sending a prompt re-arms following.
 * Charts are dependency-free: a ```chart fence carrying a small JSON spec (bar/line/pie,
   labels, one or more series) is drawn as inline SVG by `src/renderer/chart.ts`. The spec
   parser and the SVG builder are DOM-free, so `chart.test.ts` runs them in plain node.
@@ -34,6 +38,9 @@ renderer (sandboxed)  →  main (Node, full API)  →  service (child process, n
   `ELECTRON_RUN_AS_NODE=1`, speaks newline-delimited JSON-RPC over its stdio, forwards
   every service event to the window and restarts the child with exponential backoff (max
   5 attempts) if it dies. A crash in the agent cannot freeze the UI.
+* `src/main/walletKey.ts` unwraps the Safe Wallet key through `safeStorage` (DPAPI /
+  Keychain / libsecret) and hands it to the service as `BEECODE_WALLET_KEY`, so the sealed
+  file is useless to anything that reads the disk without the logged-in user.
 
 ### 3. Service — the agent runtime
 
@@ -44,6 +51,7 @@ config ⇄ disk (~/.beecode/config.json)      policy ⇄ disk (~/.beecode/policy
 AuditLog (append-only JSONL)                 MemoryStore (per-workspace notes)
 DesktopController → PolicyEngine → driver    SubagentRunner → internal / CLI agents
 SessionManager → AgentLoop → LLM client
+SafeWallet ⇄ disk (~/.beecode/wallet.json)  RemoteAuth → headers / Graph token
 ```
 
 Two transports consume the same `handle(method, params)`:
@@ -218,6 +226,12 @@ content is staged and swapped in only when complete (a failed refresh keeps the 
 snapshot, `syncError` says why) and `knowledge.mkdir` / `knowledge.copy` refuse a path inside
 a mirror, since the next sync replaces the whole folder. WebDAV passwords live in
 `knowledge-secrets.json` keyed by the mirror path, never in `config.json`.
+
+Newer sources point at a **Safe Wallet** entry (`source.auth`) instead: `remoteAuth.ts`
+turns it into headers, query parameters and a Graph token, so a mirror never holds a secret
+itself and a token obtained at run time is cached on the entry with its expiry. The extra
+`sharepoint` kind walks a Microsoft 365 library through Graph `/drives`, with sharing links
+resolved via `/shares/u!<base64url>`, and honours the same 64 MB / 4000-file mirror caps.
 
 ### Main-area tabs
 

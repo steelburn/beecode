@@ -209,6 +209,8 @@
 /* One view per column: the other two are simply not displayed. The page view is bounded by
    the dock's rectangle, so hiding it also hides the WebContentsView behind it. */
 .workspace.view-doc .transcript,
-.workspace.view-browser .transcript { display: none; }
+.workspace.view-browser .transcript,
+.workspace.view-doc .transcript-wrap,
+.workspace.view-browser .transcript-wrap { display: none; }
 
 .workspace.view-doc .browser-dock { display: none; }

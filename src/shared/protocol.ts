@@ -461,7 +461,7 @@ export interface SubagentConfig {
 }
 
 /** Remote origins a knowledge source may be mirrored from. */
-export type KnowledgeRemoteKind = 'url' | 'webdav' | 'git';
+export type KnowledgeRemoteKind = 'url' | 'webdav' | 'git' | 'sharepoint';
 
 /**
  * A remote knowledge source: a location beeCode mirrors into its own cache before the
@@ -481,6 +481,57 @@ export interface KnowledgeRemoteSource {
   ref?: string;
   /** `webdav` only: user name paired with the stored password. */
   username?: string;
+  /**
+   * Safe Wallet entry id holding the credentials (see `WalletEntryView`). Absent leaves the
+   * source anonymous, or on the legacy `username` + secrets-file password above — so a source
+   * saved before the wallet existed keeps syncing.
+   */
+  auth?: string;
+}
+
+/**
+ * How a Safe Wallet entry authenticates to a remote.
+ *
+ * - `basic`      HTTP Basic: user name + password
+ * - `apikey`     a key in a header (`settings.header`, default `x-api-key`) or `query:<name>`
+ * - `jwt`        a bearer token, optionally renewed through `settings.tokenUrl`
+ * - `twoStep`    sign in with user name + password first, then reuse the token/cookie returned
+ * - `sharepoint` Microsoft 365: a Graph token (app or delegated), the FedAuth cookies of a
+ *                SharePoint Online session, or a sharing link that needs no credential
+ */
+export type WalletEntryKind = 'basic' | 'apikey' | 'jwt' | 'twoStep' | 'sharepoint';
+
+/** A Safe Wallet entry as the renderer sees it: secret VALUES never travel. */
+export interface WalletEntryView {
+  id: string;
+  label: string;
+  kind: WalletEntryKind;
+  /** Non-secret settings: header name, sign-in URL, tenant, client id, scope, mode… */
+  settings: Record<string, string>;
+  /** Names of the secret fields the entry holds (`password`, `key`, `refreshToken`…). */
+  secretNames: string[];
+  /** ISO timestamp of the last change. */
+  updatedAt: string;
+  /** True while a token or cookie obtained at runtime is cached for reuse. */
+  session: boolean;
+}
+
+/** Write a Safe Wallet entry. A secret left `undefined` keeps the value already stored. */
+export interface WalletEntryInput {
+  id?: string;
+  label: string;
+  kind: WalletEntryKind;
+  settings?: Record<string, string>;
+  secrets?: Record<string, string | undefined>;
+}
+
+/** Result of `wallet.test`: did the entry produce usable credentials. */
+export interface WalletTestResult {
+  ok: boolean;
+  /** One line the settings panel can show as-is. */
+  detail: string;
+  /** Seconds until the obtained token/cookie expires, when the server said so. */
+  expiresIn?: number;
 }
 
 /**
@@ -1304,9 +1355,17 @@ export interface RpcRequests {
       username?: string;
       /** Write-only: kept in the secrets file, never echoed back in WorkspaceState. */
       password?: string;
+      /** Safe Wallet entry holding the credentials; replaces `username`/`password`. */
+      auth?: string;
     };
     result: WorkspaceState;
   };
+  /** Every Safe Wallet entry, without its secret values. */
+  'wallet.list': { params: Record<string, never>; result: { entries: WalletEntryView[] } };
+  'wallet.save': { params: WalletEntryInput; result: { entries: WalletEntryView[]; id: string } };
+  'wallet.remove': { params: { id: string }; result: { entries: WalletEntryView[] } };
+  /** Resolve the entry's credentials once, to see that they work before a remote uses them. */
+  'wallet.test': { params: { id: string }; result: WalletTestResult };
   /** Re-mirror one remote source, or every one when no path is given. */
   'knowledge.sync': { params: { path?: string }; result: WorkspaceState };
   'knowledge.remove': { params: { path: string }; result: WorkspaceState };

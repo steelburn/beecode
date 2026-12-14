@@ -8,6 +8,8 @@ export interface SupervisorOptions {
   /** Path to the bundled dist/service.js, executed with ELECTRON_RUN_AS_NODE. */
   entry: string;
   workspace: string;
+  /** Extra environment for the child: the Safe Wallet key lives here, never in a file it reads. */
+  env?: Record<string, string>;
   log: (level: 'info' | 'warn' | 'error', message: string) => void;
 }
 
@@ -66,6 +68,7 @@ export class ServiceSupervisor extends EventEmitter {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: {
         ...process.env,
+        ...(this.options.env ?? {}),
         ELECTRON_RUN_AS_NODE: '1',
         BEECODE_LOG_STDOUT: '0',
       },

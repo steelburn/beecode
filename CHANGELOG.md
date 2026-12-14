@@ -10,6 +10,27 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **Skills installed while the app is running are picked up without a restart.**
+  `SkillStore.ensure()` rescanned the skill roots only when the working directory changed,
+  so a playbook dropped into `~/.beecode/skills/` mid-session stayed invisible until the
+  next launch. The store now keeps a cheap fingerprint of every root — entry names, mtimes
+  and kind — and rescans the moment it moves.
+- **A Safe Wallet holds the credentials remote folders need.** A remote source accepted a
+  user name and a WebDAV password and nothing else, which left every authenticated endpoint
+  out of reach. Credentials now live in one place — `~/.beecode/wallet.json`, AES-256-GCM
+  sealed under a key Electron's `safeStorage` wraps — and the renderer is handed the field
+  *names* only. Saving with an empty secret keeps the stored one, and a token obtained at
+  run time (refreshed JWT, two-step session, Graph bearer) is cached on the entry with its
+  expiry.
+- **Authenticated remote folders: Basic, API key, JWT, two-step sign-in and SharePoint.**
+  `knowledge.addSource` takes an `auth` naming a wallet entry instead of embedding a
+  password, and the new `sharepoint` kind walks a Microsoft 365 document library through
+  Graph — app-only client credentials, a delegated token, a sharing link (`/shares/u!…`)
+  or a pasted `FedAuth`/`rtFa` cookie pair.
+- **Files dropped on the Files tab visibly land.** The standing drop note breathes while a
+  dragged file is over the window and the rows a drop just created fade in, so a copy that
+  finished silently now looks finished.
+
 - **`npm run manual:check` drives the real app over the debugger for the flows only
   Electron can prove.** Signing in through the wizard — endpoint, portal enable, key, model
   hand-off and the restart after it — and raising the step limit were checked by hand, so a
@@ -21,6 +42,13 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   wizard and takes about a minute. A failed run keeps its scratch home for inspection.
 
 ### Changed
+
+- **The transcript no longer drags you back to the bottom while you read it.** New output
+  forced the chat column to the tail on every render, so scrolling up to re-read a message
+  was a fight against the app. The column now follows the tail only while it is there, a
+  rebuild of the transcript keeps the reader's `scrollTop`, and output that arrives while
+  you are up in the history raises a floating **New messages** pill — clicking it, or
+  sending a prompt, glides to the bottom and arms the auto-follow again.
 
 - **A message now appears where the action that raised it happened.** Every status message in
   the renderer went through one faint line under the composer, and around thirty of that line's

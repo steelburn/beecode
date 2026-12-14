@@ -86,7 +86,9 @@ body.dragging-split { cursor: col-resize; user-select: none; }
 
 /* Split, the chat stays beside the page it is discussing… */
 .workspace.split.view-doc .transcript,
-.workspace.split.view-browser .transcript { display: flex; }
+.workspace.split.view-browser .transcript,
+.workspace.split.view-doc .transcript-wrap,
+.workspace.split.view-browser .transcript-wrap { display: flex; }
 
 /* …and the dock is a column of the stage instead of a strip under the chat. */
 .workspace.split .browser-dock { flex: 1 1 auto; border-top: 0; }
@@ -119,7 +121,9 @@ body.dragging-split { cursor: col-resize; user-select: none; }
   .workspace.split.view-doc .chat-col,
   .workspace.split.view-browser .chat-col { flex: 0 0 auto; }
   .workspace.split.view-doc .chat-col .transcript,
-  .workspace.split.view-browser .chat-col .transcript { display: none; }
+  .workspace.split.view-browser .chat-col .transcript,
+  .workspace.split.view-doc .chat-col .transcript-wrap,
+  .workspace.split.view-browser .chat-col .transcript-wrap { display: none; }
   .workspace.split.split-dock .work-body { flex-direction: column; }
   .workspace.split.split-dock .split-grip { display: none; }
   .workspace.split.split-dock .stage-col { order: -1; flex: 0 0 auto; border-left: 0; }

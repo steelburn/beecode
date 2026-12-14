@@ -27,15 +27,23 @@ import type {
   SlateSummary,
   SubagentRunInfo,
   ToolInfo,
+  WalletEntryInput,
+  WalletEntryView,
+  WalletTestResult,
 } from '../shared/protocol';
 import { MODE_LABELS } from '../shared/modes';
 import { DESKTOP_ACTIONS } from '../shared/protocol';
 import { describeSchedule, formatMoment } from '../shared/schedule';
 import type { DirectoryPickerOptions, InstalledApp } from '../shared/bridge';
 import { clear, h } from './dom';
+import { renderWalletCard } from './walletPanel';
 
 export interface PanelCallbacks {
   savePolicy(next: PolicyDocument): Promise<void>;
+  /** Safe Wallet: save, forget or try one stored credential (see walletPanel.ts). */
+  saveWallet?(input: WalletEntryInput): Promise<void>;
+  removeWallet?(id: string): Promise<void>;
+  testWallet?(id: string): Promise<WalletTestResult>;
   saveConfig?(next: BeeCodeConfig): Promise<void>;
   /** Drop a server through the service, so a stale config snapshot cannot resurrect it. */
   removeMcpServer?(name: string): Promise<void>;
@@ -967,6 +975,7 @@ export function renderIntegrations(
   plugins: PluginInfo[] | undefined,
   config: BeeCodeConfig | undefined,
   cb: PanelCallbacks,
+  wallet?: WalletEntryView[],
 ): void {
   clear(host);
   if (!servers || !skills) {
@@ -1247,7 +1256,7 @@ export function renderIntegrations(
         : null,
     ),
   );
-
+  host.append(renderWalletCard(wallet, cb));
 }
 
 /**

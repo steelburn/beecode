@@ -1,4 +1,10 @@
-import type { FsEntry, FsListing, KnowledgeFolder, KnowledgeRemoteKind } from '../shared/protocol';
+import type {
+  FsEntry,
+  FsListing,
+  KnowledgeFolder,
+  KnowledgeRemoteKind,
+  WalletEntryView,
+} from '../shared/protocol';
 import { clear, h } from './dom';
 
 /**
@@ -22,6 +28,11 @@ export interface KnowledgeSourceForm {
   ref: string;
   username: string;
   password: string;
+  /**
+   * Safe Wallet entry id used as the credential. When set, the two fields above are ignored and
+   * the entry's own secrets are resolved by the service on every sync.
+   */
+  auth?: string;
   /** Set while the first mirror runs, so the form cannot be submitted twice. */
   busy?: boolean;
   /** Why the last attempt failed. */
@@ -36,6 +47,13 @@ export interface ExplorerState {
   error?: string;
   /** Read-only knowledge folders the workspace can consult (shared with other workspaces). */
   knowledge?: KnowledgeFolder[];
+  /** Safe Wallet entries offered as the credential of an authenticated remote. */
+  wallet?: WalletEntryView[];
+  /**
+   * Workspace-relative paths that landed here from the last drop. Rows matching one of them play
+   * the landing animation once; the renderer clears the list so a later repaint stays still.
+   */
+  fresh?: string[];
   /** Knowledge folder that a copy from the workspace lands in. */
   copyTarget?: string;
   /** Open "add a URL / WebDAV / git source" form; undefined while collapsed. */
@@ -149,6 +167,13 @@ export function renderExplorer(host: HTMLElement, state: ExplorerState, cb: Expl
     card.append(h('div', { class: 'explorer-empty', text: 'This folder is empty.' }));
   } else {
     const list = h('div', { class: 'explorer-list' });
+    // A dropped path is workspace-relative and the row holds an absolute one, so the match is on
+    // the tail: the drop landed in this very folder, which is why the suffix is enough.
+    const landed = (state.fresh ?? []).map((path) => path.replace(/\\/g, '/').toLowerCase());
+    const isFresh = (path: string) => {
+      const normalized = path.replace(/\\/g, '/').toLowerCase();
+      return landed.some((suffix) => normalized === suffix || normalized.endsWith(`/${suffix}`));
+    };
     for (const entry of listing.entries) {
       list.append(
         h(
@@ -157,7 +182,7 @@ export function renderExplorer(host: HTMLElement, state: ExplorerState, cb: Expl
           h(
             'button',
             {
-              class: `explorer-row${entry.dir ? ' dir' : ''}`,
+              class: `explorer-row${entry.dir ? ' dir' : ''}${isFresh(entry.path) ? ' fresh' : ''}`,
               type: 'button',
               title: entry.path,
               // A file is read in the main area, never in a pane this narrow: the tab there
@@ -202,11 +227,16 @@ export function renderExplorer(host: HTMLElement, state: ExplorerState, cb: Expl
 
   // The panel is a drop target (the renderer hands the paths to the main process, which
   // copies them here), so it says so rather than relying on the user guessing.
+  // The panel is a drop target — the renderer hands the paths to the main process, which
+  // copies them in. The line stays as the standing hint; while a file drag is over the
+  // window the same box turns into the drop zone (see `body.drag-files` in 18-explorer.css).
   card.append(
-    h('div', {
-      class: 'explorer-note',
-      text: 'Drop files here to copy them into this folder.',
-    }),
+    h(
+      'div',
+      { class: 'explorer-note' },
+      h('span', { class: 'explorer-note-hint', text: 'Drop files here to copy them into this folder.' }),
+      h('span', { class: 'explorer-note-drop', text: 'Release to copy them here' }),
+    ),
   );
   card.append(renderKnowledge(state, cb));
   host.append(card);
@@ -217,6 +247,11 @@ const SOURCE_KINDS: { kind: KnowledgeRemoteKind; label: string; hint: string }[]
   { kind: 'url', label: 'URL (page or file)', hint: 'https://example.com/docs/page.html' },
   { kind: 'webdav', label: 'WebDAV folder', hint: 'https://dav.example.com/knowledge/' },
   { kind: 'git', label: 'git repository', hint: 'https://github.com/org/repo.git' },
+  {
+    kind: 'sharepoint',
+    label: 'SharePoint library (Graph)',
+    hint: 'https://contoso.sharepoint.com/sites/team/Shared Documents',
+  },
 ];
 
 /** One line that says how fresh a mirror is, or why it is not. */
@@ -234,8 +269,14 @@ function syncLabel(folder: KnowledgeFolder): string {
  * password is typed here and travels straight to the service, which keeps it in the secrets
  * file — it never reaches config.json and is never echoed back in a workspace state.
  */
-function renderSourceForm(form: KnowledgeSourceForm, cb: ExplorerCallbacks): HTMLElement {
+function renderSourceForm(
+  form: KnowledgeSourceForm,
+  cb: ExplorerCallbacks,
+  wallet?: WalletEntryView[],
+): HTMLElement {
   const spec = SOURCE_KINDS.find((entry) => entry.kind === form.kind) ?? SOURCE_KINDS[0];
+  const entries = wallet ?? [];
+  const chosen = form.auth ?? '';
   const kindField = h('select', {
     class: 'explorer-source-field kind',
     title: 'Where the knowledge comes from',
@@ -269,14 +310,43 @@ function renderSourceForm(form: KnowledgeSourceForm, cb: ExplorerCallbacks): HTM
       field('label', 'label (optional)'),
       form.kind === 'git' ? field('ref', 'branch or tag (optional)') : null,
     ),
-    form.kind === 'webdav'
-      ? h(
-          'div',
-          { class: 'explorer-source-row' },
-          field('username', 'user (optional)'),
-          field('password', 'password', 'password'),
-        )
-      : null,
+    // Credentials: a Safe Wallet entry when one is picked, typed fields otherwise. A
+    // SharePoint library needs an entry — the Graph token is not something to retype per sync.
+    h(
+      'div',
+      { class: 'explorer-source-row' },
+      entries.length > 0
+        ? h(
+            'select',
+            {
+              class: 'explorer-source-field auth',
+              title: 'Safe Wallet entry used as the credential (Settings → MCP & skills)',
+              on: {
+                change: (event) =>
+                  cb.editKnowledgeSource({ auth: (event.target as HTMLSelectElement).value }),
+              },
+            },
+            h('option', {
+              value: '',
+              text: form.kind === 'sharepoint' ? 'choose a wallet entry…' : 'no wallet entry',
+              selected: chosen === '',
+            }),
+            ...entries.map((entry) =>
+              h('option', {
+                value: entry.id,
+                text: `${entry.label} — ${entry.kind}`,
+                selected: chosen === entry.id,
+              }),
+            ),
+          )
+        : null,
+      ...(chosen === '' && form.kind !== 'sharepoint'
+        ? [
+            field('username', 'user (optional)'),
+            field('password', 'password', 'password'),
+          ]
+        : []),
+    ),
     h(
       'div',
       { class: 'explorer-source-row' },
@@ -323,13 +393,13 @@ function renderKnowledge(state: ExplorerState, cb: ExplorerCallbacks): HTMLEleme
         class: `btn ghost small${form ? ' active' : ''}`,
         type: 'button',
         text: 'add remote',
-        title: 'Mirror a URL, a WebDAV folder or a git repository as knowledge',
+        title: 'Mirror a URL, a WebDAV folder, a git repository or a SharePoint library as knowledge',
         on: { click: () => cb.toggleKnowledgeSource() },
       }),
     ),
   );
 
-  if (form) section.append(renderSourceForm(form, cb));
+  if (form) section.append(renderSourceForm(form, cb, state.wallet));
 
   if (folders.length === 0) {
     section.append(
@@ -351,7 +421,7 @@ function renderKnowledge(state: ExplorerState, cb: ExplorerCallbacks): HTMLEleme
           text: syncLabel(folder),
           title: folder.syncError
             ? `Last sync failed: ${folder.syncError}`
-            : `Mirror of ${folder.source.kind} ${folder.source.url}`,
+            : `Mirror of ${folder.source.kind} ${folder.source.url}${folder.source.auth ? ' (wallet credentials)' : ''}`,
         }),
       );
     }
@@ -379,7 +449,9 @@ function renderKnowledge(state: ExplorerState, cb: ExplorerCallbacks): HTMLEleme
           {
             class: 'explorer-row',
             type: 'button',
-            title: folder.source ? `${folder.path}\nmirror of ${folder.source.url}` : folder.path,
+            title: folder.source
+      ? `${folder.path}\nmirror of ${folder.source.url}${folder.source.auth ? ' (wallet)' : ''}`
+      : folder.path,
             on: { click: () => cb.open(folder.path) },
           },
           name,

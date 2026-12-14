@@ -248,3 +248,25 @@ test('the skill_promote tool copies a project skill and reports where it went', 
     }
   });
 });
+
+test('a skill installed while a session runs is seen by the next scan', async () => {
+  await withHome(async (home) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'beecode-skills-cwd-'));
+    try {
+      const store = new SkillStore();
+      assert.deepEqual(await store.ensure({ cwd }), []);
+
+      // Installed after the first scan in the same cwd: a cache keyed on cwd alone missed it.
+      await mkdir(join(home, 'skills', 'late'), { recursive: true });
+      await writeFile(join(home, 'skills', 'late', 'SKILL.md'), '---\nname: late\ndescription: added later\n---\nlate body');
+      assert.deepEqual((await store.ensure({ cwd })).map((skill) => skill.name), ['late']);
+      assert.match(store.describe(), /late \(user\)/);
+
+      // Removing it on disk drops it again without a new session.
+      await rm(join(home, 'skills', 'late'), { recursive: true, force: true });
+      assert.deepEqual(await store.ensure({ cwd }), []);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});

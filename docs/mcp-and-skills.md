@@ -113,11 +113,17 @@ first paragraph the description; the name is slugified either way (`Release Note
 
 ### How the agent uses it
 
-1. `SkillStore` scans the roots once per working directory and renders a `## Skills`
+1. `SkillStore` scans the roots and renders a `## Skills`
    section into the system prompt (name, source, description — never the body).
 2. When a skill matches, the model calls the read-only `skill` tool with `name` (and
    optionally `input` for task context) and gets the markdown instructions back.
 3. `skill` without a name lists what is installed.
+
+The scan is not once-per-session. `ensure()` refreshes when the working directory changes
+**or** when a cheap fingerprint of the roots moves — each root directory plus the entry
+names, mtimes and kinds inside it, one level deeper for skill folders. Dropping a new
+`SKILL.md` into `~/.beecode/skills/` while the app is running is therefore visible on the
+next turn, and a deleted skill disappears the same way.
 
 Skills are capped at `skills.maxBytes` each (default 64 KiB) so one file cannot flood the
 context window. `skills.enabled: false` turns the whole feature off — no scan, no prompt
@@ -202,3 +208,5 @@ renderer errors), alongside the markdown/chart check.
 | `src/shared/bridge.ts` | `RENDERER_METHODS` — the renderer may call the RPC methods above |
 | `src/renderer/panels.ts` | `renderIntegrations` — the MCP & skills section and its server editor |
 | `src/renderer/main.ts` | passes the config into the panel and re-reads `mcp.list` after a save |
+
+| `src/service/skills/store.ts` | discovery roots, the root fingerprint and the rescan on change |

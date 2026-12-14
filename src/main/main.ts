@@ -23,6 +23,7 @@ import type { SlateLiveDocument } from '../shared/slateSandbox';
 import { WorkspaceTerminal } from './terminal';
 import { createPluginHostBridge, type PluginHostBridge } from './pluginHost';
 import { ServiceSupervisor } from './serviceSupervisor';
+import { walletEnv } from './walletKey';
 import { WhatsNew } from './whatsNew';
 import { Onboarding } from './onboarding';
 
@@ -135,6 +136,9 @@ async function bootstrap(): Promise<void> {
   supervisor = new ServiceSupervisor({
     entry: join(distDir, 'service.js'),
     workspace,
+    // The Safe Wallet seals every stored credential with this key; the key itself is wrapped
+    // by the OS keychain (src/main/walletKey.ts) and only ever travels in the child env.
+    env: walletEnv(),
     log: (level, message) => {
       if (level === 'error') console.error('[service]', message);
       else if (level === 'warn') console.warn('[service]', message);
