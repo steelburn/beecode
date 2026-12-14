@@ -171,6 +171,28 @@ an existing global skill of the same name makes the call fail unless `overwrite`
 the button is not rendered at all once a global copy exists. The agent can do the same with
 the `skill_promote` tool, which is mutating and therefore asks for approval first.
 
+### Installing from the chat
+
+Nothing here needs a settings form. The composer's wrench button (`#composer-ext`, tooltip
+*Add an MCP server or create a skill*) opens a menu with the three ways in: the **Gallery**
+tab, *Install an MCP server*, and *Create a skill*. The first opens the form-driven gallery;
+the other two only seed the composer, because the agent already has the tools:
+
+| Tool | What it does |
+| --- | --- |
+| `mcp_add` | Takes a pasted `{"mcpServers": {...}}` block, a command line, or a `url`, saves exactly that definition through `mcp.add`, then connects and reports the tools the server answered with. A failure comes back with the advice to act on and the last stderr lines, never a bare "added". |
+| `skill_create` | Writes `~/.beecode/skills/<slug>/SKILL.md` with the front matter the scanner reads, then rescans, so the skill is loadable in the same turn and in every other workspace. |
+
+Both are `mutating`, so the usual approval prompt applies in `ask` / `plan`. Both refuse a
+name that is already taken unless `overwrite` is passed — `mcp_add` on an explicit `name`,
+`skill_create` on an existing global skill. `mcp_add` derives the name from the package or
+the host when none is given, and picks a free one instead of colliding. Env values that are
+still placeholders are listed back (`unresolvedEnv`), because only the user can fill those.
+
+The two tools go through the same functions as the gallery wizard (`mcp.fromSnippet`,
+`mcp.add`, `mcp.verify`) — `addMcpServer()` / `verifyMcpServer()` in
+`src/service/service.ts` — so a chat install cannot drift from a form-driven one.
+
 The same two lists are reachable without opening Settings: the **Gallery** tab in the main area
 mounts the skills & MCP catalog card, and its **Installed** pane shows what the catalog has
 actually put on this machine — every server with its transport, tool count and connection state,
@@ -209,4 +231,5 @@ renderer errors), alongside the markdown/chart check.
 | `src/renderer/panels.ts` | `renderIntegrations` — the MCP & skills section and its server editor |
 | `src/renderer/main.ts` | passes the config into the panel and re-reads `mcp.list` after a save |
 
-| `src/service/skills/store.ts` | discovery roots, the root fingerprint and the rescan on change |
+| `src/service/skills/store.ts` | discovery roots, the root fingerprint and the rescan on change; `create()` writes an authored skill |
+| `src/service/tools/mcpAdd.ts` | the `mcp_add` tool: paste → save → connect → report |

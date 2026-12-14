@@ -270,3 +270,107 @@ test('a skill installed while a session runs is seen by the next scan', async ()
     }
   });
 });
+
+test('store.create writes a SKILL.md the scanner loads without a restart', async () => {
+  await withHome(async (home) => {
+    const store = new SkillStore();
+    const result = await store.create(
+      {
+        name: 'Release Notes!',
+        description: 'Draft the notes for a release.',
+        body: '1. Collect the commits.\n2. Group them by area.',
+      },
+      { cwd: home },
+    );
+    assert.equal(result.name, 'release-notes');
+    assert.equal(result.path, join(home, 'skills', 'release-notes', 'SKILL.md'));
+    assert.equal(result.overwritten, false);
+
+    const text = await readFile(result.path, 'utf8');
+    assert.match(text, /name: release-notes/);
+    assert.match(text, /description: Draft the notes for a release\./);
+    assert.match(text, /Group them by area\./);
+
+    const scanned = await store.load({ cwd: home });
+    const created = scanned.find((entry) => entry.name === 'release-notes');
+    assert.ok(created, 'the new skill must be scannable in the same turn');
+    assert.equal(created.description, 'Draft the notes for a release.');
+    assert.equal(created.source, 'user');
+
+    await assert.rejects(
+      () => store.create({ name: 'release-notes', body: 'different body' }, { cwd: home }),
+      /already exists/,
+    );
+    const replaced = await store.create(
+      { name: 'release-notes', body: 'different body', overwrite: true },
+      { cwd: home },
+    );
+    assert.equal(replaced.overwritten, true);
+    assert.match(await readFile(replaced.path, 'utf8'), /different body/);
+
+    await assert.rejects(
+      () => store.create({ name: 'empty', body: '   \n  ' }, { cwd: home }),
+      /needs instructions/,
+    );
+    await assert.rejects(
+      () =>
+        store.create(
+          { name: 'huge', body: 'x'.repeat(200) },
+          { cwd: home, maxBytes: 100 },
+        ),
+      /over the 100-byte cap/,
+    );
+  });
+});
+
+test('the skill_create tool writes the playbook and reports the path', async () => {
+  await withHome(async (home) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'beecode-skills-cwd-'));
+    try {
+      const store = new SkillStore();
+      await store.load({ cwd });
+      const create = (input: Parameters<SkillStore['create']>[0], dir: string) =>
+        store.create(input, { cwd: dir });
+      const tool = skillTools({
+        store,
+        scan: (dir: string) => store.ensure({ cwd: dir }),
+        create,
+      }).find((entry) => entry.name === 'skill_create');
+      assert.ok(tool, 'skill_create is registered when the store can write');
+      assert.equal(tool.mutating, true);
+
+      const ctx = {
+        sessionId: 'session-1',
+        cwd,
+        mode: 'ask' as const,
+        workspaceRoots: [cwd],
+        signal: new AbortController().signal,
+        depth: 0,
+      };
+
+      const result = await tool.handler(
+        {
+          name: 'triage-bug',
+          description: 'Work a bug report end to end.',
+          instructions: 'Read the report, reproduce it, then patch and test.',
+        },
+        ctx,
+      );
+      assert.equal(result.failed, undefined);
+      const payload = JSON.parse(result.content) as { name: string; path: string };
+      assert.equal(payload.name, 'triage-bug');
+      assert.equal(payload.path, join(home, 'skills', 'triage-bug', 'SKILL.md'));
+
+      const missing = await tool.handler({ name: 'no-body' }, ctx);
+      assert.equal(missing.failed, true);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+test('skill_create is left out when no writer is wired', () => {
+  const store = new SkillStore();
+  const names = skillTools({ store, scan: () => Promise.resolve([]) }).map((t) => t.name);
+  assert.ok(!names.includes('skill_create'));
+});

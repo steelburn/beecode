@@ -1,6 +1,6 @@
 import type { SkillInfo } from '../../shared/protocol';
 import type { ToolDefinition } from '../../shared/tools';
-import type { SkillStore } from '../skills/store';
+import type { SkillCreateInput, SkillStore } from '../skills/store';
 import { errorResult, jsonResult, str } from './registry';
 
 interface SkillToolDeps {
@@ -13,6 +13,11 @@ interface SkillToolDeps {
     cwd: string,
     overwrite?: boolean,
   ) => Promise<{ name: string; path: string; skills: SkillInfo[] }>;
+  /** Writes an authored skill into the user root; absent leaves `skill_create` out. */
+  create?: (
+    input: SkillCreateInput,
+    cwd: string,
+  ) => Promise<{ name: string; path: string; overwritten: boolean; skills: SkillInfo[] }>;
 }
 
 export function skillTools(deps: SkillToolDeps): ToolDefinition[] {
@@ -121,6 +126,73 @@ export function skillTools(deps: SkillToolDeps): ToolDefinition[] {
             name: result.name,
             path: result.path,
             skills: result.skills.map((entry) => `${entry.name} (${entry.source})`),
+          });
+        } catch (error) {
+          return errorResult(error instanceof Error ? error.message : String(error));
+        }
+      },
+    });
+  }
+
+  // Authoring is the chat-side twin of installing: the agent writes down the playbook the user
+  // just described, instead of the user hand-copying a folder into ~/.beecode/skills.
+  if (deps.create) {
+    const create = deps.create;
+    tools.push({
+      name: 'skill_create',
+      description:
+        'Write a new reusable skill (a SKILL.md playbook) into the user skill folder, so a later ' +
+        'turn — in any workspace — can load it with the skill tool. Write instructions for a ' +
+        'future run (steps, real commands, pitfalls), never a summary of this conversation. ' +
+        'The name is slugified and doubles as the skill tool argument. Refuses to replace an ' +
+        'existing skill unless overwrite is true. Writes outside the workspace: confirm with ' +
+        'the user first unless they asked for the skill themselves.',
+      mutating: true,
+      group: 'skills',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          name: {
+            type: 'string',
+            description: 'Short skill name, e.g. "release-notes".',
+          },
+          description: {
+            type: 'string',
+            description: 'One line: when a future turn should load this skill.',
+          },
+          instructions: {
+            type: 'string',
+            description: 'The markdown playbook itself — the steps the model follows.',
+          },
+          overwrite: {
+            type: 'boolean',
+            description: 'Replace an existing skill of this name.',
+          },
+        },
+        required: ['name', 'instructions'],
+        additionalProperties: false,
+      },
+      handler: async (args, ctx) => {
+        const name = str(args, 'name');
+        const instructions = str(args, 'instructions');
+        if (!name) return errorResult('name is required');
+        if (!instructions) return errorResult('instructions is required');
+        try {
+          const result = await create(
+            {
+              name,
+              description: str(args, 'description') || undefined,
+              body: instructions,
+              overwrite: args.overwrite === true,
+            },
+            ctx.cwd,
+          );
+          return jsonResult({
+            name: result.name,
+            path: result.path,
+            replaced: result.overwritten,
+            skills: result.skills.map((entry) => `${entry.name} (${entry.source})`),
+            next: `installed — the skill tool loads it with the name "${result.name}"`,
           });
         } catch (error) {
           return errorResult(error instanceof Error ? error.message : String(error));

@@ -4,7 +4,7 @@ import type { AuditLog } from '../audit';
 import type { DesktopController } from '../desktop/controller';
 import type { McpManager } from '../mcp/manager';
 import type { PolicyEngine } from '../policy';
-import type { SkillStore } from '../skills/store';
+import type { SkillCreateInput, SkillStore } from '../skills/store';
 import type { SlateStore } from '../slates';
 import type { GoalStore, MemoryStore, TodoStore } from '../stores';
 import type { SubagentRunner } from '../subagents/runner';
@@ -17,6 +17,7 @@ import { fileTools } from './files';
 import { ToolRegistry } from './registry';
 import { schedulerTools, type SchedulerToolDeps } from './scheduler';
 import { shellTools } from './shell';
+import { mcpAddTool, type McpAddDeps } from './mcpAdd';
 import { skillTools } from './skills';
 import { slateTools } from './slates';
 
@@ -47,6 +48,13 @@ export interface ToolDeps {
     cwd: string,
     overwrite?: boolean,
   ) => Promise<{ name: string; path: string; skills: SkillInfo[] }>;
+  /** Author a skill into the user root (`skill_create`); absent = tool off. */
+  createSkill?: (
+    input: SkillCreateInput,
+    cwd: string,
+  ) => Promise<{ name: string; path: string; overwritten: boolean; skills: SkillInfo[] }>;
+  /** Chat-side MCP install (`mcp_add`); absent = tool off. */
+  mcpAdd?: McpAddDeps;
   /** Scheduler store + runner behind the `schedule` tool; absent when scheduling is off. */
   scheduler?: SchedulerToolDeps;
   /** MCP servers; when present their tools join the catalogue. */
@@ -96,7 +104,9 @@ export function buildToolRegistry(deps: ToolDeps, options: { allowDelegation: bo
       store: deps.skills,
       scan: deps.scanSkills,
       promote: deps.promoteSkill,
+      create: deps.createSkill,
     }),
+    ...(deps.mcpAdd ? [mcpAddTool(deps.mcpAdd)] : []),
     ...slateTools({ store: deps.slates, policy: deps.policy }),
     ...(deps.scheduler ? schedulerTools(deps.scheduler) : []),
     ...agentTools({ subagents: deps.subagents, allowDelegation: options.allowDelegation }),

@@ -32,7 +32,10 @@ import type {
   FsListing,
   SlateRef,
   SlateSummary,
+  McpAddResult,
   McpServerConfig,
+  McpSnippetResult,
+  McpVerifyResult,
 } from '../shared/protocol';
 import type { HostCall } from '../shared/browser';
 import { paths } from '../shared/tools';
@@ -314,6 +317,14 @@ export class BeeCodeService {
       scanSkills: (cwd) => this.scanSkills(cwd),
       promoteSkill: (name, cwd, overwrite) =>
         this.skills.promote(name, this.skillScanOptions(cwd), { overwrite }),
+      createSkill: (input, cwd) => this.skills.create(input, this.skillScanOptions(cwd)),
+      // The chat's way in: the same add/verify/parse paths the gallery wizard drives over RPC.
+      mcpAdd: {
+        parse: async (snippet) => this.mcpFromSnippet(snippet, undefined, []),
+        add: (name, server) => this.addMcpServer(name, server),
+        verify: (name) => this.verifyMcpServer(name),
+        taken: () => Object.keys(this.config.mcpServers ?? {}),
+      },
       mcp: this.mcp,
       // Same contract as MCP: the thunk is re-read on every rebuildRegistries(), which
       // service.ts already runs after `plugins.reload()`.
@@ -957,52 +968,27 @@ export class BeeCodeService {
         if (!server) {
           throw new Error('a stdio server needs a command and an http server needs a url');
         }
-        const overwritten = Boolean(this.config.mcpServers?.[name]);
-        this.config = {
-          ...this.config,
-          mcpServers: { ...(this.config.mcpServers ?? {}), [name]: server },
-        };
-        await writeJsonFile(paths().config, this.config);
-        const servers = await this.mcp.reload();
-        this.rebuildRegistries();
-        this.log.info('mcp server added', { server: name, overwritten });
-        return { name, overwritten, servers };
+        return this.addMcpServer(name, server);
       }
 
       /**
        * Connect one server for real. This is what makes an install honest: a server that starts and
        * answers becomes usable, and one that dies comes back with its own stderr.
        */
-      case 'mcp.verify': {
-        const name = this.requireString(args, 'name');
-        const result = await this.mcp.verify(name);
-        this.rebuildRegistries();
-        this.log.info('mcp server verified', {
-          server: name,
-          ok: result.ok,
-          tools: result.tools.length,
-          ...(result.error ? { error: result.error } : {}),
-        });
-        return result;
-      }
+      case 'mcp.verify':
+        return this.verifyMcpServer(this.requireString(args, 'name'));
 
       /**
        * Read a pasted `{"mcpServers": {...}}` snippet — the fallback when a gallery page carries no
        * recipe of its own but shows one to copy.
        */
       case 'mcp.fromSnippet': {
-        const snippet = parseMcpSnippet(this.requireString(args, 'snippet'));
-        if (!snippet) {
-          throw new Error('no server definition found — paste the {"mcpServers": {...}} block from the page');
-        }
         const wanted = typeof args.name === 'string' && args.name.trim() ? args.name : undefined;
-        const guess =
-          snippet.transport === 'http'
-            ? (snippet.url ?? '').replace(/^[a-z]+:\/\//i, '').split(/[/:?#]/)[0]
-            : serverNameFromCommand(snippet.command, snippet.args);
-        const name = uniqueServerName(serverNameFrom(wanted ?? guess), Object.keys(this.config.mcpServers ?? {}));
-        const server: McpServerConfig = { enabled: true, timeoutMs: 30_000, ...snippet };
-        return { name, server, unresolvedEnv: unresolvedEnvKeys(server.env) };
+        return this.mcpFromSnippet(
+          this.requireString(args, 'snippet'),
+          wanted,
+          Object.keys(this.config.mcpServers ?? {}),
+        );
       }
 
       /**
@@ -1868,6 +1854,66 @@ export class BeeCodeService {
       appPath: scope === 'workspace' ? dir : undefined,
       versions: meta.versions.map((version) => ({ ...version, path: join(dir, version.file) })),
     };
+  }
+
+  /**
+   * Saves one MCP server definition, brings the manager back up and rescans the tool registry.
+   *
+   * `mcp.add` and the agent's `mcp_add` tool both land here, so a server installed from the chat
+   * and one installed from the gallery wizard are the same entry, written by the same code.
+   */
+  private async addMcpServer(name: string, server: McpServerConfig): Promise<McpAddResult> {
+    const overwritten = Boolean(this.config.mcpServers?.[name]);
+    this.config = {
+      ...this.config,
+      mcpServers: { ...(this.config.mcpServers ?? {}), [name]: server },
+    };
+    await writeJsonFile(paths().config, this.config);
+    const servers = await this.mcp.reload();
+    this.rebuildRegistries();
+    this.log.info('mcp server added', { server: name, overwritten });
+    return { name, overwritten, servers };
+  }
+
+  /**
+   * Connect one server for real. This is what makes an install honest: a server that starts and
+   * answers becomes usable, and one that dies comes back with its own stderr.
+   */
+  private async verifyMcpServer(name: string): Promise<McpVerifyResult> {
+    const result = await this.mcp.verify(name);
+    this.rebuildRegistries();
+    this.log.info('mcp server verified', {
+      server: name,
+      ok: result.ok,
+      tools: result.tools.length,
+      ...(result.error ? { error: result.error } : {}),
+    });
+    return result;
+  }
+
+  /**
+   * Reads a pasted `{"mcpServers": {...}}` block into a definition plus the name it suggests.
+   * `taken` is what makes that name unique — the chat path passes an empty list, because `mcp_add`
+   * decides about a collision itself.
+   */
+  private mcpFromSnippet(
+    text: string,
+    wanted: string | undefined,
+    taken: Iterable<string>,
+  ): McpSnippetResult {
+    const snippet = parseMcpSnippet(text);
+    if (!snippet) {
+      throw new Error(
+        'no server definition found — paste the {"mcpServers": {...}} block from the page',
+      );
+    }
+    const guess =
+      snippet.transport === 'http'
+        ? (snippet.url ?? '').replace(/^[a-z]+:\/\//i, '').split(/[/:?#]/)[0]
+        : serverNameFromCommand(snippet.command, snippet.args);
+    const name = uniqueServerName(serverNameFrom(wanted ?? guess), taken);
+    const server: McpServerConfig = { enabled: true, timeoutMs: 30_000, ...snippet };
+    return { name, server, unresolvedEnv: unresolvedEnvKeys(server.env) };
   }
 
   private skillsCwd(args: Record<string, unknown>): string {

@@ -10,6 +10,18 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **MCP servers and skills can be added straight from the chat.** Installing one meant
+  leaving the conversation for Settings → MCP & Skills and filling in a wizard, so asking the
+  agent for a tool it did not have yet ended in a manual detour. Two mutating agent tools now
+  do it: `mcp_add` accepts whatever the user actually has — a pasted `{"mcpServers": {...}}`
+  block, a command line, or a URL — saves that definition, connects, and reports the tools the
+  server answered with or the advice to fix the failure; `skill_create` writes a
+  `SKILL.md` playbook the user described into the user skill folder and rescans so it loads in
+  the same turn. Both go through the same functions as the gallery wizard, refuse a taken name
+  without `overwrite`, and flag env values that are still placeholders. The composer's wrench
+  button opens a menu with the three ways in — the Gallery tab, *Install an MCP server*,
+  *Create a skill* — the last two seeding the composer instead of a form.
+
 - **Skills installed while the app is running are picked up without a restart.**
   `SkillStore.ensure()` rescanned the skill roots only when the working directory changed,
   so a playbook dropped into `~/.beecode/skills/` mid-session stayed invisible until the

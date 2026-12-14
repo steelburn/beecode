@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { cp, copyFile, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { cp, copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { SkillInfo } from '../../shared/protocol';
 import { paths } from '../../shared/tools';
@@ -17,6 +17,16 @@ export interface SkillScanOptions {
   extraDirs?: string[];
   /** Hard cap on a single SKILL.md so one file cannot flood the context window. */
   maxBytes?: number;
+}
+
+/** A skill authored in place — what the agent's `skill_create` tool hands to the store. */
+export interface SkillCreateInput {
+  name: string;
+  description?: string;
+  /** Markdown playbook: the instructions the model follows when it loads the skill. */
+  body: string;
+  /** Replace an existing user skill of the same name (default: refuse rather than clobber). */
+  overwrite?: boolean;
 }
 
 interface SkillRoot {
@@ -203,6 +213,46 @@ export class SkillStore {
     return { name: record.info.name, path: join(target, 'SKILL.md'), skills };
   }
 
+  /**
+   * Writes a skill that was just authored into the user root as `<user>/skills/<name>/SKILL.md`.
+   *
+   * Installing copies somebody else's folder in; authoring writes one here. Keeping the write in
+   * the store means the front matter, the folder layout and the size cap stay exactly the shape
+   * the scanner accepts — and the rescan at the end makes the skill loadable in the same turn.
+   * The name is slugified, because it doubles as the `skill` tool argument.
+   */
+  async create(
+    input: SkillCreateInput,
+    options: SkillScanOptions,
+  ): Promise<{ name: string; path: string; overwritten: boolean; skills: SkillInfo[] }> {
+    const name = slug(input.name);
+    const body = input.body.replace(/\r\n/g, '\n').trim();
+    if (!body) throw new Error('a skill needs instructions — the body the model follows');
+
+    const text = skillFile(name, input.description, body);
+    const maxBytes = options.maxBytes ?? DEFAULT_SKILL_MAX_BYTES;
+    if (text.length > maxBytes) {
+      throw new Error(
+        `a skill of ${text.length} bytes is over the ${maxBytes}-byte cap — shorten the instructions`,
+      );
+    }
+
+    const targetRoot = join(paths().home, 'skills');
+    const target = join(targetRoot, name);
+    const overwritten = existsSync(target);
+    if (overwritten && !input.overwrite) {
+      throw new Error(
+        `a global skill named "${name}" already exists — pass overwrite to replace it`,
+      );
+    }
+    if (overwritten) await rm(target, { recursive: true, force: true });
+    await mkdir(target, { recursive: true });
+    await writeFile(join(target, 'SKILL.md'), text, 'utf8');
+
+    const skills = await this.load(options);
+    return { name, path: join(target, 'SKILL.md'), overwritten, skills };
+  }
+
   /** System-prompt section; empty string when no skill is installed. */
   describe(): string {
     const skills = this.list();
@@ -272,6 +322,18 @@ function findSkillFile(dir: string): string | undefined {
     if (existsSync(file)) return file;
   }
   return undefined;
+}
+
+/**
+ * The inverse of `parseSkill`: the one `key: value` front matter the scanner reads, then the
+ * playbook. The description is flattened to a single line because the parser reads line-wise.
+ */
+function skillFile(name: string, description: string | undefined, body: string): string {
+  const summary = (description ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  const head = ['---', `name: ${name}`];
+  if (summary) head.push(`description: ${summary}`);
+  head.push('---', '');
+  return `${head.join('\n')}\n${body}\n`;
 }
 
 function parseSkill(text: string, fallbackName: string): { name: string; description: string; body: string } {

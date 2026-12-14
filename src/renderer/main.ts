@@ -409,6 +409,7 @@ const els = {
   stop: document.getElementById('stop') as HTMLButtonElement,
   hint: document.getElementById('composer-hint') as HTMLElement,
   attach: document.getElementById('attach') as HTMLButtonElement,
+  composerExt: document.getElementById('composer-ext') as HTMLButtonElement,
   attachments: document.getElementById('composer-attachments') as HTMLElement,
   serviceDot: document.getElementById('service-dot') as HTMLElement,
   serviceText: document.getElementById('service-text') as HTMLElement,
@@ -817,6 +818,8 @@ function bindUi(): void {
   els.attach.addEventListener('click', () => {
     void pickAttachments();
   });
+
+  els.composerExt.addEventListener('click', () => toggleComposerExtMenu());
   bindDragAndDrop();
 
   els.input.addEventListener('input', fitInput);
@@ -3946,6 +3949,58 @@ function toggleWorkspaceMenu(): void {
 
   // Anchor the menu to the button it came from: the topbar layout is free to change.
   mountPopup(menu, els.workspaceBtn);
+}
+
+/**
+ * The composer's "MCP & skills" menu: the two ways to extend beeCode, one click from where
+ * the user is typing. The gallery stays the form-driven path; the other two rows only seed
+ * the composer, because the agent has the mcp_add and skill_create tools and will do the
+ * fetching, the verification and the file writing itself.
+ */
+function toggleComposerExtMenu(): void {
+  const existing = document.getElementById('composer-ext-menu');
+  if (existing) {
+    existing.remove();
+    return;
+  }
+  const menu = h('div', { class: 'workspace-menu', id: 'composer-ext-menu', role: 'menu' });
+  menu.append(h('div', { class: 'workspace-menu-title', text: 'MCP servers & skills' }));
+
+  const row = (name: string, hint: string, run: () => void): void => {
+    menu.append(
+      h('button',
+        { class: 'workspace-menu-item action', type: 'button', role: 'menuitem', on: { click: run } },
+        h('span', { class: 'workspace-menu-name', text: name }),
+        h('span', { class: 'workspace-menu-path', text: hint }),
+      ),
+    );
+  };
+
+  row('Open the MCP & skills gallery', 'Browse the list and install with a form', () => {
+    menu.remove();
+    openGalleryTab();
+  });
+  row('Install an MCP server', 'Paste a config snippet, a command line or a URL', () => {
+    menu.remove();
+    prefillComposer('Install this MCP server for me and check that it starts: ');
+  });
+  row('Create a skill', 'Describe a playbook the agent should remember', () => {
+    menu.remove();
+    prefillComposer('Create a skill called ');
+  });
+
+  // The composer sits at the bottom of the window, so this popup opens upwards.
+  mountPopup(menu, null);
+  const rect = els.composerExt.getBoundingClientRect();
+  placePopup(menu, rect.left, rect.top - menu.offsetHeight - 6);
+}
+
+/** Seed the composer with a starter prompt, cursor at the end so the user only completes it. */
+function prefillComposer(text: string): void {
+  els.input.value = text;
+  fitInput();
+  els.input.focus();
+  els.input.setSelectionRange(text.length, text.length);
 }
 
 /**
