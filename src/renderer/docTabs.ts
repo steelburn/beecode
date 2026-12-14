@@ -14,6 +14,8 @@ import { canSwitchView, defaultView, fileKind, type FileKind, type FileView } fr
 export const CHAT_TAB = 'chat';
 /** The embedded browser is a singleton: the main process owns exactly one page view. */
 export const BROWSER_TAB = 'browser';
+/** The help is a singleton too: one manual, one tab, toggled like the gallery. */
+export const HELP_TAB = 'help';
 /**
  * The slate gallery is a singleton too, and it is not a document: it lists the slates of
  * the current session. Opening one opens its version file, which *is* a document tab — a
@@ -118,7 +120,13 @@ export function setDocView(state: DocTabsState, path: string, view: FileView): D
  * leaving the main area on a document that is no longer there.
  */
 export function activateTab(state: DocTabsState, id: string): DocTabsState {
-  if (id === CHAT_TAB || id === BROWSER_TAB || id === SLATE_TAB || id === GALLERY_TAB) {
+  if (
+    id === CHAT_TAB ||
+    id === BROWSER_TAB ||
+    id === SLATE_TAB ||
+    id === GALLERY_TAB ||
+    id === HELP_TAB
+  ) {
     return { ...state, active: id };
   }
   const known = state.tabs.some((tab) => docId(tab.path) === id);

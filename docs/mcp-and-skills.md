@@ -243,3 +243,8 @@ renderer errors), alongside the markdown/chart check.
 
 | `src/service/skills/store.ts` | discovery roots, the root fingerprint and the rescan on change; `create()` writes an authored skill, `author()` rewrites an installed one where it lives |
 | `src/service/tools/mcpAdd.ts` | the `mcp_add` tool: paste → save → connect → report |
+
+beeCode also *serves* one MCP server of its own: `dist/help-mcp.js` answers
+`help_topics`, `help_search` and `help_read` from the same catalogue the in-app Help tab
+renders. It is a plain stdio process with no Electron in it, so it can be registered
+here or in any other client — see [help.md](help.md).

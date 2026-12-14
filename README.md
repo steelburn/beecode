@@ -70,6 +70,14 @@ set ANTHROPIC_API_KEY=sk-...      # or OPENAI_API_KEY
 Local models need no key: **Settings → Model → provider `Ollama (this machine)`**, or any
 `openai-compatible` endpoint in `~/.beecode/config.json`.
 
+## Help
+
+The whole manual lives in the app: the `?` in the topbar (or `Ctrl+Shift+H`) opens the
+**Help** tab, where the topics are searchable and grouped by category. The same catalogue
+is served to agents by a **Help MCP server** — register `dist/help-mcp.js` in any MCP
+client (or in beeCode's own `mcpServers`) and they can call `help_search` / `help_read`
+instead of guessing. See [docs/help.md](docs/help.md).
+
 ## Extending it
 
 Three extension points sit beside the built-in tools:

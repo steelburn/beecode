@@ -4,6 +4,7 @@ import {
   BROWSER_TAB,
   CHAT_TAB,
   GALLERY_TAB,
+  HELP_TAB,
   SLATE_TAB,
   activeDoc,
   docId,
@@ -51,6 +52,8 @@ export interface MainAreaHandlers {
   setView(path: string, view: FileView): void;
   /** Take the gallery tab away again: the gallery is a toggle, not a tab you are stuck in. */
   closeGallery(): void;
+  /** Take the help away again: Help is a toggle too, not a tab you are stuck in. */
+  closeHelp(): void;
   /** Open one version of a slate as a document tab; without a version, the current one. */
   openSlate(id: string, version?: number): void;
   removeSlate(id: string): void;
@@ -90,6 +93,8 @@ diffSlate(id: string, from: number, to: number): Promise<SlateDiff>;
   downloadDoc(path: string): void;
   /** Paint the Skills & MCP gallery into the pane; the tab owns nothing else. */
   renderGallery?(host: HTMLElement): void;
+  /** Paint the help card into the pane; the tab owns nothing else. */
+  renderHelp?(host: HTMLElement): void;
 }
 
 /** Everything below the strip needs besides the tab state itself. */
@@ -97,6 +102,8 @@ export interface MainAreaView extends SlateGalleryView {
   browserVisible: boolean;
   /** The Skills & MCP gallery is the open tab: a singleton page, not a document. */
   galleryVisible?: boolean;
+  /** The Help tab is the open tab: the manual, a singleton page like the gallery. */
+  helpVisible?: boolean;
   /**
    * `config.browser.middleClickClosesTabs`: the middle mouse button closes a document tab,
    * exactly like a tab in the dock's strip. Off leaves the ✕ as the only way to close.
@@ -149,22 +156,37 @@ export function mountMainArea(host: MainAreaHost, handlers: MainAreaHandlers): M
       const doc = activeDoc(state);
       const slateActive = state.active === SLATE_TAB;
       const galleryActive = state.active === GALLERY_TAB && view.galleryVisible === true;
+      const helpActive = state.active === HELP_TAB && view.helpVisible === true;
       const browserActive = state.active === BROWSER_TAB && view.browserVisible;
       renderStrip(host.strip, state, view, handlers);
-      host.workspace.classList.toggle('view-doc', Boolean(doc) || slateActive || galleryActive);
+      host.workspace.classList.toggle(
+        'view-doc',
+        Boolean(doc) || slateActive || galleryActive || helpActive,
+      );
       host.workspace.classList.toggle('view-browser', browserActive);
       host.workspace.classList.toggle(
         'view-chat',
-        !doc && !slateActive && !browserActive && !galleryActive,
+        !doc && !slateActive && !browserActive && !galleryActive && !helpActive,
       );
-      host.onView?.(browserActive ? 'browser' : doc || slateActive || galleryActive ? 'doc' : 'chat');
-      host.pane.hidden = !doc && !slateActive && !galleryActive;
+      host.onView?.(
+        browserActive
+          ? 'browser'
+          : doc || slateActive || galleryActive || helpActive
+            ? 'doc'
+            : 'chat',
+      );
+      host.pane.hidden = !doc && !slateActive && !galleryActive && !helpActive;
       if (doc) renderDoc(host.pane, doc, state, view, handlers);
       else if (galleryActive) {
         liveStage?.stop();
         liveStage = null;
         clear(host.pane);
         handlers.renderGallery?.(host.pane);
+      } else if (helpActive) {
+        liveStage?.stop();
+        liveStage = null;
+        clear(host.pane);
+        handlers.renderHelp?.(host.pane);
       } else if (slateActive) {
         // The gallery keeps its own pane observer; nothing here owns a stage rectangle.
         liveStage?.stop();
@@ -197,6 +219,7 @@ function renderStrip(
     state.tabs.length === 0 &&
     !view.browserVisible &&
     !view.galleryVisible &&
+    !view.helpVisible &&
     view.slates.length === 0;
   if (strip.hidden) return;
 
@@ -213,6 +236,18 @@ function renderStrip(
             state.active === GALLERY_TAB,
             () => handlers.activate(GALLERY_TAB),
             () => handlers.closeGallery(),
+          ),
+        ]
+      : []),
+    ...(view.helpVisible
+      ? [
+          tabButton(
+            HELP_TAB,
+            'Help',
+            'The beeCode manual — the ✕ hides the tab again',
+            state.active === HELP_TAB,
+            () => handlers.activate(HELP_TAB),
+            () => handlers.closeHelp(),
           ),
         ]
       : []),

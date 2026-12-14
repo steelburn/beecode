@@ -1,0 +1,613 @@
+/**
+ * The beeCode help, written once.
+ *
+ * Two surfaces read this catalogue: the in-app **Help** tab (a main-area tab beside the
+ * chat) and the **Help MCP server** (`dist/help-mcp.js`), which hands the same topics to
+ * any MCP client. A topic added here appears in both, so help prose must not be duplicated
+ * anywhere else in the app.
+ *
+ * Bodies are Markdown, rendered by `renderMarkdown` in the renderer and returned verbatim
+ * over MCP. Keep to the syntax that renderer understands (headings, lists, tables, fenced
+ * code, blockquotes) and keep every claim checkable against the code.
+ */
+
+export type HelpCategory =
+  | 'Getting started'
+  | 'Working with beeCode'
+  | 'Extending beeCode'
+  | 'Reference';
+
+export interface HelpTopic {
+  /** Stable slug: the Help tab's selection, the MCP `help_read` argument, the resource URI. */
+  id: string;
+  title: string;
+  category: HelpCategory;
+  /** One sentence, shown in the topic list and returned by search. */
+  summary: string;
+  /** Extra words a search should match on beyond the title and body. */
+  keywords: string[];
+  /** Markdown body. */
+  body: string;
+}
+
+/** Categories in the order the Help tab lists them. */
+export const HELP_CATEGORIES: HelpCategory[] = [
+  'Getting started',
+  'Working with beeCode',
+  'Extending beeCode',
+  'Reference',
+];
+
+const CATALOGUE: HelpTopic[] = [
+  /* ------------------------------------------------------------ getting started */
+  {
+    id: 'welcome',
+    title: 'What beeCode is',
+    category: 'Getting started',
+    summary: 'A desktop agent that works on your machine, inside rules you set.',
+    keywords: ['overview', 'introduction', 'about', 'architecture', 'service'],
+    body: `
+beeCode is an agentic desktop application. One window sits on your screen; behind it a
+background **agent service** does the work: reading and writing files, running commands,
+driving the built-in browser, and reaching out to applications on your desktop.
+
+## The two things on screen
+
+- **The chat column** is where you ask. The agent replies, calls tools, and stops to ask
+  when a permission rule says it must.
+- **The main area** holds tabs beside the chat: documents it produced, the embedded
+  browser, slates, the Skills & MCP gallery, and this help.
+
+## What it may touch
+
+Nothing on your desktop happens unless the policy allows it. **Deny by default** is the
+only mode: the policy lives in \`~/.beecode/policy.json\` and is edited in
+**Settings → Permissions**. Every gated action arrives as an approval card in the chat,
+and every decision is recorded in the Activity panel.
+
+## How it grows
+
+- **MCP servers** add third-party tools (browser, database, issue trackers…).
+- **Skills** are instruction playbooks the model loads when a task needs them.
+- **Plugins** add document handling the app ships with: PDF, OCR, table export.
+- **Subagents** hand a self-contained piece of work to another agent CLI.
+
+## Getting help
+
+This tab is the whole manual. The same topics are served to other agents over MCP — see
+*Help as an MCP server* in the Reference group.
+`,
+  },
+  {
+    id: 'workspace',
+    title: 'Choosing a workspace folder',
+    category: 'Getting started',
+    summary: 'beeCode works in a folder you pick, never in the one it was installed into.',
+    keywords: ['folder', 'gate', 'setup', 'first run', 'root', 'cwd'],
+    body: `
+The agent never roots itself in the directory the application was installed in. Until a
+folder is chosen, a setup surface covers the column and nothing else can be started.
+
+## Why it asks
+
+A workspace folder is the answer to "where does this run?". File tools resolve their paths
+against it, the terminal drawer opens in it, and project skills and slates are looked up
+inside it.
+
+## What happens next
+
+Once a folder is configured the gate gives way to the chat, and the session title in the
+topbar shows the folder you are working in. Without a folder the gate is the only action
+on screen — that is deliberate, not a bug.
+
+## Related
+
+- *Your first task* walks through the first request.
+- *Skills* and *Slates* both look inside the workspace before anywhere else.
+`,
+  },
+  {
+    id: 'first-task',
+    title: 'Your first task',
+    category: 'Getting started',
+    summary: 'From an empty window to a finished change in six steps.',
+    keywords: ['start', 'tutorial', 'quickstart', 'example', 'walkthrough'],
+    body: `
+1. **Pick a workspace folder** — the setup surface asks for one on first run.
+2. **Decide how much beeCode decides** — the selector in the topbar sets the mode:
+   *Ask first*, *Plan only*, *Work on it* or *Hands off*.
+3. **Say what you want** — a sentence in the composer. Attach a file with the paperclip when
+   the request needs one.
+4. **Watch the tool calls** — the agent reads before it writes, and each step is listed as
+   it happens.
+5. **Answer the approval cards** — anything the policy gates arrives in the chat with the
+   tool name and its exact arguments.
+6. **Look at the result** — documents, diffs and pages open as tabs beside the chat; the
+   summary lists what changed.
+
+## If you would rather see a plan first
+
+Switch to *Plan only*. The agent then writes the steps and changes nothing at all. When
+the plan reads right, switch mode and say "go".
+`,
+  },
+
+  /* ------------------------------------------------------- working with beeCode */
+  {
+    id: 'modes',
+    title: 'How much beeCode decides',
+    category: 'Working with beeCode',
+    summary: 'The four modes, in plain words: what each one may do without asking.',
+    keywords: ['mode', 'ask', 'plan', 'act', 'autonomous', 'permission', 'selector'],
+    body: `
+The selector in the topbar sets the mode for the session. The names are deliberately not
+"ask / plan / act / autonomous" — what you read is what it means.
+
+| Mode | What it means for you |
+| --- | --- |
+| **Ask first** | beeCode reads and explains, and stops to ask before it changes anything. |
+| **Plan only** | beeCode writes a step-by-step plan and changes nothing at all. |
+| **Work on it** | beeCode does the work and asks whenever the permission rules say it must. |
+| **Hands off** | beeCode finishes the task without stopping to ask. Only for work you trust. |
+
+## The mode is not the last word
+
+Even in *Hands off*, an action the policy denies stays denied: the mode relaxes the
+"should I ask?" question, never the policy itself. Desktop control, shell commands and
+paths outside the workspace are still governed by \`~/.beecode/policy.json\`.
+`,
+  },
+  {
+    id: 'approvals',
+    title: 'Approvals and permissions',
+    category: 'Working with beeCode',
+    summary: 'Every gated action asks; the answers you give can become standing rules.',
+    keywords: ['approve', 'allow', 'deny', 'policy', 'policy.json', 'consent', 'audit'],
+    body: `
+When a rule says an action needs consent, the agent stops and the chat column shows an
+approval card.
+
+## What the card tells you
+
+- **which tool** is asking and **why**,
+- the **exact arguments** it will be called with,
+- and, behind *Why is it asking, and what exactly will it do?*, the rule that matched.
+
+## The three answers
+
+- **Yes, just this once** — allow this call, nothing more.
+- **Yes, and do not ask again this session** — allow it for the rest of the session.
+- **No, do not do this** — refuse; the agent is told and works around it.
+
+## Standing rules
+
+Permanent rules live in **Settings → Permissions** and are written to
+\`~/.beecode/policy.json\`. That file is the product feature, not a hidden setting: it
+decides which desktop actions (launch, focus, read, invoke, type, hotkey, screenshot,
+close), which shell commands and which paths outside the workspace are allowed at all.
+
+## Afterwards
+
+The **Activity** panel lists what was allowed or refused, so "what did it do to my
+machine?" has an answer you can read.
+`,
+  },
+  {
+    id: 'tools',
+    title: 'The built-in tools',
+    category: 'Working with beeCode',
+    summary: 'What the agent can do without any extension installed.',
+    keywords: ['tool', 'catalogue', 'fs_read', 'shell_run', 'desktop', 'list', 'function'],
+    body: `
+Tools are how the agent acts. These ship with the app; MCP servers add more.
+
+| Group | Tools | What they do |
+| --- | --- | --- |
+| Files | \`fs_list\`, \`fs_read\`, \`fs_write\`, \`fs_search\`, \`fs_mkdir\`, \`fs_move\`, \`fs_delete\`, \`fs_redact_image\` | Read and change files under the workspace |
+| Shell | \`shell_run\` | Run an allowed command in the workspace |
+| Desktop | \`desktop_list_apps\`, \`desktop_list_windows\`, \`desktop_launch\`, \`desktop_focus\`, \`desktop_close\`, \`desktop_ui_tree\`, \`desktop_invoke\`, \`desktop_click\`, \`desktop_type\`, \`desktop_hotkey\`, \`desktop_resize\`, \`desktop_set_value\`, \`desktop_screenshot\` | See and drive permitted applications |
+| Browser | \`browser_open\`, \`browser_snapshot\`, \`browser_click\`, \`browser_type\`, \`browser_key\`, \`browser_scroll\`, \`browser_wait\`, \`browser_tabs\`, \`browser_screenshot\`, \`browser_user_agent\`, \`browser_close\` | Drive the embedded browser page |
+| Slates | \`create_slate\`, \`update_slate\`, \`promote_slate\`, \`package_slate\`, \`refresh_slate\`, \`slate_submissions\` | Build and publish the documents beeCode writes |
+| Knowledge | \`memory_read\`, \`memory_write\`, \`memory_search\`, \`memory_list\`, \`memory_delete\`, \`memory_link\` | Keep and find what is worth remembering |
+| Progress | \`todo_read\`, \`todo_write\`, \`goal_read\`, \`goal_write\`, \`ask_user\` | Track the plan and ask you a direct question |
+| Skills | \`skill\`, \`skill_create\`, \`skill_promote\` | Load, write and promote a playbook |
+| Subagents | \`subagent_delegate\`, \`subagent_list\`, \`subagent_cancel\`, \`agents_list\` | Hand work to another agent CLI |
+| Scheduling | \`schedule\` | Plan work to run later |
+| MCP | \`mcp_add\` | Add an MCP server from a snippet |
+
+## A tool result that failed
+
+A failed tool answers with \`{ "error": ... }\` rather than throwing: the agent reads the
+error, adapts, and you keep seeing the whole run in the transcript.
+`,
+  },
+  {
+    id: 'browser',
+    title: 'The embedded browser',
+    category: 'Working with beeCode',
+    summary: 'A real browser page the agent can drive — but only on sites you allow.',
+    keywords: ['browser', 'dock', 'url', 'allowlist', 'web', 'page', 'view'],
+    body: `
+The internal browser is a real page view owned by the main process, docked beside the
+chat. The agent drives it with the \`browser_*\` tools: open a URL, read the page snapshot,
+click, type, scroll, wait, take a screenshot.
+
+## It is allow-listed
+
+Only the sites the browser allowlist permits may be opened. That list is the boundary: a
+page the agent was not allowed to reach cannot be reached by asking nicely.
+
+## What you see
+
+While the agent works in the page, an AI cursor rests on the element it is about to act
+on, so a click is never invisible. Opening the dock yourself and typing a URL is always
+allowed.
+
+## Related
+
+- *Approvals and permissions* — the rules that gate the allowlist.
+- *The built-in tools* — the \`browser_*\` group.
+`,
+  },
+  {
+    id: 'slates',
+    title: 'Slates',
+    category: 'Working with beeCode',
+    summary: 'Documents beeCode builds, versions and can publish as a self-contained page.',
+    keywords: ['slate', 'document', 'html', 'publish', 'version', 'report'],
+    body: `
+A **slate** is a document the agent writes and keeps, rather than a file it happened to
+create. Slates have versions, can be edited after the fact, and can be packaged into a
+deployable archive.
+
+## The tools
+
+- \`create_slate\` — write the first version.
+- \`update_slate\` — add a version to a slate that exists.
+- \`promote_slate\` — make a version the current one.
+- \`refresh_slate\` — re-render from its sources.
+- \`package_slate\` — write one version into a deployable archive.
+- \`slate_submissions\` — list what has been submitted.
+
+## The Slates tab
+
+The main area keeps a **Slates** tab listing what this session produced, with a preview of
+each version. A slate can also run live in a sandboxed view; that is opt-in, and the
+sandbox never gets access to the folder the document came from.
+
+## Where the output lands
+
+Slates open as tabs beside the chat, exactly like a document the agent edited.
+`,
+  },
+  {
+    id: 'scheduler',
+    title: 'Scheduled work',
+    category: 'Working with beeCode',
+    summary: 'Ask for something to happen later, and see the queue of what is planned.',
+    keywords: ['schedule', 'cron', 'later', 'recurring', 'timer'],
+    body: `
+The \`schedule\` tool lets the agent plan work for later instead of doing it now. Planned
+work is listed in the **Scheduler** panel, where each entry shows when it is due and can be
+removed again.
+
+## Why schedule instead of asking twice
+
+A recurring request — "every morning, check the open issues and summarise" — is a schedule,
+not a task. Writing it down makes it visible and cancellable, which a promise in the chat
+is not.
+
+## It still obeys the rules
+
+Scheduled work runs under the same policy and the same mode as anything else: a scheduled
+command the policy denies is denied when its time comes, too.
+`,
+  },
+  {
+    id: 'memory',
+    title: 'Memory, goals and to-dos',
+    category: 'Working with beeCode',
+    summary: 'What beeCode remembers between sessions, and what it only remembers today.',
+    keywords: ['memory', 'knowledge', 'goal', 'todo', 'remember', 'notes', 'context'],
+    body: `
+Three different things, kept in three different places:
+
+- **The goal** — the one line that says what this session is for. It stays fixed while
+  the to-do list tracks progress.
+- **To-dos** — the steps of the current plan. They are session scoped: when the objective
+  changes, the old steps are archived with it.
+- **Memory** — durable notes that outlive the session, read and written with
+  \`memory_read\`, \`memory_write\`, \`memory_search\`, \`memory_list\`, \`memory_delete\` and
+  \`memory_link\`.
+
+## Nothing is remembered behind your back
+
+A proposed memory arrives as a proposal you can accept or discard in the **Memory** panel;
+accepted entries can be revealed on disk from there too.
+
+## Knowledge sources
+
+The **Knowledge** panel lists the files and folders the agent may consult for this
+workspace. Adding a source is an explicit step, not a side effect of reading a file.
+`,
+  },
+
+  /* ---------------------------------------------------------- extending beeCode */
+  {
+    id: 'mcp',
+    title: 'MCP servers',
+    category: 'Extending beeCode',
+    summary: 'Third-party tools, spoken over the Model Context Protocol.',
+    keywords: ['mcp', 'server', 'stdio', 'http', 'tools', 'config.json', 'integration'],
+    body: `
+An MCP server adds tools beeCode does not ship with. They are configured under
+\`mcpServers\` in \`~/.beecode/config.json\`, and each entry can be a **stdio** server
+(beeCode spawns a command) or an **http** server (beeCode talks to a URL).
+
+\`\`\`json
+{
+  "mcpServers": {
+    "filesystem": {
+      "enabled": true,
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "D:/work"]
+    }
+  }
+}
+\`\`\`
+
+## What they contribute
+
+Each server reports its tools at connect time; they appear in the agent's tool list as
+\`mcp__<server>__<tool>\`. A server that is listed but disabled is never started, and a
+server that fails to start reports the reason instead of failing silently.
+
+## Three ways in
+
+- **Settings → MCP & skills** lists what is configured and what each server contributed.
+- **The Skills & MCP gallery** (topbar icon or \`Ctrl+Shift+G\`) browses a catalogue and
+  fills in the form for you.
+- **The \`mcp_add\` tool** takes a pasted \`{"mcpServers": {…}}\` snippet, saves it and
+  reports whether it connected.
+
+## Related
+
+- *Help as an MCP server* — beeCode's own help, served over MCP.
+- *Skills* — instruction playbooks rather than tools.
+`,
+  },
+  {
+    id: 'skills',
+    title: 'Skills',
+    category: 'Extending beeCode',
+    summary: 'Instruction playbooks the model loads when a task calls for one.',
+    keywords: ['skill', 'SKILL.md', 'playbook', 'instructions', 'prompt'],
+    body: `
+A skill is a \`SKILL.md\` file: a named playbook the agent loads on demand instead of
+carrying it in every prompt. Skills come from \`~/.beecode/skills\` (yours) or from a
+directory in the workspace (the project's).
+
+## Working with them
+
+- \`skill\` — load a skill by name and follow it.
+- \`skill_create\` — write a new one.
+- \`skill_promote\` — move a project skill into your own collection.
+
+The **Skills & MCP gallery** installs one from the catalogue, and **Settings → MCP &
+skills** lists what is installed with its source.
+
+## Skill or tool?
+
+A tool **does** something; a skill **tells the agent how** to do something with the tools
+it already has. If you find yourself repeating the same instructions in the chat, that is
+a skill.
+`,
+  },
+  {
+    id: 'subagents',
+    title: 'Subagents',
+    category: 'Extending beeCode',
+    summary: 'Hand a self-contained piece of work to another agent CLI.',
+    keywords: ['subagent', 'delegate', 'agent', 'claude', 'codex', 'delegation'],
+    body: `
+When a task is better split up — a large self-contained implementation, a long refactor —
+beeCode can delegate it to an installed external agent CLI instead of doing it inline.
+
+## The tools
+
+- \`subagent_delegate\` — hand over a task with full instructions.
+- \`subagent_list\` — what is running and what it produced.
+- \`subagent_cancel\` — stop one.
+- \`agents_list\` — which agent CLIs are installed and usable.
+
+## How a run comes back
+
+A delegated run works in its own worktree, so the branch you are on is never touched. When
+it finishes you get the result, and the run can be committed, pushed and opened as a pull
+request from there.
+
+## Watching it
+
+A delegated run continues in the background: its progress streams in the agent panel and
+the run card in this chat updates as it goes.
+`,
+  },
+  {
+    id: 'plugins',
+    title: 'Plugins',
+    category: 'Extending beeCode',
+    summary: 'Document handling the app ships with: PDF, OCR, table export.',
+    keywords: ['plugin', 'pdf', 'ocr', 'xlsx', 'excel', 'table', 'export', 'screenshot'],
+    body: `
+Plugins are the inward-facing counterpart to MCP servers: they decide how beeCode handles
+a document it is shown, rather than adding new outward actions.
+
+| Built-in plugin | What it handles |
+| --- | --- |
+| PDF viewer | Show a PDF page as a document tab |
+| PDF generator | Write a document out as a PDF |
+| OCR | Read text out of a picture or a scan |
+| Table export | Turn a table into a spreadsheet |
+
+Plugins are listed — and can be reloaded — from **Settings → MCP & skills**. They run in
+the app's own process; nothing is fetched from the network to open a document.
+`,
+  },
+
+  /* ------------------------------------------------------------------ reference */
+  {
+    id: 'shortcuts',
+    title: 'Keyboard shortcuts',
+    category: 'Reference',
+    summary: 'The handful of keys worth knowing.',
+    keywords: ['keyboard', 'hotkey', 'shortcut', 'ctrl', 'escape'],
+    body: `
+| Keys | What it does |
+| --- | --- |
+| \`Ctrl+,\` | Open or close Settings |
+| \`Ctrl+Backtick\` | Open or close the terminal drawer |
+| \`Ctrl+Shift+G\` | Open or close the Skills & MCP gallery |
+| \`Ctrl+Shift+B\` | Open or close the embedded browser |
+| \`Ctrl+Shift+S\` | Toggle the editor split |
+| \`Ctrl+Shift+H\` | Open this Help tab |
+| \`Esc\` | Close the top layer: a dialog first, then the drawer |
+
+## Notes
+
+- On macOS \`Cmd\` takes the place of \`Ctrl\`.
+- \`Ctrl+Shift+I\` opens the developer tools, and only when developer mode is on in the
+  configuration.
+- The gallery, browser and Help tabs are toggles: the shortcut opens them, the same
+  shortcut (or the tab's own close button) takes them away again.
+`,
+  },
+  {
+    id: 'settings',
+    title: 'Settings, models and endpoints',
+    category: 'Reference',
+    summary: 'Where the model, the endpoint and the app preferences are set.',
+    keywords: ['settings', 'model', 'endpoint', 'llm', 'api key', 'config', 'theme'],
+    body: `
+**Settings** — the gear in the topbar, or \`Ctrl+,\` — is where the endpoint, the model and
+the app preferences live. It opens as a dialog over the workspace and closes with \`Esc\`.
+
+## What is in there
+
+- **Model** — the provider, the endpoint and the model id the agent talks to.
+- **Permissions** — the policy edited in place: desktop actions, shell commands, paths.
+- **MCP & skills** — every configured server, skill and plugin with what it contributed.
+- **Appearance** — the colour scheme, toggled quickly with the ◐ button in the topbar.
+
+## Where the files are
+
+| File | What it holds |
+| --- | --- |
+| \`~/.beecode/config.json\` | settings, \`mcpServers\`, feature flags |
+| \`~/.beecode/policy.json\` | the permission policy |
+| \`~/.beecode/skills/\` | your skills |
+
+A model key can also come from the environment, which keeps it out of the config file.
+`,
+  },
+  {
+    id: 'troubleshooting',
+    title: 'When something goes wrong',
+    category: 'Reference',
+    summary: 'What the status dot means, and where to look next.',
+    keywords: ['error', 'problem', 'debug', 'logs', 'service', 'stuck', 'status'],
+    body: `
+## Start with the status dot
+
+The dot in the topbar reports the agent service. Grey means the service is not answering —
+no request will complete until it does. Everything else on screen depends on it.
+
+## Common causes
+
+- **No workspace folder.** The setup gate covers the column and nothing else can start
+  until a folder is chosen. That is the gate, not a failure.
+- **A refused action.** The Activity panel shows what was denied and by which rule; the
+  policy in **Settings → Permissions** is where the rule changes.
+- **An MCP server that will not start.** Settings → MCP & skills shows the start failure
+  with the reason instead of hiding the server.
+- **A stale page or a blank tab.** Close the tab and reopen it; the tabs are a view onto
+  the service, not the state itself.
+
+## Developer mode
+
+With developer mode on, \`Ctrl+Shift+I\` opens the developer tools — the quickest way to
+read a renderer error. Service errors land in the log next to the bundles.
+`,
+  },
+  {
+    id: 'help-mcp',
+    title: 'Help as an MCP server',
+    category: 'Reference',
+    summary: 'The same topics this tab shows, served to any MCP client over stdio.',
+    keywords: ['help', 'mcp', 'server', 'stdio', 'tool', 'help_search', 'help_read', 'resource'],
+    body: `
+This manual has a second face. \`dist/help-mcp.js\` is a small MCP server that serves the
+very same catalogue over stdio, so an agent — beeCode itself, or any other MCP client —
+can ask instead of guessing.
+
+## The tools it offers
+
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| \`help_topics\` | \`category\` (optional) | Every topic as id, title, category and summary |
+| \`help_search\` | \`query\`, \`limit\` (optional) | Ranked matches with the line that matched |
+| \`help_read\` | \`id\` | The full Markdown body of one topic |
+
+Each topic is also published as an MCP resource at \`beecode-help://<id>\`, readable with
+\`resources/read\`.
+
+## Register it in beeCode
+
+Add it to \`mcpServers\` in \`~/.beecode/config.json\`:
+
+\`\`\`json
+{
+  "mcpServers": {
+    "help": {
+      "enabled": true,
+      "transport": "stdio",
+      "command": "node",
+      "args": ["D:/path/to/beecode/dist/help-mcp.js"]
+    }
+  }
+}
+\`\`\`
+
+The agent then sees \`mcp__help__help_search\`, \`mcp__help__help_read\` and
+\`mcp__help__help_topics\` beside its built-in tools.
+
+## Register it anywhere else
+
+Any MCP client takes the same command. Because the server is one bundled file with Node
+builtins only, it starts without installing anything:
+
+\`\`\`
+node dist/help-mcp.js
+\`\`\`
+
+## Related
+
+- *MCP servers* — how beeCode treats every MCP server.
+- *The built-in tools* — what the agent can do without any of this.
+`,
+  },
+];
+
+/**
+ * The catalogue with each body trimmed: the template literals above open and close on a
+ * newline so the source stays readable, and neither surface wants that blank line.
+ */
+export const HELP_TOPICS: HelpTopic[] = CATALOGUE.map((topic) => ({
+  ...topic,
+  body: topic.body.replace(/^\n+/, '').trimEnd(),
+}));
+
+/** The topic with this id, or undefined. */
+export function findHelpTopic(id: string): HelpTopic | undefined {
+  return HELP_TOPICS.find((topic) => topic.id === id);
+}

@@ -27,6 +27,16 @@ const targets = [
   { ...common, entryPoints: [resolve(root, 'src/preload/preload.ts')], outfile: resolve(out, 'preload.js'), platform: 'node', format: 'cjs' },
   { ...common, entryPoints: [resolve(root, 'src/service/index.ts')], outfile: resolve(out, 'service.js'), platform: 'node', format: 'cjs' },
   {
+    // The help MCP server is its own process, spawned by whichever client wants the manual.
+    // No Electron, no runtime dependencies: one file beside the bundles.
+    ...common,
+    entryPoints: [resolve(root, 'src/helpmcp/server.ts')],
+    outfile: resolve(out, 'help-mcp.js'),
+    platform: 'node',
+    format: 'cjs',
+    external: [],
+  },
+  {
     // The two helpers a *host* needs, as plain ESM: publish the slate CSP, validate the
     // post. Neither imports Electron, so this bundle also runs under a bare Node server.
     ...common,

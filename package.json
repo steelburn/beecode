@@ -22,6 +22,7 @@
     "start": "npm run build && electron .",
     "service": "node dist/service.js --transport=stdio",
     "service:http": "node dist/service.js --transport=http",
+    "help:mcp": "node dist/help-mcp.js",
     "test": "node scripts/test.mjs",
     "test:changed": "node scripts/test.mjs service policy controller",
     "check": "npm run typecheck && npm run styles && npm test && npm run build && npm run smoke",

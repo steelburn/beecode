@@ -8,6 +8,18 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Added
+
+- **A help system, in the app and over MCP.** The manual is one catalogue
+  (`src/shared/helpTopics.ts`, 18 topics across four categories) read by two surfaces: a
+  **Help** tab in the main area — the topbar `?`, `Ctrl+Shift+H`, searchable, remembered
+  across restarts like the gallery — and a **Help MCP server** (`dist/help-mcp.js`) that
+  serves the same topics to any MCP client as `help_topics`, `help_search` and `help_read`
+  plus one `beecode-help://<id>` resource per topic. Without a second place to edit, the
+  tab cannot drift from what an agent is told. `npm run help:mcp` runs the server; the
+  Electron smoke gate opens the tab, filters it and closes it again
+  (`src/renderer/helpPanel.ts`, `src/helpmcp/server.ts`, `docs/help.md`).
+
 ### Fixed
 
 - **The Memory panel's notes folder opens.** "Show the notes folder" answered

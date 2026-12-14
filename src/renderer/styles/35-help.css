@@ -1,0 +1,211 @@
+/* 35-help.css — layer: components
+   The Help tab: the topic list on the left, the article on the right.
+
+   Last in the components layer, after 32-motion, on purpose: it declares no transition and
+   no animation of its own, so every reduced-motion guarantee above it still holds.
+*/
+
+/* ------------------------------------------------------------------ the card */
+
+.help-card {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-height: 0;
+  padding: var(--space-6);
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-6);
+}
+
+.help-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-6);
+}
+
+.help-heading h2 {
+  margin: 0;
+  font-size: var(--font-size-17);
+  color: var(--text);
+}
+
+.help-sub {
+  margin: var(--space-2) 0 0;
+  max-width: 68ch;
+  font-size: var(--font-size-12);
+  color: var(--text-dim);
+}
+
+/* ----------------------------------------------------------------- search */
+
+.help-search-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.help-search {
+  flex: 0 1 320px;
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  font: inherit;
+  color: var(--text);
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-3);
+}
+
+.help-search:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.help-count {
+  font-size: var(--font-size-12);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- columns */
+
+.help-columns {
+  display: grid;
+  grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
+  gap: var(--space-6);
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+/* ------------------------------------------------------------- topic list */
+
+.help-topics {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: var(--space-2);
+  border-right: 1px solid var(--line-soft);
+}
+
+.help-category {
+  margin-top: var(--space-5);
+  font-size: var(--font-size-12);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.help-category:first-child {
+  margin-top: 0;
+}
+
+.help-topic {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-3);
+  cursor: pointer;
+}
+
+.help-topic:hover {
+  background: var(--bg-hover);
+}
+
+.help-topic.active {
+  background: var(--bg-active);
+  border-color: var(--line);
+  color: var(--accent);
+}
+
+.help-topic-title {
+  font-size: var(--font-size-13);
+  font-weight: 600;
+}
+
+.help-topic-summary {
+  font-size: var(--font-size-12);
+  color: var(--text-dim);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.help-empty {
+  margin: var(--space-4) 0;
+  font-size: var(--font-size-12);
+  color: var(--text-dim);
+}
+
+/* ---------------------------------------------------------------- article */
+
+.help-article {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: var(--space-2);
+}
+
+.help-article-head h3 {
+  margin: 0;
+  font-size: var(--font-size-15);
+  color: var(--text);
+}
+
+.help-article-meta {
+  margin: var(--space-2) 0 var(--space-5);
+  font-size: var(--font-size-12);
+  color: var(--text-dim);
+}
+
+.help-body {
+  max-width: 78ch;
+  font-size: var(--font-size-13);
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.help-body table {
+  border-collapse: collapse;
+  margin: var(--space-4) 0;
+  font-size: var(--font-size-12);
+}
+
+.help-body th,
+.help-body td {
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--line-soft);
+  text-align: left;
+  vertical-align: top;
+}
+
+.help-body th {
+  background: var(--bg-inset);
+  color: var(--text-dim);
+  font-weight: 600;
+}
+
+.help-body code {
+  font-family: var(--mono);
+  font-size: 0.94em;
+  color: var(--text-code);
+  background: var(--bg-code);
+  border-radius: var(--radius-2);
+  padding: 1px var(--space-2);
+}
+
+.help-body pre code {
+  background: transparent;
+  padding: 0;
+}

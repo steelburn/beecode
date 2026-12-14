@@ -359,6 +359,23 @@ const galleryOk =
       (gallery.installed?.browse?.categories?.h ?? 0) >= 40 &&
       (gallery.installed?.browse?.chips?.h ?? 0) >= 18));
 if (!galleryOk) console.error(`[smoke] gallery tab check failed: ${JSON.stringify(gallery)}`);
+// The Help tab: the top-bar ? opens the manual, the topic list and an article paint, the
+// search box filters the list and the same button takes the tab away again. The topics come
+// from src/shared/helpTopics.ts — the catalogue the Help MCP server also serves — so a
+// broken catalogue or a broken panel shows up here instead of as an empty tab.
+const help = report.dom?.help ?? {};
+const helpOk =
+  help.button === true &&
+  help.card === true &&
+  help.topics >= 10 &&
+  help.categories >= 3 &&
+  typeof help.article === 'string' &&
+  help.article.length > 0 &&
+  help.body > 200 &&
+  help.filtered >= 1 &&
+  help.filtered < help.topics &&
+  help.closed === true;
+if (!helpOk) console.error(`[smoke] help tab check failed: ${JSON.stringify(help)}`);
 // The card's second tab answers "what is already installed": the Installed pane lists the MCP
 // servers and skills the service reports, and going back to Browse restores the catalog.
 const installedView = gallery.installed ?? {};
@@ -842,6 +859,7 @@ const ok =
   knowledgeOk &&
   mainAreaOk &&
   galleryOk &&
+  helpOk &&
   galleryFillOk &&
   galleryCleanOk &&
   installedOk &&

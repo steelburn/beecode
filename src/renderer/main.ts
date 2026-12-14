@@ -12,6 +12,7 @@ import {
   type GalleryCardCallbacks,
   type GalleryListQuery,
 } from './galleryPanel';
+import { renderHelpCard } from './helpPanel';
 import {
   closeWhatsNew,
   isWhatsNewOpen,
@@ -75,8 +76,9 @@ import type { SlateDiff } from '../shared/slateDiff';
 import { slateDocFromPath, slateExportName } from './slateDoc';
 import { copyText } from './clipboard';
 import type { DocTab } from './docTabs';
-import { GALLERY_TAB, activeDoc, SLATE_TAB } from './docTabs';
+import { GALLERY_TAB, HELP_TAB, activeDoc, SLATE_TAB } from './docTabs';
 import { readGalleryOpen, readGalleryReturn, writeGalleryOpen, writeGalleryReturn } from './galleryTab';
+import { readHelpOpen, readHelpReturn, writeHelpOpen, writeHelpReturn } from './helpTab';
 import { docLiveHoldsLive, fileDocLiveTarget, slateDocLiveTarget } from './slateDocLive';
 import type { SlateLiveState } from '../shared/slateSandbox';
 import { initColumns } from './columns';
@@ -465,6 +467,7 @@ const els = {
   settingsNav: document.getElementById('settings-nav') as HTMLElement,
   settingsBody: document.getElementById('settings-body') as HTMLElement,
   openGallery: document.getElementById('open-gallery') as HTMLButtonElement,
+  openHelp: document.getElementById('open-help') as HTMLButtonElement,
   openSettings: document.getElementById('open-settings') as HTMLButtonElement,
   closeSettings: document.getElementById('close-settings') as HTMLButtonElement,
   drawer: document.getElementById('drawer') as HTMLElement,
@@ -488,6 +491,7 @@ let split: Split | undefined;
 let browserShown = false;
 // Read from storage at load: the tab is a layout choice and outlives the window.
 let galleryShown = readGalleryOpen();
+let helpShown = readHelpOpen();
 /** The dock mode to restore when the user leaves the browser tab. */
 let dockModeBeforeTab: DockMode = 'normal';
 
@@ -531,10 +535,13 @@ function bindTheme(): void {
 async function boot(): Promise<void> {
   // A gallery tab the user left open comes back with the window, the tab strip and the topbar
   // switch included; the chat stays the landing view unless the gallery was the tab on screen.
+  // The Help tab is restored the same way, and its own switch is painted with the gallery's.
   if (galleryShown && readGalleryReturn()) state.docs = activateTab(state.docs, GALLERY_TAB);
+  if (helpShown && readHelpReturn()) state.docs = activateTab(state.docs, HELP_TAB);
   paintTheme();
   bindUi();
   paintGalleryToggle();
+  paintHelpToggle();
   bindTheme();
   // A parked chip is a workspace switch, so the dock needs the renderer’s own switch path:
   // without it the chip aims a tab at a workspace that never comes on screen.
@@ -553,6 +560,9 @@ async function boot(): Promise<void> {
       renderGallery: (host: HTMLElement) => {
         // The tab instance never offers to open itself.
         host.append(renderGalleryCard({ ...galleryCallbacks, openGallery: undefined }));
+      },
+      renderHelp: (host: HTMLElement) => {
+        host.append(renderHelpCard({ close: closeHelpTab }));
       },
       openSlate: (id, version) => void openSlate(id, version),
       diffSlate,
@@ -595,6 +605,7 @@ async function boot(): Promise<void> {
       openSlateLiveExternal: () => api.slateLive.external(),
       close: closeDocTab,
       closeGallery: closeGalleryTab,
+      closeHelp: closeHelpTab,
       setView: setDocTabView,
       copyDoc: (path) => void copyDocToClipboard(path),
       downloadDoc: (path) => void saveDocAs(path),
@@ -991,6 +1002,7 @@ function bindUi(): void {
   }
 
   els.openGallery.addEventListener('click', () => toggleGalleryTab());
+  els.openHelp.addEventListener('click', () => toggleHelpTab());
   els.openSettings.addEventListener('click', () => setSettingsOpen(!state.settings.open));
   els.closeSettings.addEventListener('click', () => setSettingsOpen(false));
   // The backdrop is the dialog element itself, so only a click outside the card closes it.
@@ -1049,6 +1061,10 @@ function bindUi(): void {
       // The browser's own shortcut, next to the terminal's Ctrl+`.
       event.preventDefault();
       openBrowser();
+    } else if (event.shiftKey && event.key.toLowerCase() === 'h') {
+      // Help is a tab, so its shortcut sits beside the gallery's.
+      event.preventDefault();
+      toggleHelpTab();
     }
   });
 }
@@ -2954,6 +2970,40 @@ function paintGalleryToggle(): void {
   els.openGallery.setAttribute('aria-pressed', String(galleryShown));
 }
 
+/** Show the manual in the main area: the help is a tab, exactly like the gallery. */
+function openHelpTab(): void {
+  helpShown = true;
+  writeHelpOpen(true);
+  if (state.settings.open) setSettingsOpen(false);
+  activateMainTab(HELP_TAB);
+  paintHelpToggle();
+}
+
+/** Take the Help tab away again, landing on the chat when it was the tab on screen. */
+function closeHelpTab(): void {
+  if (!helpShown) return;
+  helpShown = false;
+  writeHelpOpen(false);
+  if (state.docs.active === HELP_TAB) activateMainTab(CHAT_TAB);
+  else renderMainArea();
+  paintHelpToggle();
+}
+
+/**
+ * The `?` in the topbar and Ctrl+Shift+H are the help's switch, not its opener: pressed again
+ * while the help is on screen they take the tab away, the same way the ✕ in the tab does.
+ */
+function toggleHelpTab(): void {
+  if (helpShown && state.docs.active === HELP_TAB) closeHelpTab();
+  else openHelpTab();
+}
+
+/** The switch shows its state: the button reads as on while the Help tab exists. */
+function paintHelpToggle(): void {
+  els.openHelp.classList.toggle('on', helpShown);
+  els.openHelp.setAttribute('aria-pressed', String(helpShown));
+}
+
 function renderPanels(): void {
   const callbacks = {
     savePolicy,
@@ -3948,6 +3998,7 @@ function renderMainArea(): void {
   mainArea?.render(state.docs, {
     browserVisible: browserShown,
     galleryVisible: galleryShown,
+    helpVisible: helpShown,
     slates: state.slates,
     error: state.slateError,
     live: liveSlateList(state.liveSlates),
@@ -3971,10 +4022,13 @@ function renderMainArea(): void {
 function activateMainTab(id: string): void {
   const previous = state.docs.active;
   state.docs = activateTab(state.docs, id);
-  // Remember where the window was left, so the gallery comes back on the tab it was on. Only
-  // the stable tabs write here: a document or a dock page cannot be replayed from storage.
+  // Remember where the window was left, so the gallery and the help come back on the tab they
+  // were on. Only the stable tabs write here: a document or a dock page cannot be replayed
+  // from storage.
   if (id === GALLERY_TAB) writeGalleryReturn(true);
   else if (id === CHAT_TAB) writeGalleryReturn(false);
+  if (id === HELP_TAB) writeHelpReturn(true);
+  else if (id === CHAT_TAB) writeHelpReturn(false);
   if (dock && previous !== state.docs.active) {
     if (state.docs.active === BROWSER_TAB) {
       dockModeBeforeTab = dock.currentMode();

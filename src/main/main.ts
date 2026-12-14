@@ -1591,6 +1591,42 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             note: noteText.slice(0, 120),
           };
         })(),
+        // The help is a tab as well: the top bar's ? opens the manual, the topic list, the
+        // article and the search box paint, and the same button takes the tab away again.
+        help: await (async () => {
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const button = document.getElementById('open-help');
+          if (!button) return { button: false };
+          button.click();
+          await sleep(400);
+          const card = document.querySelector('.help-card');
+          const search = document.querySelector('.help-search');
+          let filtered = 0;
+          if (search) {
+            search.value = 'approval';
+            search.dispatchEvent(new Event('input', { bubbles: true }));
+            await sleep(200);
+            filtered = document.querySelectorAll('.help-topic').length;
+            search.value = '';
+            search.dispatchEvent(new Event('input', { bubbles: true }));
+            await sleep(200);
+          }
+          const heading = document.querySelector('.help-article h3');
+          const article = document.querySelector('.help-body');
+          const out = {
+            button: true,
+            card: Boolean(card),
+            topics: document.querySelectorAll('.help-topic').length,
+            categories: document.querySelectorAll('.help-category').length,
+            article: heading ? heading.textContent || '' : '',
+            body: article ? (article.textContent || '').length : 0,
+            filtered: filtered,
+          };
+          button.click();
+          await sleep(400);
+          out.closed = !document.querySelector('.help-card');
+          return out;
+        })().catch((err) => ({ error: String(err) })),
         // subfolder, browse it, detach it — the read-only chain driven from the panel.
         knowledge: await (async () => {
           const shelf = ${JSON.stringify(smokeShelf)};
