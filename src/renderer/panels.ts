@@ -309,9 +309,15 @@ export function renderPermissions(
     return;
   }
 
+  // The draft the next edit starts from is the last one *this panel wrote*, not the policy it
+  // was drawn with: the save round-trip re-renders the panel, and two ticks inside that window
+  // used to race, the second overwriting the first and the box the user just ticked flipping
+  // back on its own.
+  let pendingPolicy = policy;
   const update = (mutate: (draft: PolicyDocument) => void) => {
-    const draft: PolicyDocument = JSON.parse(JSON.stringify(policy)) as PolicyDocument;
+    const draft: PolicyDocument = JSON.parse(JSON.stringify(pendingPolicy)) as PolicyDocument;
     mutate(draft);
+    pendingPolicy = draft;
     void cb.savePolicy(draft);
   };
 
@@ -339,7 +345,15 @@ export function renderPermissions(
       class: 'sub',
       text: 'Apps that are not on this list are never opened or touched. For each app, tick only the things you are comfortable with beeCode doing.',
     }),
-    ...policy.allowedApps.map((rule) => renderAppRule(rule, update)),
+    // Drawn in a stable, alphabetical order instead of storage order: the policy array may
+    // come back in any order, and a list that reshuffles while the user is ticking
+    // permissions makes the row they just touched impossible to find again.
+    ...[...policy.allowedApps]
+      .sort(
+        (a, b) =>
+          a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id),
+      )
+      .map((rule) => renderAppRule(rule, update)),
     renderAddApp(update, cb),
   );
   host.append(appsCard);

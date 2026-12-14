@@ -1908,6 +1908,18 @@ function populateModels(): void {
   void loadModelCatalog(true);
 }
 
+/**
+ * Repaint everything that reads the model configuration after it was replaced.
+ *
+ * Saving a model is not the same as showing it: the top-bar picker is built from config, so
+ * without a repaint the app keeps offering the model it had before — which is exactly what
+ * a first run that ends in the setup wizard used to look like.
+ */
+function adoptModelChange(): void {
+  populateModels();
+  renderPanels();
+}
+
 function paintModelOptions(groups: ModelGroup[]): void {
   clear(els.modelSelect);
   if (!groups.length) {
@@ -2384,6 +2396,27 @@ function buildEntryActions(actions: TranscriptAction[]): HTMLElement {
 }
 
 /**
+ * Send the "continue" a stopped turn needs, without going through the composer.
+ *
+ * The step-limit note only exists because a turn ran out of steps; the user raising the
+ * limit has already said yes to the rest of the work, so the resume prompt is sent for them.
+ * A running turn is never interrupted — the resume is queued behind it instead.
+ */
+async function resumeStoppedTurn(): Promise<void> {
+  const session = state.current;
+  if (!session) return;
+  try {
+    await api.invoke('session.prompt', {
+      sessionId: session.id,
+      text: 'continue',
+      delivery: sessionBusy() ? 'queue' : 'auto',
+    });
+  } catch (error) {
+    setHint(`Could not continue the turn: ${(error as Error).message}`);
+  }
+}
+
+/**
  * Save the higher step limit through the same `config.set` path the Settings panel uses,
  * so the next turn of every session picks it up and the panel shows the new value.
  */
@@ -2402,11 +2435,14 @@ async function applyStepLimit(
     row.append(
       h('span', {
         class: 'note',
-        text: `Step limit raised to ${state.config.agent.maxSteps} — send “continue” to resume.`,
+        text: `Step limit raised to ${state.config.agent.maxSteps} — continuing.`,
       }),
     );
     if (state.settings.open) renderPanels();
     setHint(`agent.maxSteps raised to ${state.config.agent.maxSteps}`);
+    // Raising the limit was the only thing standing between the stopped turn and the rest of
+    // the work, so finish the job here instead of asking for the same "continue" by hand.
+    await resumeStoppedTurn();
   } catch (error) {
     button.disabled = false;
     button.textContent = label;
@@ -3237,14 +3273,23 @@ function openSetupWizard(): { close(): void } {
       if (choice.kind === 'signin') {
         if (!choice.email.trim()) return 'Enter the e-mail the account is under.';
         if (!choice.password) return 'Enter the password for that account.';
+        // The portal is off by default, and a sync against a portal that is off is a no-op:
+        // signing in without switching it on (and without the address to sign in to) is how
+        // setup used to end with a valid account and no model at all. Saving first also means
+        // the next launch syncs by itself.
+        const origin = choice.origin.trim() || config.portal?.origin?.trim() || 'https://enter.ne1.dev';
+        state.config = await api.saveConfig({
+          ...config,
+          portal: { ...config.portal, enabled: true, origin, email: choice.email.trim() },
+        });
         const status = await api.invoke('portal.sync', {
-          origin: choice.origin.trim(),
+          origin,
           email: choice.email.trim(),
           password: choice.password,
         });
         state.config = await api.invoke('config.get', {});
+        adoptModelChange();
         if (status.error) return `portal: ${status.error}`;
-        renderPanels();
         return undefined;
       }
       const problem = manualModelProblem(choice);
@@ -3253,7 +3298,7 @@ function openSetupWizard(): { close(): void } {
       // The samples the app ships with are dropped here: setup leaves exactly the model the user
       // configured, so Settings does not keep offering endpoints nobody chose.
       state.config = await api.saveConfig({ ...config, defaultModelId: preset.id, models: [preset] });
-      renderPanels();
+      adoptModelChange();
       return undefined;
     },
     saveMode: async (mode) => {

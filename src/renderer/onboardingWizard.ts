@@ -305,13 +305,19 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
     };
 
     if (model.path === 'signin') {
-      const origin = model.origin || deps.portalOrigin();
+      // Read live, never captured when the page was drawn: an end point typed here is the
+      // one the sign-in has to use, and the button has to notice the edit as well.
+      const endPoint = (): string => model.origin.trim() || deps.portalOrigin();
+      const ready = (): boolean => Boolean(endPoint() && model.email.trim() && model.password);
+      let refreshGo: () => void = () => {};
       wrap.append(
-        textField('End point', origin, 'https://enter.ne1.dev', 'text', (next) => {
+        textField('End point', model.origin || deps.portalOrigin(), 'https://enter.ne1.dev', 'text', (next) => {
           model.origin = next;
+          refreshGo();
         }),
         textField('Account e-mail', model.email, 'you@example.com', 'email', (next) => {
           model.email = next;
+          refreshGo();
         }),
         textField(
           'Password',
@@ -320,21 +326,24 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
           'password',
           (next) => {
             model.password = next;
+            refreshGo();
           },
           'Write-only: the password goes to secrets.json and is never written to config.json.',
         ),
       );
-      const filled = Boolean(origin.trim() && model.email.trim() && model.password);
       const go = h('button', {
         class: 'btn primary small onboarding-action',
         type: 'button',
         text: draft.busy ? 'Signing in…' : 'Sign in',
       }) as HTMLButtonElement;
-      go.disabled = draft.busy || !filled;
+      refreshGo = () => {
+        go.disabled = draft.busy || !ready();
+      };
+      refreshGo();
       go.addEventListener('click', () => {
         submit({
           kind: 'signin',
-          origin: origin.trim() || deps.portalOrigin(),
+          origin: endPoint(),
           email: model.email.trim(),
           password: model.password,
         });

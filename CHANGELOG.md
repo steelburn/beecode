@@ -10,6 +10,29 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **Editing a permission no longer shuffles the app list.** The *Apps beeCode may use* card drew
+  the rules in whatever order the policy array happened to hold, and every tick re-ran the whole
+  panel, so the row the user had just touched could jump somewhere else in the list. The card now
+  draws a stable alphabetical order of the rules (storage order is untouched), and a draft the
+  panel is editing is chained to the draft it just wrote instead of to the policy it was drawn
+  with, so two ticks inside one save round-trip no longer overwrite each other and flip a box back.
+- **Signing in to the LLM portal from the first-run wizard connects it.** The portal ships
+  switched off, and a sync against a portal that is off is a no-op — the wizard called
+  `portal.sync` without ever turning it on, so it could report success while nothing had been
+  configured. Setup now saves `enabled`, the end point and the account first (which also makes the
+  next launch sync by itself) and adopts the config the sync returns. The end point field is read
+  at submit time, so a host typed on that page is the host that is signed in to, and the *Sign in*
+  button re-checks its own state as the fields change.
+- **The model chosen in the wizard is the model the app shows.** Saving a model is not the same as
+  showing it: the top-bar picker is built from config and the wizard only re-rendered the panels,
+  so a first run ended with the picker still offering the model (or the absence of one) from before
+  the wizard. Both wizard paths — sign-in and provider/key — now repaint the picker and probe the
+  catalogue through one `adoptModelChange()`, the same pair Settings uses.
+- **Raising the step limit continues the stopped turn straight away.** The note's button used to
+  raise `agent.maxSteps` and then ask the user to send *continue* themselves. It now sends the
+  resume prompt itself once the new limit is in config, queueing it behind a turn that somehow is
+  still running, and says *continuing* instead of *send "continue" to resume*.
+
 - **The README screenshots are taken through the debugger instead of `capturePage`.** A
   `capturePage` on a window whose DOM changed a moment earlier hands back the frame painted
   *before* that change: the two settings sections came out byte-identical, so did the two wizard
