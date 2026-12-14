@@ -23,6 +23,16 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **`npm run docs:screenshots` captures the wizard's last two pages too.** The README
+  shows the permissions page and the summary page, but those two files came from a hand-driven
+  run: the capture script only knew the app window, the dock, settings, the terminal and the
+  side column, so regenerating the screenshots silently left the pair behind and the README
+  drifted from the UI. The capture now opens setup the way a user does — Settings → **Run setup
+  again** — walks to the permissions page, and records it and the summary page, asserting that
+  four modes and three summary rows are on screen and reporting them as
+  `wizard.permissions.choices` / `wizard.ready.rows` so a page that stops rendering fails the
+  capture instead of shipping quietly.
+
 - **A first-run wizard asks for the three decisions the app cannot make alone: the workspace,
   the model, and the mode sessions start in.** It opens once, on the first start that is not the
   offline smoke gate, and walks five pages — welcome, folder, model (sign in, or a provider

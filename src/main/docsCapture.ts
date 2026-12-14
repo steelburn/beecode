@@ -695,6 +695,128 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
       `document.getElementById('app')?.classList.contains('panel-hidden') ? 0 : 1`,
       (n) => n > 0,
     );
+    // Last of all, the first-run wizard's two decision pages. Setup is opened the way a user
+    // opens it — Settings → "Run setup again" — and every page reads live state, so these shots
+    // record this profile's own workspace, model and mode instead of a fixture. A workspace or
+    // model that is not set up leaves Continue disabled; the report then says so rather than
+    // quietly shipping a page the README does not describe.
+    const wizardEval = async <T>(script: string, fallback: T): Promise<T> =>
+      (await opts.window.webContents.executeJavaScript(script).catch(() => fallback)) as T;
+
+    await wizardEval(
+      `(() => { const el = document.getElementById('open-settings'); if (!el) return false; el.click(); return true; })()`,
+      false,
+    );
+    const settingsForWizard = await poll(
+      `(() => { const m = document.getElementById('settings-modal'); return m && !m.hidden ? 1 : 0; })()`,
+      (n) => n > 0,
+    );
+    if (!settingsForWizard) errors.push('settings did not open for the setup card');
+
+    const findRerun = `(() => {
+      const btn = [...document.querySelectorAll('#settings-body button, #settings-modal button')]
+        .find((b) => (b.textContent || '').trim() === 'Run setup again');
+      if (!btn) return 0;
+      btn.click();
+      return 1;
+    })()`;
+    // The card sits in one settings section; a profile that opened on another one has to walk
+    // the navigation before the button exists in the DOM.
+    let rerun = 0;
+    const sectionCount = await wizardEval(`document.querySelectorAll('.modal-nav-item').length`, 0);
+    for (let index = 0; index < Math.max(1, sectionCount) && !rerun; index += 1) {
+      rerun = await wizardEval(findRerun, 0);
+      if (rerun) break;
+      await wizardEval(
+        `(() => {
+           const item = document.querySelectorAll('.modal-nav-item')[${index}];
+           if (!item) return false;
+           item.click();
+           return true;
+         })()`,
+        false,
+      );
+      await delay(250);
+    }
+    if (!rerun) errors.push('Settings offered no "Run setup again" button');
+
+    const wizardOpen = await poll(
+      `document.querySelectorAll('.onboarding-steps .onboarding-step').length`,
+      (n) => n >= 5,
+    );
+    if (!wizardOpen) errors.push('the setup wizard did not open from Settings');
+
+    const currentStep = async (): Promise<string> =>
+      await wizardEval(
+        `(() => {
+           const el = document.querySelector('.onboarding-step.current');
+           return el ? (el.textContent || '').trim() : '';
+         })()`,
+        '',
+      );
+    const clickNext = async (): Promise<boolean> =>
+      await wizardEval(
+        `(() => {
+           const current = document.querySelector('.onboarding-step.current');
+           const root = current ? current.closest('.modal-backdrop') : null;
+           if (!root) return false;
+           const btn = [...root.querySelectorAll('button')]
+             .find((b) => /^(Continue|Start)$/.test((b.textContent || '').trim()));
+           if (!btn || btn.disabled) return false;
+           btn.click();
+           return true;
+         })()`,
+        false,
+      );
+
+    // Welcome → workspace → model → permissions, one click per page.
+    for (let guard = 0; guard < 4 && !(await currentStep()).startsWith('4.'); guard += 1) {
+      if (!(await clickNext())) break;
+      await delay(350);
+    }
+    if (!(await currentStep()).startsWith('4.')) {
+      errors.push('the wizard did not reach the permissions page — is a workspace and a model set up?');
+    }
+    surfaces['wizard.permissions.choices'] = await wizardEval(
+      `document.querySelectorAll('.modal-backdrop input[name="onboarding-mode"]').length`,
+      0,
+    );
+    if (surfaces['wizard.permissions.choices'] !== 4) {
+      errors.push(
+        `the permissions page rendered ${surfaces['wizard.permissions.choices']} modes, expected 4`,
+      );
+    }
+    await shoot('setup-permissions.png');
+
+    // Continue keeps the mode the page already shows, so the capture changes nothing, and lands
+    // on the page that repeats the three decisions back.
+    if (await clickNext()) await delay(400);
+    if (!(await currentStep()).startsWith('5.')) errors.push('the wizard did not reach the ready page');
+    surfaces['wizard.ready.rows'] = await wizardEval(
+      `document.querySelectorAll('.modal-backdrop .onboarding-summary dt').length`,
+      0,
+    );
+    if (surfaces['wizard.ready.rows'] < 3) {
+      errors.push('the ready page did not repeat all three decisions');
+    }
+    await shoot('setup-ready.png');
+
+    // Escape is the wizard's own "Do this later", and a capture run's onboarding store is quiet,
+    // so neither the wizard nor the settings dialog leaves a mark on the profile.
+    await wizardEval(
+      `(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true; })()`,
+      false,
+    );
+    await poll(
+      `document.querySelectorAll('.onboarding-steps .onboarding-step').length`,
+      (n) => n === 0,
+    );
+    await wizardEval(
+      `(() => { const el = document.getElementById('close-settings'); if (!el) return false; el.click(); return true; })()`,
+      false,
+    );
+    await poll(`(() => { const m = document.getElementById('settings-modal'); return m && !m.hidden ? 1 : 0; })()`, (n) => n === 0);
+
   } finally {
     server.close();
   }
