@@ -239,6 +239,7 @@ export class BrowserHost {
       title: tab.title,
       loading: tab.loading,
       active: tab.id === activeId,
+      ...(tab.sessionId ? { sessionId: tab.sessionId } : {}),
     };
   }
 

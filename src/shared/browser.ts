@@ -166,6 +166,12 @@ export interface BrowserTabInfo {
   loading: boolean;
   /** True for the tab the agent is currently driving. */
   active: boolean;
+  /**
+   * The chat session whose run opened the tab. Absent for a page the user opened by hand,
+   * which belongs to the workspace rather than to a conversation — and so is unmarked in
+   * the rail.
+   */
+  sessionId?: string;
 }
 
 /**

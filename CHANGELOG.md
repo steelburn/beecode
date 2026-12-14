@@ -18,6 +18,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   when a slate is created or removed, so it follows the gallery without a refetch. A session
   with no slates has no marker at all.
 
+- **A session in the rail also shows that it has a browser tab.** The row carries the same
+  kind of badge for the dock: a window glyph with the number of tabs the session opened, so a
+  page the agent left behind is visible in the rail without switching to that session. The
+  tab already recorded the session that opened it (`Tab.sessionId`); `BrowserTabInfo` now
+  publishes it, and the renderer counts it from the dock's own state — including the sets
+  parked in other workspaces — because the tabs live in the main process and never reach
+  `session.list`. A page you opened yourself belongs to the workspace, not to a
+  conversation, so it marks no row.
+
 - **A live slate opens in the user's own browser.** `slate://` is this app's private scheme,
   so no other browser can resolve the page — the live bar now has **open in browser**, and
   the host answers that by serving the same document a second time from a loopback port

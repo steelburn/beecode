@@ -62,6 +62,7 @@ import type {
 import { slateCardVersionLabel, slateRefOf } from './slateRef';
 import { applySlateDelta, clearLiveSlates, liveSlateList, type LiveSlates } from './slateLive';
 import { applyLiveSlates } from './slateGallery';
+import { sameTabCounts, sessionTabCounts } from './sessionMarks';
 import { notify } from './notification';
 import { statusRoute, type StatusLevel } from './status';
 import {
@@ -329,6 +330,11 @@ interface State {
   statuses: Record<string, SessionStatus>;
   /** Sessions that produced output while the user was looking elsewhere. */
   unread: Set<string>;
+  /**
+   * Browser tabs per chat session. The tabs live in the main process, so the count is not
+   * part of the session summary the service answers with — the dock's state carries it.
+   */
+  sessionTabs: Map<string, number>;
   /** Workspace explorer state; the listing itself comes from the service. */
   explorer: ExplorerState;
   /** Main-area tabs: the open documents and the active view switch of each. */
@@ -387,6 +393,7 @@ const state: State = {
   wallet: [],
   statuses: {},
   unread: new Set<string>(),
+  sessionTabs: new Map(),
   explorer: {},
   docs: emptyDocTabs(),
   slates: [],
@@ -667,6 +674,7 @@ async function boot(): Promise<void> {
     if (agentRevealSplits(next.revealedBy, split?.state.on ?? true, arriving)) split?.set(true);
     const reveal = next.visible && browserNeedsTab(split?.state.on ?? false, currentView());
     dock?.render(next);
+    markSessionBrowsers(sessionTabCounts(next));
     if (reveal) activateMainTab(BROWSER_TAB);
     else renderMainArea();
   });
@@ -1307,6 +1315,18 @@ function applySlatePulse(): void {
   for (const node of document.querySelectorAll<HTMLElement>('[data-slate-id]')) {
     node.classList.toggle('slate-new', id !== undefined && node.dataset.slateId === id);
   }
+}
+
+/**
+ * Mark the rail rows of the sessions that have a browser tab open.
+ *
+ * The count comes from the dock, not from `session.list`, so the rail is repainted here the
+ * first time it moves — a page the agent opened, a tab the user closed, a workspace switch.
+ */
+function markSessionBrowsers(counts: Map<string, number>): void {
+  if (sameTabCounts(state.sessionTabs, counts)) return;
+  state.sessionTabs = counts;
+  renderSessions();
 }
 
 /**
@@ -2118,6 +2138,12 @@ const SLATE_GLYPH = {
   nodes: [] as IconNode[],
 };
 
+/** A browser tab: a window with its title bar, the frame the dock opens pages in. */
+const BROWSER_GLYPH = {
+  paths: ['M4 6H20V18H4Z', 'M4 10H20'],
+  nodes: [] as IconNode[],
+};
+
 /** One row of the rail: title, workspace path, live status and its delete button. */
 function sessionItem(session: SessionSummary, depth = 0): HTMLElement {
   // The live status wins over the one the list was loaded with: several sessions can run.
@@ -2126,6 +2152,9 @@ function sessionItem(session: SessionSummary, depth = 0): HTMLElement {
   // A slate lives with the session, so the session is where you look for it: the row marks
   // the sessions that have one, whatever the rail currently has on screen.
   const slates = session.slates ?? 0;
+  // Same idea for the browser: a page stays with the session that opened it, so the row says
+  // which conversation has one — and how many — while the dock may be showing something else.
+  const tabs = state.sessionTabs.get(session.id) ?? 0;
   const item = h(
     'div',
     {
@@ -2136,7 +2165,7 @@ function sessionItem(session: SessionSummary, depth = 0): HTMLElement {
     h('div', { class: 's-title', text: session.parentSessionId ? `↳ ${session.title}` : session.title }),
     // A background session keeps working while another one is on screen; this badge is
     // the only signal in the list that it is still running (and that there is new output).
-    live === 'idle' && !unread && !slates
+    live === 'idle' && !unread && !slates && !tabs
       ? null
       : h(
           'div',
@@ -2153,6 +2182,18 @@ function sessionItem(session: SessionSummary, depth = 0): HTMLElement {
                 },
                 svgIcon(SLATE_GLYPH),
                 h('span', { text: String(slates) }),
+              )
+            : null,
+          tabs
+            ? h(
+                'span',
+                {
+                  class: 's-badge browser',
+                  title: `${tabs} browser tab${tabs === 1 ? '' : 's'} — open the browser to see ${tabs === 1 ? 'it' : 'them'}`,
+                  'aria-label': `${tabs} browser tab${tabs === 1 ? '' : 's'}`,
+                },
+                svgIcon(BROWSER_GLYPH),
+                h('span', { text: String(tabs) }),
               )
             : null,
         ),

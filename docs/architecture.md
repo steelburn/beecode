@@ -171,6 +171,16 @@ running spinner, the unread dot and a **slate badge** — the slate glyph with t
 rail. `markSessionSlates()` in `src/renderer/main.ts` repaints the one row when a slate
 is created or deleted, so the marker stays in step with the gallery without a refetch.
 
+Beside it sits the **browser badge** — the same pill, one glyph over: a window with the count
+of dock tabs that session opened. The tabs live in the main process, so `session.list` cannot
+answer for them the way it answers for slates; `BrowserTabInfo.sessionId` (filled by
+`BrowserHost.tabInfo()` from the tab `createTab()` recorded) is what the renderer reads
+instead, through `sessionTabCounts()` in `src/renderer/sessionMarks.ts`, and it counts the
+sets parked in other workspaces too — a tab belongs to its session whether or not its
+workspace is on screen. A page the user opened by hand carries no session id and marks no row.
+`markSessionBrowsers()` compares the counts before repainting the rail, so the per-navigation
+state pushes cost nothing unless a session actually gained or lost a tab.
+
 ## Files preview and the workspace terminal
 
 Two renderer surfaces reach outside the sandbox in a narrow, explicit way.
