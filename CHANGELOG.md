@@ -6,7 +6,7 @@ Each release groups its entries under **Added**, **Changed** and **Fixed**. An e
 with a bold sentence naming what changed and then explains why it changed, so a release can
 be read without the code. `[Unreleased]` holds work on `main` that has no release yet.
 
-## [Unreleased]
+## [0.2.3] - 2026-12-14
 
 ### Changed
 
