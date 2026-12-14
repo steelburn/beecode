@@ -44,6 +44,20 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   than stored, so linking twice is a no-op and a stale link cannot outlive the note it
   points at.
 
+- **A note about a file comes back when the agent opens that file.** The prompt blocks are
+  a fixed index: once the store outgrew the budget, a note could be dropped from the prompt
+  and never be recalled at the moment it actually mattered. `NoteStore.describe()` now
+  takes the files the turn has touched — `AgentLoop` collects the `path` of every `fs_*`
+  call and passes it along — and attaches up to three notes whose `refs` name one of them,
+  in a 200-char `ATTACHED` block that says the text is data. A note already rendered in the
+  budgeted blocks is never repeated, and `memory.autoAttach` switches the block off. Two
+  config keys that were declared and read by nothing now do what they say:
+  `memory.writeIndexFile` writes the generated `index.md` beside the workspace notes — a
+  sorted table for review and for a git diff, written through a tmp file and rename, never
+  read back and never scanned as a note — and in-repo notes get a `.beecode/.gitignore` of
+  `*`, so an agent's scratch note cannot land in the user's next commit unless
+  `memory.commit` asks for it.
+
 - **MCP servers and skills can be added straight from the chat.** Installing one meant
   leaving the conversation for Settings → MCP & Skills and filling in a wizard, so asking the
   agent for a tool it did not have yet ended in a manual detour. Two mutating agent tools now

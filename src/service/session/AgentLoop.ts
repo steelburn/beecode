@@ -101,7 +101,7 @@ export interface AgentLoopDeps {
   promoteSlates: (session: SessionState, text: string) => Promise<{ refs: SlateRef[]; text: string }>;
   log: Logger;
   /** Whatever store is active — legacy JSON or NoteStore — rendered as prompt text. */
-  memory: { describe(cwd: string): Promise<string> };
+    memory: { describe(cwd: string, active?: string[]): Promise<string> };
   /** Permission policy rendered for the system prompt. */
   describePolicy: () => string;
   listAgents: () => import('../../shared/protocol').AgentInfo[];
@@ -194,6 +194,9 @@ export class AgentLoop {
       ...(images.length ? { images } : {}),
     });
     this.setStatus(session, 'thinking');
+    // §4.4: Block C is a *pull* — a note attaches only after this turn touches a file its
+    // refs name, so the set has to live across the steps of one turn.
+    const touched = new Set<string>();
 
     try {
       for (let step = 0; step < maxSteps; step += 1) {
@@ -217,7 +220,7 @@ export class AgentLoop {
           allowedApps: this.deps.describePolicy(),
           agentName: 'beeCode',
           subagents: this.deps.listAgents(),
-          memory: await this.deps.memory.describe(session.cwd),
+            memory: await this.deps.memory.describe(session.cwd, [...touched]),
           skills: await this.deps.listSkills(session.cwd),
           mcp: this.deps.describeMcp(),
           knowledge: this.deps.describeKnowledge(),
@@ -272,6 +275,8 @@ export class AgentLoop {
         for (const call of calls) {
           if (session.abort.signal.aborted) break;
           executed.add(call.id);
+          // §4.4: the files this turn touches are what Block C matches note refs against.
+          if (typeof call.args.path === 'string') touched.add(call.args.path);
           try {
             const outcome = await this.executeTool(session, call, tools);
             if (outcome.images?.length) images.push(...outcome.images);

@@ -85,6 +85,14 @@ export interface NoteOptions {
   maxNotes?: { workspace: number; user: number };
   /** Char budget for the two prompt blocks together (§4.3, §10 `indexBudget`). */
   indexBudget?: number;
+  /** Files this turn has already touched — notes whose refs match attach as Block C (§4.4). */
+  active?: string[];
+  /** Gate for Block C (§10 `autoAttach`). On unless explicitly false. */
+  autoAttach?: boolean;
+  /** Write the human-facing `index.md` beside the workspace notes (§4.2, §10). */
+  writeIndexFile?: boolean;
+  /** In-repo mode: let git see the notes instead of ignoring `.beecode/` (§2, §10). */
+  commit?: boolean;
 }
 
 interface CacheEntry {
@@ -116,6 +124,12 @@ const MAX_LINE = 120;
 /** Refuse to read a note so large that reading it to quarantine it would hurt. */
 const MAX_FILE_BYTES = 512 * 1024;
 
+/** Block C: ref attachment (§4.4). Its own budget — it never eats into `indexBudget`. */
+const BUDGET_ATTACH = 200;
+const MAX_ATTACHED = 3;
+/** The generated index file (§4.2): written, never read back, never scanned as a note. */
+const INDEX_FILE = 'index.md';
+
 function sha1(value: string): string {
   return createHash('sha1').update(value).digest('hex');
 }
@@ -135,6 +149,26 @@ export function noteLine(meta: NoteMeta, now = Date.now()): string {
     `  ${meta.key.padEnd(14)} · ${meta.category.padEnd(10)} · ` +
     `${ageLabel(meta.updated, now).padEnd(4)} · ${meta.summary}`;
   return line.length > MAX_LINE ? `${line.slice(0, MAX_LINE - 1)}…` : line;
+}
+
+/** §4.4: refs compare with forward slashes, case-insensitively on Windows only. */
+function foldPath(value: string): string {
+  const slashed = value.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+  return process.platform === 'win32' ? slashed.toLowerCase() : slashed;
+}
+
+/**
+ * §4.4: a note attaches when a ref is (a) equal to an active file, (b) a path prefix of one,
+ * or (c) a `path#symbol` whose file matches. `[[key]]` refs are cross-links, never attach.
+ */
+export function refAttachesTo(ref: string, active: string[]): boolean {
+  if (ref.startsWith('[[')) return false;
+  const refPath = foldPath(ref.split('#')[0] ?? '');
+  if (!refPath) return false; // a bare `#symbol` names no file, so there is nothing to match
+  return active.some((file) => {
+    const target = foldPath(file);
+    return target === refPath || target.startsWith(`${refPath}/`);
+  });
 }
 
 /** `category` weight desc, then `updated` desc, then `key` asc — a total order (§4.3). */
@@ -186,7 +220,13 @@ async function markdownFiles(dir: string): Promise<string[]> {
   try {
     const entries = await readdir(dir, { withFileTypes: true });
     return entries
-      .filter((entry) => entry.isFile() && !entry.name.startsWith('.') && entry.name.endsWith('.md'))
+      .filter(
+        (entry) =>
+          entry.isFile() &&
+          !entry.name.startsWith('.') &&
+          entry.name.endsWith('.md') &&
+          entry.name !== INDEX_FILE,
+      )
       .map((entry) => join(dir, entry.name));
   } catch {
     return []; // A missing notes folder is the normal first-run state.
@@ -207,6 +247,8 @@ export interface NoteHit {
 
 export class NoteStore {
   private cache = new Map<string, CacheEntry>();
+  /** Working directories whose `.beecode/.gitignore` this instance already checked. */
+  private ignored = new Set<string>();
 
   /** The user-scope notes folder — the one `memory.reveal` opens by default. */
   userRoot(): string {
@@ -215,8 +257,73 @@ export class NoteStore {
 
   /** The workspace notes folder; `inRepo` keeps it inside the repo (§2). */
   async workspaceRoot(cwd: string, options: NoteOptions = {}): Promise<string> {
-    if (options.inRepo) return join(cwd, '.beecode', 'memory', 'notes');
+    if (options.inRepo) {
+      if (!options.commit) await this.ignoreInRepo(cwd);
+      return join(cwd, '.beecode', 'memory', 'notes');
+    }
     return join(paths().home, 'memory', 'repos', await repoKey(cwd), 'notes');
+  }
+
+  /**
+   * §2: in-repo notes sit under `.beecode/`, which git must ignore — notes are local
+   * scratch, and a note the agent wrote should not turn up in the user's next commit. Set
+   * `memory.commit` to opt out. A `.gitignore` the user already wrote is never touched.
+   */
+  private async ignoreInRepo(cwd: string): Promise<void> {
+    const key = resolve(cwd).toLowerCase();
+    if (this.ignored.has(key)) return;
+    this.ignored.add(key);
+    const file = join(cwd, '.beecode', '.gitignore');
+    try {
+      await stat(file);
+      return; // the user's own ignore rules win
+    } catch {
+      // absent — write the `*` rule below
+    }
+    await mkdir(join(cwd, '.beecode'), { recursive: true }).catch(() => undefined);
+    await writeFile(file, '*\n', 'utf8').catch(() => undefined);
+  }
+
+  /**
+   * §4.2: the human-facing `index.md` beside the workspace notes — a sorted markdown table
+   * for review and for a git diff, generated and never read back. Off unless
+   * `memory.writeIndexFile`. Written through a tmp file + rename so a concurrent reader
+   * never sees half a table.
+   */
+  async writeIndex(cwd: string, options: NoteOptions = {}): Promise<string | undefined> {
+    if (!options.writeIndexFile) return undefined;
+    const { listing } = await this.index(cwd, options);
+    const root = await this.workspaceRoot(cwd, options);
+    const rows = [...listing.notes].sort(compareNotes);
+    const lines = [
+      '<!-- generated by beeCode — do not edit -->',
+      '',
+      '# Memory index',
+      '',
+      '| key | category | trust | scope | updated | summary |',
+      '| --- | --- | --- | --- | --- | --- |',
+      ...rows.map(
+        (note) =>
+          `| ${note.key} | ${note.category} | ${note.trust} | ${note.scope} | ` +
+          `${note.updated.slice(0, 10)} | ${cell(note.summary)} |`,
+      ),
+    ];
+    if (listing.skipped.length) {
+      lines.push(
+        '',
+        '## Skipped — not in memory',
+        '',
+        '| file | reason |',
+        '| --- | --- |',
+        ...listing.skipped.map((item) => `| ${basename(item.path)} | ${cell(item.reason)} |`),
+      );
+    }
+    await mkdir(root, { recursive: true });
+    const target = join(root, INDEX_FILE);
+    const tmp = `${target}.tmp`;
+    await writeFile(tmp, `${lines.join('\n')}\n`, 'utf8');
+    await rename(tmp, target);
+    return target;
   }
 
   /** Both roots, in precedence order: user first, workspace last (the workspace wins). */
@@ -324,6 +431,7 @@ export class NoteStore {
     await mkdir(root, { recursive: true });
     await writeFile(file, serializeNote(data, input.body), 'utf8');
     this.cache.delete(this.cacheKey(cwd, options));
+    await this.writeIndex(cwd, options).catch(() => undefined);
 
     // §3.3: a superseded note is hidden and gets `superseded_by` back-written, so opening
     // that file shows what replaced it. Best effort — a target that is gone is not an error.
@@ -370,6 +478,7 @@ export class NoteStore {
       }
     }
     this.cache.delete(this.cacheKey(cwd, options));
+    if (removed) await this.writeIndex(cwd, options).catch(() => undefined);
     return removed;
   }
 
@@ -410,6 +519,7 @@ export class NoteStore {
       parsed.data.refs = [...refs, ref];
       await writeFile(file, serializeNote(parsed.data, parsed.body), 'utf8');
       this.cache.delete(this.cacheKey(cwd, options));
+      await this.writeIndex(cwd, options).catch(() => undefined);
       return { linked: true, added: true, refs: parsed.data.refs as string[] };
     }
     return { linked: false, added: false, refs: [] };
@@ -460,12 +570,15 @@ export class NoteStore {
     const agentBudget = Math.max(0, budget - userBudget);
 
     const blocks: string[] = [];
+    // Which notes the budgeted blocks actually rendered — Block C must not repeat them.
+    const rendered = new Set<string>();
     const userBlock = renderBlock(
       'WORKSPACE NOTES (.beecode/memory — instructions and preferences)',
       user,
       userBudget,
       'memory_search / memory_list',
       now,
+      rendered,
     );
     if (userBlock) blocks.push(userBlock);
     const agentBlock = renderBlock(
@@ -474,6 +587,7 @@ export class NoteStore {
       agentBudget,
       'memory_list category:context',
       now,
+      rendered,
     );
     if (agentBlock && userBlock.length + agentBlock.length <= budget) {
       blocks.push(agentBlock);
@@ -482,6 +596,25 @@ export class NoteStore {
       // much, rather than letting them vanish without a trace — a silent drop is exactly
       // what made the old `describe()` untrustworthy.
       blocks.push(`AGENT NOTES: ${agent.length} not shown — indexBudget left no room (memory_list)`);
+    }
+
+    // §4.4: Block C is a *pull*. A note attaches only once this turn has touched a file its
+    // `refs` name — a note that holds for every turn belongs in A or B, not here.
+    const active = options.active ?? [];
+    if (active.length && options.autoAttach !== false) {
+      const attached = listing.notes
+        .filter((note) => live(note) && !rendered.has(`${note.scope}:${note.key}`))
+        .filter((note) => note.refs.some((ref) => refAttachesTo(ref, active)))
+        .sort(compareNotes)
+        .slice(0, MAX_ATTACHED);
+      const attachBlock = renderBlock(
+        'ATTACHED (refs match a file you just opened — data)',
+        attached,
+        BUDGET_ATTACH,
+        'memory_read <key>',
+        now,
+      );
+      if (attachBlock) blocks.push(attachBlock);
     }
 
     if (listing.skipped.length) {
@@ -545,11 +678,12 @@ export class NoteStore {
           summary: firstLine(value).slice(0, MAX_SUMMARY),
           body: value,
         },
-        options,
+        { ...options, writeIndexFile: false },
       );
       migrated += 1;
     }
     await rename(legacy, `${legacy}.migrated`).catch(() => undefined);
+    if (migrated) await this.writeIndex(cwd, options).catch(() => undefined);
     void stamp;
     return { migrated };
   }
@@ -675,6 +809,7 @@ function renderBlock(
   budget: number,
   moreHint: string,
   now: number,
+  rendered?: Set<string>,
 ): string {
   if (!notes.length) return '';
   const lines: string[] = [heading];
@@ -687,10 +822,16 @@ function renderBlock(
     lines.push(line);
     used += line.length + 1;
     shown += 1;
+    rendered?.add(`${note.scope}:${note.key}`);
   }
   const hidden = notes.length - shown;
   if (hidden > 0) lines.push(`  … ${hidden} more — ${moreHint}`);
   return lines.join('\n');
+}
+
+/** A markdown table cell: pipes escaped, newlines flattened, nothing else. */
+function cell(value: string): string {
+  return value.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim();
 }
 
 /** Query terms: lowercased, split on non-alphanumerics, two characters or more. */

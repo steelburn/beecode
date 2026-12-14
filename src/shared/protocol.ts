@@ -613,13 +613,14 @@ export interface MemoryConfig {
   enabled: boolean;
   /** Keep workspace notes inside the repo (`<root>/.beecode/memory/notes`) instead of home. */
   inRepo: boolean;
-  /** In-repo mode only: whether beeCode may commit a note (reserved, phase 2). */
+  /** In-repo mode only: let git see the notes instead of ignoring `.beecode/`. */
   commit: boolean;
   maxNotes: { workspace: number; user: number };
   /** Char budget for the rendered prompt block. */
   indexBudget: number;
-  /** Attach a note when the turn touches a file it refs (reserved, phase 2). */
+  /** Attach a note when the turn touches a file it refs (Block C of the prompt). */
   autoAttach: boolean;
+  /** Write the generated `index.md` beside the workspace notes. */
   writeIndexFile: boolean;
   /** Read and write the legacy `<home>/memory/<slug>.json` map instead of notes. */
   legacy: boolean;

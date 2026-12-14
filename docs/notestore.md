@@ -16,7 +16,7 @@ What has landed, and what has not:
 | `maxNotes` cap per scope (§5.4) and `indexBudget` (§4.3) | done — the cap is counted from disk before the write; the budget sizes both prompt blocks |
 | dangling `[[key]]` refs shown in the Memory panel (§8) | done — `MemoryListing.dangling` |
 | `supersedes` back-write and `memory_link` (§3.3, §6, phase 2) | done — `superseded_by` is in the contract, written into the replaced note and hidden from the prompt blocks; `memory_link` appends one `[[key]]` ref |
-| ref attachment and the `index.md` file (§4.4, §6, phase 2) | **not yet** — no attached block is emitted and `memory.writeIndexFile` is still unread |
+| ref attachment (`describe({ active })` → Block C) and the `index.md` file (§4.4, §4.2) | done — `refAttachesTo`, `writeIndex`; `autoAttach` / `writeIndexFile` / `commit` are read |
 | skill / knowledge-folder indexing on the same scanner (phase 3) | **not yet** |
 
 The feature flag is `config.memory` (`shared/protocol.ts` `MemoryConfig`): `legacy: true`
@@ -314,7 +314,7 @@ touched a matching file — a `fs_read`/`fs_write`/`fs_edit` target in this sess
 
 ```
 ATTACHED (refs match a file you just opened — data)
-  [ua-preset] Dock UA comes from browserUserAgent (chrome|chrome-mobile|native). Switching a live tab needs re-navigation…
+  dock-ua        · preference · 2d   · Dock UA via browserUserAgent; re-navigate to change
 ```
 
 Line format, exactly: two spaces, `key` left-padded to 14, ` · `, `category` padded to 10,
@@ -335,7 +335,9 @@ Superseded, expired, shadowed and quarantined notes never appear in A/B/C.
 Windows. A note attaches when a ref is (a) equal to an active file, (b) a path prefix of it
 (`src/service/` matches `src/service/stores.ts`), or (c) a `#symbol` whose file matches.
 `[[key]]` refs never attach. Attachment is a *pull* triggered by the turn's own tool calls,
-not a scoring heuristic — that keeps it deterministic and cheap.
+not a scoring heuristic — that keeps it deterministic and cheap. `AgentLoop` collects the
+`path` argument of every `fs_*` call in the turn and passes it as `describe({ active })`;
+a note A or B already rendered is not repeated in C.
 
 ### 4.5 Search scoring (`memory_search`)
 
@@ -500,6 +502,9 @@ Absent block = defaults. What reads what today:
 | `enabled` | removes the tools from the schema and the blocks from the prompt — the same pattern as the goals/todos gating, rather than tools that fail at call time |
 | `inRepo` | `NoteStore.roots` — workspace notes under `<cwd>/.beecode/memory/notes` |
 | `legacy` | keeps the old JSON map as the substrate for reads and writes |
+| `commit` | `NoteStore.ignoreInRepo` — in-repo mode writes `.beecode/.gitignore` with `*` unless this is set |
+| `autoAttach` | `NoteStore.describe` — gates Block C; off means refs are stored but never attached |
+| `writeIndexFile` | `NoteStore.writeIndex` — the generated `index.md`, rewritten after every write |
 | `maxNotes` | `NoteStore.write` — counted from disk before the write, the refusal names `memory_delete` |
 | `indexBudget` | `NoteStore.describe` — the two blocks share it, in the 1000/400 split of §4.3 |
 | `commit`, `autoAttach`, `writeIndexFile` | **nothing yet** — declared, documented, phase 2 |

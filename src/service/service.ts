@@ -353,7 +353,7 @@ export class BeeCodeService {
       promoteSlates: (session, text) => this.promoteSlateFences(session, text),
       log: this.log,
       // The prompt block comes from whichever store is active — notes or legacy JSON.
-      memory: { describe: (cwd: string) => this.describeMemory(cwd) },
+      memory: { describe: (cwd: string, active?: string[]) => this.describeMemory(cwd, active) },
       describePolicy: () => this.policy.describeAllowedApps(),
       listAgents: () => this.subagents.availableAgents(),
       listSkills: (cwd) => this.skillSection(cwd),
@@ -1978,6 +1978,9 @@ export class BeeCodeService {
       inRepo: config?.inRepo ?? false,
       ...(config?.maxNotes ? { maxNotes: config.maxNotes } : {}),
       ...(config?.indexBudget ? { indexBudget: config.indexBudget } : {}),
+      autoAttach: config?.autoAttach !== false,
+      writeIndexFile: config?.writeIndexFile === true,
+      commit: config?.commit === true,
     };
   }
 
@@ -1997,13 +2000,14 @@ export class BeeCodeService {
    * The memory block of the system prompt. Notes are the substrate; the legacy JSON map is
    * still readable behind `memory.legacy` and is migrated (never truncated) on first use.
    */
-  private async describeMemory(cwd: string): Promise<string> {
+  private async describeMemory(cwd: string, active: string[] = []): Promise<string> {
     const config = this.config.memory;
     if (config && config.enabled === false) return '';
     if (config?.legacy) return this.memory.describe(cwd);
     const options = this.memoryOptions();
     await this.migrateMemoryOnce(cwd, options);
-    return this.notes.describe(cwd, options).catch(() => '');
+    // §4.4: Block C attaches notes whose refs match a file this turn already touched.
+    return this.notes.describe(cwd, { ...options, active }).catch(() => '');
   }
 
   /** What the Memory panel shows: notes when enabled, else the legacy JSON map. */
