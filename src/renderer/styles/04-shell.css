@@ -10,6 +10,9 @@
   /* Width of a collapsed column’s reveal strip. The workspace keeps this much free
      while the column is away, so the handle never lands on the content beside it. */
   --reveal-w: 18px;
+  /* The floating panel measured as a sheet: its own width, but never the whole window —
+     something has to stay clickable beside it. The workspace reserves the same measure. */
+  --sheet-w: min(var(--panel-w, 360px), calc(100vw - 96px));
   grid-template-columns: var(--rail-w, 240px) minmax(0, 1fr) var(--panel-w, 360px);
   height: 100vh;
   position: relative;
@@ -40,7 +43,7 @@
      leaving a 1px hairline at the window edge. Fixed sizes the sheet against the window. */
   position: fixed; top: 0; right: 0; bottom: 0;
   /* Never the whole window, even on a narrow one: something has to stay clickable. */
-  width: min(var(--panel-w, 360px), calc(100% - 96px));
+  width: var(--sheet-w);
   z-index: var(--z-sheet);
   box-shadow: -16px 0 36px rgba(0, 0, 0, 0.38);
   transition: transform 160ms ease, opacity 160ms ease;
@@ -53,6 +56,15 @@
   opacity: 0;
   pointer-events: none;
 }
+
+/* The sheet covers the conversation on purpose — that is what floating buys (the layout probe
+   in the smoke run holds the chat to its full width). What it must not cover is the strip the
+   user acts on: while it is up, the composer keeps its input, send button and hint line clear
+   of it, so the controls never sit underneath the panel that was just used. */
+.app.panel-float:not(.panel-hidden) .composer {
+  padding-right: calc(var(--sheet-w) + var(--space-18));
+}
+
 
 .app.rail-hidden.panel-hidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
 

@@ -46,6 +46,12 @@
 
 .hint { font-size: var(--font-size-12); color: var(--text-faint); }
 
+/* Severity, not decoration: a failed action used to read in the same faint grey as the
+   idle placeholder. The channel itself is for prompt, session and model talk. */
+.hint.warn { color: var(--amber); }
+
+.hint.error { color: var(--danger-text); }
+
 .hint:empty { display: none; }
 
 /* Icon-only controls (workspace, both column toggles, terminal, browser, settings): the

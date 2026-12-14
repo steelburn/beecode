@@ -171,6 +171,15 @@
           <button type="button" class="panel-pin" id="panel-pin" aria-pressed="true"
                   title="Pin the side panel open"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.6 4h4.8l-.9 5.4 3.9 3.1H6.6l3.9-3.1Z"/><path d="M12 12.5V20"/></svg></button>
         </div>
+        <!-- The outcome of what the user just did inside the panel — slates, files,
+             knowledge folders, doc tabs. It sits under the tabs, where the click happened;
+             the composer hint below the input speaks for prompt, session and model only
+             (see renderer/status.ts). -->
+        <div class="panel-notice hidden" id="panel-notice" role="status" aria-live="polite">
+          <span id="panel-notice-text"></span>
+          <button type="button" class="panel-notice-close" id="panel-notice-close"
+            title="Dismiss" aria-label="Dismiss the notice">×</button>
+        </div>
         <div class="panel-body" id="panel-body"></div>
       </aside>
       <div class="col-resizer resizer-panel" id="resizer-panel" role="separator" tabindex="0"

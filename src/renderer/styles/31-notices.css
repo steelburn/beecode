@@ -55,6 +55,17 @@
 
 .notice-action:hover { border-color: var(--accent); background: var(--bg-active); }
 
+/* Severity on a corner card: an info card is neutral and clears itself, a warn one asks for
+   a second look, an error one stays until it is dismissed (renderer/status.ts owns the
+   lifetime, the renderer the level). */
+.notice-warn { border-color: var(--amber-dim); }
+
+.notice-warn .notice-title { color: var(--amber); }
+
+.notice-error { border-color: var(--danger); }
+
+.notice-error .notice-title { color: var(--danger-text); }
+
 .notice-close {
   flex: 0 0 auto;
   margin-left: auto;

@@ -3,18 +3,29 @@
  * happened while the user was looking at something else.
  *
  * A notice is not a dialog — it never takes focus and never blocks the composer. One that can
- * take the user to whatever it announces carries a single action button, and every notice
- * fades on its own so a background event cannot leave the UI waiting for a click.
+ * take the user to whatever it announces carries a single action button. An info or warn
+ * notice fades on its own so a background event cannot leave the UI waiting for a click; an
+ * error notice stays until the user dismisses it, because it usually needs acting on.
  */
+
+import { statusTtl, type StatusLevel } from './status';
 
 export interface NoticeAction {
   label: string;
   run: () => void;
 }
 
+const LEVEL_CLASS: Record<StatusLevel, string> = {
+  info: 'notice',
+  warn: 'notice notice-warn',
+  error: 'notice notice-error',
+};
+
 export interface Notice {
   title: string;
   body?: string;
+  /** Defaults to info: a neutral card that clears itself. */
+  level?: StatusLevel;
   /** Kept as a callback so the notice never has to know what it announces. */
   action?: NoticeAction;
   /** Milliseconds before the card fades on its own; 0 keeps it until dismissed. */
@@ -26,15 +37,15 @@ const HOST_ID = 'notice-host';
 const MAX_VISIBLE = 3;
 /** Matches the `notice-out` animation in styles.css. */
 const EXIT_MS = 160;
-const DEFAULT_TIMEOUT_MS = 6000;
 
 /** Show a notice; the DOM host is created on first use and kept afterwards. */
 export function notify(notice: Notice): void {
   if (typeof document === 'undefined') return;
   const host = noticeHost();
 
+  const level = notice.level ?? 'info';
   const card = document.createElement('div');
-  card.className = 'notice';
+  card.className = LEVEL_CLASS[level];
 
   const text = document.createElement('div');
   text.className = 'notice-text';
@@ -56,7 +67,7 @@ export function notify(notice: Notice): void {
   host.append(card);
   trim(host);
 
-  const timeout = notice.timeout ?? DEFAULT_TIMEOUT_MS;
+  const timeout = notice.timeout ?? statusTtl(level);
   if (timeout > 0) window.setTimeout(() => dismiss(card), timeout);
 }
 

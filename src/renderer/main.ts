@@ -59,6 +59,7 @@ import { slateCardVersionLabel, slateRefOf } from './slateRef';
 import { applySlateDelta, clearLiveSlates, liveSlateList, type LiveSlates } from './slateLive';
 import { applyLiveSlates } from './slateGallery';
 import { notify } from './notification';
+import { statusRoute, type StatusLevel } from './status';
 import {
   createdSlates,
   SLATE_NOTICE_MS,
@@ -417,6 +418,9 @@ const els = {
   newSession: document.getElementById('new-session') as HTMLButtonElement,
   panel: document.getElementById('panel') as HTMLElement,
   panelBody: document.getElementById('panel-body') as HTMLElement,
+  panelNotice: document.getElementById('panel-notice') as HTMLElement,
+  panelNoticeText: document.getElementById('panel-notice-text') as HTMLElement,
+  panelNoticeClose: document.getElementById('panel-notice-close') as HTMLButtonElement,
   togglePanel: document.getElementById('toggle-panel') as HTMLButtonElement,
   settingsModal: document.getElementById('settings-modal') as HTMLElement,
   settingsNav: document.getElementById('settings-nav') as HTMLElement,
@@ -667,7 +671,7 @@ async function pollService(attempt = 0): Promise<void> {
   if (attempt < 40) {
     setTimeout(() => void pollService(attempt + 1), 1000);
   } else if (status.error) {
-    setHint(`service error: ${status.error}`);
+    setHint(`service error: ${status.error}`, 'error');
   }
 }
 
@@ -764,7 +768,7 @@ async function readAll(): Promise<void> {
       await newSession();
     }
   } catch (err) {
-    setHint(`failed to load: ${(err as Error).message}`);
+    setHint(`failed to load: ${(err as Error).message}`, 'error');
   }
 }
 
@@ -800,6 +804,10 @@ function bindUi(): void {
     if (!state.current) return;
     void api.invoke('session.abort', { sessionId: state.current.id });
   });
+
+  // Only an error notice waits for this click; an info or warn notice has already gone
+  // (renderer/status.ts owns the lifetime).
+  els.panelNoticeClose.addEventListener('click', () => clearPanelNotice());
 
   els.newSession.addEventListener('click', () => startSessionDraft());
 
@@ -854,7 +862,7 @@ function bindUi(): void {
       setHint(`${label ?? choice.modelName ?? choice.presetId} is answering this session now.`);
     } catch (error) {
       // The picker moved but the service did not: put the picker back where the session is.
-      setHint(`Could not switch the model: ${(error as Error).message}`);
+      setHint(`Could not switch the model: ${(error as Error).message}`, 'error');
       selectCurrentModel();
     }
   });
@@ -1086,7 +1094,7 @@ async function changeWorkingDirectory(): Promise<void> {
     renderHeader();
     setHint(`Working directory: ${summary.cwd}`);
   } catch (err) {
-    setHint(`Could not change the working directory: ${(err as Error).message}`);
+    setHint(`Could not change the working directory: ${(err as Error).message}`, 'error');
   }
 }
 
@@ -1288,7 +1296,7 @@ async function openSlate(id: string, version?: number): Promise<void> {
     });
     renderMainArea();
   } catch (error) {
-    setHint(`Could not open the slate: ${(error as Error).message}`);
+    setPanelNotice(`Could not open the slate: ${(error as Error).message}`, 'error');
   }
 }
 
@@ -1303,14 +1311,14 @@ async function promoteSlate(id: string, version: number): Promise<void> {
   const title = state.slates.find((candidate) => candidate.id === id)?.title ?? id;
   try {
     const promoted = await api.invoke('slate.promote', { id, sessionId, version });
-    setHint(
+    setPanelNotice(
       `Promoted ${title} to a workspace app (${promoted.slate.id}) — every session can open it.`,
     );
     await loadSlates(sessionId, false);
     renderPanels();
     renderMainArea();
   } catch (error) {
-    setHint(`Could not promote the slate: ${(error as Error).message}`);
+    setPanelNotice(`Could not promote the slate: ${(error as Error).message}`, 'error');
   }
 }
 
@@ -1325,11 +1333,11 @@ async function packageSlate(id: string, version: number): Promise<void> {
   const title = state.slates.find((candidate) => candidate.id === id)?.title ?? id;
   try {
     const packaged = await api.invoke('slate.package', { id, sessionId, version });
-    setHint(
+    setPanelNotice(
       `Packaged ${title} v${packaged.version} — ${packaged.files.length} files, ${Math.max(1, Math.round(packaged.bytes / 1024))} KB → ${packaged.path}`,
     );
   } catch (error) {
-    setHint(`Could not package the slate: ${(error as Error).message}`);
+    setPanelNotice(`Could not package the slate: ${(error as Error).message}`, 'error');
   }
 }
 
@@ -1345,7 +1353,7 @@ async function removeSlate(id: string): Promise<void> {
     for (const version of removed?.versions ?? []) state.docs = closeDoc(state.docs, version.path);
     renderMainArea();
   } catch (error) {
-    setHint(`Could not remove the slate: ${(error as Error).message}`);
+    setPanelNotice(`Could not remove the slate: ${(error as Error).message}`, 'error');
   }
 }
 
@@ -1530,7 +1538,7 @@ async function copyDroppedPaths(paths: string[], targetDir?: string): Promise<vo
     setHint(parts.join(' · '));
     if (state.panel === 'explorer') await openExplorer(state.explorer.path);
   } catch (error) {
-    setHint(`Could not copy those files: ${(error as Error).message}`);
+    setHint(`Could not copy those files: ${(error as Error).message}`, 'error');
   }
 }
 
@@ -2191,7 +2199,7 @@ async function forkSession(sessionId: string): Promise<void> {
     renderSessions();
     setHint(`Forked as "${forked.title}"`);
   } catch (err) {
-    setHint(`Could not fork the session: ${(err as Error).message}`);
+    setHint(`Could not fork the session: ${(err as Error).message}`, 'error');
   }
 }
 
@@ -2421,7 +2429,7 @@ async function resumeStoppedTurn(): Promise<void> {
       delivery: sessionBusy() ? 'queue' : 'auto',
     });
   } catch (error) {
-    setHint(`Could not continue the turn: ${(error as Error).message}`);
+    setHint(`Could not continue the turn: ${(error as Error).message}`, 'error');
   }
 }
 
@@ -2455,7 +2463,7 @@ async function applyStepLimit(
   } catch (error) {
     button.disabled = false;
     button.textContent = label;
-    setHint(`Could not raise the step limit: ${(error as Error).message}`);
+    setHint(`Could not raise the step limit: ${(error as Error).message}`, 'error');
   }
 }
 
@@ -2972,7 +2980,7 @@ function renderPanels(): void {
             renderPanels();
           })
           .catch((error: unknown) =>
-            setHint(`Could not read the tool catalogue: ${(error as Error).message}`),
+            setHint(`Could not read the tool catalogue: ${(error as Error).message}`, 'error'),
           );
       }
       return;
@@ -3003,7 +3011,7 @@ function renderPanels(): void {
         state.config = config;
         renderPanels();
       })
-      .catch((error: unknown) => setHint(`Could not read the config: ${(error as Error).message}`));
+      .catch((error: unknown) => setHint(`Could not read the config: ${(error as Error).message}`, 'error'));
   };
 
   if (state.settings.open) {
@@ -3405,7 +3413,7 @@ async function applyWorkspace(path: string): Promise<void> {
     renderPanels();
     setHint(`Workspace: ${state.workspace.root}`);
   } catch (error) {
-    setHint(`Could not use that folder: ${(error as Error).message}`);
+    setHint(`Could not use that folder: ${(error as Error).message}`, 'error');
   }
 }
 
@@ -3487,7 +3495,7 @@ async function attachKnowledgeSource(): Promise<void> {
     const attached = (next.knowledge ?? []).find((folder) => folder.source?.url === url);
     state.explorer = { ...state.explorer, sourceForm: undefined };
     applyKnowledge(next);
-    setHint(`Knowledge source mirrored: ${attached?.label ?? url} (read-only for the agent)`);
+    setPanelNotice(`Knowledge source mirrored: ${attached?.label ?? url} (read-only for the agent)`);
   } catch (error) {
     state.explorer = { ...state.explorer, sourceForm: { ...form, busy: false, error: (error as Error).message } };
     renderPanels();
@@ -3498,19 +3506,19 @@ async function attachKnowledgeSource(): Promise<void> {
 async function syncKnowledgeSources(path?: string): Promise<void> {
   if (state.explorer.sourceForm?.busy) return;
   const label = path ? (state.workspace?.knowledge ?? []).find((item) => item.path === path)?.label ?? path : 'knowledge sources';
-  setHint(`Mirroring ${label}…`);
+  setPanelNotice(`Mirroring ${label}…`);
   try {
     const next = await api.invoke('knowledge.sync', path ? { path } : {});
     applyKnowledge(next);
     const failed = (next.knowledge ?? []).filter((folder) => folder.syncError);
     if (failed.length > 0) {
       // A failed sync keeps the previous snapshot, so the agent still has content to read.
-      setHint(`Mirror failed for ${failed[0].label}: ${failed[0].syncError} (the previous copy is kept)`);
+      setPanelNotice(`Mirror failed for ${failed[0].label}: ${failed[0].syncError} (the previous copy is kept)`, 'warn');
       return;
     }
-    setHint(`Mirrored ${label}`);
+    setPanelNotice(`Mirrored ${label}`);
   } catch (error) {
-    setHint(`Could not mirror ${label}: ${(error as Error).message}`);
+    setPanelNotice(`Could not mirror ${label}: ${(error as Error).message}`, 'error');
   }
 }
 
@@ -3526,9 +3534,9 @@ async function addKnowledgeFolder(): Promise<void> {
     });
     if (!picked) return;
     applyKnowledge(await api.invoke('knowledge.add', { path: picked }));
-    setHint(`Knowledge folder attached (read-only for the agent): ${picked}`);
+    setPanelNotice(`Knowledge folder attached (read-only for the agent): ${picked}`);
   } catch (error) {
-    setHint(`Could not attach that folder: ${(error as Error).message}`);
+    setPanelNotice(`Could not attach that folder: ${(error as Error).message}`, 'error');
   }
 }
 
@@ -3536,9 +3544,9 @@ async function addKnowledgeFolder(): Promise<void> {
 async function detachKnowledgeFolder(path: string): Promise<void> {
   try {
     applyKnowledge(await api.invoke('knowledge.remove', { path }));
-    setHint(`Knowledge folder detached: ${path}`);
+    setPanelNotice(`Knowledge folder detached: ${path}`);
   } catch (error) {
-    setHint(`Could not detach that folder: ${(error as Error).message}`);
+    setPanelNotice(`Could not detach that folder: ${(error as Error).message}`, 'error');
   }
 }
 
@@ -3546,17 +3554,17 @@ async function detachKnowledgeFolder(path: string): Promise<void> {
 async function createKnowledgeSubfolder(parent: string): Promise<void> {
   const name = (state.explorer.newFolder ?? '').trim();
   if (!name) {
-    setHint('Type a subfolder name first.');
+    setPanelNotice('Type a subfolder name first.', 'warn');
     return;
   }
   try {
     const created = await api.invoke('knowledge.mkdir', { path: parent, name });
     state.explorer = { ...state.explorer, newFolder: '' };
-    setHint(`Created ${created.path}`);
+    setPanelNotice(`Created ${created.path}`);
     if (state.explorer.path === parent) await openExplorer(parent);
     else renderPanels();
   } catch (error) {
-    setHint(`Could not create that folder: ${(error as Error).message}`);
+    setPanelNotice(`Could not create that folder: ${(error as Error).message}`, 'error');
   }
 }
 
@@ -3564,15 +3572,15 @@ async function createKnowledgeSubfolder(parent: string): Promise<void> {
 async function copyFileToKnowledge(path: string): Promise<void> {
   const target = knowledgeTarget();
   if (!target) {
-    setHint('Attach a knowledge folder before copying into it.');
+    setPanelNotice('Attach a knowledge folder before copying into it.', 'warn');
     return;
   }
   try {
     const copied = await api.invoke('knowledge.copy', { from: path, to: target });
-    setHint(`Copied to ${copied.path} (read-only for the agent from now on)`);
+    setPanelNotice(`Copied to ${copied.path} (read-only for the agent from now on)`);
     if (state.explorer.path === target) await openExplorer(target);
   } catch (error) {
-    setHint(`Could not copy into knowledge: ${(error as Error).message}`);
+    setPanelNotice(`Could not copy into knowledge: ${(error as Error).message}`, 'error');
   }
 }
 
@@ -3604,11 +3612,11 @@ async function refreshExplorerAfterChange(change: FsChange): Promise<void> {
 function revealInExplorer(path?: string): void {
   const target = path ?? state.explorer.path ?? state.workspace?.root;
   if (!target) {
-    setHint('Open a workspace folder first — there is nothing to show yet.');
+    setPanelNotice('Open a workspace folder first — there is nothing to show yet.', 'warn');
     return;
   }
   void api.revealPath(target).catch((error: unknown) => {
-    setHint(`Could not open that folder: ${(error as Error).message}`);
+    setPanelNotice(`Could not open that folder: ${(error as Error).message}`, 'error');
   });
 }
 
@@ -3748,11 +3756,12 @@ function docTabByPath(path: string): DocTab | undefined {
 async function copyDocToClipboard(path: string): Promise<void> {
   const tab = docTabByPath(path);
   if (tab?.text == null) {
-    setHint('Nothing to copy: this tab has no text.');
+    setPanelNotice('Nothing to copy: this tab has no text.', 'warn');
     return;
   }
   const copied = await copyText(tab.text);
-  setHint(copied ? `Copied ${tab.name}` : `Could not copy ${tab.name}`);
+  if (copied) setPanelNotice(`Copied ${tab.name}`);
+  else setPanelNotice(`Could not copy ${tab.name}`, 'error');
 }
 
 /**
@@ -3763,7 +3772,7 @@ async function copyDocToClipboard(path: string): Promise<void> {
 async function saveDocAs(path: string): Promise<void> {
   const tab = docTabByPath(path);
   if (tab?.text == null) {
-    setHint('Nothing to save: this tab has no text.');
+    setPanelNotice('Nothing to save: this tab has no text.', 'warn');
     return;
   }
   const slate = slateDocFromPath(tab.path);
@@ -3773,9 +3782,10 @@ async function saveDocAs(path: string): Promise<void> {
       content: tab.text,
       title: `Save ${tab.name}`,
     });
-    setHint(result.saved ? `Saved to ${result.path ?? tab.name}` : 'Save cancelled.');
+  if (result.saved) setPanelNotice(`Saved to ${result.path ?? tab.name}`);
+  else setPanelNotice('Save cancelled.');
   } catch (error) {
-    setHint(`Could not save ${tab.name}: ${(error as Error).message}`);
+    setPanelNotice(`Could not save ${tab.name}: ${(error as Error).message}`, 'error');
   }
 }
 
@@ -3954,7 +3964,7 @@ function showExplorerMenu(
   item('Open in Explorer', () => revealInExplorer(target));
   item('Copy path', () => {
     void copyText(target).then((ok) => {
-      if (!ok) setHint('The clipboard refused the copy.');
+      if (!ok) setPanelNotice('The clipboard refused the copy.', 'warn');
     });
   });
   if (!folder) item('Copy into a knowledge folder', () => void copyFileToKnowledge(target));
@@ -3965,8 +3975,46 @@ function scrollToBottom(): void {
   els.transcript.scrollTop = els.transcript.scrollHeight;
 }
 
-function setHint(text: string): void {
+/**
+ * The line under the composer: prompt, session and model talk, and nothing else. What the
+ * user does inside the right panel reports through setPanelNotice — the routing rule lives in
+ * renderer/status.ts. The hint keeps its own lifetime, because it also carries in-progress
+ * text such as "restarting agent service…", so only the severity class comes from the route.
+ */
+function setHint(text: string, level: StatusLevel = 'info'): void {
   els.hint.textContent = text;
+  els.hint.classList.toggle('warn', level === 'warn');
+  els.hint.classList.toggle('error', level === 'error');
+}
+
+/** The one timer behind the panel notice; a new message replaces the one waiting to clear. */
+let panelNoticeTimer = 0;
+
+/**
+ * The outcome of what the user just did inside the right panel — a slate, a file, a knowledge
+ * folder, a doc tab. It is painted under the tabs they clicked, where the action came from,
+ * instead of in the composer hint at the far end of the window; when the panel is collapsed
+ * and has no row to show it in, it falls back to the corner stack. An error stays until it is
+ * dismissed, everything else clears itself.
+ */
+function setPanelNotice(text: string, level: StatusLevel = 'info'): void {
+  const route = statusRoute('panel', level, !els.app.classList.contains('panel-hidden'));
+  if (route.channel === 'corner') {
+    notify({ title: text, level });
+    return;
+  }
+  els.panelNoticeText.textContent = text;
+  els.panelNotice.classList.remove('hidden', 'warn', 'error');
+  if (route.className) els.panelNotice.classList.add(route.className);
+  window.clearTimeout(panelNoticeTimer);
+  panelNoticeTimer = route.ttl > 0 ? window.setTimeout(clearPanelNotice, route.ttl) : 0;
+}
+
+function clearPanelNotice(): void {
+  window.clearTimeout(panelNoticeTimer);
+  panelNoticeTimer = 0;
+  els.panelNotice.classList.add('hidden');
+  els.panelNoticeText.textContent = '';
 }
 
 /* -------------------------------------------------------------- preferences */
@@ -4035,7 +4083,7 @@ async function refreshAgentCatalogue(): Promise<void> {
     state.detectedAgents = result.agents;
     if (state.settings.open) renderPanels();
   } catch (error) {
-    setHint(`Could not probe the external agents: ${(error as Error).message}`);
+    setHint(`Could not probe the external agents: ${(error as Error).message}`, 'error');
   }
 }
 

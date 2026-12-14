@@ -20,7 +20,30 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   turn that is still running. Opt-in and outside `npm run check`: a phase waits for a real
   wizard and takes about a minute. A failed run keeps its scratch home for inspection.
 
+### Changed
+
+- **A message now appears where the action that raised it happened.** Every status message in
+  the renderer went through one faint line under the composer, and around thirty of that line's
+  call sites are actions taken in the right panel — slates, files, knowledge folders, doc tabs.
+  A click inside the panel therefore answered in the far corner of the window, in the same grey
+  as the idle placeholder, and with the panel unpinned it landed underneath the very panel that
+  raised it. Those calls now report in a notice row under the panel's own tabs (`#panel-notice`),
+  graded `info` / `warn` / `error`: an error waits for its dismiss button, the rest clears itself.
+  The composer hint keeps prompt, session and model talk and colours its own warnings and
+  errors instead of printing them in the idle grey. With the panel collapsed a panel message
+  falls back to the corner notice stack, which carries the same three levels (an error card no
+  longer fades on its own). The rule — source × level → channel, lifetime, class — is
+  `renderer/status.ts`, kept pure so it is tested without a DOM.
+
 ### Fixed
+
+- **The floating side panel no longer covers the composer.** Unpinned, the panel is a
+  `position: fixed` sheet over the workspace, so the right 360px of the chat column — the
+  send button and the hint line, the two things the bottom of the column exists for — sat
+  underneath it. The chat column keeps the width it gains from floating (that widening is the
+  whole point, and the layout probe in the smoke run depends on it), but the composer now
+  keeps clear of the sheet while it is up (`padding-right: calc(var(--sheet-w) +
+  var(--space-18))`), so its controls stay reachable.
 
 - **A portal sign-in keeps its model when the app restarts.** The sync folded the issued key
   and endpoint into the preset list, but only in the service's memory: `config.json` kept the

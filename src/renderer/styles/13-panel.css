@@ -10,6 +10,27 @@
 
 .panel-tabs { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
 
+/* What the panel just did, said in the panel: an action its user clicked reports under the
+   tabs they clicked, not in the composer hint on the other side of the window. Severity
+   carries its own colour; only an error needs dismissing, the rest clears itself. */
+.panel-notice {
+  display: flex; align-items: flex-start; gap: var(--space-8);
+  padding: var(--space-8) var(--space-12); border-bottom: 1px solid var(--line);
+  background: var(--bg-raised); color: var(--text-dim);
+  font-size: var(--font-size-12); line-height: 1.45;
+}
+
+.panel-notice.warn { color: var(--amber); }
+
+.panel-notice.error { color: var(--danger-text); }
+
+.panel-notice-close {
+  flex: 0 0 auto; margin-left: auto; padding: 0 var(--space-4); border: 0; background: none;
+  color: inherit; font: inherit; line-height: 1.2; cursor: pointer; opacity: 0.6;
+}
+
+.panel-notice-close:hover { opacity: 1; }
+
 /* Pressed means the panel owns its column; raised (amber) means it floats over the chat and
    slides away on a click outside. */
 .panel-pin {
