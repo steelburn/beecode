@@ -48,6 +48,7 @@ import {
 } from '../../shared/slateSandbox';
 import { SLATE_SUBMIT_LIMITS, type SlateSubmission, type SlateSubmitError, type SlateSubmitSchema } from '../../shared/slateSubmit';
 import { attachStage, detachStage, stageCovered, stageRect } from '../nativeStage';
+import { LiveNavigation } from './liveNav';
 import { annotateSource, cancelAnnotateSource } from '../browser/annotator';
 import { cropMarks } from '../browser/annotationShots';
 import type { AnnotationDraft, AnnotationEvent } from '../../shared/browserAnnotation';
@@ -125,6 +126,8 @@ export class SlateLiveHost {
   private state: SlateLiveState = { visible: false };
   /** The mark in progress, so a teardown can end it instead of leaving it hanging. */
   private annotation: { cancel(): void } | null = null;
+  /** Which page the view is being sent to, and on whose behalf: see `LiveNavigation`. */
+  private nav = new LiveNavigation();
   /** Partitions already hardened — `setPermissionRequestHandler` is per session, once. */
   private readonly hardened = new Set<string>();
 
@@ -308,7 +311,7 @@ export class SlateLiveHost {
   async show(command: Extract<SlateLiveCommand, { kind: 'show' }>): Promise<SlateLiveState> {
     // A mark is drawn on one page: loading another replaces what the user was pointing at.
     this.cancelAnnotation();
-    this.bounds = normaliseBounds(command.bounds);
+    this.claimRunBounds(command.bounds);
     const target = { sessionId: command.sessionId, id: command.id };
 
     let doc: SlateLiveDocument | undefined;
@@ -354,13 +357,22 @@ export class SlateLiveHost {
       origins: [...doc.origins],
     };
     this.publish();
+    const seq = this.nav.begin(url);
+    // This page is already on its way: it is the page that was asked for, and the navigation
+    // in flight is the answer to this ask too.
+    if (seq === null) return this.getState();
 
     try {
       await view.webContents.loadURL(url);
     } catch (error) {
+      // A newer ask took the view over: this abort is not the answer to show.
+      if (!this.nav.isCurrent(seq)) return this.getState();
       // A CSP refusal of the document itself shows up here; the page is not on screen.
       this.state = { ...this.state, visible: false, error: messageOf(error) };
+      this.deps.log?.('error', `[slate] live page did not load: ${messageOf(error)}`);
       this.publish();
+    } finally {
+      this.nav.settle(seq, url);
     }
     return this.getState();
   }
@@ -379,7 +391,7 @@ export class SlateLiveHost {
     command: Extract<SlateLiveCommand, { kind: 'showFile' }>,
   ): Promise<SlateLiveState> {
     this.cancelAnnotation();
-    this.bounds = normaliseBounds(command.bounds);
+    this.claimRunBounds(command.bounds);
     const text = command.text;
     const id = slateFileLiveId(command.path, text);
     const target = { sessionId: SLATE_LIVE_FILE_SESSION, id, version: SLATE_LIVE_FILE_VERSION };
@@ -411,19 +423,29 @@ export class SlateLiveHost {
       filePath: command.path,
     };
     this.publish();
+    const seq = this.nav.begin(url);
+    // Already on its way: this ask is answered by the navigation in flight.
+    if (seq === null) return this.getState();
+
     try {
       await view.webContents.loadURL(url);
     } catch (error) {
+      // A newer ask took the view over: this abort is not the answer to show.
+      if (!this.nav.isCurrent(seq)) return this.getState();
       // A load that fails after the view is up is a page error, not a host crash: the body of
       // the document itself shows up here; the page is not on screen.
       this.state = { ...this.state, visible: false, error: messageOf(error) };
+      this.deps.log?.('error', `[slate] live page did not load: ${messageOf(error)}`);
       this.publish();
+    } finally {
+      this.nav.settle(seq, url);
     }
     return this.getState();
   }
 
   hide(): SlateLiveState {
     this.cancelAnnotation();
+    this.nav.abandon();
     this.detach();
     this.covered = false;
     this.hosted = null;
@@ -526,6 +548,22 @@ export class SlateLiveHost {
   }
 
   /**
+   * Take a run's own rectangle as the truth about whether the page may be on the window.
+   *
+   * `setBounds` decides "covered" from what the renderer reports, and a pane the user switched
+   * away from keeps reporting an empty rectangle — its word for an overlay, which is why the
+   * live page stands down while a dialog is open. That verdict outlived the pane: coming back
+   * and pressing Run again found the host still believing something covered the page, so
+   * `attach()` returned early and the run answered `visible: false` with no error, for good.
+   * A run arrives with the rectangle of the surface that asked for it, so the verdict is taken
+   * from that instead of from a report about a screen the user has already left.
+   */
+  private claimRunBounds(bounds: SlateLiveBounds): void {
+    this.bounds = normaliseBounds(bounds);
+    this.covered = stageCovered(this.bounds);
+  }
+
+  /**
    * Place the page — or take it off the window while something else is painted over it.
    *
    * The renderer reports a zero rectangle while an overlay (the Settings dialog, any modal)
@@ -573,6 +611,10 @@ export class SlateLiveHost {
   }
 
   private fail(slateId: string, error: string): SlateLiveState {
+    this.deps.log?.('error', `[slate] live page refused for ${slateId}: ${error}`);
+    // A refusal replaces whatever was on its way: nothing is waited on any more, and the
+    // address stays free for the next ask instead of looking like it is still loading.
+    this.nav.abandon();
     this.detach();
     this.hosted = null;
     this.state = { visible: false, slateId, error };
@@ -750,6 +792,10 @@ export class SlateLiveHost {
     if (this.view && !this.view.webContents.isDestroyed()) {
       return this.view;
     }
+
+    // A view that had to be made is a view that loaded nothing: no ask is on its way into
+    // it, so the address must not look like it is already loading.
+    this.nav.abandon();
 
     const view = new WebContentsView({
       webPreferences: {

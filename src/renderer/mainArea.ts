@@ -11,13 +11,15 @@ import {
   type DocTab,
   type DocTabsState,
 } from './docTabs';
-import { watchStage, type StageWatcher } from './nativeStage';
+import { stageOnScreen, watchStage, type StageWatcher } from './nativeStage';
 import { canSwitchView, type FileView } from './preview';
 import { slateDocFromPath, slateExportName, type SlateDocRef } from './slateDoc';
 import type { MainAreaMode } from './split';
 import {
   AutoLiveGate,
+  docLiveFailed,
   docLiveHoldsLive,
+  docLiveStripExternal,
   fileDocLiveTarget,
   parseSlateOrigins,
   slateDocLiveTarget,
@@ -362,6 +364,10 @@ function renderDoc(
     ),
     h('span', { class: 'doc-size', text: formatBytes(tab.size) }),
     autoLive && target ? liveSwitch(target, view.liveView, handlers, body) : null,
+    // "open in browser" lives in the live bar, and the bar is exactly what the automatic mode
+    // hides once the page is up. The strip is where the automatic mode keeps its controls, so
+    // the button has to be here as well — otherwise the default setting has no way to it.
+    docLiveStripExternal(view.liveView, target, autoLive) ? liveExternalButton(handlers) : null,
     slateDocActions(tab, slate, handlers),
     canSwitchView(tab.kind) && !tab.binary ? viewToggle(tab, handlers, slate) : null,
     h('button', {
@@ -374,7 +380,11 @@ function renderDoc(
   );
   pane.append(
     head,
-    ...(target && !autoLive ? [docLiveBar(target, view.liveView, handlers, body)] : []),
+    // A page that did not attach says why here, even when the setting was the grant: the
+    // switch on the tab keeps the reason in a tooltip nobody hovers.
+    ...(target && (!autoLive || docLiveFailed(view.liveView, target))
+      ? [docLiveBar(target, view.liveView, handlers, body)]
+      : []),
     body,
   );
   // Keep the native page on the body from now on: this render, and every relayout after it.
@@ -384,7 +394,7 @@ function renderDoc(
         rect: () => body.getBoundingClientRect(),
         own: () => body,
         // A body that left the document (another tab, another panel) has no rectangle to keep.
-        hidden: () => !body.isConnected,
+        hidden: () => !stageOnScreen(body),
         report: (bounds) => handlers.boundsSlateLive(bounds),
       })
     : null;
@@ -456,6 +466,21 @@ function autoRunLive(
 function stopLive(target: DocLiveTarget, handlers: MainAreaHandlers): void {
   autoLive.stop(target);
   handlers.stopSlateLive();
+}
+
+/**
+ * The same page in the browser the user already has. Only a page that is up has anything to
+ * send there, and only the host knows the loopback address it can be reached at — so the bar
+ * and the tab strip both ask this for it rather than each drawing their own.
+ */
+function liveExternalButton(handlers: MainAreaHandlers): HTMLElement {
+  return h('button', {
+    type: 'button',
+    class: 'btn ghost small doc-live-external',
+    text: 'open in browser',
+    title: 'Open this live page in your own browser — it keeps running here as well',
+    on: { click: () => handlers.openSlateLiveExternal() },
+  });
 }
 
 /**
@@ -590,17 +615,7 @@ function docLiveBar(
       })
     : undefined;
 
-  // The same page in the browser the user already has. Only a page that is up has anything
-  // to send there, and only the host knows the loopback address it can be reached at.
-  const external = running
-    ? h('button', {
-        type: 'button',
-        class: 'btn ghost small doc-live-external',
-        text: 'open in browser',
-        title: 'Open this live page in your own browser — it keeps running here as well',
-        on: { click: () => handlers.openSlateLiveExternal() },
-      })
-    : undefined;
+  const external = running ? liveExternalButton(handlers) : undefined;
 
   return h(
     'div',

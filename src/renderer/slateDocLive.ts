@@ -136,7 +136,44 @@ export function docLiveHoldsLive(
   );
 }
 
-/** The rectangle the host must cover: a DOM rect in the window pixels the native view uses. */
+/**
+ * Whether the host's last word about *this* tab's page was a refusal.
+ *
+ * The host runs one page at a time and reports one state, so a failure belongs to a tab only
+ * when the identity matches — otherwise every tab would wear the same error.
+ */
+export function docLiveFailed(
+  live: SlateLiveState | undefined,
+  target: DocLiveTarget | undefined,
+): boolean {
+  if (!live || !live.error || live.visible === true || !target) return false;
+  if (target.kind === 'file') return live.filePath === target.path;
+  return (
+    live.sessionId === target.sessionId &&
+    live.slateId === target.id &&
+    live.version === target.version
+  );
+}
+
+/**
+ * Whether the tab strip has to carry "open in browser" itself.
+ *
+ * `features.slateLiveByDefault` runs the page the moment the tab paints and hides the live bar
+ * out of the way — and the bar is where that button normally lives, so the default setting left
+ * a page that was up with no way to reach its own browser. A page that is up is served from a
+ * loopback address only the host knows, so the button belongs wherever the automatic mode keeps
+ * its controls. A page that is down has nothing to send anywhere: then the bar — or the switch
+ * that runs it again — is the only control that makes sense.
+ */
+export function docLiveStripExternal(
+  live: SlateLiveState | undefined,
+  target: DocLiveTarget | undefined,
+  autoLive: boolean,
+): boolean {
+  return autoLive && docLiveHoldsLive(live, target);
+}
+
+/** The rectangle the host has to cover: a DOM rect in the window pixels the native view uses. */
 export function slateLiveBoundsOf(rect: {
   left: number;
   top: number;

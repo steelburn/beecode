@@ -10,6 +10,7 @@ import {
   stageBoundsOf,
   stageCovered,
   stageFreeBox,
+  stageOnScreen,
   watchStage,
 } from './nativeStage';
 
@@ -378,4 +379,11 @@ test('only a popup that opts into a stage strip is read', () => {
   const doc = { querySelectorAll: () => [popup(true), popup(false)] } as unknown as Document;
   assert.deepEqual(popupStrips(doc), [box]);
   assert.deepEqual(popupStrips({} as Document), []);
+});
+
+test('a pane that was put away is not on screen, so its watcher stands down', () => {
+  assert.equal(stageOnScreen({ isConnected: true, hidden: false } as unknown as HTMLElement), true);
+  assert.equal(stageOnScreen({ isConnected: true, hidden: true } as unknown as HTMLElement), false);
+  assert.equal(stageOnScreen({ isConnected: false, hidden: false } as unknown as HTMLElement), false);
+  assert.equal(stageOnScreen(null), false);
 });

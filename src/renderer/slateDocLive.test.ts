@@ -4,7 +4,9 @@ import type { SlateSummary } from '../shared/protocol';
 import {
   AutoLiveGate,
   parseSlateOrigins,
+  docLiveFailed,
   docLiveHoldsLive,
+  docLiveStripExternal,
   fileDocLiveTarget,
   slateDocLiveTarget,
   slateLiveBoundsOf,
@@ -109,6 +111,44 @@ test('the live page belongs to a tab only for the same session, slate and versio
   assert.equal(docLiveHoldsLive({ ...live, visible: false }, target), false);
   assert.equal(docLiveHoldsLive(undefined, target), false);
   assert.equal(docLiveHoldsLive(live, undefined), false);
+});
+
+test('the automatic mode offers open-in-browser from the strip, because it hides the bar', () => {
+  // The live bar is where "open in browser" lives, and features.slateLiveByDefault hides that
+  // bar as soon as the page is up — so the strip has to offer the button itself, and only while
+  // there is a page up to send to the user's own browser.
+  const target = slateDocLiveTarget(path, 'rendered', { sessionId: session, slates: [summary()] });
+  const live = { visible: true, sessionId: session, slateId: 'slides', version: 3 };
+  assert.equal(docLiveStripExternal(live, target, true), true);
+  // Without the automatic mode the bar is on screen and is the one place the button belongs.
+  assert.equal(docLiveStripExternal(live, target, false), false);
+  // Nothing up means nothing to send: no loopback address exists until the page is served.
+  assert.equal(docLiveStripExternal({ ...live, visible: false }, target, true), false);
+  assert.equal(docLiveStripExternal(undefined, target, true), false);
+  // Another tab's page, and a tab with no page of its own, offer nothing.
+  assert.equal(docLiveStripExternal({ ...live, version: 4 }, target, true), false);
+  assert.equal(docLiveStripExternal(live, undefined, true), false);
+});
+
+test('a refused live page is reported to the tab it was for, not to every tab', () => {
+  const target = slateDocLiveTarget(path, 'rendered', { sessionId: session, slates: [summary()] });
+  const failed = {
+    visible: false,
+    sessionId: session,
+    slateId: 'slides',
+    version: 3,
+    error: 'ERR_ABORTED (-3)',
+  };
+  assert.equal(docLiveFailed(failed, target), true);
+  // The host runs one page at a time: someone else's refusal is not this tab's news.
+  assert.equal(docLiveFailed({ ...failed, slateId: 'other' }, target), false);
+  assert.equal(docLiveFailed({ ...failed, version: 4 }, target), false);
+  assert.equal(docLiveFailed({ ...failed, sessionId: 'session-2' }, target), false);
+  // A page that is up, or a state with no reason in it, is not a failure to report.
+  assert.equal(docLiveFailed({ ...failed, visible: true }, target), false);
+  assert.equal(docLiveFailed({ ...failed, error: '' }, target), false);
+  assert.equal(docLiveFailed(undefined, target), false);
+  assert.equal(docLiveFailed(failed, undefined), false);
 });
 
 test('a DOM rect becomes the window rectangle the native view is placed on', () => {

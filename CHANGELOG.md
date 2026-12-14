@@ -8,6 +8,52 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Fixed
+
+- **A live page comes back after the user looked at the chat.** Run v1, switch to Chat,
+  switch back, Run v1 again and nothing appeared — for good, until the app was restarted.
+  Two things together. The Slates gallery's stage watcher asked `!pane.isConnected`, and
+  that pane (`#doc-pane`) stays in the document when the Chat tab takes over: it is only
+  `hidden`, so the watcher never stood down and reported the empty rectangle it measured
+  every frame — the renderer's word for "something covers the page". `SlateLiveHost` kept
+  that verdict, so the next `show()` found itself under an overlay that was not there,
+  attached nothing and answered `visible: false` with no error at all. The host now takes
+  its covered verdict from the rectangle the run itself came with (`claimRunBounds`), and the watcher asks
+  `stageOnScreen` (`isConnected && !hidden`) so a pane put away reports nothing.
+  (`src/main/slate/host.ts`, `src/renderer/nativeStage.ts`, `src/renderer/slateGallery.ts`,
+  `src/renderer/mainArea.ts`, `src/renderer/nativeStage.test.ts`; new probe
+  `scripts/probe-slate-reopen.mjs` reproduces show → hide → stale zero bounds → show in a real
+  Electron window and fails without the fix.)
+- **"Open in browser" is finally where the default setting can reach it.** The button
+  existed only in the live bar, and `features.slateLiveByDefault` hides that bar the moment
+  the page is up — so in the default configuration a live page had no route to the user's own
+  browser at all. The tab strip now carries the same button next to the switch that stops the
+  page, drawn from the bar's own builder so there are not two of them, and only while a page
+  is actually up: the loopback address the browser is sent to exists for exactly as long as
+  the run does. `docLiveStripExternal` names that rule and is tested for the automatic mode,
+  a page that is down, another tab's page and no target at all.
+  (`src/renderer/mainArea.ts`, `src/renderer/slateDocLive.ts`,
+  `src/renderer/styles/24-doc-pane.css`, `src/renderer/slateDocLive.test.ts`.)
+
+- **A slate opens live again after the first time.** Chromium aborts a navigation the app
+  itself replaces, so when a tab asked for its page again while the previous ask was still
+  on its way — switching back to the tab, or a changed version's tab repainting 29 ms
+  later — the abandoned `loadURL` rejected with ERR_ABORTED and the host published that
+  abort as the answer: the live page was reported failed while it had in fact loaded, and
+  the next attempt landed in the same race, so no slate opened live any more.
+  `SlateLiveHost` now keeps that bookkeeping in `LiveNavigation`: only a navigation that
+  actually starts takes a number, a second ask for the address already on its way joins
+  that navigation instead of aborting it, and neither an abort a newer ask caused nor a
+  joined ask's arrival can leave the address looking like it is still loading. A refusal
+  now also says so where it happened: the live bar is rendered for
+  a page that did not attach even with `slateLiveByDefault` on (the reason used to live
+  only in the tab switch's tooltip), the reason is appended to
+  `~/.beecode/logs/service.log`, and the smoke gate asserts both the re-show and the
+  double ask. (`src/main/slate/host.ts`, new `src/main/slate/liveNav.ts`,
+  `src/main/main.ts`, `src/renderer/slateDocLive.ts`, `src/renderer/mainArea.ts`,
+  `scripts/smoke.mjs`; new offline tests `liveNav.test.ts` for the join/settle ordering
+  and the per-tab match of a reported failure in `slateDocLive.test.ts`.)
+
 ## [0.3.0] - 2026-12-15
 
 ### Added

@@ -129,7 +129,16 @@ const liveSlateOk =
   liveSlate.origins.includes('https://api.example.com') &&
   liveSlate.hidden === true &&
   typeof liveSlate.refused === 'string' &&
-  liveSlate.refused.length > 0;
+  liveSlate.refused.length > 0 &&
+  // A tab switched back to, or repainted, asks for the same page twice. The second ask used
+  // to abort the first into a published ERR_ABORTED, and the failure it left behind kept
+  // every later live open shut -- the app opened a slate live once and never again.
+  liveSlate.reshow === true &&
+  liveSlate.twice === true &&
+  // Run, switch away (the pane reports its empty rectangle while hidden), Run again. The
+  // stale "something covers the page" verdict used to outlive the pane and leave the page
+  // detached for good, so the second Run answered `visible: false` with no error at all.
+  liveSlate.reopen === true;
 const slatesOk =
   slates.found === true &&
   slates.title === 'Smoke slate' &&

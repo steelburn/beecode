@@ -6,7 +6,7 @@ import { UpdateDownloader } from './updateDownload';
 import type { RunNotice } from './runNotify';
 import { WindowTheme } from './windowTheme';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { basename, dirname, extname, join, relative, resolve, isAbsolute } from 'node:path';
 import { createServer } from 'node:http';
@@ -204,6 +204,17 @@ async function bootstrap(): Promise<void> {
     log: (level, message) => {
       const line = level === 'info' ? console.log : level === 'warn' ? console.warn : console.error;
       line(message);
+      // A live page that will not attach is otherwise only a blank pane: keep it in the log
+      // the app already names in its own errors, so the next report can be read off disk.
+      try {
+        appendFileSync(
+          join(beeCodeHome(), 'logs', 'service.log'),
+          `[${new Date().toISOString()}] ${level.toUpperCase()} ${message}\n`,
+          'utf8'
+        );
+      } catch {
+        // No log directory yet: the console line above is all there is.
+      }
     },
   });
   serveSlateLive(slateLiveHost);
@@ -961,6 +972,35 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             // Without consent there is no page to show, and it must say so rather than go blank.
             window.beeCode.slateLive.show({ sessionId: 'smoke-live', id: 'smoke-inert', cwd: wsRoot, bounds });
             const refused = await waitState((s) => s.slateId === 'smoke-inert' && typeof s.error === 'string');
+            // Re-open the consented slate WITHOUT an intervening hide: this is what switching
+            // back to a tab, or a repainted tab of a changed slate, does -- the view is still
+            // attached and the URL is unchanged, which the first open never exercises.
+            const beforeReshow = states.length;
+            window.beeCode.slateLive.show({ sessionId: 'smoke-live', id: 'smoke-demo', cwd: wsRoot, bounds });
+            await sleep(800);
+            const reshow = states.slice(beforeReshow).filter((s) => s.slateId === 'smoke-demo');
+            const reshowError = reshow.filter((s) => typeof s.error === 'string').pop();
+            const reshowLast = reshow[reshow.length - 1];
+            // And the same page asked for twice at once, the way a repaint re-runs it.
+            const beforeTwice = states.length;
+            window.beeCode.slateLive.show({ sessionId: 'smoke-live', id: 'smoke-demo', cwd: wsRoot, bounds });
+            window.beeCode.slateLive.show({ sessionId: 'smoke-live', id: 'smoke-demo', cwd: wsRoot, bounds });
+            await sleep(800);
+            const twice = states.slice(beforeTwice).filter((s) => s.slateId === 'smoke-demo');
+            const twiceError = twice.filter((s) => typeof s.error === 'string').pop();
+            const twiceLast = twice[twice.length - 1];
+            // Run, switch away, and the pane the page was painted over reports its empty
+            // rectangle while it is hidden — then Run again, which is the reported failure. The
+            // verdict "something covers the page" used to outlive the pane that reported it and
+            // leave the live view detached for good: Run answered visible false, no error.
+            window.beeCode.slateLive.hide();
+            window.beeCode.slateLive.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+            const beforeReopen = states.length;
+            window.beeCode.slateLive.show({ sessionId: 'smoke-live', id: 'smoke-demo', cwd: wsRoot, bounds });
+            await sleep(800);
+            const reopen = states.slice(beforeReopen).filter((s) => s.slateId === 'smoke-demo');
+            const reopenError = reopen.filter((s) => typeof s.error === 'string').pop();
+            const reopenLast = reopen[reopen.length - 1];
             window.beeCode.slateLive.hide();
             off();
             const url = String((shown && shown.url) || '');
@@ -973,6 +1013,12 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
               scheme: url.indexOf(':') > 0 ? url.slice(0, url.indexOf(':')) : '',
               hidden: !!hidden,
               refused: String((refused && refused.error) || ''),
+              reshow: !!reshowLast && reshowLast.visible === true && !reshowError,
+              reshowError: String((reshowError && reshowError.error) || ''),
+              twice: !!twiceLast && twiceLast.visible === true && !twiceError,
+              twiceError: String((twiceError && twiceError.error) || ''),
+              reopen: !!reopenLast && reopenLast.visible === true && !reopenError,
+              reopenError: String((reopenError && reopenError.error) || ''),
             };
           } catch (err) {
             return { error: String((err && err.message) || err) };

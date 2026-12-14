@@ -3,7 +3,7 @@ import type { SlateDiff } from '../shared/slateDiff';
 import { renderSlateDiff, renderSlateDiffError } from './slateDiffView';
 import { liveSlateLabel } from './slateLive';
 import { clear, h } from './dom';
-import { watchStage, type StageWatcher } from './nativeStage';
+import { stageOnScreen, watchStage, type StageWatcher } from './nativeStage';
 import { parseSlateOrigins } from './slateDocLive';
 import type { SlateLiveBounds, SlateLiveState } from '../shared/slateSandbox';
 
@@ -105,7 +105,7 @@ export function renderSlateGallery(
     paneStage = watchStage({
       rect: () => pane.getBoundingClientRect(),
       own: () => pane,
-      hidden: () => !pane.isConnected,
+      hidden: () => !stageOnScreen(pane),
       report: (bounds) => handlers.boundsSlateLive(bounds),
     });
     paneObserver = new ResizeObserver(() => paneStage?.start());

@@ -167,6 +167,11 @@
   gap: var(--space-8);
 }
 
+/* "Open in browser" lives in the live bar — and the bar is what features.slateLiveByDefault
+   hides once the page is up, so the tab strip carries the same button. It must not shrink into
+   an ellipsis next to the title. */
+.doc-head .doc-live-external { flex: 0 0 auto; white-space: nowrap; }
+
 /* Marking a live page: the button reads the host state, so an Esc inside the page turns it
    back off without the click that started it. */
 .doc-live-mark.active { border-color: var(--accent); color: var(--accent); }

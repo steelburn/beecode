@@ -78,6 +78,16 @@ export function stageCovered(rect: StageBox | null | undefined, own: Element | n
   return !!hit && hit !== own && !own.contains(hit);
 }
 
+/**
+ * Is the box a native page is reported for actually on screen? A pane that is no longer in
+ * the document, or one put away with `hidden`, still answers `getBoundingClientRect()` —
+ * with an empty rectangle — so a watcher that keeps sampling it reports "covered" forever,
+ * for a page nobody asked to see.
+ */
+export function stageOnScreen(element: HTMLElement | null): boolean {
+  return element !== null && element.isConnected && !element.hidden;
+}
+
 /** Watch one native page's box for moves and covers until `stop()`. */
 /** A page narrower than this has nothing left to show: it stands down instead of shrinking. */
 const MIN_FREE_W = 200;
