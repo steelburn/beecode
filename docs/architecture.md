@@ -24,6 +24,12 @@ renderer (sandboxed)  →  main (Node, full API)  →  service (child process, n
 * Charts are dependency-free: a ```chart fence carrying a small JSON spec (bar/line/pie,
   labels, one or more series) is drawn as inline SVG by `src/renderer/chart.ts`. The spec
   parser and the SVG builder are DOM-free, so `chart.test.ts` runs them in plain node.
+* Diagrams and pictures follow the same rule. A `mermaid` fence (flowchart or sequence
+  diagram) is laid out and drawn as inline, token-themed SVG by `src/renderer/diagram.ts`; an
+  `svg` or `png`/`jpg`/`gif`/`webp` fence becomes an `<img>` with a `data:` URL
+  (`src/renderer/media.ts`) — an inert document, so an untrusted drawing is never markup in
+  the page. Both modules are DOM-free and unit tested from node; an unparseable block is a
+  card that names the supported syntax instead of a wall of source.
 * Its entire capability surface is `window.beeCode` (`src/shared/bridge.ts`): a typed RPC
   proxy, four config/policy helpers, a directory picker, an `https`-only link opener and
   event subscriptions, and two panel APIs (the browser view and the workspace terminal).

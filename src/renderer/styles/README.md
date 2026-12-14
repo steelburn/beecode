@@ -48,7 +48,7 @@ zero-padded and why two files are pinned:
 | `13-panel.css` | components | 53 | right panel, cards, chips |
 | `14-settings.css` | components | 23 | settings rows, CLI agent list |
 | `15-markdown.css` | components | 23 | rendered markdown |
-| `16-charts.css` | components | 9 | chart primitives |
+| `16-charts.css` | components | 36 | chart, diagram and inline-media primitives |
 | `17-browser.css` | components | 29 | internal browser dock |
 | `18-explorer.css` | components | 57 | file tree, diff, file rows |
 | `19-session-state.css` | components | 8 | running / unread / plan-collapse states |

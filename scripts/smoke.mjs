@@ -102,7 +102,8 @@ process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 
 const rendered = report.dom?.markdown ?? {};
 const markdownOk =
-  rendered.headings >= 1 && rendered.listItems >= 3 && rendered.tableRows >= 1 && rendered.charts === 1;
+  rendered.headings >= 1 && rendered.listItems >= 3 && rendered.tableRows >= 1 && rendered.charts === 1 &&
+  rendered.diagrams === 1 && rendered.media === 2;
 
 // The right column keeps the three session surfaces. Settings, Permissions, MCP & skills
 // and the scheduler live in the settings dialog and the terminal in the drawer, so a

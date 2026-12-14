@@ -1,5 +1,5 @@
 /* 16-charts.css — layer: components
-   Chart primitives.
+   Chart, diagram and inline-media primitives.
 */
 
 /* ----------------------------------------------------------------- charts */
@@ -25,3 +25,63 @@
 .chart-error-reason { font-size: var(--font-size-12); color: var(--text-dim); margin: var(--space-2) 0 var(--space-6); }
 
 .chart-error pre { margin: 0 0 var(--space-6); }
+
+/* ----------------------------------------------------------------- diagrams */
+
+/* A ```mermaid block: the drawing is our markup, so it themes with the page tokens. */
+.diagram-block {
+  margin: 12px 0; padding: var(--space-10) var(--space-12) var(--space-12); background: var(--bg-code);
+  border: 1px solid var(--line-soft); border-radius: var(--radius-10); overflow-x: auto;
+}
+
+.diagram-block figcaption {
+  font-size: var(--font-size-12); font-weight: 600; color: var(--text-dim);
+  margin-bottom: var(--space-8); text-transform: capitalize;
+}
+
+.diagram-svg { display: block; height: auto; max-width: 100%; margin: 0 auto; }
+
+.dg-node { fill: var(--bg-raised); stroke: var(--line); stroke-width: 1.4; }
+.dg-node-actor { fill: var(--bg-raised); stroke: var(--accent); stroke-width: 1.6; }
+.dg-node-diamond { stroke: var(--accent); }
+.dg-node-mark { fill: none; stroke: var(--line); stroke-width: 1.2; }
+.dg-label { fill: var(--text); font-family: var(--sans); font-size: 12px; }
+.dg-edge { fill: none; stroke: var(--text-dim); stroke-width: 1.5; }
+.dg-arrow { fill: var(--text-dim); }
+.dg-edge-label { fill: var(--text-dim); font-family: var(--sans); font-size: 11px; }
+.dg-edge-label-bg { fill: var(--bg-code); }
+.dg-lifeline { fill: none; stroke: var(--line); stroke-width: 1.2; }
+.dg-note { fill: var(--bg-warn-soft); stroke: var(--amber-dim); stroke-width: 1; }
+.dg-note-label { fill: var(--text); font-family: var(--sans); font-size: 11px; }
+
+.diagram-error { background: var(--bg-danger-soft); border-color: var(--line-danger); }
+.diagram-error-title { color: var(--danger-text); }
+.diagram-error-reason { font-size: var(--font-size-12); color: var(--text-dim); margin: 0 0 var(--space-6); }
+.diagram-error pre { margin: 0 0 var(--space-6); }
+
+/* ------------------------------------------------------------ inline media */
+
+/* An ```svg / ```png block: the picture is an <img>, so the frame is ours and the
+   drawing is the model's — nothing of it is markup in this document. */
+.media-block {
+  margin: 12px 0; padding: var(--space-10) var(--space-12); background: var(--bg-code);
+  border: 1px solid var(--line-soft); border-radius: var(--radius-10);
+}
+
+.media-block figcaption {
+  font-size: var(--font-size-12); font-weight: 600; color: var(--text-dim); margin-bottom: var(--space-8);
+}
+
+.media-img {
+  display: block; width: auto; height: auto; max-width: 100%; max-height: 560px; margin: 0 auto;
+  border-radius: var(--radius-6); background: var(--bg-inset);
+}
+
+.media-img-inline {
+  display: inline-block; vertical-align: middle; max-height: 320px; margin: var(--space-2) 0;
+}
+
+.media-error { background: var(--bg-danger-soft); border-color: var(--line-danger); }
+.media-error-title { color: var(--danger-text); }
+.media-error-reason { font-size: var(--font-size-12); color: var(--text-dim); margin: 0 0 var(--space-6); }
+.media-error pre { margin: 0 0 var(--space-6); }

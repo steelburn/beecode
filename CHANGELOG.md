@@ -10,6 +10,16 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **The transcript draws diagrams, SVG and images instead of printing their source.** A
+  fenced `mermaid` block — a flowchart or a sequence diagram — is laid out by a new
+  dependency-free renderer in `src/renderer/diagram.ts` and drawn as inline SVG, so it themes
+  with the rest of the chat; a block long enough to promote still becomes a slate. An `svg`
+  block is rendered through `<img>`, an inert document whose scripts never run, so an
+  untrusted drawing needs no sanitiser. A `png`/`jpg`/`gif`/`webp` block holding base64 or a
+  `data:` URL becomes a picture captioned with the pixel size read from its header, and
+  `![alt](data:image/png;base64,…)` works inline. A block the parser cannot read comes back as
+  a card naming the supported syntax instead of a wall of code, and the RENDERING section of
+  the system prompt tells the model the three forms exist.
 - **A subagent's memory write is now a proposal, not a note.** A delegated run may recall
   memory but no longer writes standing context: `memory_write` stages
   `proposals/<session>/<key>.md` beside the notes, invisible to the store, the prompt and

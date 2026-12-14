@@ -61,3 +61,37 @@ test('renderMarkdown renders a blockquote and a still-streaming code fence', () 
   const streaming = renderMarkdown('```js\nconst x = 1;');
   assert.match(streaming, /<pre class="md-pre" data-lang="js"><code>const x = 1;<\/code><\/pre>/);
 });
+
+
+/** A real 1×1 PNG: its header is what the size caption is read from. */
+const PNG_1X1 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
+
+test('renderMarkdown draws mermaid, svg and raster fences instead of printing them', () => {
+  const diagram = renderMarkdown('```mermaid\nflowchart LR\n  A[Ask] --> B[Answer]\n```');
+  assert.match(diagram, /<figure class="diagram-block"><figcaption>flowchart<\/figcaption>/);
+  assert.match(diagram, /<svg class="diagram-svg"/);
+  assert.ok(!diagram.includes('md-pre'), 'a drawn diagram is not also listed as code');
+
+  // `graph` is both a chart alias and a Mermaid header: the first line decides.
+  const mermaidGraph = renderMarkdown('```graph\ngraph TD\n  A --> B\n```');
+  assert.match(mermaidGraph, /class="diagram-svg"/);
+  const chartGraph = renderMarkdown('```graph\n{ "type": "bar", "labels": ["a"], "values": [1] }\n```');
+  assert.match(chartGraph, /class="chart-block"/);
+
+  const svg = renderMarkdown('```svg\n<svg viewBox="0 0 10 10"><rect width="10" height="10" /></svg>\n```');
+  assert.match(svg, /<figure class="media-block media-svg">/);
+  assert.match(svg, /src="data:image\/svg\+xml;charset=utf-8,/);
+  assert.ok(!svg.includes('<rect'), 'the drawing ships as a data URL, not as markup');
+
+  const png = renderMarkdown('```png\n' + PNG_1X1 + '\n```');
+  assert.match(png, /<figure class="media-block media-raster">/);
+  assert.match(png, /<figcaption>PNG · 1×1<\/figcaption>/);
+});
+
+test('renderMarkdown shows an inline data image and leaves a remote image as text', () => {
+  const inline = renderMarkdown('before ![shot](data:image/png;base64,' + PNG_1X1 + ') after');
+  assert.match(inline, /class="media-img media-img-inline"/);
+  assert.match(inline, /alt="shot"/);
+  assert.ok(!renderMarkdown('![shot](https://example.com/a.png)').includes('<img'));
+});

@@ -148,7 +148,8 @@ declare global {
 
 /**
  * One message that exercises every renderer feature the smoke run checks: headings, nested
- * lists, a table, inline code, a safe link and a chart fence.
+ * lists, a table, inline code, a safe link, a chart fence, a mermaid diagram, an svg block
+ * and a base64 png block.
  */
 const RENDER_SAMPLE = [
   '## Renderer sample',
@@ -166,6 +167,20 @@ const RENDER_SAMPLE = [
   '```chart',
   '{"type":"bar","title":"Tool calls","labels":["shell","files"],"values":[2,5]}',
   '```',
+  '',
+  '```mermaid',
+  'flowchart LR',
+  '  A[Ask] --> B{Clear?}',
+  '  B -->|yes| C[Done]',
+  '```',
+  '',
+  '```svg',
+  '<svg width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" fill="#4a9" /></svg>',
+  '```',
+  '',
+  '```png',
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==',
+  '```',
 ].join('\n');
 
 const api = window.beeCode;
@@ -181,6 +196,8 @@ window.__renderMessageSample = () => {
     codeBlocks: holder.querySelectorAll('pre.md-pre').length,
     links: holder.querySelectorAll('a[rel="noreferrer noopener"]').length,
     charts: holder.querySelectorAll('.chart-block svg').length,
+    diagrams: holder.querySelectorAll('.diagram-block svg.diagram-svg').length,
+    media: holder.querySelectorAll('.media-block img.media-img').length,
   };
   holder.remove();
   return counts;

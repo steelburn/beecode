@@ -1,4 +1,6 @@
 import { renderChart } from './chart';
+import { renderDiagram } from './diagram';
+import { inlineImage, isRasterLanguage, renderRasterFrame, renderSvgFrame } from './media';
 
 type Props = Record<string, unknown> & {
   class?: string;
@@ -86,10 +88,24 @@ export function escapeHtml(text: string): string {
 }
 
 /**
+ * `graph` is both a chart alias and a Mermaid header (`graph LR`), so the first meaningful
+ * line of the fence decides which renderer owns it.
+ */
+function isMermaidHeader(source: string): boolean {
+  const first = source
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line.length > 0 && !line.startsWith('%%'));
+  return !!first && /^(?:flowchart|graph)\b/i.test(first);
+}
+
+/**
  * Safe Markdown for assistant and user messages: headings, nested ordered/unordered lists, GFM
  * tables, blockquotes, rules, fenced code with a language label and inline formatting
  * (code, links, bold, italic, strikethrough). Raw HTML is escaped first, so model output
- * can never inject markup; a \`\`\`chart fence is handed to chart.ts instead of a <pre>.
+ * can never inject markup. A fence that draws rather than reads never reaches the <pre>:
+ * \`\`\`chart goes to chart.ts, \`\`\`mermaid and \`\`\`diagram to diagram.ts, \`\`\`svg and the raster
+ * languages (\`\`\`png / \`\`\`jpg / \`\`\`gif / \`\`\`webp) to media.ts, everything else stays code.
  */
 export function renderMarkdown(text: string): string {
   if (!text) return '';
@@ -116,7 +132,17 @@ export function renderMarkdown(text: string): string {
       }
       i += 1; // the closing fence (absent while a message is still streaming)
       const source = body.join('\n');
-      if (lang === 'chart' || lang === 'chartjs' || lang === 'graph' || lang === 'plot') {
+      if (lang === 'mermaid' || lang === 'diagram' || (lang === 'graph' && isMermaidHeader(source))) {
+        // A Mermaid flowchart or sequence diagram, laid out and drawn as themed inline SVG.
+        out.push(renderDiagram(source));
+      } else if (lang === 'svg' || lang === 'svg+xml') {
+        // A drawing: shipped to an <img> data URL, so its scripts never run in this page.
+        out.push(renderSvgFrame(source));
+      } else if (isRasterLanguage(lang)) {
+        // A picture: base64 or a data: URL, captioned with the size read from its header.
+        out.push(renderRasterFrame(source, lang));
+      } else if (lang === 'chart' || lang === 'chartjs' || lang === 'plot' || lang === 'graph') {
+        // Includes bare ```graph, which is a chart spec unless its first line is a Mermaid header.
         out.push(renderChart(source));
       } else {
         const label = lang ? ' data-lang="' + escapeHtml(lang) + '"' : '';
@@ -317,6 +343,11 @@ function inline(text: string): string {
     return '\u0000' + (codeSpans.length - 1) + '\u0000';
   });
   work = work
+    // `![alt](data:image/…;base64,…)` first — the link rule below would swallow the label.
+    .replace(
+      /!\[([^\]]*)\]\(([^)\s]+)\)/g,
+      (match: string, alt: string, href: string) => inlineImage(alt, href) ?? match,
+    )
     .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match: string, labelText: string, href: string) => {
       if (!/^(https?:|mailto:)/i.test(href)) return match;
       return '<a href="' + href + '" target="_blank" rel="noreferrer noopener">' + labelText + '</a>';
