@@ -8,10 +8,10 @@
  * whole thing.
  */
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { paths } from '../../shared/tools';
-import { parseNote, NoteParseError, readList, readScalar, serializeNote } from './parse';
+import { parseNote, readList, readScalar, serializeNote } from './parse';
 import type { NoteValue } from './parse';
 import {
   CATEGORY_WEIGHT,
@@ -25,6 +25,7 @@ import {
   within,
 } from './validate';
 import type { NoteCategory, NoteScope, NoteTrust } from './validate';
+import { fingerprintRoots, scanMarkdown, sha1, type ScanOptions } from './scan';
 
 export interface NoteMeta {
   key: string;
@@ -130,9 +131,11 @@ const MAX_ATTACHED = 3;
 /** The generated index file (§4.2): written, never read back, never scanned as a note. */
 const INDEX_FILE = 'index.md';
 
-function sha1(value: string): string {
-  return createHash('sha1').update(value).digest('hex');
-}
+/** How note folders are scanned: flat, one file per note, the generated index skipped. */
+const NOTE_SCAN: ScanOptions = { layout: 'flat', skip: [INDEX_FILE], maxBytes: MAX_FILE_BYTES };
+
+/** Scanner problem names that the quarantine vocabulary spells differently (§3.5). */
+const SCAN_REASONS: Record<string, string> = { oversize: 'file-too-large' };
 
 /** Age label in the prompt block: `today`, `Nd` or `Nh`. */
 export function ageLabel(iso: string, now = Date.now()): string {
@@ -214,23 +217,6 @@ export async function repoKey(cwd: string): Promise<string> {
   const remote = await gitRemoteUrl(cwd);
   const basis = remote ? normalizeRemote(remote) : resolve(cwd).replace(/\\/g, '/').toLowerCase();
   return sha1(basis).slice(0, 12);
-}
-
-async function markdownFiles(dir: string): Promise<string[]> {
-  try {
-    const entries = await readdir(dir, { withFileTypes: true });
-    return entries
-      .filter(
-        (entry) =>
-          entry.isFile() &&
-          !entry.name.startsWith('.') &&
-          entry.name.endsWith('.md') &&
-          entry.name !== INDEX_FILE,
-      )
-      .map((entry) => join(dir, entry.name));
-  } catch {
-    return []; // A missing notes folder is the normal first-run state.
-  }
 }
 
 /** One search hit: metadata plus a snippet, never a whole body (§4.5). */
@@ -418,8 +404,8 @@ export class NoteStore {
     if (cap > 0) {
       // Counted from disk rather than from the index: the index passes over expired and
       // quarantined files, and a cap that counts what it happens to see is not a cap.
-      const used = (await markdownFiles(root)).filter(
-        (entry) => basename(entry, '.md') !== key,
+      const used = (await scanMarkdown(root, NOTE_SCAN)).filter(
+        (entry) => entry.name !== key,
       ).length;
       if (used >= cap) {
         throw new Error(
@@ -707,36 +693,21 @@ export class NoteStore {
     const allKeys = new Set<string>();
 
     for (const root of roots) {
-      for (const file of await markdownFiles(root.dir)) {
-        const fileKey = basename(file, '.md');
-        const relative = basename(file);
-        let text: string;
-        try {
-          const info = await stat(file);
-          if (info.size > MAX_FILE_BYTES) {
-            skipped.push({ path: relative, reason: 'file-too-large' });
-            continue;
-          }
-          text = await readFile(file, 'utf8');
-        } catch {
-          skipped.push({ path: relative, reason: 'unreadable' });
+      // The shared scanner owns the read path (phase 3): it decides what counts as a
+      // markdown item and reports a file it could not read instead of dropping it.
+      for (const file of await scanMarkdown(root.dir, NOTE_SCAN)) {
+        if (file.problem) {
+          skipped.push({ path: file.path, reason: SCAN_REASONS[file.problem] ?? file.problem });
           continue;
         }
-        let parsed;
-        try {
-          parsed = parseNote(text);
-        } catch (error) {
-          const reason = error instanceof NoteParseError ? error.reason : 'unparseable';
-          skipped.push({ path: relative, reason });
-          continue;
-        }
-        const reason = quarantineReason(parsed.data, parsed.body, fileKey);
+        const data = file.front ?? {};
+        const reason = quarantineReason(data, file.body, file.name);
         if (reason) {
-          skipped.push({ path: relative, reason });
+          skipped.push({ path: file.path, reason });
           continue;
         }
-        const meta = metaOf(parsed.data, root.scope, relative);
-        const record: NoteRecord = { meta, body: parsed.body };
+        const meta = metaOf(data, root.scope, file.path);
+        const record: NoteRecord = { meta, body: file.body };
         records.set(`${root.scope}:${meta.key}`, record);
         notes.push(meta);
         allKeys.add(meta.key);
@@ -762,16 +733,8 @@ export class NoteStore {
     return entry;
   }
 
-  private async fingerprint(dirs: string[]): Promise<string> {
-    const rows: string[] = [];
-    for (const dir of dirs) {
-      for (const file of await markdownFiles(dir)) {
-        const info = await stat(file).catch(() => undefined);
-        if (info) rows.push(`${file}:${info.mtimeMs}:${info.size}`);
-      }
-    }
-    rows.sort();
-    return sha1(rows.join('\n'));
+  private fingerprint(dirs: string[]): Promise<string> {
+    return fingerprintRoots(dirs, NOTE_SCAN);
   }
 }
 

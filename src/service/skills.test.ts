@@ -468,3 +468,54 @@ test('skill.author spares a README, creates unknown names, and refuses a bad pla
     }
   });
 });
+
+test('a skill whose front matter the strict note grammar refuses still loads', async () => {
+  await withHome(async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'beecode-skills-cwd-'));
+    try {
+      await mkdir(join(cwd, '.beecode', 'skills', 'folded'), { recursive: true });
+      await writeFile(
+        join(cwd, '.beecode', 'skills', 'folded', 'SKILL.md'),
+        [
+          '---',
+          'name: folded',
+          'description: >',
+          '  a block scalar some other tool wrote',
+          '---',
+          '',
+          'Do the folded thing.',
+        ].join('\n'),
+      );
+
+      const skills = await new SkillStore().load({ cwd });
+
+      // The shared scanner reports the front matter as unparseable (docs/notestore.md
+      // phase 3), so the tolerant line-wise reader takes over instead of the skill
+      // disappearing from the agent's skill list.
+      assert.equal(skills.length, 1);
+      assert.equal(skills[0].name, 'folded');
+      assert.match(skills[0].path, /folded[\\/]SKILL\.md$/);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+test('a skill file over the size ceiling is skipped, not truncated', async () => {
+  await withHome(async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'beecode-skills-cwd-'));
+    try {
+      await mkdir(join(cwd, '.beecode', 'skills', 'huge'), { recursive: true });
+      await writeFile(
+        join(cwd, '.beecode', 'skills', 'huge', 'SKILL.md'),
+        '---\nname: huge\ndescription: big\n---\n' + 'x'.repeat(400),
+      );
+
+      const skills = await new SkillStore().load({ cwd, maxBytes: 64 });
+
+      assert.deepEqual(skills, []);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});

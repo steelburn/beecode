@@ -17,7 +17,8 @@ What has landed, and what has not:
 | dangling `[[key]]` refs shown in the Memory panel (§8) | done — `MemoryListing.dangling` |
 | `supersedes` back-write and `memory_link` (§3.3, §6, phase 2) | done — `superseded_by` is in the contract, written into the replaced note and hidden from the prompt blocks; `memory_link` appends one `[[key]]` ref |
 | ref attachment (`describe({ active })` → Block C) and the `index.md` file (§4.4, §4.2) | done — `refAttachesTo`, `writeIndex`; `autoAttach` / `writeIndexFile` / `commit` are read |
-| skill / knowledge-folder indexing on the same scanner (phase 3) | **not yet** |
+| skills on the shared scanner (§12 phase 3a) | done — `SkillStore` reads through `notestore/scan.ts` |
+| knowledge folders on that scanner + the notes review card (§12 phase 3b) | **not yet** |
 
 The feature flag is `config.memory` (`shared/protocol.ts` `MemoryConfig`): `legacy: true`
 keeps the old JSON map, the default `false` reads and writes notes.
@@ -547,7 +548,18 @@ hand-off.
 | 0 | parser + `NoteStore` read path + index + `describe()` + migration, behind `memory.legacy` | rendered blocks match the current prompt's content for a migrated store; no behaviour change |
 | 1 | write/delete/list tools, `mutating: true`, RPC + panel table (key, category, trust, updated, edit/delete/reveal) | a user can review and retract a note without touching the file system |
 | 2 | `memory_search` + ref attachment | search finds a note by tag/ref/key; a note attaches when its ref file is read |
-| 3 | session → proposed notes review card; `SkillStore` and knowledge folders folded onto the same scanner | one indexer serves notes, skills and knowledge folders |
+| 3a | `SkillStore` folded onto the shared scanner | **done** — one readdir, one front-matter read, one fingerprint for notes and skills |
+| 3b | knowledge folders on the same scanner; the session → proposed notes review card | one indexer serves notes, skills and knowledge folders |
+
+The scanner is `src/service/notestore/scan.ts`. `scanMarkdown(root, { layout, candidates,
+skip, maxBytes })` returns one `ScannedFile` per item: root-relative path, item name (folder
+name for a skill, file stem for a note), the parsed front matter, the body and the raw text —
+plus a `problem` when the file could not be used (`oversize`, `unreadable`, or a
+`NoteParseError` reason). Each consumer decides what a problem means, which is the point:
+a note quarantines it and counts it, a skill keeps the tolerant line-wise reader as the
+fallback for front matter the note grammar refuses (a `description: >` block scalar written
+by some other tool), and drops only what it cannot read at all. `fingerprintRoots()` is the
+single change-detection digest, so a skill edit is noticed by the same rule as a note edit.
 
 Phase 3 is where the store pays for itself beyond memory, and is the reason the front-matter
 contract in §3 is generic rather than memory-specific (`category`/`scope`/`trust` are

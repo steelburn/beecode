@@ -1,8 +1,10 @@
 import { existsSync } from 'node:fs';
-import { cp, copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { SkillInfo } from '../../shared/protocol';
 import { paths } from '../../shared/tools';
+import { readScalar, type NoteValue } from '../notestore/parse';
+import { fingerprintRoots, scanMarkdown } from '../notestore/scan';
 
 /** A skill as loaded from disk: metadata plus the markdown instructions. */
 export interface SkillRecord {
@@ -61,28 +63,11 @@ const CANDIDATE_FILES = ['SKILL.md', 'skill.md', 'README.md'];
  *   <cwd>/.beecode/skills/<name>/SKILL.md  (project)
  *   <extra dirs from config>               (project)
  *
- * A flat `<root>/<name>.md` works too. Front matter is a small `key: value` subset
- * (`name`, `description`) — no YAML parser is pulled in for that.
+ * A flat `<root>/<name>.md` works too. Files are found and read by the shared NoteStore
+ * scanner (`notestore/scan.ts`, docs/notestore.md phase 3), so a skill and a memory note
+ * are read by the same code; front matter is the strict subset the notes use, with the
+ * tolerant line-wise reader kept as the fallback for skill packs written elsewhere.
  */
-/** Entry names of a directory, sorted; an unreadable or missing root simply contributes none. */
-async function readDirNames(dir: string): Promise<string[]> {
-  try {
-    return (await readdir(dir)).sort().slice(0, 200);
-  } catch {
-    return [];
-  }
-}
-
-/** `mtime:kind` stamp used by the root fingerprint. */
-async function statStamp(path: string): Promise<string> {
-  try {
-    const info = await stat(path);
-    return `${Math.round(info.mtimeMs)}:${info.isDirectory() ? 'd' : 'f'}`;
-  } catch {
-    return '?';
-  }
-}
-
 export class SkillStore {
   private skills = new Map<string, SkillRecord>();
   private scannedCwd = '';
@@ -118,28 +103,14 @@ export class SkillStore {
   }
 
   /**
-   * Cheap digest of every root: the directory, each entry's name/kind/mtime and, for a skill
-   * folder, the same one level deeper. Installing, editing or removing a skill changes it.
+   * Cheap digest of every root — the shared scanner's, so a skill change is noticed by the
+   * same rule as a note change: path, mtime and size of every item file.
    */
-  private async fingerprint(options: SkillScanOptions): Promise<string> {
-    const parts: string[] = [];
-    for (const root of this.roots(options)) {
-      const entries: string[] = [];
-      for (const name of await readDirNames(root.dir)) {
-        const dir = join(root.dir, name);
-        const stamp = await statStamp(dir);
-        entries.push(`${name}=${stamp}`);
-        if (stamp.endsWith(':d')) {
-          const inner: string[] = [];
-          for (const child of await readDirNames(dir)) {
-            inner.push(`${child}=${await statStamp(join(dir, child))}`);
-          }
-          entries.push(`{${inner.join(',')}}`);
-        }
-      }
-      parts.push(`${root.dir}@${await statStamp(root.dir)}[${entries.join(',')}]`);
-    }
-    return parts.join('|');
+  private fingerprint(options: SkillScanOptions): Promise<string> {
+    return fingerprintRoots(
+      this.roots(options).map((root) => root.dir),
+      { layout: 'dir-per-item', candidates: CANDIDATE_FILES },
+    );
   }
 
   list(): SkillInfo[] {
@@ -342,49 +313,38 @@ export class SkillStore {
 }
 
 async function scanRoot(root: SkillRoot, maxBytes: number): Promise<SkillRecord[]> {
-  let entries;
-  try {
-    entries = await readdir(root.dir, { withFileTypes: true });
-  } catch {
-    return []; // Missing root is normal: most users have no skills yet.
-  }
+  // Discovery, the size ceiling and the front-matter read all come from the shared
+  // scanner (docs/notestore.md phase 3) — the same code a memory note goes through, so a
+  // skill and a note can no longer disagree about what a readable markdown file is.
+  const files = await scanMarkdown(root.dir, {
+    layout: 'dir-per-item',
+    candidates: CANDIDATE_FILES,
+    maxBytes,
+  });
 
   const records: SkillRecord[] = [];
-  for (const entry of entries) {
-    if (entry.name.startsWith('.')) continue;
-    const file = entry.isDirectory()
-      ? findSkillFile(join(root.dir, entry.name))
-      : entry.isFile() && entry.name.toLowerCase().endsWith('.md')
-        ? join(root.dir, entry.name)
-        : undefined;
-    if (!file) continue;
+  for (const file of files) {
+    // The two problems the tolerant reader cannot undo.
+    if (file.problem === 'oversize' || file.problem === 'unreadable') continue;
 
-    try {
-      const text = await readFile(file, 'utf8');
-      if (text.length > maxBytes) continue;
-      const parsed = parseSkill(text, entry.name.replace(/\.md$/i, ''));
-      records.push({
-        info: {
-          name: parsed.name,
-          description: parsed.description,
-          source: root.source,
-          path: file,
-        },
-        body: parsed.body,
-      });
-    } catch {
-      // An unreadable skill must never break discovery of the others.
-    }
+    // A skill pack written elsewhere may use YAML the note format refuses
+    // (`description: >`). The strict parse fails on it, so fall back to the tolerant
+    // line-wise reader: every skill that loaded before this change still loads.
+    const parsed = file.front
+      ? fromFront(file.front, file.body, file.name)
+      : parseSkill(file.text, file.name);
+
+    records.push({
+      info: {
+        name: parsed.name,
+        description: parsed.description,
+        source: root.source,
+        path: join(root.dir, file.path),
+      },
+      body: parsed.body,
+    });
   }
   return records;
-}
-
-function findSkillFile(dir: string): string | undefined {
-  for (const candidate of CANDIDATE_FILES) {
-    const file = join(dir, candidate);
-    if (existsSync(file)) return file;
-  }
-  return undefined;
 }
 
 /**
@@ -399,7 +359,17 @@ function skillFile(name: string, description: string | undefined, body: string):
   return `${head.join('\n')}\n${body}\n`;
 }
 
-function parseSkill(text: string, fallbackName: string): { name: string; description: string; body: string } {
+interface SkillShape {
+  name: string;
+  description: string;
+  body: string;
+}
+
+/**
+ * The tolerant reader: the loose `key: value` lines a skill pack written elsewhere may
+ * carry, which the strict note grammar refuses.
+ */
+function parseSkill(text: string, fallbackName: string): SkillShape {
   const normalized = text.replace(/\r\n/g, '\n');
   let body = normalized;
   let name = '';
@@ -418,6 +388,18 @@ function parseSkill(text: string, fallbackName: string): { name: string; descrip
     }
   }
 
+  return finishSkill(name, description, body, fallbackName);
+}
+
+/** The scanner's strict front matter, mapped by the same fallbacks as `parseSkill`. */
+function fromFront(front: Record<string, NoteValue>, body: string, fallbackName: string): SkillShape {
+  const name = (readScalar(front, 'name') ?? '').trim();
+  const description = (readScalar(front, 'description') ?? '').trim();
+  return finishSkill(name, description, body, fallbackName);
+}
+
+/** Name, description and body fallbacks — the one place the two readers agree on them. */
+function finishSkill(name: string, description: string, body: string, fallbackName: string): SkillShape {
   const trimmedBody = body.trim();
   if (!name) {
     const heading = /^#\s+(.+)$/m.exec(trimmedBody);

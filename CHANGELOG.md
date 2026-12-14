@@ -58,6 +58,19 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   `*`, so an agent's scratch note cannot land in the user's next commit unless
   `memory.commit` asks for it.
 
+- **Skills and memory notes are read by one scanner.** The two knowledge surfaces had each
+  grown their own `readdir`, their own front-matter reader and their own change-detection
+  fingerprint, so the same broken file was quarantined by one and silently dropped by the
+  other. `src/service/notestore/scan.ts` is now the single markdown scanner: it finds the
+  files (flat for notes, one folder per skill for skills), parses front matter with the
+  strict note parser, enforces the size ceiling, and reports a file it could not use —
+  `oversize`, `unreadable`, or the parser's own reason — instead of dropping it. What a
+  problem means is still the consumer's call: a note is quarantined and counted, a skill
+  falls back to the old tolerant line-wise reader for front matter the note grammar refuses
+  (a `description: >` block scalar, say), so every skill that loaded before still loads.
+  The change digest is shared as well, so an edit to a skill is noticed by the same rule as
+  an edit to a note.
+
 - **MCP servers and skills can be added straight from the chat.** Installing one meant
   leaving the conversation for Settings → MCP & Skills and filling in a wizard, so asking the
   agent for a tool it did not have yet ended in a manual detour. Two mutating agent tools now
