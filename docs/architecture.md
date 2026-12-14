@@ -71,8 +71,9 @@ Two transports consume the same `handle(method, params)`:
 
 `AgentLoop.run(session, text)`:
 
-1. Build the system prompt (mode rules, permissible apps, workspace, subagent list,
-   workspace memory) and stream a completion through `streamChat`.
+1. Build the system prompt (mode rules, the `agent.verbosity` answer style, permissible
+   apps, workspace, subagent list, workspace memory) and stream a completion through
+   `streamChat`.
 2. Normalise provider chunks → text deltas (streamed to the UI), reasoning, tool calls.
 3. No tool calls → finish the turn.
 4. For each tool call: **permission gate** → execute → append result.
@@ -309,6 +310,25 @@ system prompt. The body arrives through the read-only `skill` tool when the mode
 it, which keeps every installed playbook out of the context window until it is needed.
 
 Details and configuration: [mcp-and-skills.md](./mcp-and-skills.md).
+
+## Configuration, first-run setup and developer mode
+
+`~/.beecode/config.json` is the one place user preferences live. Two surfaces write it: the
+**First Run Wizard** (`src/renderer/onboardingWizard.ts`) and the **Configuration** panel
+(`src/renderer/panels.ts`). Both edit a draft and both go through `normalizeConfig` on the
+way in, so a config written by an older version cannot leave a field missing or out of range.
+
+* **Reply verbosity** — `agent.verbosity` on a five-point scale (1 terse … 5 verbose, default
+  3). `src/shared/verbosity.ts` owns the scale, its labels and its prompt wording, so the
+  wizard slider, the Configuration slider and the system prompt cannot drift apart. The
+  choice reaches the model as a single `ANSWER STYLE:` line in `buildSystemPrompt` — without
+  that line the slider would be a setting that changes nothing.
+* **Developer mode** — `features.developerMode` (default off). The main window keeps
+  `devTools` enabled and `beecode:devtools-open` (`src/main/ipc.ts`) toggles detached
+  DevTools on the focused window, because a sandboxed renderer with no way to open the
+  Console leaves nothing to debug with. The Configuration card reveals the **Open DevTools**
+  button, and the switch also arms `Ctrl+Shift+I`; with it off the shortcut does nothing, so
+  the tools stay shut for a user who never asked for them.
 
 ## Storage
 

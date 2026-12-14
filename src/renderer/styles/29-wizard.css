@@ -256,6 +256,12 @@
 
 .onboarding-status.ok { border-color: var(--ok-text); color: var(--ok-text); }
 
+/* Reply-verbosity slider on the permissions page. */
+.onboarding-verbosity { display: flex; flex-direction: column; gap: var(--space-6); margin-top: var(--space-10); }
+.onboarding-range-wrap { display: flex; align-items: center; gap: var(--space-10); }
+.onboarding-range { flex: 1; accent-color: var(--amber); }
+.onboarding-range-value { min-width: 68px; font-size: var(--font-size-12); color: var(--text-dim); }
+
 .onboarding-action { align-self: flex-start; }
 
 .onboarding-action:disabled { cursor: not-allowed; }

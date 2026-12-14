@@ -10,6 +10,28 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **Replies can be dialled from terse to verbose, in first-run setup and in Configuration.**
+  A new five-point `agent.verbosity` (default 3, "Balanced") is rendered as a slider in the
+  First Run Wizard's permissions page and in the Agent card of Configuration, and both read
+  their label from the same `verbosityLabel` that names the level. The value is not
+  decorative: `buildSystemPrompt` emits one `ANSWER STYLE:` line from `verbosityDirective`,
+  so level 1 answers in a sentence or two and level 5 walks through the details step by step.
+  A missing or out-of-range value from an older config is clamped by `normalizeConfig`
+  instead of reaching the prompt as `undefined`. (`src/shared/verbosity.ts`,
+  `src/shared/protocol.ts`, `src/shared/defaults.ts`, `src/service/llm/prompts.ts`,
+  `src/service/session/AgentLoop.ts`, `src/renderer/onboardingWizard.ts`,
+  `src/renderer/panels.ts`, `src/renderer/main.ts`; five new offline tests over the scale,
+  the clamp, the prompt line and the two new config fields.)
+
+- **Developer mode opens the Console.** A new `features.developerMode` switch in
+  Configuration enables an **Open DevTools** button and arms `Ctrl+Shift+I`; both call the
+  new `beecode:devtools-open` IPC channel, which toggles detached DevTools on the focused
+  window. The main window now always allows `devTools` (it used to follow the dev flag),
+  since a sandboxed renderer with no route to the Console leaves nothing to debug with — the
+  gate moved into the renderer, where it stays shut for a user who never asked for it.
+  (`src/main/main.ts`, `src/main/ipc.ts`, `src/preload/preload.ts`, `src/shared/bridge.ts`,
+  `src/renderer/panels.ts`, `src/renderer/main.ts`.)
+
 - **A session in the rail shows at a glance that it has slates.** Each row now carries a small
   slate glyph with a count of the slates that session can open — its own drafts plus the
   workspace's promoted apps — so "which chat made that page" is answered before opening

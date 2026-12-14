@@ -195,3 +195,21 @@ test('normalizeConfig repairs a portal origin fetch could not call', () => {
   const spaced = { ...defaultConfig(), portal: { ...defaultConfig().portal, presetId: 'has space' } };
   assert.equal(normalizeConfig(spaced).portal.presetId, 'portal');
 });
+
+test('normalizeConfig defaults and clamps the reply verbosity', () => {
+  const raw = configWith([{ id: 'first', label: 'First', provider: 'openai', model: 'gpt-4o' }]);
+  delete (raw.agent as { verbosity?: number }).verbosity;
+  assert.equal(normalizeConfig(raw).agent.verbosity, 3, 'an old config lands on balanced');
+
+  const high = { ...defaultConfig(), agent: { ...defaultConfig().agent, verbosity: 99 } };
+  assert.equal(normalizeConfig(high as BeeCodeConfig).agent.verbosity, 5);
+});
+
+test('normalizeConfig defaults developer mode off and preserves it when set', () => {
+  const raw = configWith([{ id: 'first', label: 'First', provider: 'openai', model: 'gpt-4o' }]);
+  delete (raw.features as { developerMode?: boolean }).developerMode;
+  assert.equal(normalizeConfig(raw).features.developerMode, false);
+
+  const on = { ...defaultConfig(), features: { ...defaultConfig().features, developerMode: true } };
+  assert.equal(normalizeConfig(on).features.developerMode, true);
+});

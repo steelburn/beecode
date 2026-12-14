@@ -130,6 +130,7 @@ import {
 } from './panels';
 import { renderPlan, renderWorkspaceGate, type WorkspaceActions } from './plan';
 import { openOnboardingWizard } from './onboardingWizard';
+import { VERBOSITY_DEFAULT, clampVerbosity } from '../shared/verbosity';
 
 declare global {
   interface Window {
@@ -1025,6 +1026,11 @@ function bindUi(): void {
       return;
     }
     if (!(event.ctrlKey || event.metaKey)) return;
+    if (event.shiftKey && event.key.toLowerCase() === 'i' && state.config?.features?.developerMode) {
+      event.preventDefault();
+      void api.openDevTools();
+      return;
+    }
     // Ctrl+, is the customary settings shortcut; the drawer gets the backtick beside it.
     if (event.key === ',') {
       event.preventDefault();
@@ -2951,6 +2957,7 @@ function paintGalleryToggle(): void {
 function renderPanels(): void {
   const callbacks = {
     savePolicy,
+    openDevTools: () => api.openDevTools(),
     listModels: (input: {
       presetId?: string;
       provider?: string;
@@ -3512,6 +3519,7 @@ function openSetupWizard(): { close(): void } {
       modelReady: modelReady(state.config?.models ?? [], state.config?.defaultModelId),
     }),
     mode: () => state.current?.mode ?? rememberedMode(),
+    verbosity: () => state.config?.agent?.verbosity ?? VERBOSITY_DEFAULT,
     portalOrigin: () => state.config?.portal?.origin?.trim() || 'https://enter.ne1.dev',
     modelSummary: () => {
       const presets = state.config?.models ?? [];
@@ -3576,6 +3584,19 @@ function openSetupWizard(): { close(): void } {
         return `Could not save the mode: ${(err as Error).message}`;
       }
       syncModeHint();
+      return undefined;
+    },
+    saveVerbosity: async (level) => {
+      const config = state.config;
+      if (!config) return 'beeCode is still starting - try again in a moment.';
+      try {
+        state.config = await api.saveConfig({
+          ...config,
+          agent: { ...config.agent, verbosity: clampVerbosity(level) },
+        });
+      } catch (err) {
+        return `Could not save the verbosity: ${(err as Error).message}`;
+      }
       return undefined;
     },
     closed: (finished) => void setupClosed(finished),

@@ -286,6 +286,8 @@ export interface BeeCodeBridge {
   themeMode(mode: ThemeMode): Promise<ThemeMode>;
   serviceStatus(): Promise<ServiceStatusPayload>;
   restartService(): Promise<{ ok: boolean }>;
+  /** Toggle the Chromium developer tools (Console) for the app window. */
+  openDevTools(): Promise<{ ok: boolean }>;
   invoke<M extends RpcMethod>(method: M, params: RpcRequests[M]['params']): Promise<RpcRequests[M]['result']>;
   getPolicy(): Promise<PolicyDocument>;
   savePolicy(policy: PolicyDocument): Promise<PolicyDocument>;

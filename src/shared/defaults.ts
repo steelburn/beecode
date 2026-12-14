@@ -15,6 +15,7 @@ import type {
 } from './protocol';
 import { isBrowserUserAgentPreset } from './browser';
 import { POLICY_DOCUMENT_VERSION } from './protocol';
+import { clampVerbosity, VERBOSITY_DEFAULT } from './verbosity';
 
 /**
  * The LLM access portal beeCode reads its key, endpoint and model list from.
@@ -36,7 +37,7 @@ export function defaultConfig(): BeeCodeConfig {
     // the directory the app happens to be installed in. Until the user picks a
     // folder the renderer shows the workspace setup step.
     workspace: { root: '', recent: [], restoreSession: true, knowledge: [] },
-    features: { goalTodo: true, slateLiveByDefault: true },
+    features: { goalTodo: true, slateLiveByDefault: true, developerMode: false },
     tools: { disabled: [] },
     portal: { ...DEFAULT_LLM_PORTAL },
     // No presets ship: until the setup wizard records a model, `models` is empty and
@@ -62,6 +63,7 @@ export function defaultConfig(): BeeCodeConfig {
       maxSteps: 24,
       autoApproveTools: [],
       workingDir: '',
+      verbosity: VERBOSITY_DEFAULT,
     },
     desktop: { enabled: true, driver: 'windows', allowInput: true },
     browser: {
@@ -323,6 +325,7 @@ export function normalizeFeatures(
       typeof input?.slateLiveByDefault === 'boolean'
         ? input.slateLiveByDefault
         : fallback.slateLiveByDefault,
+    developerMode: typeof input?.developerMode === 'boolean' ? input.developerMode : fallback.developerMode,
   };
 }
 
@@ -393,6 +396,7 @@ export function normalizeConfig(
     agent: {
       ...fallback.agent,
       ...input.agent,
+      verbosity: clampVerbosity(input.agent?.verbosity ?? fallback.agent.verbosity),
       // Explicit agent.workingDir wins, then the user's workspace root. Never
       // process.cwd(): that is the installation directory in a packaged app.
       workingDir:

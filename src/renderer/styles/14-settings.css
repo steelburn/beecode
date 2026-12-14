@@ -9,6 +9,11 @@
 
 .settings-note { font-size: var(--font-size-12); color: var(--text-faint); }
 
+/* Reply-verbosity slider in Configuration. */
+.settings-range-wrap { display: flex; align-items: center; gap: var(--space-8); }
+.settings-range { flex: 1; accent-color: var(--amber); }
+.settings-range-value { min-width: 68px; font-size: var(--font-size-12); color: var(--text-dim); }
+
 .settings-row { display: flex; align-items: center; gap: var(--space-8); }
 
 .settings-row > * { min-width: 0; }

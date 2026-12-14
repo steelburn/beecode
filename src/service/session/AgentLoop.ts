@@ -214,6 +214,7 @@ export class AgentLoop {
         const schemas: LlmToolSchema[] = tools.schemas();
         const system = buildSystemPrompt({
           mode: session.mode,
+          verbosity: config.agent.verbosity,
           cwd: session.cwd,
           platform: process.platform,
           python: pythonSummary(),

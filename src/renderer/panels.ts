@@ -36,6 +36,7 @@ import type {
   WalletTestResult,
 } from '../shared/protocol';
 import { MODE_LABELS } from '../shared/modes';
+import { VERBOSITY_MAX, VERBOSITY_MIN, clampVerbosity, verbosityLabel } from '../shared/verbosity';
 import { DESKTOP_ACTIONS } from '../shared/protocol';
 import { describeSchedule, formatMoment } from '../shared/schedule';
 import type { DirectoryPickerOptions, InstalledApp } from '../shared/bridge';
@@ -53,6 +54,8 @@ export interface PanelCallbacks {
   removeMcpServer?(name: string): Promise<void>;
   /** Bounce the background service (Settings → General keeps the only button for it). */
   restartService?(): Promise<{ ok: boolean }>;
+  /** Open (or close) the Chromium DevTools / Console for the app window. */
+  openDevTools?(): Promise<unknown> | void;
   /** Re-open the first-run wizard: the same pages, prefilled from the current config. */
   rerunSetup?(): void;
   /** Probe the configured endpoint for the models it advertises (Settings model picker). */
@@ -2246,6 +2249,29 @@ function settingsNumber(
   return input;
 }
 
+function settingsRange(
+  value: number,
+  min: number,
+  max: number,
+  onChange: (value: number) => void,
+  format: (value: number) => string,
+): HTMLElement {
+  const output = h('span', { class: 'settings-range-value', text: format(value) });
+  const input = h('input', {
+    class: 'settings-range',
+    type: 'range',
+    min: String(min),
+    max: String(max),
+    step: '1',
+  }) as HTMLInputElement;
+  input.value = String(value);
+  input.addEventListener('input', () => {
+    output.textContent = format(Number(input.value));
+  });
+  input.addEventListener('change', () => onChange(Number(input.value)));
+  return h('span', { class: 'settings-range-wrap' }, input, output);
+}
+
 function settingsText(
   value: string,
   onChange: (next: string) => void,
@@ -2317,6 +2343,20 @@ function renderConfigCards(draft: BeeCodeConfig, note: Note, cb: PanelCallbacks)
         },
         { min: 1, max: 500 },
       ),
+    ),
+    settingsField(
+      'Reply verbosity',
+      settingsRange(
+        draft.agent.verbosity,
+        VERBOSITY_MIN,
+        VERBOSITY_MAX,
+        (next) => {
+          draft.agent.verbosity = clampVerbosity(next);
+          touch();
+        },
+        (level) => verbosityLabel(level),
+      ),
+      'How much detail answers carry: 1 terse, 5 verbose.',
     ),
     settingsField(
       'Agent working directory',
@@ -2518,7 +2558,32 @@ function renderConfigCards(draft: BeeCodeConfig, note: Note, cb: PanelCallbacks)
     ),
   );
 
-  return [agentCard, setupCard, serviceCard, desktopCard, browserCard, subagentCard];
+  const devToolsButton = h('button', {
+    class: 'btn ghost small',
+    type: 'button',
+    text: 'Open DevTools (Console)',
+  }) as HTMLButtonElement;
+  devToolsButton.disabled = !draft.features.developerMode;
+  devToolsButton.addEventListener('click', () => {
+    void cb.openDevTools?.();
+  });
+  const developerCard = h(
+    'div',
+    { class: 'card' },
+    h('h4', { text: 'Developer' }),
+    h('p', {
+      class: 'sub',
+      text: 'Developer mode reveals the Console and other browser developer tools for this window (Ctrl+Shift+I).',
+    }),
+    toggle('Developer mode', draft.features.developerMode, (checked) => {
+      draft.features.developerMode = checked;
+      devToolsButton.disabled = !checked;
+      touch();
+    }),
+    devToolsButton,
+  );
+
+  return [agentCard, setupCard, serviceCard, desktopCard, browserCard, subagentCard, developerCard];
 }
 
 /**

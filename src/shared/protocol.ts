@@ -3,6 +3,7 @@ import type { PromptImage } from './promptImages';
 import type { SlateDiff } from './slateDiff';
 import type { SlateSubmission, SlateSubmitError, SlateSubmitSchema } from './slateSubmit';
 import type { SlateRecipeStep } from './slateRecipe';
+import type { VerbosityLevel } from './verbosity';
 
 /**
  * Wire protocol shared by the renderer, the Electron main process and the background
@@ -414,6 +415,8 @@ export interface AgentConfig {
   autoApproveTools: string[];
   /** Working directory for file/shell tools. */
   workingDir: string;
+  /** How much detail the assistant's replies carry: 1 terse ... 5 verbose. */
+  verbosity: VerbosityLevel;
 }
 
 export interface DesktopConfig {
@@ -602,6 +605,8 @@ export interface FeaturesConfig {
    * and only the origins the slate itself declares.
    */
   slateLiveByDefault: boolean;
+  /** Developer mode: reveals the Console and other browser developer tools. */
+  developerMode: boolean;
 }
 
 /**

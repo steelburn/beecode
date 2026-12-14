@@ -1,7 +1,10 @@
 import type { AgentMode, AgentInfo } from '../../shared/protocol';
+import { verbosityDirective } from '../../shared/verbosity';
 
 export interface PromptContext {
   mode: AgentMode;
+  /** How much detail the reply should carry (1 terse ... 5 verbose); absent means balanced. */
+  verbosity?: number;
   cwd: string;
   platform: string;
   /** One-line report of the Python runtime the shell tool hands its children. */
@@ -121,6 +124,9 @@ export function buildSystemPrompt(ctx: PromptContext): string {
     '- Keep your visible messages short: state intent before a tool call and the outcome after.',
     '- Prefer the smallest action that advances the task. Verify with a read after every mutation.',
     '- Ask the user (ask_user) when the task is ambiguous or when a denied capability blocks you.',
+    '',
+    'ANSWER STYLE',
+    verbosityDirective(ctx.verbosity),
   ];
 
   if (ctx.memory) {

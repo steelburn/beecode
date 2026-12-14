@@ -450,7 +450,9 @@ function createWindow(): void {
       // fall back to the extracted text of a PDF.
       plugins: true,
       spellcheck: false,
-      devTools: isDev,
+      // DevTools stay available so Developer mode can open the Console; the renderer only
+      // exposes the action (button + Ctrl+Shift+I) when config.features.developerMode is on.
+      devTools: true,
     },
   });
 

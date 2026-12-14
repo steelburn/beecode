@@ -23,6 +23,7 @@ import {
 } from '../shared/onboarding';
 import type { AgentMode, ProviderId } from '../shared/protocol';
 import { clear, h } from './dom';
+import { VERBOSITY_MAX, VERBOSITY_MIN, clampVerbosity, verbosityLabel } from '../shared/verbosity';
 
 /**
  * What the model page hands the app once the user is done deciding: either the sign-in that
@@ -64,6 +65,10 @@ export interface OnboardingDeps {
   /** Workspace root and whether the selected model can answer — the two gates. */
   facts(): OnboardingFacts;
   mode(): AgentMode;
+  /** Reply detail the permissions page shows (1 terse ... 5 verbose). */
+  verbosity(): number;
+  /** Persist the verbosity choice. Resolves to an error message, or undefined on success. */
+  saveVerbosity(level: number): Promise<string | undefined>;
   /** Origin to prefill on the sign-in page: the portal host this app would talk to. */
   portalOrigin(): string;
   /** One line naming the model in use now, for the last page. */
@@ -85,6 +90,7 @@ interface Draft {
   step: OnboardingStepId;
   model: ModelDraft;
   mode: AgentMode;
+  verbosity: number;
   /** A save that failed — shown instead of the blocking reason. */
   error?: string;
   /** True while a pick or a save is in flight: the footer stops taking clicks. */
@@ -104,6 +110,7 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
     step: startStep(deps.facts(), deps.mode()),
     model: initialModelDraft(deps.portalOrigin()),
     mode: deps.mode(),
+    verbosity: clampVerbosity(deps.verbosity()),
     busy: false,
   };
 
@@ -452,6 +459,34 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
         ),
       );
     }
+    const range = h('input', {
+      class: 'onboarding-range',
+      type: 'range',
+      min: String(VERBOSITY_MIN),
+      max: String(VERBOSITY_MAX),
+      step: '1',
+    }) as HTMLInputElement;
+    range.value = String(draft.verbosity);
+    const rangeValue = h('span', {
+      class: 'onboarding-range-value',
+      text: verbosityLabel(draft.verbosity),
+    });
+    range.addEventListener('input', () => {
+      draft.verbosity = clampVerbosity(Number(range.value));
+      rangeValue.textContent = verbosityLabel(draft.verbosity);
+    });
+    wrap.append(
+      h(
+        'div',
+        { class: 'onboarding-verbosity' },
+        h('span', { class: 'onboarding-field-label', text: 'Reply verbosity' }),
+        h('div', { class: 'onboarding-range-wrap' }, range, rangeValue),
+        h('span', {
+          class: 'onboarding-choice-hint',
+          text: 'How much detail answers carry: 1 terse, 5 verbose.',
+        }),
+      ),
+    );
     return wrap;
   };
 
@@ -461,6 +496,7 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
       ['Workspace', facts.workspaceRoot || 'not chosen yet'],
       ['Model', deps.modelSummary()],
       ['Starts in', MODE_LABELS[draft.mode].label],
+      ['Reply verbosity', verbosityLabel(draft.verbosity)],
     ];
     const wrap = h('div', { class: 'onboarding-stack' });
     const summary = h('dl', { class: 'onboarding-summary' });
@@ -522,9 +558,16 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
     if (draft.step === 'model') return true;
     if (draft.step === 'permissions') {
       const error = await deps.saveMode(draft.mode);
-      if (!error) return true;
-      draft.error = error;
-      return false;
+      if (error) {
+        draft.error = error;
+        return false;
+      }
+      const verbosityError = await deps.saveVerbosity(draft.verbosity);
+      if (verbosityError) {
+        draft.error = verbosityError;
+        return false;
+      }
+      return true;
     }
     return true;
   };

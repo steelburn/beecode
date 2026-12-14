@@ -36,6 +36,8 @@ const bridge: BeeCodeBridge = {
 
   saveConfig: (config) => ipcRenderer.invoke('beecode:config-set', config),
 
+  openDevTools: () => ipcRenderer.invoke('beecode:devtools-open'),
+
   pickDirectory: (options) => ipcRenderer.invoke('beecode:pick-directory', options),
 
   saveFile: (options) => ipcRenderer.invoke('beecode:save-file', options),

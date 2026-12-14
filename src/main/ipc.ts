@@ -184,6 +184,14 @@ export function registerIpc(deps: IpcDeps): void {
   /** The live workspace root: what the renderer has open now, not what it had at launch. */
   const root = (): string => deps.workspaceRoot?.() || deps.workspace;
 
+  ipcMain.handle('beecode:devtools-open', () => {
+    const win = deps.getWindow() ?? BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    if (!win) return { ok: false };
+    if (win.webContents.isDevToolsOpened()) win.webContents.closeDevTools();
+    else win.webContents.openDevTools({ mode: 'detach' });
+    return { ok: true };
+  });
+
   ipcMain.handle('beecode:app-info', (): AppInfo => ({
     name: 'beeCode',
     version: app.getVersion(),
