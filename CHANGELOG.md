@@ -8,6 +8,8 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-15
+
 ### Added
 
 - **Replies can be dialled from terse to verbose, in first-run setup and in Configuration.**
