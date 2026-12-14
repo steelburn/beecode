@@ -150,6 +150,20 @@
   display: none;
 }
 
+/* The strip that survives a run: a live page is painted over the pane below it, so the
+   Stop switch and the way out to a browser have to sit above the page, not under it. */
+.slate-live-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  order: -2;
+  padding: var(--space-6) var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.slate-live-bar-label { font-size: var(--font-size-12); color: var(--text-muted); }
+.slate-live-bar-spacer { flex: 1 1 auto; }
+
 .slate-live-tile {
   padding: var(--space-10) var(--space-12);
   border: 1px solid var(--border);

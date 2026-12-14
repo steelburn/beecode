@@ -60,9 +60,18 @@ export function renderSlateGallery(
   clear(pane);
   const live = h('div', { class: 'slate-live' });
   const diffPanel = h('div', { class: 'slate-diff-panel hidden' });
+  /**
+   * The strip that survives a run.
+   *
+   * A live page is a native view painted over the pane, so every control inside the
+   * gallery — the tile's Stop, its way out to a browser — ends up *underneath* it and
+   * cannot be clicked. This bar is above the rectangle the page fills: the two controls
+   * that have to stay reachable while it runs live here.
+   */
+  const liveBar = h('div', { class: 'slate-live-bar hidden' });
   // Flex order puts these above / below the list without depending on where the
   // gallery appends its own markup.
-  pane.append(live, diffPanel);
+  pane.append(liveBar, live, diffPanel);
   const list = h('div', { class: 'slate-gallery-list' });
   /**
    * The tile only knows "diff these two versions"; the panel belongs to the gallery, so
@@ -82,15 +91,21 @@ export function renderSlateGallery(
       }
     },
   };
-  // The live page is painted over the whole pane, so the rectangle it fills is the pane's.
-  const paneBounds = (): SlateLiveBounds => {
+  // The live page fills the pane minus the live bar above it: the bar has to stay
+  // outside the page, or the user cannot reach the controls that stop it.
+  const pageBox = (): { left: number; top: number; width: number; height: number } => {
     const rect = pane.getBoundingClientRect();
+    const skip = Math.round(liveBar.getBoundingClientRect().height);
     return {
-      x: Math.round(rect.left),
-      y: Math.round(rect.top),
+      left: Math.round(rect.left),
+      top: Math.round(rect.top + skip),
       width: Math.round(rect.width),
-      height: Math.round(rect.height),
+      height: Math.round(Math.max(0, rect.height - skip)),
     };
+  };
+  const paneBounds = (): SlateLiveBounds => {
+    const box = pageBox();
+    return { x: box.left, y: box.top, width: box.width, height: box.height };
   };
   for (const slate of view.slates) {
     const tile = slateTile(slate, tileHandlers);
@@ -102,10 +117,13 @@ export function renderSlateGallery(
   paneStage?.stop();
   paneStage = null;
   if (view.liveView?.visible) {
+    // Before the watcher starts: the bar is what the page has to leave uncovered, so its
+    // height must be real by the time the first rectangle is measured.
+    fillLiveBar(liveBar, view, handlers);
     // The live page is a native view over this pane: it has to follow a pane that is *moved*
     // by a panel opening above it, and it has to stand down while a dialog covers it.
     paneStage = watchStage({
-      rect: () => pane.getBoundingClientRect(),
+      rect: () => pageBox(),
       own: () => pane,
       hidden: () => !stageOnScreen(pane),
       report: (bounds) => handlers.boundsSlateLive(bounds),
@@ -365,6 +383,44 @@ export function applyLiveSlates(pane: HTMLElement, deltas: SlateDelta[]): void {
   container.hidden = deltas.length === 0;
 }
 
+
+/**
+ * Fill the live bar for the page that is currently up.
+ *
+ * Only the *bar* is reachable while a run lasts, so it repeats the two answers the tile
+ * gives underneath the page: stop it, or send it to the user's own browser. The address
+ * the browser is sent to is served on loopback for exactly as long as the run does, which
+ * is the same window the bar is on screen.
+ */
+function fillLiveBar(
+  bar: HTMLElement,
+  view: SlateGalleryView,
+  handlers: SlateGalleryHandlers,
+): void {
+  const up = view.liveView;
+  if (!up?.visible) return;
+  const slate = view.slates.find((entry) => entry.id === up.slateId);
+  const external = h('button', {
+    type: 'button',
+    class: 'btn ghost small slate-live-external',
+    text: 'open in browser',
+    title: 'Open this live page in your own browser — it keeps running here as well',
+  });
+  external.addEventListener('click', () => handlers.openSlateLiveExternal());
+  const stop = h('button', { type: 'button', class: 'btn small', text: 'Stop' });
+  stop.addEventListener('click', () => handlers.stopSlateLive());
+  clear(bar);
+  bar.append(
+    h('span', {
+      class: 'slate-live-bar-label',
+      text: `${slate ? slate.title : 'Live page'} — running live`,
+    }),
+    h('span', { class: 'slate-live-bar-spacer' }),
+    external,
+    stop,
+  );
+  bar.classList.remove('hidden');
+}
 
 /**
  * Consent and the Run/Stop switch for one HTML slate.

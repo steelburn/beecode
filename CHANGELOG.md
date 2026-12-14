@@ -10,6 +10,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **A running slate no longer buries its own controls, so "open in browser" is there.**
+  The gallery gave a run the whole pane as its rectangle, and a live page is a native view
+  painted *over* the DOM: the tile with `Stop` and `open in browser` ended up underneath
+  the page, which is why the button was visible only for the moment between the click and
+  the page attaching. A live bar now sits above the page — it names the run and carries
+  both controls — and the page fills the pane minus that bar (`pageBox`), so the way out
+  to the browser and the way to stop stay reachable for the whole run
+  (`src/renderer/slateGallery.ts`, `src/renderer/styles/28-log.css`).
+
 - **A live page comes back after the user looked at the chat.** Run v1, switch to Chat,
   switch back, Run v1 again and nothing appeared — for good, until the app was restarted.
   Two things together. The Slates gallery's stage watcher asked `!pane.isConnected`, and
