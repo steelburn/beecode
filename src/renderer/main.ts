@@ -94,7 +94,7 @@ import {
   writeThemeMode,
 } from './theme';
 import type { FsChange, ModelCatalog } from '../shared/protocol';
-import { mountMainArea, type MainArea } from './mainArea';
+import { mountMainArea, releaseAutoLive, type MainArea } from './mainArea';
 import { agentRevealSplits, browserNeedsTab, initSplit, type MainAreaMode, type Split } from './split';
 import {
   groupSessions,
@@ -584,6 +584,7 @@ async function boot(): Promise<void> {
         renderMainArea();
       },
       annotateSlateLive: (enabled) => api.slateLive.annotate(enabled),
+      openSlateLiveExternal: () => api.slateLive.external(),
       close: closeDocTab,
       closeGallery: closeGalleryTab,
       setView: setDocTabView,
@@ -1309,6 +1310,21 @@ function applySlatePulse(): void {
 }
 
 /**
+ * Keep the rail in step with the gallery: a session that has a slate is marked in its row.
+ *
+ * The count rides on the session summary, so this only needs repainting the rail when it moved
+ * — the list itself is refetched with `session.list` on the next refresh.
+ */
+function markSessionSlates(sessionId: string, count: number): void {
+  const known = state.sessions.find((session) => session.id === sessionId)?.slates ?? 0;
+  if (known === count) return;
+  state.sessions = state.sessions.map((session) =>
+    session.id === sessionId ? { ...session, slates: count } : session,
+  );
+  renderSessions();
+}
+
+/**
  * The gallery lists what the store holds right now rather than accumulating events: a
  * slate created before this window opened has to appear too.
  *
@@ -1323,6 +1339,7 @@ async function loadSlates(sessionId: string, announce = true): Promise<void> {
     const created = state.slatesFor === sessionId ? createdSlates(state.slates, slates) : [];
     state.slates = slates;
     state.slatesFor = sessionId;
+    markSessionSlates(sessionId, slates.length);
     state.slateError = undefined;
     if (announce && created.length > 0) announceCreatedSlates(created);
   } catch (error) {
@@ -1407,8 +1424,12 @@ async function removeSlate(id: string): Promise<void> {
   try {
     const { slates } = await api.invoke('slate.remove', { id, sessionId });
     state.slates = slates;
+    markSessionSlates(sessionId, slates.length);
     state.slateError = undefined;
-    for (const version of removed?.versions ?? []) state.docs = closeDoc(state.docs, version.path);
+    for (const version of removed?.versions ?? []) {
+      releaseAutoLive(version.path);
+      state.docs = closeDoc(state.docs, version.path);
+    }
     renderMainArea();
   } catch (error) {
     setPanelNotice(`Could not remove the slate: ${(error as Error).message}`, 'error');
@@ -2091,11 +2112,20 @@ const FORK_GLYPH = {
   ] as IconNode[],
 };
 
+/** A slate: the page this app can build, run and submit back to the session. */
+const SLATE_GLYPH = {
+  paths: ['M6 4.5H18V19.5H6Z', 'M6 9H18'],
+  nodes: [] as IconNode[],
+};
+
 /** One row of the rail: title, workspace path, live status and its delete button. */
 function sessionItem(session: SessionSummary, depth = 0): HTMLElement {
   // The live status wins over the one the list was loaded with: several sessions can run.
   const live = state.statuses[session.id] ?? session.status;
   const unread = state.unread.has(session.id) && session.id !== state.current?.id;
+  // A slate lives with the session, so the session is where you look for it: the row marks
+  // the sessions that have one, whatever the rail currently has on screen.
+  const slates = session.slates ?? 0;
   const item = h(
     'div',
     {
@@ -2106,13 +2136,25 @@ function sessionItem(session: SessionSummary, depth = 0): HTMLElement {
     h('div', { class: 's-title', text: session.parentSessionId ? `↳ ${session.title}` : session.title }),
     // A background session keeps working while another one is on screen; this badge is
     // the only signal in the list that it is still running (and that there is new output).
-    live === 'idle' && !unread
+    live === 'idle' && !unread && !slates
       ? null
       : h(
           'div',
           { class: 's-badges' },
           live === 'idle' ? null : h('span', { class: 's-badge run', text: live }),
           unread ? h('span', { class: 's-badge unread', text: 'new output' }) : null,
+          slates
+            ? h(
+                'span',
+                {
+                  class: 's-badge slate',
+                  title: `${slates} slate${slates === 1 ? '' : 's'} — open the Slates tab to see them`,
+                  'aria-label': `${slates} slate${slates === 1 ? '' : 's'}`,
+                },
+                svgIcon(SLATE_GLYPH),
+                h('span', { text: String(slates) }),
+              )
+            : null,
         ),
     // The goal is the most useful subtitle a persisted session can carry.
     h('div', {
@@ -3893,6 +3935,8 @@ async function openDocTab(path: string): Promise<void> {
 }
 
 function closeDocTab(path: string): void {
+  // The tab's live page was its own: re-opening the document starts a fresh one.
+  releaseAutoLive(path);
   state.docs = closeDoc(state.docs, path);
   renderMainArea();
 }

@@ -30,6 +30,7 @@ import type {
   FsEntry,
   FsFile,
   FsListing,
+  SessionSummary,
   SlateRef,
   SlateSummary,
   McpAddResult,
@@ -772,7 +773,7 @@ export class BeeCodeService {
       case 'session.list':
         // Live sessions plus the persisted transcripts of a previous run, so the rail can
         // offer a conversation to reopen. Cheap after the first call: the store caches its index.
-        return this.sessions.history();
+        return this.withSlateCounts(await this.sessions.history());
 
       case 'session.create':
         return this.sessions.snapshot(
@@ -1894,6 +1895,21 @@ export class BeeCodeService {
       version: meta.current,
       versions: meta.versions.length,
     };
+  }
+
+  /**
+   * The session rail marks a row whose session has a slate, so the list carries the count.
+   *
+   * One lookup per session and one per workspace for its apps, both directory counts, so a
+   * rail of forty sessions stays a handful of readdirs rather than forty meta.json reads.
+   */
+  private async withSlateCounts(sessions: SessionSummary[]): Promise<SessionSummary[]> {
+    return Promise.all(
+      sessions.map(async (session) => ({
+        ...session,
+        slates: await this.slates.count({ cwd: session.cwd, sessionId: session.id }),
+      })),
+    );
   }
 
   /**

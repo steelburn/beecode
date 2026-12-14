@@ -217,6 +217,11 @@ export interface SlateLiveApi {
   setBounds(bounds: SlateLiveBounds): void;
   hide(): void;
   /**
+   * The same page in the user's own browser. No other browser resolves `slate://`, so the host
+   * serves the document again on a loopback port behind a token and opens that address.
+   */
+  external(): void;
+  /**
    * Put the live page into annotation mode: the user drags rectangles over it and says what is
    * wrong with each. The crops arrive on `onAnnotation`, never as a return value.
    */

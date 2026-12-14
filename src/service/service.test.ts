@@ -509,8 +509,14 @@ test('background service answers JSON-RPC over loopback HTTP', async () => {
     assert.equal((await rpc('session.delete', { sessionId: forked.id })).error, undefined);
     assert.equal((await rpc('session.delete', { sessionId: secondFork.id })).error, undefined);
 
-    const sessions = (await rpc('session.list')).result as Array<{ id: string }>;
+    const sessions = (await rpc('session.list')).result as Array<{ id: string; slates?: number }>;
     assert.ok(sessions.some((s) => s.id === created.id));
+    // The rail marks a row that has slates, so every row carries a count even when it is 0.
+    assert.equal(
+      typeof sessions.find((s) => s.id === created.id)?.slates,
+      'number',
+      'session.list answers a slate count per session',
+    );
 
     const agents = (await rpc('agents.list')).result as Array<{ id: string; available: boolean }>;
     const internal = agents.find((a) => a.id === 'internal');

@@ -16,6 +16,7 @@ import { canSwitchView, type FileView } from './preview';
 import { slateDocFromPath, slateExportName, type SlateDocRef } from './slateDoc';
 import type { MainAreaMode } from './split';
 import {
+  AutoLiveGate,
   docLiveHoldsLive,
   fileDocLiveTarget,
   parseSlateOrigins,
@@ -70,6 +71,8 @@ diffSlate(id: string, from: number, to: number): Promise<SlateDiff>;
   runFileLive(path: string, text: string, origins: string[], bounds: SlateLiveBounds): void;
   boundsSlateLive(bounds: SlateLiveBounds): void;
   stopSlateLive(): void;
+  /** Open the live page in the user's own browser, over the host's loopback address. */
+  openSlateLiveExternal(): void;
   /**
    * Mark an area of the page running over this tab and comment on it. The crop lands in the
    * composer through the same path a browser mark takes.
@@ -392,14 +395,17 @@ function renderDoc(
   if (autoLive && target) autoRunLive(target, view, handlers, body);
 }
 
-/** Live pages this app run started by itself, so a repaint cannot restart (or loop) one. */
-const autoLiveStarted = new Set<string>();
+/**
+ * One gate for the app: a tab's decision belongs to the app run, not to the pane that built
+ * it, so a repaint or a second pane sees the same answer.
+ */
+const autoLive = new AutoLiveGate();
 
-/** One tab’s live page, named so a second version of the slate is a different page. */
-function liveKey(target: DocLiveTarget): string {
-  return target.kind === 'slate'
-    ? `slate:${target.sessionId ?? ''}:${target.id}:v${target.version}`
-    : `file:${target.path}`;
+/**
+ * Forget the live page a closing tab started: the same page in a new tab runs as before.
+ */
+export function releaseAutoLive(path: string): void {
+  autoLive.release(path);
 }
 
 /**
@@ -431,16 +437,25 @@ function autoRunLive(
   handlers: MainAreaHandlers,
   stage: HTMLElement,
 ): void {
-  if (docLiveHoldsLive(view.liveView, target)) return;
-  const key = liveKey(target);
-  if (autoLiveStarted.has(key)) return;
-  autoLiveStarted.add(key);
+  // A page that is up, one the user closed and one already on its way are all a no.
+  if (!autoLive.claim(target, docLiveHoldsLive(view.liveView, target))) return;
   // A tab that was just built has no layout yet, so measure on the next frame — and the tab
   // may be gone by then (another one opened, the pane repainted), in which case nothing runs.
   requestAnimationFrame(() => {
     if (!stage.isConnected) return;
     void runLive(target, handlers, stage);
   });
+}
+
+/**
+ * Close this tab's live page because the user asked for it.
+ *
+ * Every hand-stop goes through here, so the tab learns that the page is off by decision and a
+ * repaint cannot put it back.
+ */
+function stopLive(target: DocLiveTarget, handlers: MainAreaHandlers): void {
+  autoLive.stop(target);
+  handlers.stopSlateLive();
 }
 
 /**
@@ -468,8 +483,12 @@ function liveSwitch(
     title,
     on: {
       click: () => {
-        if (running) handlers.stopSlateLive();
-        else void runLive(target, handlers, stage);
+        if (running) {
+          stopLive(target, handlers);
+          return;
+        }
+        autoLive.resume(target);
+        void runLive(target, handlers, stage);
       },
     },
   });
@@ -517,9 +536,11 @@ function docLiveBar(
   run.disabled = !file && !consent.checked;
   run.addEventListener('click', () => {
     if (running) {
-      handlers.stopSlateLive();
+      stopLive(target, handlers);
       return;
     }
+    // Asked for by hand, so a repaint keeps it running again after the page leaves the screen.
+    autoLive.resume(target);
     if (target.kind === 'file') {
       handlers.runFileLive(
         target.path,
@@ -542,7 +563,7 @@ function docLiveBar(
     origins.disabled = !consent.checked;
     run.disabled = !consent.checked;
     // Withdrawing consent while the page is up has to take the page down with it.
-    if (!consent.checked && running) handlers.stopSlateLive();
+    if (!consent.checked && running) stopLive(target, handlers);
     void handlers
       .setSlateLive(target.id, consent.checked, parseSlateOrigins(origins.value), target.sessionId)
       .catch(() => undefined);
@@ -566,6 +587,18 @@ function docLiveBar(
           ? 'Stop marking — Esc inside the page does the same'
           : 'Mark an area of this page and tell the agent what is wrong with it',
         on: { click: () => handlers.annotateSlateLive(!annotating) },
+      })
+    : undefined;
+
+  // The same page in the browser the user already has. Only a page that is up has anything
+  // to send there, and only the host knows the loopback address it can be reached at.
+  const external = running
+    ? h('button', {
+        type: 'button',
+        class: 'btn ghost small doc-live-external',
+        text: 'open in browser',
+        title: 'Open this live page in your own browser — it keeps running here as well',
+        on: { click: () => handlers.openSlateLiveExternal() },
       })
     : undefined;
 
@@ -595,7 +628,7 @@ function docLiveBar(
             : "This page builds its content with JavaScript, which the inert preview strips. Run it live to see it.",
     }),
     origins,
-    h('div', { class: 'doc-live-actions' }, run, ...(mark ? [mark] : [])),
+    h('div', { class: 'doc-live-actions' }, run, ...(mark ? [mark] : []), ...(external ? [external] : [])),
   );
 }
 

@@ -10,6 +10,23 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **A session in the rail shows at a glance that it has slates.** Each row now carries a small
+  slate glyph with a count of the slates that session can open — its own drafts plus the
+  workspace's promoted apps — so "which chat made that page" is answered before opening
+  anything. The count comes from a new `SlateStore.count()`, two directory reads, and rides
+  along with `session.list` instead of being asked for row by row; the rail row is updated
+  when a slate is created or removed, so it follows the gallery without a refetch. A session
+  with no slates has no marker at all.
+
+- **A live slate opens in the user's own browser.** `slate://` is this app's private scheme,
+  so no other browser can resolve the page — the live bar now has **open in browser**, and
+  the host answers that by serving the same document a second time from a loopback port
+  (`127.0.0.1`, random port) behind a token in the path, with the CSP, allowlist and submit
+  endpoint of the copy shown in the app. The browser page is its own from then on: Stop in
+  beeCode does not close it, and the port is closed when the app is. The token is the whole
+  access check, so an unguessed path is the only thing a stray request from another page could
+  find.
+
 - **The transcript draws diagrams, SVG and images instead of printing their source.** A
   fenced `mermaid` block — a flowchart or a sequence diagram — is laid out by a new
   dependency-free renderer in `src/renderer/diagram.ts` and drawn as inline SVG, so it themes
@@ -166,6 +183,16 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   `renderer/status.ts`, kept pure so it is tested without a DOM.
 
 ### Fixed
+
+- **A live slate can be run again after it was closed once.** The renderer remembered the one
+  automatic start per slate version in a set that was never cleared, so with
+  `features.slateLiveByDefault` on, a page started the first time a slate opened and every
+  later attempt on that same version was refused — reopening the slate, switching tabs, and
+  Stop followed by the switch all did nothing. The bookkeeping is now an `AutoLiveGate`
+  (`src/renderer/slateDocLive.ts`): a page that is actually up clears both marks, a closing tab
+  releases its entry, and a page the user stopped stays stopped only until the switch is
+  clicked — the latch follows the page, not the app's memory. The gate is DOM-free, so the
+  four states (first paint, repaint, stopped, reopened) are covered by node tests.
 
 - **The gallery shows its Skill Categories, titled, above the market list.** The row of
   category chips sat under the toolbar in the markup but nowhere on screen: it is a scroll

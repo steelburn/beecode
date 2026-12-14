@@ -165,6 +165,12 @@ In the renderer the fork button on a rail row — a branch glyph built by `svgIc
 `src/renderer/dom.ts` — invokes `session.fork` (allow-listed in `src/shared/bridge.ts`) and
 opens the returned snapshot, so you land in the branch instead of the session you clicked from.
 
+A rail row also carries the glyphs that say what is in it without opening it: the
+running spinner, the unread dot and a **slate badge** — the slate glyph with the count
+`session.list` reported — so "which chat made that page" is answered while scanning the
+rail. `markSessionSlates()` in `src/renderer/main.ts` repaints the one row when a slate
+is created or deleted, so the marker stays in step with the gallery without a refetch.
+
 ## Files preview and the workspace terminal
 
 Two renderer surfaces reach outside the sandbox in a narrow, explicit way.

@@ -128,6 +128,24 @@ offered for a plain workspace `.html` file — see the next section.
   navigation never settles the page-side promise, which is why the host watches
   `did-start-navigation` rather than waiting.
 
+* **The page opens in the user's own browser too.** *open in browser* appears in the bar while
+  the page runs. `slate://` is this app's private scheme and no other browser resolves it, so
+  `SlateLiveHost.externalUrl()` serves the same document a second time from a loopback server
+  (`127.0.0.1`, port 0) behind a random 16-byte token in the path — answered by the same
+  `answer()` as the in-app copy, so the CSP, the allowlist and the submit endpoint are the ones
+  the app itself grants, not a looser copy. The token is the access check: the server answers
+  that path and nothing else. The browser page outlives the app's own view of it — Stop here
+  does not close it, an annotation mark never reaches it — and the port is closed in
+  `dispose()`, when the window goes.
+
+* **The automatic start is a gate, not a memory.** With `features.slateLiveByDefault` a tab's
+  page starts the moment it paints, and a repaint happens for every kind of reason, so
+  `AutoLiveGate` (`src/renderer/slateDocLive.ts`) remembers which tabs have already started
+  their page and which the user stopped by hand. A page that is up clears both marks, a closing
+  tab releases its entry (`releaseAutoLive`), and the tab-strip switch withdraws a refusal.
+  The latch follows the page, not the app's memory: a slate closed and opened again runs live
+  the way the first tab did, while a page the user stopped is never put back by a repaint.
+
 ## A plain workspace file gets the same page
 
 The live host is not slate-only. A workspace `.html` file opened in a document tab gets the

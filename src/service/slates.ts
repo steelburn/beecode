@@ -279,6 +279,25 @@ export class SlateStore {
   }
 
   /**
+   * How many slates a session can open: its own drafts and the workspace's apps.
+   *
+   * Directory counts, not parsed metas — the session rail asks this for every row, and a
+   * session without a slate folder costs one empty read. A session id that is not a legal
+   * folder name, or a cwd that is gone, answers 0: one bad row must not fail the whole list.
+   */
+  async count(location: SlateLocation): Promise<number> {
+    if (!location.cwd) return 0;
+    let drafts = 0;
+    try {
+      drafts = await this.countSlates(this.sessionRoot(location));
+    } catch {
+      drafts = 0;
+    }
+    const apps = await this.countSlates(this.appsRoot(location.cwd)).catch(() => 0);
+    return drafts + apps;
+  }
+
+  /**
    * Slates are folders, so the cap is a directory count: parsing every meta.json would make
    * creating the hundredth slate read the other ninety-nine first.
    */

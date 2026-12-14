@@ -119,6 +119,12 @@ export interface SessionSummary {
   title: string;
   cwd: string;
   /**
+   * Slates this session can open — its own drafts plus the workspace apps. The session rail
+   * marks the row from it, so it is a count and not a flag: the tooltip can say how many.
+   * Absent when the service could not look (no folder, unreadable store).
+   */
+  slates?: number;
+  /**
    * Workspace root the session belongs to. Stable even when the session's working directory
    * is moved inside it, and what the session rail rolls the list up by.
    */

@@ -223,6 +223,11 @@ export type SlateLiveCommand =
    * mode; the result arrives on `onAnnotation`, never as a return value.
    */
   | { kind: 'annotate'; enabled: boolean }
+  /**
+   * The same page again, in the user's own browser. `slate://` is private to this app, so the
+   * host serves the document a second time on a loopback port and opens that.
+   */
+  | { kind: 'external' }
   | { kind: 'hide' };
 
 /** One version, read through the service, ready to serve. */

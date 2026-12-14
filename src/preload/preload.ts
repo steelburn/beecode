@@ -111,6 +111,9 @@ const bridge: BeeCodeBridge = {
 
     hide: () => ipcRenderer.send('beecode:slate-live', { kind: 'hide' }),
 
+    // The page in the user's own browser, over a loopback address the host hands out.
+    external: () => ipcRenderer.send('beecode:slate-live', { kind: 'external' }),
+
     // Mark an area of the live page and say what is wrong with it; the crops come back on
     // `onAnnotation`, never as a return value.
     annotate: (enabled) => ipcRenderer.send('beecode:slate-live', { kind: 'annotate', enabled }),

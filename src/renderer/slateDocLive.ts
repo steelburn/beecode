@@ -151,6 +151,80 @@ export function slateLiveBoundsOf(rect: {
   };
 }
 
+/**
+ * The key one tab's live page is remembered under: a second version of the slate is a
+ * different page, and two sessions may hold slates of the same id.
+ */
+export function slateLiveKey(sessionId: string | undefined, id: string, version: number): string {
+  return `slate:${sessionId ?? ''}:${id}:v${version}`;
+}
+
+/**
+ * Which tabs have already started their live page by themselves this run, and which pages
+ * the user closed by hand.
+ *
+ * `features.slateLiveByDefault` runs a page the moment its tab paints, and a repaint happens
+ * for every kind of reason — a tab switch, Code ↔ Preview, another slate opening. Two marks
+ * keep that from turning into a restart loop, and both are dropped again when the tab closes:
+ * open a slate, close it, open it again, and the new tab runs its page the way the first did.
+ */
+export class AutoLiveGate {
+  #started = new Set<string>();
+  #stopped = new Set<string>();
+
+  /** The key this target's live page is remembered under. */
+  key(target: DocLiveTarget): string {
+    return target.kind === 'slate'
+      ? slateLiveKey(target.sessionId, target.id, target.version)
+      : `file:${target.path}`;
+  }
+
+  /**
+   * May this tab start its page by itself right now?
+   *
+   * A page that is up answers no and clears both marks: it is neither owed a start nor
+   * refused, so if it leaves the screen later — stopped by the user, lost by the host — the
+   * next answer follows that new state instead of this one. That is the whole reason the
+   * marks are cleared: keeping a start for ever is what stopped a slate from ever reopening.
+   */
+  claim(target: DocLiveTarget, up: boolean): boolean {
+    const key = this.key(target);
+    if (up) {
+      this.#started.delete(key);
+      this.#stopped.delete(key);
+      return false;
+    }
+    // One start is on its way, or the last one failed and its error is what the bar shows.
+    if (this.#started.has(key)) return false;
+    // The user closed this page: only the switch opens it again.
+    if (this.#stopped.has(key)) return false;
+    this.#started.add(key);
+    return true;
+  }
+
+  /** The user closed this page by hand: a repaint must not put it back. */
+  stop(target: DocLiveTarget): void {
+    this.#stopped.add(this.key(target));
+  }
+
+  /** The switch was clicked: the refusal is withdrawn and the page may start again. */
+  resume(target: DocLiveTarget): void {
+    const key = this.key(target);
+    this.#started.delete(key);
+    this.#stopped.delete(key);
+  }
+
+  /** A tab closed: forget what it decided, so the same page opened again starts as before. */
+  release(path: string): void {
+    const slate = slateDocFromPath(path);
+    const key = slate
+      ? slateLiveKey(slate.session, slate.id, slate.version)
+      : `file:${path}`;
+    this.#started.delete(key);
+    this.#stopped.delete(key);
+  }
+}
+
 /** One origin per line or comma-separated — whoever types it should not have to care. */
 export function parseSlateOrigins(value: string): string[] {
   return value

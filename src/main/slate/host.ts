@@ -17,10 +17,12 @@
  * guard stays the single source of truth for what a slate is and which version is current.
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import {
   protocol,
   session,
+  shell,
   WebContentsView,
   type BrowserWindow,
   type Session,
@@ -112,6 +114,10 @@ interface Hosted {
 export class SlateLiveHost {
   private view: WebContentsView | null = null;
   private hosted: Hosted | null = null;
+  /** The document the external browser was given, which outlives the app's own view of it. */
+  private externalDoc: Hosted | null = null;
+  /** The loopback port that copy is served from, and the token that is the only way in. */
+  private loopback: { server: Server; port: number; token: string } | null = null;
   private attached = false;
   /** An overlay covers the pane: the page is off the window, but still loaded. */
   private covered = false;
@@ -148,8 +154,8 @@ export class SlateLiveHost {
     target: SlateLiveTarget,
     request: Request,
     headers: Record<string, string>,
+    hosted: Hosted | null = this.hosted,
   ): Promise<Response> {
-    const hosted = this.hosted;
     const matches =
       hosted !== null &&
       target.sessionId === hosted.sessionId &&
@@ -240,13 +246,23 @@ export class SlateLiveHost {
    * 404 with no body: the host serves what it was asked to show, not what a URL asks for.
    */
   handleRequest(request: Request): Response | Promise<Response> {
+    return this.answer(request, this.hosted);
+  }
+
+  /**
+   * Answer one request against one document.
+   *
+   * The app's own view and the external browser's copy are the same page, so they are the same
+   * answer: same CSP, same allowlist, same submit endpoint — only the document differs, and the
+   * browser's copy outlives the view the app had of it.
+   */
+  private answer(request: Request, hosted: Hosted | null): Response | Promise<Response> {
     const headers: Record<string, string> = {
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
     };
     const submitTarget = parseSlateLiveSubmitUrl(request.url);
-    if (submitTarget) return this.handleSubmit(submitTarget, request, headers);
-    const hosted = this.hosted;
+    if (submitTarget) return this.handleSubmit(submitTarget, request, headers, hosted);
     const target = parseSlateLiveUrl(request.url);
     const matches =
       target !== undefined &&
@@ -282,6 +298,8 @@ export class SlateLiveHost {
       case 'annotate':
         this.setAnnotation(command.enabled);
         return this.getState();
+      case 'external':
+        return this.openExternal();
       case 'hide':
         return this.hide();
     }
@@ -415,6 +433,99 @@ export class SlateLiveHost {
   }
 
   /**
+   * The hosted page's address for the user's own browser.
+   *
+   * `slate://` is this app's private scheme — no other browser resolves it — so the same
+   * document is served again on a loopback port, behind a token in the path and with the CSP
+   * it carries here: the browser gets the page under the same isolation, not a looser copy.
+   * The copy outlives the app's own view of it (Stop, another tab) and dies with the app.
+   */
+  async externalUrl(): Promise<string> {
+    const hosted = this.hosted;
+    if (!hosted) throw new Error('there is no live page to open');
+    this.externalDoc = hosted;
+    const { port, token } = await this.loopbackServer();
+    const url = new URL(hosted.url);
+    return `http://127.0.0.1:${port}/${token}/${url.host}${url.pathname}`;
+  }
+
+  /**
+   * Hand the live page to the browser the user already has. From then on the page is the
+   * browser's business: this app keeps no handle on it, and Stop here does not close it.
+   */
+  async openExternal(): Promise<SlateLiveState> {
+    try {
+      await shell.openExternal(await this.externalUrl());
+    } catch (error) {
+      // A browser that would not start is no reason to take the live view away with it.
+      this.deps.log?.('warn', `live slate could not be opened externally: ${messageOf(error)}`);
+    }
+    return this.getState();
+  }
+
+  /**
+   * The loopback server the external browser reads from, started on first use.
+   *
+   * Bound to `127.0.0.1` on an ephemeral port, with the token in every path: a local process
+   * that finds the port still has nothing, and what is behind the token is only the page this
+   * app is already hosting — memory, no filesystem reach, the same allowlist.
+   */
+  private async loopbackServer(): Promise<{ port: number; token: string }> {
+    if (this.loopback) return this.loopback;
+    const token = randomBytes(16).toString('hex');
+    const server = createServer((request, response) => {
+      void this.answerLoopback(request, response, token);
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    // Unref'd: the port is a convenience for the browser, not a reason to keep the app alive.
+    server.unref();
+    this.loopback = { server, port, token };
+    return this.loopback;
+  }
+
+  /** One request from the external browser, answered as the page the app is hosting. */
+  private async answerLoopback(
+    request: IncomingMessage,
+    response: ServerResponse,
+    token: string,
+  ): Promise<void> {
+    const hosted = this.externalDoc;
+    const path = (request.url ?? '/').split('?')[0];
+    const parts = path.split('/').filter((part) => part.length > 0);
+    // The token is the entire access check, and the document is the only thing behind it.
+    if (!hosted || parts[0] !== token) {
+      response.writeHead(404, { 'cache-control': 'no-store' });
+      response.end();
+      return;
+    }
+    const method = (request.method ?? 'GET').toUpperCase();
+    try {
+      // A copied buffer, so the body is ArrayBuffer-backed and reads as a form body here.
+      const posted = method === 'POST' ? await readRequestBody(request) : undefined;
+      const body = posted ? new Uint8Array(posted.byteLength) : undefined;
+      if (posted && body) body.set(posted);
+      const answer = await this.answer(
+        new Request(`${SLATE_LIVE_SCHEME}://${parts.slice(1).join('/')}`, {
+          method,
+          ...(body ? { body } : {}),
+        }),
+        hosted,
+      );
+      response.writeHead(answer.status, Object.fromEntries(answer.headers.entries()));
+      response.end(Buffer.from(await answer.arrayBuffer()));
+    } catch {
+      // The page is the browser's, not ours: a failure to answer is a 500 with no detail.
+      response.writeHead(500, { 'cache-control': 'no-store' });
+      response.end();
+    }
+  }
+
+  /**
    * Place the page — or take it off the window while something else is painted over it.
    *
    * The renderer reports a zero rectangle while an overlay (the Settings dialog, any modal)
@@ -440,6 +551,17 @@ export class SlateLiveHost {
     const view = this.view;
     this.view = null;
     this.hosted = null;
+    // The browser copy goes with the app: nothing should answer on that port afterwards.
+    const loopback = this.loopback;
+    this.loopback = null;
+    this.externalDoc = null;
+    if (loopback) {
+      try {
+        loopback.server.close();
+      } catch {
+        // It was never listening.
+      }
+    }
     this.state = { visible: false };
     if (view) {
       try {
@@ -736,6 +858,16 @@ export const SLATE_LIVE_SCHEME_PRIVILEGES = {
     bypassCSP: false,
   },
 } as const;
+
+/** The whole body of a replayed request, read before the page's own request is built. */
+function readRequestBody(request: IncomingMessage): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    request.on('data', (chunk: Buffer) => chunks.push(chunk));
+    request.on('end', () => resolve(Buffer.concat(chunks)));
+    request.on('error', reject);
+  });
+}
 
 /**
  * The id a plain file's page is served under.

@@ -143,6 +143,16 @@ second ` (fork)` in the title.
 whose child sessions live in memory only, while a fork is an ordinary persisted session.
 Deleting a parent does not delete its forks — they become thread roots.
 
+### Slate counts on the session list
+
+Each `session.list` row carries `slates`: the number of slates that session can open —
+its own drafts plus the workspace's promoted apps — so the session rail can mark a row
+without asking per row. It is a folder count (`SlateStore.count()` in
+`src/service/slates.ts`), not a metadata parse, so a rail of forty sessions stays a
+handful of directory reads; a session whose folders cannot be read answers `0` rather
+than failing the whole list. The field is a marker only — the slates themselves still
+arrive with `slate.list` once the session is selected.
+
 ### Knowledge folders
 
 A workspace may reference one or more **knowledge folders** — shared shelves the agent may

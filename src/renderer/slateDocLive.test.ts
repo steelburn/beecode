@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { SlateSummary } from '../shared/protocol';
 import {
+  AutoLiveGate,
   parseSlateOrigins,
   docLiveHoldsLive,
   fileDocLiveTarget,
   slateDocLiveTarget,
   slateLiveBoundsOf,
+  type DocLiveTarget,
 } from './slateDocLive';
 
 /**
@@ -179,4 +181,72 @@ test('the live page of a file belongs to the tab showing that file', () => {
     docLiveHoldsLive({ visible: true, sessionId: session, slateId: 'slides', version: 3 }, target),
     false,
   );
+});
+
+const DEMO: DocLiveTarget = {
+  kind: 'slate',
+  sessionId: 'session-1',
+  id: 'demo',
+  version: 1,
+  allowed: true,
+  origins: [],
+};
+/** The version file of DEMO, as the tab's path — what a closing tab releases. */
+const DEMO_PATH = 'C:\\w\\.beecode\\slates\\session-1\\demo\\001-demo.html';
+
+test('a slate is started by its first paint and not by the repaints after it', () => {
+  const gate = new AutoLiveGate();
+  assert.equal(gate.claim(DEMO, false), true, 'the tab paints and starts its own page');
+  assert.equal(gate.claim(DEMO, false), false, 'a repaint may not start a second one');
+});
+
+test('a page the user stopped is not put back by a repaint, but the switch opens it', () => {
+  const gate = new AutoLiveGate();
+  assert.equal(gate.claim(DEMO, false), true);
+  gate.stop(DEMO);
+  assert.equal(gate.claim(DEMO, false), false, 'the repaint leaves the stopped page alone');
+  gate.resume(DEMO);
+  assert.equal(gate.claim(DEMO, false), true, 'the switch is a fresh request');
+});
+
+test('a slate closed and opened again runs live the way the first tab did', () => {
+  // The regression: the latch outlived the tab, so a slate that had been live once could
+  // never be live again — no matter how often it was reopened.
+  const gate = new AutoLiveGate();
+  assert.equal(gate.claim(DEMO, false), true, 'the first tab starts its page');
+  gate.release(DEMO_PATH);
+  assert.equal(gate.claim(DEMO, false), true, 'the tab opened after it starts as well');
+
+  // And the same for a page the user closed by hand before the tab went away.
+  gate.stop(DEMO);
+  assert.equal(gate.claim(DEMO, false), false);
+  gate.release(DEMO_PATH);
+  assert.equal(gate.claim(DEMO, false), true);
+});
+
+test('a page that is up owes nothing, so losing it lets the next paint start it again', () => {
+  const gate = new AutoLiveGate();
+  assert.equal(gate.claim(DEMO, false), true, 'the start is on its way');
+  assert.equal(gate.claim(DEMO, true), false, 'a page that is up starts nothing');
+  assert.equal(gate.claim(DEMO, false), true, 'it went away, so it may come back');
+});
+
+test('a second version of the same slate is a different page', () => {
+  const gate = new AutoLiveGate();
+  assert.equal(gate.claim(DEMO, false), true);
+  assert.equal(gate.claim({ ...DEMO, version: 2 }, false), true);
+  assert.equal(gate.claim({ ...DEMO, version: 2 }, false), false);
+});
+
+test('a plain html file is remembered per path, and released the same way', () => {
+  const gate = new AutoLiveGate();
+  const page = (path: string): DocLiveTarget => ({ kind: 'file', path, text: '', origins: [] });
+  const notes = page('C:\\w\\notes.html');
+  assert.equal(gate.claim(notes, false), true);
+  assert.equal(gate.claim(page('C:\\w\\other.html'), false), true);
+  assert.equal(gate.claim(notes, false), false);
+  gate.release('C:\\w\\notes.html');
+  assert.equal(gate.claim(notes, false), true);
+  // A path that names no slate and no page is simply nothing to forget.
+  gate.release('C:\\w\\.beecode\\slates\\session-1\\demo\\notes.txt');
 });

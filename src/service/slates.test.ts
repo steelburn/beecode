@@ -1056,3 +1056,44 @@ test('a declared limit refuses past it, and a replay is answered rather than cou
     await rm(cwd, { recursive: true, force: true });
   }
 });
+
+test('count answers how many slates a session can open: its drafts plus the workspace apps', async () => {
+  const cwd = await workspace();
+  try {
+    const store = new SlateStore();
+    const location = { cwd, sessionId: 'session-1' };
+    assert.equal(await store.count(location), 0, 'a session with no slate folder answers zero');
+
+    await store.create({ ...location, title: 'Report', kind: 'markdown', content: 'v1' });
+    await store.create({ ...location, title: 'Chart', kind: 'markdown', content: 'v1' });
+    assert.equal(await store.count(location), 2, 'each draft counts once, not once per version');
+    await store.update({ ...location, id: 'report', content: 'v2' });
+    assert.equal(await store.count(location), 2, 'a second version is not a second slate');
+
+    // A promoted app belongs to the workspace, so every session of that workspace sees it.
+    await store.promote({ ...location, id: 'chart' });
+    assert.equal(await store.count(location), 2, 'promotion moves an app, it does not add one');
+    assert.equal(
+      await store.count({ cwd, sessionId: 'session-2' }),
+      1,
+      'another session counts the workspace app but not its own drafts',
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test('count answers zero rather than failing for a session the store cannot look up', async () => {
+  const cwd = await workspace();
+  try {
+    const store = new SlateStore();
+    assert.equal(await store.count({ cwd, sessionId: '../escape' }), 0, 'not a folder name');
+    assert.equal(
+      await store.count({ cwd: join(cwd, 'gone'), sessionId: 'session-1' }),
+      0,
+      'a workspace folder that is gone',
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
