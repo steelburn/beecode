@@ -1546,6 +1546,13 @@ async function sendPrompt(delivery: 'auto' | 'queue' = 'auto'): Promise<void> {
     paintWorkspaceGate();
     return;
   }
+  // Nothing to answer with yet: one keyless preset list is the state a fresh install starts
+  // in, so send the user to setup rather than let the prompt fail inside the service.
+  if (!state.config?.models?.length) {
+    setHint('No model is configured yet — run setup to sign in, or name a provider and paste its key.');
+    openSetupWizard();
+    return;
+  }
   clearQuestion();
   if (!state.current) await newSession();
   const session = state.current;
@@ -1903,6 +1910,14 @@ function populateModels(): void {
 
 function paintModelOptions(groups: ModelGroup[]): void {
   clear(els.modelSelect);
+  if (!groups.length) {
+    const placeholder = h('option', { value: '', text: 'No model — run setup' });
+    placeholder.disabled = true;
+    placeholder.selected = true;
+    els.modelSelect.append(placeholder);
+    els.modelSelect.title = 'No model is configured yet — open setup to sign in or add a provider and key';
+    return;
+  }
   for (const group of groups) {
     // A provider is a heading, not a choice: `optgroup` keeps it out of the value while still
     // making the grouping visible in the open list.

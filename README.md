@@ -50,15 +50,19 @@ npm run build
 npm start            # builds, then opens the app
 ```
 
-Set a model key before the first prompt (keys are read from the environment and never
-written to disk):
+beeCode ships **no model presets**: the first run opens a setup wizard that either signs
+you in to the LLM portal or asks for a provider and its key. Nothing is configured for you,
+and nothing can answer until that step is done.
+
+Prefer to configure it yourself? A key in the environment works too — keys are read from the
+service's environment and never written to disk:
 
 ```bash
 set ANTHROPIC_API_KEY=sk-...      # or OPENAI_API_KEY
 ```
 
-Local models work too — add an `openai-compatible` preset pointing at Ollama or LM Studio
-in the **Settings** dialog (see below) or in `~/.beecode/config.json`.
+Local models need no key: **Settings → Model → provider `Ollama (this machine)`**, or any
+`openai-compatible` endpoint in `~/.beecode/config.json`.
 
 ## Extending it
 

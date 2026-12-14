@@ -201,7 +201,7 @@ export class AgentLoop {
         // message before the next completion, so the agent can change course mid-turn.
         this.drainSteering(session);
         const preset = config.models.find((m) => m.id === session.model) ?? config.models[0];
-        if (!preset) throw new Error('no model presets configured — add one in the Models panel');
+        if (!preset) throw new Error('no model is configured — run setup to sign in or add a provider and key');
         // The picker lists models per provider, so the session carries the chosen name next
         // to the preset: the preset still supplies provider, endpoint and key.
         const picked = session.modelName?.trim();

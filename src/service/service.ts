@@ -549,7 +549,7 @@ export class BeeCodeService {
       },
       complete: async (request, ctx) => {
         const preset = presetFor(ctx.sessionId);
-        if (!preset) throw new Error('no model is configured — add one in Settings');
+        if (!preset) throw new Error('no model is configured — run setup to sign in or add a provider and key');
         const messages: LlmMessage[] = [];
         if (request.system) messages.push({ role: 'system', content: request.system });
         messages.push({ role: 'user', content: request.prompt, images: request.images });

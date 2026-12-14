@@ -69,6 +69,11 @@ test('secrets store: a corrupt file is treated as empty, not fatal', () => {
 
 test('normalizeConfig: a key pasted into apiKeyEnv is refused', () => {
   const config = defaultConfig();
+  // No presets ship any more, so the test brings its own.
+  config.models = [
+    { id: 'probe', label: 'Probe', provider: 'openai', model: 'gpt-4o', apiKeyEnv: 'OPENAI_API_KEY' },
+  ];
+  config.defaultModelId = 'probe';
   config.models[0] = { ...config.models[0], apiKeyEnv: 'sk-live-abc123' };
 
   // Loading an existing config must not throw — it drops the literal instead.

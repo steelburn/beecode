@@ -8,6 +8,19 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Changed
+
+- **No model presets ship any more, and an empty `models` list is valid config.** The four
+  curated presets (`claude-sonnet`, `gpt-4.1`, `local`, …) made a fresh install look
+  configured while nothing had been chosen: they pointed at endpoints nobody had a key for and
+  at a local server that may not be running. `defaultConfig()` now starts with `models: []`
+  and `defaultModelId: ''`, `normalizeConfig` accepts that instead of throwing "at least one
+  model preset is required", and the app reads the empty list as "not set up yet": the model
+  picker shows *No model — run setup*, a prompt opens the setup wizard instead of failing
+  inside the service, and Settings → Model shows a *No model yet* card with the delete guard
+  gone so the last preset can be removed. The service's own error now says *run setup* rather
+  than pointing at a panel.
+
 ### Added
 
 - **A first-run wizard asks for the three decisions the app cannot make alone: the workspace,

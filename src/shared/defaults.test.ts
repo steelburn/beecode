@@ -63,11 +63,16 @@ test('normalizeConfig strips a trailing slash from a custom base URL', () => {
   assert.equal(result.models[0].baseUrl, 'https://gateway.example.com/v1');
 });
 
-test('normalizeConfig refuses a config with no usable preset', () => {
-  assert.throws(
-    () => normalizeConfig(configWith([{ id: 'b', label: 'B', provider: 'openai', model: '' }])),
-    /at least one model preset is required/,
-  );
+test('normalizeConfig accepts an empty model list as a first run', () => {
+  const result = normalizeConfig(configWith([]));
+  assert.deepEqual(result.models, [], 'nothing configured is a valid state, not an error');
+  assert.equal(result.defaultModelId, '', 'no default is invented');
+});
+
+test('normalizeConfig: unusable presets are dropped, leaving an empty list', () => {
+  const result = normalizeConfig(configWith([{ id: 'b', label: 'B', provider: 'openai', model: '' }]));
+  assert.deepEqual(result.models, [], 'a preset with no model cannot answer and is not kept');
+  assert.equal(result.defaultModelId, '', 'the dropped preset is not left as the default');
 });
 
 test('normalizeConfig falls back to the default working directory when blank', () => {

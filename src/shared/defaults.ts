@@ -17,53 +17,6 @@ import { isBrowserUserAgentPreset } from './browser';
 import { POLICY_DOCUMENT_VERSION } from './protocol';
 
 /**
- * Curated model presets. Keys are read from env vars — api keys are never persisted
- * in config.json (it is world-readable user state).
- */
-export const MODEL_PRESETS: ModelPreset[] = [
-  {
-    id: 'claude-sonnet',
-    label: 'Claude Sonnet 4.5',
-    provider: 'anthropic',
-    model: 'claude-sonnet-4-5',
-    apiKeyEnv: 'ANTHROPIC_API_KEY',
-    contextWindow: 200_000,
-    supportsVision: true,
-    supportsTools: true,
-  },
-  {
-    id: 'gpt-4o',
-    label: 'GPT-4o',
-    provider: 'openai',
-    model: 'gpt-4o',
-    apiKeyEnv: 'OPENAI_API_KEY',
-    contextWindow: 128_000,
-    supportsVision: true,
-    supportsTools: true,
-  },
-  {
-    id: 'gpt-4.1',
-    label: 'GPT-4.1',
-    provider: 'openai',
-    model: 'gpt-4.1',
-    apiKeyEnv: 'OPENAI_API_KEY',
-    contextWindow: 1_000_000,
-    supportsVision: true,
-    supportsTools: true,
-  },
-  {
-    id: 'local',
-    label: 'Local (Ollama / LM Studio)',
-    provider: 'openai-compatible',
-    model: 'qwen2.5-coder:14b',
-    baseUrl: 'http://127.0.0.1:11434/v1',
-    contextWindow: 32_000,
-    supportsVision: false,
-    supportsTools: true,
-  },
-];
-
-/**
  * The LLM access portal beeCode reads its key, endpoint and model list from.
  *
  * Off by default: the portal is an opt-in, and a preset folded in by a previous sync must
@@ -86,8 +39,10 @@ export function defaultConfig(): BeeCodeConfig {
     features: { goalTodo: true, slateLiveByDefault: true },
     tools: { disabled: [] },
     portal: { ...DEFAULT_LLM_PORTAL },
-    models: MODEL_PRESETS,
-    defaultModelId: 'claude-sonnet',
+    // No presets ship: until the setup wizard records a model, `models` is empty and
+    // `defaultModelId` is ''. Both are normal first-run values, not an error.
+    models: [],
+    defaultModelId: '',
     service: { httpPort: 4870, autoStart: true },
     mcpServers: {},
     skills: { enabled: true, dirs: [], maxBytes: 65_536 },
@@ -408,8 +363,6 @@ export function normalizeConfig(
       apiKeyEnv,
     });
   }
-  if (!models.length) throw new Error('at least one model preset is required');
-
   const fallback = defaultConfig();
   const workspace = normalizeWorkspace(input.workspace, fallback.workspace);
   return {
@@ -419,9 +372,11 @@ export function normalizeConfig(
     tools: normalizeTools(input.tools, fallback.tools),
     portal: normalizePortal(input.portal, fallback.portal),
     models,
+    // '' when nothing is configured yet: the chat and the setup wizard both read that as
+    // "no model", which is a normal first-run state rather than an error.
     defaultModelId: models.some((model) => model.id === input.defaultModelId)
       ? input.defaultModelId
-      : models[0].id,
+      : (models[0]?.id ?? ''),
     mcpServers: normalizeMcpServers(input.mcpServers),
     browser: normalizeBrowser(input.browser, fallback.browser),
     skills: normalizeSkills(input.skills, fallback.skills),

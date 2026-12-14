@@ -2252,6 +2252,20 @@ export function renderSettings(
     );
 
     /* ----- model presets ----- */
+    if (!draft.models.length) {
+      // A fresh install ships no presets, so this is the first thing the page shows.
+      host.append(
+        h(
+          'div',
+          { class: 'card' },
+          h('h4', { text: 'No model yet' }),
+          h('p', {
+            class: 'sub',
+            text: 'beeCode ships no presets. Run setup to sign in or name a provider and paste its key, or add a model below.',
+          }),
+        ),
+      );
+    }
     draft.models.forEach((preset, index) => {
       const radio = h('input', { type: 'radio', class: 'settings-radio-input' });
       radio.name = 'beecode-default-model';
@@ -2307,12 +2321,10 @@ export function renderSettings(
               text: 'Remove',
               on: {
                 click: () => {
-                  if (draft.models.length <= 1) {
-                    setNote('at least one model preset is required');
-                    return;
-                  }
+                  // Removing the last one is allowed: an empty list is the state a fresh
+                  // install starts in, and setup can configure a model again.
                   draft.models.splice(index, 1);
-                  if (draft.defaultModelId === preset.id) draft.defaultModelId = draft.models[0].id;
+                  if (draft.defaultModelId === preset.id) draft.defaultModelId = draft.models[0]?.id ?? '';
                   paint();
                 },
               },
