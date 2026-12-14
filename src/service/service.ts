@@ -477,6 +477,15 @@ export class BeeCodeService {
         keyExpiresAt: access.keyExpiresAt,
         syncedAt: Date.now(),
       };
+      // The preset lives in the in-memory config, so it has to reach disk as well: otherwise
+      // the next launch starts with a key it cannot attribute to any model.
+      try {
+        await this.persistConfig();
+      } catch (writeError) {
+        this.log.warn('llm portal: could not persist the synced preset', {
+          error: writeError instanceof Error ? writeError.message : String(writeError),
+        });
+      }
     } catch (error) {
       this.log.warn('llm portal: ' + (error instanceof Error ? error.message : String(error)));
       return this.finishPortalStatus(base, error instanceof Error ? error.message : String(error));

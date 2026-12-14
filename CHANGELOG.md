@@ -10,6 +10,12 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **A portal sign-in keeps its model when the app restarts.** The sync folded the issued key
+  and endpoint into the preset list, but only in the service's memory: `config.json` kept the
+  portal block with an empty preset list, so the next launch started holding a key it could not
+  attribute to any model and the picker came up blank. The fold is written to disk now, and a
+  failed write is logged as a warning instead of being reported as a failed sync.
+
 - **Editing a permission no longer shuffles the app list.** The *Apps beeCode may use* card drew
   the rules in whatever order the policy array happened to hold, and every tick re-ran the whole
   panel, so the row the user had just touched could jump somewhere else in the list. The card now
