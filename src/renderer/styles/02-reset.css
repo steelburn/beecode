@@ -1,0 +1,5 @@
+/* 02-reset.css — layer: reset
+   The reset: one box-sizing rule. Nothing else in this project resets element styles.
+*/
+
+* { box-sizing: border-box; }

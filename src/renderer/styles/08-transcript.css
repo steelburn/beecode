@@ -1,0 +1,87 @@
+/* 08-transcript.css — layer: components
+   The chat transcript and message bubbles.
+*/
+
+/* ------------------------------------------------------------ transcript */
+.transcript {
+  flex: 1; overflow-y: auto; padding: var(--space-20) var(--space-22) var(--space-8); display: flex; flex-direction: column; gap: var(--space-14);
+  scroll-behavior: smooth;
+}
+
+.msg { display: flex; flex-direction: column; gap: var(--space-6); max-width: 100%; }
+
+.msg .role { font-size: var(--font-size-12); text-transform: uppercase; letter-spacing: .07em; color: var(--text-faint); }
+
+.msg .body {
+  background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: var(--space-12) var(--space-14); line-height: 1.55; overflow-wrap: anywhere;
+}
+
+.msg.user .body { background: var(--bg-user); border-color: var(--line-user); white-space: pre-wrap; }
+
+.msg-actions { display: flex; gap: var(--space-8); align-items: center; flex-wrap: wrap; }
+
+.msg-actions .note { font-size: var(--font-size-12); color: var(--text-faint); }
+
+.msg.system .body { background: var(--bg-system); border-color: var(--line-danger); color: var(--text-system); font-size: var(--font-size-13); white-space: pre-wrap; }
+
+.msg .body p { margin: 0 0 var(--space-8); }
+
+.msg .body p:last-child { margin-bottom: 0; }
+
+.msg .body code {
+  font-family: var(--mono); font-size: var(--font-size-12); background: var(--bg-code); border: 1px solid var(--line-soft);
+  padding: var(--space-1) var(--space-5); border-radius: var(--radius-5);
+}
+
+.msg .body pre {
+  margin: var(--space-10) 0; padding: var(--space-10) var(--space-12); background: var(--bg-code-deep); border: 1px solid var(--line-soft);
+  border-radius: var(--radius-8); overflow-x: auto;
+}
+
+.msg .body pre code { background: none; border: 0; padding: 0; }
+
+.msg .body ul { margin: var(--space-6) 0; padding-left: var(--space-20); }
+
+.thinking { color: var(--text-faint); font-style: italic; }
+
+.tool-card {
+  border: 1px solid var(--line); border-radius: var(--radius-9); background: var(--bg-sunken); overflow: hidden;
+}
+
+.tool-card.failed { border-color: var(--line-danger); }
+
+.tool-card > summary {
+  display: flex; align-items: center; gap: var(--space-8); padding: var(--space-8) var(--space-12); cursor: pointer; list-style: none;
+  font-family: var(--mono); font-size: var(--font-size-12); color: var(--text-dim);
+}
+
+.tool-card > summary::-webkit-details-marker { display: none; }
+
+.tool-card .tname { color: var(--amber); }
+
+.tool-card .tbadge { font-size: var(--font-size-12); padding: var(--space-1) var(--space-6); border-radius: 999px; border: 1px solid var(--line); color: var(--text-faint); }
+
+.tool-card .tbody { padding: 0 var(--space-12) var(--space-12); }
+
+.tool-card pre {
+  margin: var(--space-6) 0 0; padding: var(--space-8) var(--space-10); max-height: 300px; overflow: auto;
+  background: var(--bg-code-deep); border: 1px solid var(--line-soft); border-radius: var(--radius-7);
+  font-family: var(--mono); font-size: var(--font-size-12); color: var(--text-code); white-space: pre-wrap;
+}
+
+.tool-card .label { font-size: var(--font-size-12); text-transform: uppercase; letter-spacing: .07em; color: var(--text-faint); }
+
+/* A slate is a document with a tab of its own, so the transcript keeps one line: title,
+   version, Open. The body never enters the chat. */
+.slate-card {
+  display: flex; align-items: center; gap: var(--space-8);
+  border: 1px solid var(--line); border-left: 3px solid var(--amber);
+  border-radius: var(--radius-9); background: var(--bg-sunken); padding: var(--space-7) var(--space-12);
+}
+
+.slate-card-title { color: var(--text); font-weight: 600; }
+
+.slate-card-meta { color: var(--text-faint); font-size: var(--font-size-12); }
+
+.slate-card .slate-open { margin-left: auto; }

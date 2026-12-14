@@ -1,0 +1,79 @@
+/* 22-tabs.css — layer: components
+   Main-area tabs (chat | split | stage).
+*/
+
+/* ------------------------------------------------------------ main-area tabs *//* One view per column: the chat transcript, one open document, or the browser page view.
+   The strip is the only switch and the composer below it never moves, so a page view can
+   only ever paint inside the rectangle it reserves. */
+.view-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-4) var(--space-10) 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  flex: 0 0 auto;
+}
+
+.view-tabs[hidden] { display: none; }
+
+/* Dual-panel: the chat already has the left column to itself, so the strip does not offer it
+   a second time. The tab stays in the document — the ✕ on the stage's own tab is the way back
+   to the chat alone — it simply never paints beside the conversation it belongs to. */
+.workspace.split .view-tab[data-tab="chat"] { display: none; }
+
+.view-tablist {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.view-tab {
+  display: inline-flex;
+  align-items: center;
+  max-width: 220px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  color: var(--text-dim);
+  flex: 0 0 auto;
+}
+
+.view-tab:hover { background: var(--bg-raised); color: var(--text); }
+
+.view-tab.active {
+  background: var(--bg-raised);
+  border-color: var(--line);
+  color: var(--text);
+}
+
+.view-tab-label {
+  padding: 6px 4px 6px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.view-tab-close {
+  padding: 2px 6px;
+  margin-right: 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.view-tab-close:hover { background: var(--line); color: var(--text); }

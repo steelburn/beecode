@@ -1,0 +1,342 @@
+/* 18-explorer.css — layer: components
+   Explorer: file tree, diff and file rows.
+*/
+
+/* ---------------------------------------------------------------- explorer */
+.explorer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+}
+
+.explorer-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+/* Reveal-in-Explorer sits next to the title, at the same weight as the row actions. */
+.explorer-head-actions { display: flex; align-items: center; gap: var(--space-6); }
+
+/* One line that says the panel is a drop target — the drop itself needs no affordance. */
+.explorer-note {
+  margin-top: var(--space-8); padding-top: var(--space-8); border-top: 1px dashed var(--line-soft);
+  font-size: var(--font-size-12); color: var(--text-faint);
+}
+
+.explorer-head .card-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explorer-crumbs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.explorer-path {
+  font-size: var(--font-size-12);
+  opacity: 0.65;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explorer-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 46vh;
+  overflow-y: auto;
+  border: 1px solid var(--sheen);
+  border-radius: var(--radius-8);
+}
+
+.explorer-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-4) var(--space-8);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.explorer-row:hover {
+  background: var(--sheen-soft);
+}
+
+/* A row plus the actions that belong to the file it names. */
+.explorer-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.explorer-item .explorer-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.explorer-know {
+  flex: 0 0 auto;
+}
+
+.explorer-row.active {
+  background: var(--sheen);
+}
+
+.explorer-row.dir .explorer-name {
+  font-weight: 600;
+}
+
+.explorer-icon {
+  width: 12px;
+  opacity: 0.6;
+}
+
+.explorer-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explorer-size {
+  font-size: var(--font-size-12);
+  opacity: 0.55;
+}
+
+.explorer-tag {
+  font-size: var(--font-size-12);
+  text-transform: uppercase;
+  opacity: 0.5;
+}
+
+.explorer-empty {
+  font-size: var(--font-size-12);
+  opacity: 0.65;
+  padding: var(--space-6) var(--space-2);
+}
+
+/* Shared read-only knowledge folders: attached here, never written by the agent. */
+.explorer-knowledge {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-top: var(--space-10);
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--sheen);
+}
+
+.explorer-knowledge-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  border-radius: var(--radius-6);
+}
+
+.explorer-knowledge-row.active {
+  background: var(--sheen-soft);
+}
+
+.explorer-newfolder {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-3) var(--space-6);
+  border: 1px solid var(--sheen-strong);
+  border-radius: var(--radius-6);
+  background: rgba(0, 0, 0, 0.2);
+  color: inherit;
+  font: inherit;
+  font-size: var(--font-size-12);
+}
+
+/* Add-a-remote-source form: URL, WebDAV or git, mirrored into the knowledge cache. */
+.explorer-source-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-6);
+  border: 1px solid var(--sheen);
+  border-radius: var(--radius-8);
+  background: var(--sheen-soft);
+}
+
+.explorer-source-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.explorer-source-field {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-3) var(--space-6);
+  border: 1px solid var(--sheen-strong);
+  border-radius: var(--radius-6);
+  background: rgba(0, 0, 0, 0.2);
+  color: inherit;
+  font: inherit;
+  font-size: var(--font-size-12);
+}
+
+.explorer-source-field.kind {
+  flex: 0 0 auto;
+  max-width: 42%;
+}
+
+.explorer-source-hint {
+  font-size: var(--font-size-12);
+  opacity: 0.55;
+}
+
+.explorer-source-error {
+  font-size: var(--font-size-12);
+  color: var(--danger, #e06c75);
+}
+
+/* Which remote a knowledge row mirrors, and how fresh it is. */
+.explorer-source-tag {
+  margin-left: var(--space-6);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--sheen-strong);
+  border-radius: var(--radius-4);
+  font-size: var(--font-size-12);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.6;
+}
+
+.explorer-source-tag.error {
+  color: var(--danger, #e06c75);
+  border-color: currentColor;
+  opacity: 0.9;
+}
+
+.explorer-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--sheen);
+}
+
+.explorer-preview-body {
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.explorer-code {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--font-size-12);
+  line-height: 1.5;
+  white-space: pre;
+}
+
+/* Rendered-vs-source switch: a compact segmented control in the preview head. */
+.explorer-viewtoggle {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--sheen);
+  border-radius: var(--radius-8);
+}
+
+/*
+ * Rendered preview. Markdown arrives with the transcript's `md-*` classes, which are
+ * scoped to `.msg .body`, so the essentials are re-stated here for the narrower column;
+ * a rendered HTML file brings its own styles on top.
+ */
+.explorer-rendered {
+  font-size: var(--font-size-12);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.explorer-rendered > :first-child { margin-top: 0; }
+
+.explorer-rendered h1, .explorer-rendered h2, .explorer-rendered h3,
+.explorer-rendered h4, .explorer-rendered h5, .explorer-rendered h6 {
+  margin: var(--space-14) 0 var(--space-6);
+  line-height: 1.3;
+  font-weight: 650;
+}
+
+.explorer-rendered h1 { font-size: var(--font-size-15); }
+
+.explorer-rendered h2 { font-size: var(--font-size-15); }
+
+.explorer-rendered h3 { font-size: var(--font-size-13); }
+
+.explorer-rendered h4, .explorer-rendered h5, .explorer-rendered h6 { font-size: var(--font-size-12); }
+
+.explorer-rendered p { margin: 0 0 var(--space-8); }
+
+.explorer-rendered ul, .explorer-rendered ol { margin: var(--space-6) 0; padding-left: var(--space-20); }
+
+.explorer-rendered li { margin: var(--space-2) 0; }
+
+.explorer-rendered code {
+  padding: var(--space-1) var(--space-4);
+  border-radius: var(--radius-4);
+  background: var(--sheen);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--font-size-12);
+}
+
+.explorer-rendered pre {
+  margin: var(--space-8) 0;
+  padding: var(--space-8) var(--space-10);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-8);
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.explorer-rendered pre code { padding: 0; background: none; }
+
+.explorer-rendered blockquote {
+  margin: var(--space-8) 0;
+  padding: var(--space-2) 0 var(--space-2) var(--space-10);
+  border-left: 2px solid var(--line);
+  color: var(--text-dim);
+}
+
+.explorer-rendered hr { border: 0; border-top: 1px solid var(--line); margin: var(--space-12) 0; }
+
+.explorer-rendered a { color: var(--link); text-decoration: none; }
+
+.explorer-rendered a:hover { text-decoration: underline; }
+
+.explorer-rendered table {
+  margin: var(--space-8) 0;
+  border-collapse: collapse;
+  font-size: var(--font-size-12);
+}
+
+.explorer-rendered th, .explorer-rendered td {
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--line);
+}
+
+.explorer-rendered img { max-width: 100%; height: auto; }
+
+/*
+ * Rendered HTML file. It lives in its own shadow root, so its stylesheets cannot leak out
+ * and the app's cannot leak in; containment does the other half — it makes the host a
+ * containing block for `position: fixed` descendants and clips what they paint.
+ */
+.explorer-rendered.html {
+  contain: layout paint; overflow-x: auto;
+}

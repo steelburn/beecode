@@ -1,0 +1,43 @@
+/* 32-motion.css — layer: components
+   Reduced-motion overrides. Last file in the components layer on purpose: it has to
+   win the tie against every animation declared above it.
+*/
+
+/* ------------------------------------------------------------ reduced motion
+
+   The app keeps every fade and drops every form of travel. A fade, a colour shift and a
+   change of border are state changes; a slide, a growing bar and a stripe travelling along
+   a track are motion, and motion is what vestibular symptoms react to. Nothing is silenced
+   here — each override still shows the same change, just without the movement in between.
+   Colour transitions (hover, active, focus, the panel's own opacity) are deliberately left
+   alone, so the UI still answers at 120ms; only the four movement-carrying transitions, the
+   three travelling keyframe sets and the smooth scroll are reduced. */
+@media (prefers-reduced-motion: reduce) {
+  /* The transcript jumps to new content instead of gliding to it. */
+  .transcript { scroll-behavior: auto; }
+
+  /* The floating settings sheet still fades in and out, but no longer slides across the
+     window: dropping `transform` from the transition leaves the opacity fade intact. */
+  .app.panel-float .panel { transition: opacity 160ms ease; }
+
+  /* Progress is a length, so it snaps to its value instead of growing into it. */
+  .plan-bar-fill,
+  .gallery-progress-track i { transition: none; }
+
+  /* Unknown length: a still, dim full track says "working" without a stripe running across
+     it. The 34% travelling stripe reads as a real partial percentage, which it never was. */
+  .gallery-progress-track.unknown i { animation: none; width: 100%; opacity: 0.22; }
+
+  /* The "just created" cue is colour-only, so it survives as one static accent border for
+     as long as renderer/slateNotice.ts keeps the class on — the pulse is what goes. */
+  .slate-new { animation: none; border-color: var(--accent); }
+
+  /* The waiting chip keeps its fade but breathes at a third of the tempo, so it reads as
+     waiting rather than as a blink. */
+  .gallery-chip.skeleton { animation-duration: 3.6s; }
+
+  /* Toasts arrive and leave in place. notification.ts removes the card on its own 160ms
+     timer, so the exit never depends on the animation actually running. */
+  .notice,
+  .notice-out { animation-duration: 1ms; }
+}

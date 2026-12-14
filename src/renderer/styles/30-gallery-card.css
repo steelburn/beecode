@@ -1,0 +1,333 @@
+/* 30-gallery-card.css — layer: components
+   Skill and MCP gallery cards.
+*/
+
+/* --------------------------------------------------- skill & mcp gallery card *//* The card is one column: toolbar, chips, progress, then a scroller. The scroller is the
+   point — a category holds thousands of entries, and the list pages in as it is scrolled. */
+.gallery-card {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-8);
+  min-height: 0;
+}
+
+.gallery-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6) var(--space-8);
+}
+
+.gallery-toolbar .sub {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+/* One row of buckets: it scrolls sideways rather than wrapping into a wall of chips. */
+.gallery-chips {
+  display: flex;
+  gap: var(--space-6);
+  padding-bottom: var(--space-2);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+
+.gallery-chip {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--space-6);
+  padding: var(--space-4) var(--space-10);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg-raised);
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--font-size-12);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* Placeholders while the first answer is in flight: same footprint, no label. */
+.gallery-chip.skeleton {
+  width: 76px;
+  height: 26px;
+  border-style: dashed;
+  background: transparent;
+  animation: gallery-chip-wait 1.2s ease-in-out infinite;
+}
+
+@keyframes gallery-chip-wait {
+  0%,
+  100% {
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 0.65;
+  }
+}
+
+.gallery-chip:hover {
+  border-color: var(--border);
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.gallery-chip.on {
+  border-color: var(--accent);
+  background: var(--bg-active);
+  color: var(--text);
+}
+
+.gallery-chip-count {
+  color: var(--text-faint);
+  font-size: var(--font-size-12);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A download is measured, not guessed: the fill grows with the bytes the service reports. */
+.gallery-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.gallery-progress-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-8);
+  color: var(--text-dim);
+  font-size: var(--font-size-12);
+}
+
+.gallery-progress-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gallery-progress-pct {
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.gallery-progress-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--bg-inset);
+  overflow: hidden;
+}
+
+.gallery-progress-track i {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 140ms linear;
+}
+
+/* No length known (a scrape, an unlabelled file): a sliding stripe instead of a false percent. */
+.gallery-progress-track.unknown i {
+  width: 34%;
+  animation: gallery-slide 1.1s ease-in-out infinite;
+}
+
+@keyframes gallery-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(320%);
+  }
+}
+
+.gallery-results {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 160px;
+  max-height: min(52vh, 560px);
+  padding: var(--space-2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.gallery-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-8) var(--space-10);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-8);
+  background: var(--bg-raised);
+}
+
+.gallery-row:hover {
+  border-color: var(--border);
+}
+
+.gallery-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-8);
+}
+
+.gallery-name {
+  color: var(--text);
+  font-size: var(--font-size-13);
+  font-weight: 600;
+}
+
+.gallery-summary {
+  margin: 0;
+}
+
+.gallery-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.gallery-badge {
+  padding: var(--space-1) var(--space-6);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text-faint);
+  font-size: var(--font-size-12);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.gallery-badge.mcp {
+  border-color: var(--line-ok);
+  color: var(--ok-text);
+}
+
+.gallery-detail,
+.gallery-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding: var(--space-10);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-8);
+  background: var(--bg-sunken);
+}
+
+.gallery-detail-text {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: var(--font-size-12);
+  line-height: 1.5;
+}
+
+.gallery-cmd {
+  padding: var(--space-6) var(--space-8);
+  border-radius: var(--radius-6);
+  background: var(--bg-code);
+  color: var(--text-code);
+  font-family: var(--mono);
+  font-size: var(--font-size-12);
+  word-break: break-all;
+}
+
+.gallery-note {
+  margin: 0;
+}
+
+.gallery-more {
+  align-self: flex-start;
+}
+
+/* The card is two panes behind one tab strip: the catalog, and what is already on this
+   machine. Both are columns of their own so the browse scroller keeps its height. */
+.gallery-tabs {
+  display: flex;
+  gap: var(--space-4);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.gallery-tab {
+  padding: var(--space-6) var(--space-10);
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: var(--font-size-12);
+  cursor: pointer;
+}
+
+.gallery-tab:hover {
+  color: var(--text);
+}
+
+.gallery-tab.on {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+.gallery-browse {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-8);
+  min-height: 0;
+}
+
+.gallery-installed {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-10);
+  min-height: 0;
+  padding: var(--space-2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.gallery-installed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.gallery-installed-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.gallery-installed-title {
+  color: var(--text-faint);
+  font-size: var(--font-size-12);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.gallery-error {
+  margin: 0;
+  color: var(--danger-text);
+}
+
+.gallery-badge.connected {
+  border-color: var(--line-ok);
+  color: var(--ok-text);
+}
+
+.gallery-badge.error {
+  border-color: var(--line-danger);
+  color: var(--danger-text);
+}
+
+.gallery-badge.starting {
+  border-color: var(--line);
+  color: var(--amber);
+}

@@ -1,0 +1,6 @@
+/* 34-utilities.css — layer: utilities
+   Single-purpose helpers. This is the last layer, so a utility beats every
+   component rule regardless of specificity.
+*/
+
+.hidden { display: none !important; }

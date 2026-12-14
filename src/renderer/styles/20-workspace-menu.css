@@ -1,0 +1,79 @@
+/* 20-workspace-menu.css — layer: components
+   The workspace popup menu.
+*/
+
+/* ------------------------------------------------------------ workspace menu */
+.workspace-menu {
+  position: fixed;
+  z-index: var(--z-popup);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 260px;
+  max-width: 320px;
+  padding: var(--space-6);
+  border: 1px solid var(--sheen-strong);
+  border-radius: var(--radius-10);
+  background: var(--bg-menu);
+  box-shadow: var(--shadow-menu);
+}
+
+.workspace-menu-title {
+  padding: var(--space-4) var(--space-8);
+  font-size: var(--font-size-12);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.55;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-menu-label {
+  padding: var(--space-8) var(--space-8) var(--space-2);
+  font-size: var(--font-size-12);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.45;
+}
+
+.workspace-menu-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-6) var(--space-8);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.workspace-menu-item:hover {
+  background: var(--sheen);
+}
+
+.workspace-menu-item.active {
+  background: rgba(122, 208, 255, 0.16);
+}
+
+.workspace-menu-name {
+  font-size: var(--font-size-12);
+}
+
+.workspace-menu-path {
+  max-width: 100%;
+  font-size: var(--font-size-12);
+  opacity: 0.55;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-menu-empty {
+  padding: var(--space-4) var(--space-8);
+  font-size: var(--font-size-12);
+  opacity: 0.6;
+}

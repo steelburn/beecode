@@ -1,0 +1,60 @@
+/* 11-composer.css — layer: components
+   The composer: input box, floating tool strip, hint line.
+*/
+
+/* ------------------------------------------------------------- composer */
+.composer {
+  border-top: 1px solid var(--line); padding: var(--space-12) var(--space-18) var(--space-16); display: flex; flex-direction: column; gap: var(--space-8);
+  background: var(--bg);
+}
+
+/* The input fills the box and the tools float inside its bottom strip, so the
+   attach / stop / send controls cost no extra row in the chat area. */
+.composer-box { position: relative; }
+
+.composer-tools {
+  position: absolute; left: var(--space-7); right: var(--space-7); bottom: var(--space-4);
+  display: flex; align-items: center; gap: var(--space-4); pointer-events: none;
+}
+
+.composer-tools > * { pointer-events: auto; }
+
+.composer-tools .spacer { flex: 1; }
+
+.tool-btn {
+  width: 32px; height: 32px; padding: 0; display: inline-flex; position: relative; align-items: center; justify-content: center;
+  background: transparent; color: var(--text-faint); border: 1px solid transparent; border-radius: var(--radius-7);
+  font-family: inherit; cursor: pointer; transition: background .12s ease, color .12s ease, border-color .12s;
+}
+
+.tool-btn svg {
+  width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+
+.tool-btn:hover:not(:disabled) { background: var(--bg-active); color: var(--text); }
+
+.tool-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+.tool-btn.primary { background: var(--amber); color: var(--on-amber); border-color: #c79100; }
+
+.tool-btn.primary:hover:not(:disabled) { background: #ffc21a; color: var(--on-amber); }
+
+.tool-btn.danger { color: var(--danger-text); }
+
+.tool-btn.danger:hover:not(:disabled) { background: var(--bg-danger-soft); color: var(--danger-text); }
+
+.hint { font-size: var(--font-size-12); color: var(--text-faint); }
+
+.hint:empty { display: none; }
+
+/* Icon-only controls (workspace, both column toggles, terminal, browser, settings): the
+   glyph is an inline SVG, so it needs a tighter, centred box than a text label. */
+#workspace-btn, #toggle-rail, #toggle-panel, #toggle-terminal, #toggle-browser, #open-settings {
+  display: inline-flex; align-items: center; justify-content: center; padding: var(--space-5) var(--space-7);
+}
+
+.topbar-controls .btn svg { width: 15px; height: 15px; display: block; }
+
+/* The edge handles are 18px wide, so their chevron gets a slightly smaller box. */
+.col-reveal svg { width: 13px; height: 13px; display: block; }

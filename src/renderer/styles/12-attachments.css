@@ -1,0 +1,37 @@
+/* 12-attachments.css — layer: components
+   Attachment chips and drop targets.
+*/
+
+/* -------------------------------------------------- attachments · drops */
+.composer-attachments { display: flex; flex-wrap: wrap; gap: var(--space-6); }
+
+.attachment-chip {
+  display: inline-flex; align-items: center; gap: var(--space-6); max-width: 220px;
+  background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-6);
+  padding: var(--space-3) var(--space-8); font-size: var(--font-size-12); color: var(--text-dim);
+}
+
+.attachment-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* A marked area shows what it looks like: the crop is the point of the chip. */
+.attachment-thumb {
+  width: 18px; height: 18px; object-fit: cover; border-radius: var(--radius-3);
+  border: 1px solid var(--line); background: var(--bg-inset);
+}
+
+.attachment-remove {
+  border: 0; background: transparent; color: var(--text-faint); cursor: pointer;
+  font-size: var(--font-size-12); line-height: 1; padding: 0;
+}
+
+.attachment-remove:hover { color: var(--red); }
+
+.msg-attachments { display: flex; flex-wrap: wrap; gap: var(--space-6); margin-top: var(--space-6); }
+
+/* Advertise both drop targets while a file drag is over the window. */
+body.drag-files .transcript,
+body.drag-files .panel { outline: 1px dashed var(--line); outline-offset: -6px; }
+
+body.drag-files .composer { outline: 1px dashed var(--amber-dim); outline-offset: -4px; }
+
+body.drag-files-over-composer .composer { background: var(--bg-warn-soft); }

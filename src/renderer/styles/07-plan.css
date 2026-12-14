@@ -1,0 +1,135 @@
+/* 07-plan.css — layer: components
+   Goal banner and the to-do plan.
+*/
+
+/* ---------------------------------------------------- goal / to-do plan */
+.goal-slot:empty { display: none; }
+
+.plan {
+  margin: 0 var(--space-18) var(--space-10); padding: var(--space-10) var(--space-12); border-radius: var(--radius);
+  border: 1px solid var(--line); background: var(--bg-raised);
+  display: flex; flex-direction: column; gap: var(--space-8);
+}
+
+.plan-goal, .plan-head { display: flex; align-items: center; gap: var(--space-8); min-width: 0; }
+
+.plan-label {
+  font-size: var(--font-size-12); letter-spacing: .08em; color: var(--text-faint);
+  font-family: var(--mono); flex: none;
+}
+
+.plan-goal-text {
+  flex: 1; min-width: 0; font-size: var(--font-size-13); color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.plan-input {
+  flex: 1; min-width: 0; padding: var(--space-5) var(--space-8); border-radius: var(--radius-7); font-family: inherit;
+  background: var(--bg-inset); color: var(--text); border: 1px solid var(--amber-dim); font-size: var(--font-size-13);
+}
+
+.plan-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; border-color: var(--amber); }
+
+.plan-btn {
+  border: 1px solid transparent; background: transparent; color: var(--text-faint);
+  font-size: var(--font-size-12); cursor: pointer; border-radius: var(--radius-6); padding: var(--space-2) var(--space-6); flex: none;
+}
+
+.plan-btn:hover { color: var(--amber); background: var(--bg-warn-soft); }
+
+.plan-count { font-family: var(--mono); font-size: var(--font-size-12); color: var(--text-faint); flex: none; }
+
+.plan-bar { flex: 1; height: 4px; border-radius: 999px; background: var(--bg-inset); overflow: hidden; }
+
+.plan-bar-fill { display: block; height: 100%; background: var(--green); transition: width .2s ease; }
+
+.plan-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); max-height: 132px; overflow-y: auto; }
+
+.plan-item { display: flex; align-items: baseline; gap: var(--space-8); font-size: var(--font-size-13); color: var(--text-dim); }
+
+.plan-item .plan-mark { font-family: var(--mono); font-size: var(--font-size-12); flex: none; color: var(--text-faint); }
+
+.plan-item .plan-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.plan-item.in_progress { color: var(--amber); }
+
+.plan-item.in_progress .plan-mark { color: var(--amber); }
+
+.plan-item.completed { color: var(--text-faint); }
+
+.plan-item.completed .plan-text { text-decoration: line-through; }
+
+.plan-item.completed .plan-mark { color: var(--green); }
+
+.topbar {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-8) var(--space-16);
+  flex-wrap: wrap;
+  padding: var(--space-12) var(--space-18); border-bottom: 1px solid var(--line); background: var(--bg);
+}
+
+/* Only the title block gives up width: the session name truncates instead of the field
+   labels, which were the shrink victims before - "how much it decides" broke into two
+   wrapped lines and the cluster drifted over the folder line. If both groups still cannot
+   share a row, the bar moves the controls onto their own row instead of overlapping. */
+.topbar-title {
+  display: flex; flex-direction: column; gap: var(--space-1);
+  flex: 1 1 220px; min-width: 0; overflow: hidden;
+}
+
+.topbar-title h1 { font-size: var(--font-size-15); margin: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The session's folder, under its title: a folder icon and the path, one click target. */
+.workspace-row {
+  /* A <button> is stretched across the column by the flex default and lays what it holds out
+     in the middle, so the path floated into the header instead of sitting under the title.
+     Pin the row to the title's left edge (`align-self`) and keep icon + path there
+     (`justify-content`) — the click target stays the width of the text it shows. */
+  display: flex; align-items: center; justify-content: flex-start; gap: var(--space-5);
+  align-self: flex-start; min-width: 0; max-width: 100%;
+  padding: 0; border: 0; background: none; text-align: left; cursor: pointer;
+  color: var(--text-faint); font: inherit; font-size: var(--font-size-12); line-height: 1.45;
+}
+
+.workspace-row svg { width: 13px; height: 13px; flex: none; display: block; }
+
+.workspace-row:hover, .workspace-row:focus-visible { color: var(--text); }
+
+.workspace-row-path {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--mono);
+}
+
+.workspace-row.none .workspace-row-path { font-style: italic; }
+
+.topbar-controls {
+  display: flex; align-items: center; justify-content: flex-end;
+  gap: var(--space-10); flex: 0 1 auto; min-width: 0;
+}
+
+.field {
+  display: flex; align-items: center; gap: var(--space-6); font-size: var(--font-size-12); color: var(--text-faint);
+  flex: 0 1 auto; min-width: 0;
+}
+
+/* A tight bar drops words instead of overlapping them. The label is the first thing to go:
+   it ellipsizes, then collapses to nothing. It used to hold its words (flex-shrink: 0), so
+   the field shrank around a label that could not, and label plus select spilled out of the
+   field's box and painted over the neighbouring control. A wordless field still reads: the
+   select carries a title and its options say the same thing. */
+.field > span {
+  flex: 0 100 auto; min-width: 0; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+
+.field select {
+  background: var(--bg-raised); color: var(--text); border: 1px solid var(--line);
+  border-radius: 7px; padding: 5px 8px; font-size: 12px; font-family: inherit;
+  /* A native select is as wide as its widest option, so "Custom endpoint (host)" ate the
+     whole bar. Cap it, and let it shrink down to something still clickable: the text
+     ellipsizes inside the control instead of the control growing over its neighbour. */
+  flex: 0 1 auto; min-width: 44px; max-width: 230px; text-overflow: ellipsis;
+}
+
+/* The model picker names an endpoint, which can be arbitrarily long: it gets to keep a
+   little more room than the mode picker, whose options are fixed and short. */
+#model-select { min-width: 76px; }

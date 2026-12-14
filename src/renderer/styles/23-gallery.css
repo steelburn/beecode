@@ -1,0 +1,100 @@
+/* 23-gallery.css — layer: components
+   The slate gallery pane.
+*/
+
+/* ------------------------------------------------------------ slate gallery *//* The gallery is the SLATE_TAB pane. It lists, it does not render: a version opens as a
+   document tab, so the markdown and sandboxed-HTML viewers stay the only renderers. */
+.slate-gallery { flex: 1 1 auto; min-height: 0; overflow: auto; padding: var(--space-16); }
+
+.slate-gallery-head h3 { margin: 0 0 var(--space-4); font-size: var(--font-size-15); }
+
+.slate-gallery-head p { margin: 0 0 var(--space-14); color: var(--text-faint); font-size: var(--font-size-12); }
+
+.slate-gallery-list {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: var(--space-12);
+}
+
+.slate-tile {
+  display: flex; flex-direction: column; gap: var(--space-8); min-width: 0;
+  border: 1px solid var(--line); border-radius: var(--radius-10); background: var(--bg-raised);
+  padding: var(--space-12);
+}
+
+.slate-tile-head { display: flex; align-items: baseline; gap: var(--space-8); }
+
+.slate-tile-head h4 { margin: 0; font-size: var(--font-size-13); flex: 1 1 auto; }
+
+.slate-tile-kind {
+  font-size: var(--font-size-12); text-transform: uppercase; letter-spacing: .07em;
+  color: var(--text-faint); border: 1px solid var(--line); border-radius: var(--radius-6); padding: var(--space-1) var(--space-6);
+}
+
+.slate-tile-meta { margin: 0; color: var(--text-faint); font-size: var(--font-size-12); }
+
+.slate-tile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  margin-top: auto;
+}
+
+.slate-tile-actions .btn,
+.slate-tile-actions select { flex: 0 0 auto; white-space: nowrap; }
+
+.slate-version { font-size: var(--font-size-12); max-width: 150px; }
+
+.slate-remove { margin-left: auto; }
+
+.slate-gallery-empty { color: var(--text-faint); font-size: var(--font-size-13); }
+
+.slate-gallery-error { color: var(--danger-text); font-size: var(--font-size-13); }
+
+/* The slate a notice just announced. A gallery tile and a sidebar row both carry
+   `data-slate-id`, so this one class reaches whichever of the two is on screen. The
+   animation is timed to SLATE_PULSE_MS in renderer/slateNotice.ts; the class is dropped
+   afterwards and the slate looks like every other one again. */
+.slate-new { animation: slate-new 1.25s ease-in-out 4; }
+
+@keyframes slate-new {
+  0%, 100% { border-color: var(--line); background-color: var(--bg-raised); }
+  40% { border-color: var(--accent); background-color: var(--bg-active); }
+}
+
+/* The Slates panel lists the same slates as the gallery, with the version history as a
+   picker instead of a tile per version. */
+.panel-section.slates .slate-rows { display: flex; flex-direction: column; gap: var(--space-6); }
+
+.slate-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-6) var(--space-8);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-6);
+}
+
+.slate-row-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-12);
+}
+
+.slate-row-version { font-size: var(--font-size-12); }
+
+/* Promote asks for its target in place — the panel grows instead of opening a dialog. */
+.slate-row-promote,
+.slate-promote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6);
+  padding: var(--space-6) var(--space-8);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-6);
+}
+
+.slate-promote-version { font-size: var(--font-size-12); }

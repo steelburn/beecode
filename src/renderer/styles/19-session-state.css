@@ -1,0 +1,53 @@
+/* 19-session-state.css — layer: components
+   Session running/unread states and the plan collapse.
+*/
+
+/* -------------------------------------------------- session running / unread */
+.session-item.busy .s-title {
+  color: var(--link);
+}
+
+.s-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-top: var(--space-2);
+}
+
+.s-badge {
+  padding: var(--space-1) var(--space-5);
+  border-radius: 999px;
+  background: var(--sheen-strong);
+  font-size: var(--font-size-12);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.s-badge.run {
+  background: rgba(122, 208, 255, 0.22);
+}
+
+.s-badge.unread {
+  background: rgba(255, 196, 0, 0.25);
+}
+
+/* ------------------------------------------------------------- plan collapse */
+.plan-min {
+  padding: 0 var(--space-2);
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: var(--font-size-12);
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.plan-min:hover {
+  opacity: 1;
+}
+
+.plan-summary {
+  padding: 0 0 var(--space-2) var(--space-18);
+  font-size: var(--font-size-12);
+  opacity: 0.6;
+}

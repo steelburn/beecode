@@ -1,0 +1,92 @@
+/* 21-skills.css — layer: components
+   Skills drop target and rows.
+*/
+
+/* ---------------------------------------------------------------- skills drop */
+.skill-drop.over {
+  border-color: var(--amber);
+  background: rgba(214, 158, 46, 0.08);
+}
+
+.skill-drop-zone {
+  display: flex; flex-direction: column; gap: var(--space-6); align-items: flex-start;
+  margin-top: var(--space-10); padding: var(--space-12);
+  border: 1px dashed var(--line); border-radius: var(--radius-8);
+}
+
+.skill-drop-hint { color: var(--fg-dim); font-size: var(--font-size-12); }
+
+.skill-drop-file { display: none; }
+
+.skill-drop-note:empty { display: none; }
+
+.skill-url { display: flex; gap: var(--space-8); margin-top: var(--space-10); }
+
+.skill-url-input { flex: 1; min-width: 0; }
+
+.skill-row { margin-top: var(--space-10); padding-top: var(--space-10); border-top: 1px solid var(--line); }
+
+.skill-row h4 { margin: 0 0 var(--space-2); }
+
+.skill-row p { margin: 0; }
+
+/* Delete sits under the description so it never competes with the playbook name. */
+.skill-remove { margin-top: var(--space-6); padding: var(--space-2) var(--space-8); font-size: var(--font-size-12); color: var(--text-dim); }
+
+.skill-remove:hover { color: var(--danger-text); border-color: var(--line-danger); }
+
+.skill-remove:disabled { opacity: 0.5; cursor: default; }
+
+/* Plugin install zone: same gesture as a skill drop, its own class so the two targets can
+   be styled and matched independently (`plugin.install` replaces, `skill.install` adds). */
+.plugin-drop { flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--space-8); }
+
+.plugin-drop.over {
+  border-color: var(--amber);
+  background: rgba(214, 158, 46, 0.08);
+}
+
+.plugin-drop .skill-drop-hint { flex: 1 1 100%; }
+
+.plugin-drop-note:empty { display: none; }
+
+.plugin-drop-note { margin-top: var(--space-6); }
+
+/* Workspace terminal (src/renderer/terminal.ts). The shell lives in the main process, so
+   this is only the scrollback and the command line. */
+.term-head { display: flex; align-items: center; gap: var(--space-8); }
+
+.term-head h4 { margin: 0 0 var(--space-6); flex: 1; }
+
+.term-meta { display: flex; align-items: center; gap: var(--space-8); margin: 0 0 var(--space-8); }
+
+.term-where {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text-dim); font-family: var(--mono); font-size: var(--font-size-12);
+}
+
+.term-status { margin-left: auto; flex: none; font-family: var(--mono); font-size: var(--font-size-12); }
+
+.term-status.busy { color: var(--amber); }
+
+.term-scroll {
+  height: 280px; overflow-y: auto; padding: var(--space-8) var(--space-10);
+  background: var(--bg-inset); border: 1px solid var(--line-soft); border-radius: var(--radius-8);
+  font-family: var(--mono); font-size: var(--font-size-12); line-height: 1.55; color: var(--text-dim);
+}
+
+.term-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.term-command { color: var(--text); }
+
+.term-command::before { content: '$ '; color: var(--amber); }
+
+.term-stderr { color: var(--danger-text); }
+
+.term-system { color: var(--text-faint); font-style: italic; }
+
+.term-form { display: flex; gap: var(--space-8); margin-top: var(--space-8); }
+
+.term-input { flex: 1; min-width: 0; }
+
+.term-note { margin: var(--space-8) 0 0; }

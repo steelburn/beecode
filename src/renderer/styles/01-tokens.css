@@ -1,0 +1,181 @@
+/* 01-tokens.css — layer: tokens
+   Design tokens: the two colour schemes, the elevation/type scales and the new
+   spacing, radius, font-size and z-index rungs every other file reads.
+*/
+
+:root {
+  /* Dark is the default; the light block below re-points these same names. */
+  /* One rung per floating layer, so a new surface picks a rung instead of out-guessing the
+     ones already there: a modal dims the whole app, and a popup sits above it, because a menu
+     hangs off the control the user just pressed and has to stay readable whatever is behind
+     it — including an open settings sheet. */
+  --z-modal: 80;
+  --z-popup: 90;
+  --bg: #0d1016;
+  --bg-raised: #141922;
+  --bg-inset: #0a0d12;
+  --bg-sunken: #10151d;
+  --bg-hover: #171e28;
+  --bg-active: #1b2330;
+  --bg-stripe: #0f141c;
+  --bg-code: #0b0f15;
+  --bg-code-deep: #080b10;
+  --code-head: #1b1f27;
+  --panel: #141922;
+  /* A floating menu is a panel lifted off the page: it needs its own surface in both
+     schemes, or a dark card inherits the dark text of the light palette and nothing
+     on it is readable. */
+  --bg-menu: rgba(24, 26, 32, 0.98);
+  --shadow-menu: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --line: #222a36;
+  --line-soft: #1a212b;
+  --border: #2a2f3a;
+  --text: #e7ecf3;
+  --text-dim: #94a3b8;
+  --text-faint: #7b8ca3;
+  --text-code: #b9c6d6;
+  --accent: #4c9aff;
+  --amber: #f5b301;
+  --amber-dim: #a87c05;
+  --focus-ring: var(--amber);
+  --on-amber: #1a1204;
+  --blue: #4f9dff;
+  --green: #46c07a;
+  --red: #f25160;
+  --danger: #f25160;
+  --danger-text: #ffb3ba;
+  --line-danger: #5a2a30;
+  --bg-danger-soft: #2a161a;
+  --ok-text: #a7e8c3;
+  --line-ok: #2c5c40;
+  --link: #7ad0ff;
+  --bg-warn-soft: #241c05;
+  --bg-approval: #201a09;
+  --bg-approval-deep: #17130a;
+  --bg-user: #1a2331;
+  --line-user: #26344a;
+  --bg-system: #221a1a;
+  --text-system: #f2c9c9;
+  --scroll-thumb: #1e2733;
+  --scroll-thumb-hover: #2a3644;
+  /* Elevation is drawn as a hairline of light on a dark surface; on paper it is a shadow. */
+  --sheen: rgba(255, 255, 255, 0.07);
+  --sheen-strong: rgba(255, 255, 255, 0.11);
+  --sheen-soft: rgba(255, 255, 255, 0.05);
+  --sheen-faint: rgba(255, 255, 255, 0.035);
+  --sheen-ghost: rgba(255, 255, 255, 0.02);
+  --radius: 10px;
+  --mono: ui-monospace, SFMono-Regular, 'Cascadia Mono', Menlo, Consolas, monospace;
+  --sans: -apple-system, 'Segoe UI Variable Text', 'Segoe UI', Roboto, sans-serif;
+  color-scheme: dark;
+}
+
+/* ------------------------------------------------------------- light scheme
+   One block, every token: the components never ask which scheme is on, so the rail, the
+   transcript, the panels and the modals all follow from these re-pointings. Accents are
+   darkened where they are used as *text* — the dark palette's pastel tints and bright ambers
+   disappear on paper.
+*/
+[data-theme='light'] {
+  --bg: #ffffff;
+  --bg-raised: #f6f8fb;
+  --bg-inset: #eef2f7;
+  --bg-sunken: #f2f5fa;
+  --bg-hover: #eef2f7;
+  --bg-active: #e3e9f2;
+  --bg-stripe: #f7f9fc;
+  --bg-code: #f3f6fa;
+  --bg-code-deep: #edf1f7;
+  --code-head: #e9eef6;
+  --panel: #f6f8fb;
+  --bg-menu: rgba(255, 255, 255, 0.98);
+  --shadow-menu: 0 12px 32px rgba(15, 23, 42, 0.16);
+  --line: #d7dee8;
+  --line-soft: #e6ebf2;
+  --border: #dce3ec;
+  --text: #1b2430;
+  --text-dim: #4b5b70;
+  --text-faint: #5a6880;
+  --text-code: #24314a;
+  --accent: #2563c9;
+  --amber: #925b00;
+  --amber-dim: #7a4c00;
+  --on-amber: #fffdf6;
+  --blue: #1665c9;
+  --green: #167739;
+  --red: #c81e2b;
+  --danger: #c81e2b;
+  --danger-text: #b42318;
+  --line-danger: #e5b8b8;
+  --bg-danger-soft: #fdecec;
+  --ok-text: #1c7647;
+  --line-ok: #b6dcc6;
+  --link: #0b63c5;
+  --bg-warn-soft: #fff6dd;
+  --bg-approval: #fff8e6;
+  --bg-approval-deep: #fbf0d6;
+  --bg-user: #e8f0fb;
+  --line-user: #c3d3e8;
+  --bg-system: #fdf2f2;
+  --text-system: #8a2f2f;
+  --scroll-thumb: #c9d2e0;
+  --scroll-thumb-hover: #b3bfd0;
+  --sheen: rgba(15, 23, 42, 0.09);
+  --sheen-strong: rgba(15, 23, 42, 0.14);
+  --sheen-soft: rgba(15, 23, 42, 0.06);
+  --sheen-faint: rgba(15, 23, 42, 0.04);
+  --sheen-ghost: rgba(15, 23, 42, 0.02);
+  color-scheme: light;
+}
+
+/* ------------------------------------------------------------------ scales
+   Scheme-invariant rungs. Each rung is the px value it stands for (`--space-8` is 8px),
+   so a substitution can be checked by reading it back — which is also why the numbers
+   are literal here instead of a 4/8 grid: the stylesheet already had a rhythm, and
+   rounding it onto a grid would be a visual change, not a refactor. */
+:root {
+  /* spacing — padding, margin, gap, inset */
+  --space-1: 1px;
+  --space-2: 2px;
+  --space-3: 3px;
+  --space-4: 4px;
+  --space-5: 5px;
+  --space-6: 6px;
+  --space-7: 7px;
+  --space-8: 8px;
+  --space-9: 9px;
+  --space-10: 10px;
+  --space-11: 11px;
+  --space-12: 12px;
+  --space-13: 13px;
+  --space-14: 14px;
+  --space-16: 16px;
+  --space-18: 18px;
+  --space-20: 20px;
+  --space-22: 22px;
+  --space-26: 26px;
+  --space-28: 28px;
+  --space-30: 30px;
+  --space-40: 40px;
+  /* radii */
+  --radius-2: 2px;
+  --radius-3: 3px;
+  --radius-4: 4px;
+  --radius-5: 5px;
+  --radius-6: 6px;
+  --radius-7: 7px;
+  --radius-8: 8px;
+  --radius-9: 9px;
+  --radius-10: 10px;
+  --radius-12: 12px;
+  /* type sizes */
+  --font-size-12: 12px;
+  --font-size-13: 13px;
+  --font-size-15: 15px;
+  --font-size-17: 17px;
+  /* stacking rungs — the grips, the hover strip and the floating panel sheet; the modal
+     and popup rungs sit above in the palette block at the top of this file */
+  --z-grip: 5;
+  --z-hover-strip: 6;
+  --z-sheet: 12;
+}

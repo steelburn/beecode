@@ -1,0 +1,162 @@
+/* 13-panel.css — layer: components
+   Right panel: cards, chips, headers.
+*/
+
+/* ---------------------------------------------------------------- panel */
+.panel {
+  display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--bg-inset);
+  min-height: 0;
+}
+
+.panel-tabs { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+
+/* Pressed means the panel owns its column; raised (amber) means it floats over the chat and
+   slides away on a click outside. */
+.panel-pin {
+  flex: 0 0 auto; margin-left: auto; width: 40px; padding: 0 var(--space-8) 0 var(--space-4);
+  display: inline-flex; align-items: center; justify-content: center;
+  background: none; border: 0; border-left: 1px solid var(--line); color: var(--text-faint);
+  cursor: pointer;
+}
+
+.panel-pin svg { width: 13px; height: 13px; display: block; }
+
+.panel-pin:hover { color: var(--text); background: var(--bg-raised); }
+
+.panel-pin:focus-visible { color: var(--text); background: var(--bg-raised); outline-offset: -2px; }
+
+.panel-pin.unpinned { color: var(--amber); }
+
+.tab {
+  flex: 1 1 auto; min-width: 0; white-space: nowrap; background: none; border: 0;
+  border-bottom: 2px solid transparent; color: var(--text-faint);
+  padding: var(--space-11) var(--space-8); font-size: var(--font-size-12); cursor: pointer; font-family: inherit;
+}
+
+.tab.active { color: var(--amber); border-bottom-color: var(--amber); }
+
+.panel-body { flex: 1; overflow-y: auto; padding: var(--space-14); display: flex; flex-direction: column; gap: var(--space-12); }
+
+.card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: var(--space-12); }
+
+.card h4 { margin: 0 0 var(--space-8); font-size: var(--font-size-13); letter-spacing: .02em; }
+
+.card .sub { font-size: var(--font-size-12); color: var(--text-faint); margin: 0 0 var(--space-10); line-height: 1.5; }
+
+.card .tool-switch { display: grid; grid-template-columns: 16px auto 1fr; gap: var(--space-2) var(--space-8); align-items: center; padding: var(--space-5) 0; border-top: 1px solid var(--line); cursor: pointer; }
+
+.card .tool-switch:first-of-type { border-top: 0; }
+
+.card .tool-switch-name { font-family: var(--mono); font-size: var(--font-size-12); }
+
+.card .tool-switch .badge { justify-self: start; }
+
+.card .tool-switch .sub { grid-column: 2 / -1; margin: 0; font-size: var(--font-size-12); }
+
+.app-rule { border: 1px solid var(--line-soft); border-radius: var(--radius-8); padding: var(--space-10); margin-bottom: var(--space-8); background: var(--bg-sunken); }
+
+.app-rule .head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-8); margin-bottom: var(--space-6); }
+
+.app-rule .name { font-weight: 600; font-size: var(--font-size-13); }
+
+.app-rule .exe { font-family: var(--mono); font-size: var(--font-size-12); color: var(--text-faint); }
+
+.actions-grid { display: flex; flex-wrap: wrap; gap: var(--space-6); }
+
+.chip {
+  display: inline-flex; position: relative; align-items: center; gap: var(--space-5); font-size: var(--font-size-12); padding: var(--space-3) var(--space-8);
+  border-radius: 999px; border: 1px solid var(--line); color: var(--text-faint); cursor: pointer; user-select: none;
+}
+
+.chip.on { border-color: var(--amber-dim); color: var(--amber); background: var(--bg-warn-soft); }
+
+/* Pointer targets: the visual box stays as drawn and a centred, transparent ::after grows
+   the hit area — 40x40 on controls with room around them, 28x28 on closers that sit inside
+   a composite row, where a 40px overlay would cover the row's own click target. */
+.plan-btn, .chip, .log-chip, .skill-remove, .gallery-chip,
+#theme-toggle, #workspace-btn, #toggle-rail, #toggle-panel, #toggle-terminal, #toggle-browser,
+#open-settings, .doc-view, .doc-action, .update-badge { position: relative; }
+
+.browser-tab-close, .view-tab-close,
+.attachment-remove, .plan-min, .notice-close,
+.session-item .s-del, .session-item .s-fork { position: relative; }
+
+.plan-btn::after, .chip::after, .log-chip::after, .skill-remove::after, .gallery-chip::after,
+#theme-toggle::after, #workspace-btn::after, #toggle-rail::after, #toggle-panel::after,
+#toggle-terminal::after, #toggle-browser::after, #open-settings::after,
+.doc-view::after, .doc-action::after, .update-badge::after {
+  content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: max(100%, 40px); height: max(100%, 40px);
+}
+
+.browser-tab-close::after, .view-tab-close::after,
+.attachment-remove::after, .plan-min::after, .notice-close::after,
+.session-item .s-del::after, .session-item .s-fork::after {
+  content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: max(100%, 28px); height: max(100%, 28px);
+}
+
+/* Width only: the strip below the textarea is 40px tall now, so growing vertically would
+   reach the text. */
+.tool-btn::after {
+  content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: max(100%, 40px); height: 100%;
+}
+
+.audit-row { display: grid; grid-template-columns: 62px 1fr; gap: 6px; font-size: 12px; padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
+
+.audit-row .time { color: var(--text-faint); font-family: var(--mono); }
+
+.audit-row .what { overflow-wrap: anywhere; }
+
+.audit-row > .badge { align-self: start; justify-self: start; white-space: nowrap; margin-right: 0; }
+
+.badge { font-size: 12px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); margin-right: 6px; color: var(--text-dim); }
+
+.badge.allowed, .badge.approved, .badge.succeeded, .badge.running { border-color: var(--line-ok); color: var(--ok-text); }
+
+.badge.denied, .badge.failed, .badge.denied-by-user { border-color: var(--line-danger); color: var(--danger-text); }
+
+.badge.cancelled, .badge.queued { border-color: var(--line); color: var(--text-faint); }
+
+.sub-run pre {
+  margin: 6px 0 0; padding: 8px; max-height: 140px; overflow: auto; background: var(--bg-code-deep);
+  border: 1px solid var(--line-soft); border-radius: 7px; font-family: var(--mono); font-size: 12px; color: var(--text-code);
+}
+
+.empty { color: var(--text-faint); font-size: 13px; line-height: 1.6; text-align: center; padding: 26px 10px; }
+
+.empty kbd {
+  font-family: var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 5px;
+  padding: 1px 5px; font-size: 12px;
+}
+
+.welcome { display: flex; flex-direction: column; gap: 14px; padding: 26px 8px; }
+
+.welcome h2 { margin: 0; font-size: 17px; }
+
+.welcome p { margin: 0; color: var(--text-dim); line-height: 1.6; }
+
+.examples { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+.example {
+  text-align: left; padding: 12px; border-radius: var(--radius); border: 1px solid var(--line);
+  background: var(--bg-raised); color: var(--text-dim); cursor: pointer; font-size: 13px; line-height: 1.5;
+  font-family: inherit;
+}
+
+.example:hover { border-color: var(--amber-dim); color: var(--text); }
+
+.example strong { display: block; color: var(--amber); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px; }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+
+::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 8px; border: 2px solid var(--bg); }
+
+::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); }
+
+::-webkit-scrollbar-track { background: transparent; }
+
+@media (max-width: 1100px) {
+  .examples { grid-template-columns: 1fr; }
+}

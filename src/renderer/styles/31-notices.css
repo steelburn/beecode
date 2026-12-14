@@ -1,0 +1,79 @@
+/* 31-notices.css — layer: components
+   Toasts and notices.
+*/
+
+/* ---------------------------------------------------------------- notices *//* Corner notices for what happened while the user was looking elsewhere: stacked above the
+   bottom-right corner, above the page but under a menu, never focused and never blocking
+   the composer — the stack itself is click-through, only the cards are not. */
+.notices {
+  position: fixed;
+  right: var(--space-16);
+  bottom: var(--space-16);
+  z-index: calc(var(--z-popup) - 1);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-8);
+  max-width: min(360px, 45vw);
+  pointer-events: none;
+}
+
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-8);
+  max-width: 100%;
+  padding: var(--space-10) var(--space-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-8);
+  background: var(--bg-menu);
+  box-shadow: var(--shadow-menu);
+  color: var(--text);
+  font-size: var(--font-size-12);
+  pointer-events: auto;
+  animation: notice-in 0.18s ease-out;
+}
+
+.notice-out { animation: notice-out 0.16s ease-in forwards; }
+
+.notice-text { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+
+.notice-title { margin: 0; font-weight: 600; }
+
+.notice-body { margin: 0; color: var(--text-dim); overflow-wrap: anywhere; }
+
+.notice-action {
+  flex: 0 0 auto;
+  padding: var(--space-2) var(--space-8);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-6);
+  background: var(--bg-hover);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.notice-action:hover { border-color: var(--accent); background: var(--bg-active); }
+
+.notice-close {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 0 var(--space-2);
+  border: 0;
+  background: none;
+  color: var(--text-faint);
+  font-size: var(--font-size-15);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.notice-close:hover { color: var(--text); }
+
+@keyframes notice-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes notice-out {
+  to { opacity: 0; transform: translateY(6px); }
+}

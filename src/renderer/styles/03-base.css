@@ -1,0 +1,20 @@
+/* 03-base.css — layer: base
+   Element defaults and the single focus ring. Element-level rules only — a rule that
+   has to override a component belongs in that component file, not here.
+*/
+
+/* Focus: one ring, one language. 2px of --focus-ring at a 2px offset on every
+   :focus-visible, so the keyboard position is never carried by a border colour alone.
+   Controls narrower than the ring (column strips, grips) pull it inside with a negative
+   offset further down. */
+:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: var(--font-size-15);
+  overflow: hidden;
+}

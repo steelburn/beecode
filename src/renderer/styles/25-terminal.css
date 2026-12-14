@@ -1,0 +1,29 @@
+/* 25-terminal.css — layer: components
+   The terminal drawer.
+*/
+
+/* -------------------------------------------------------- terminal drawer *//* A shell needs width: the drawer borrows the bottom of the chat column instead of the
+   360px side panel, and the card inside it owns the header (run, stop, clear, fold away). */
+.drawer {
+  flex: 0 1 320px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 var(--space-14) var(--space-12);
+  border-top: 1px solid var(--line);
+  background: var(--bg-inset);
+}
+
+.drawer-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+
+.drawer .term {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.drawer .term-scroll { flex: 1; height: auto; min-height: 0; }

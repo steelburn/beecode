@@ -1,0 +1,110 @@
+/* 17-browser.css — layer: components
+   The internal browser dock.
+*/
+
+/* ------------------------------------------------------------ internal browser *//* The page is a WebContentsView painted on top of this rectangle by the main process:
+   the renderer reserves the space and draws only the chrome around it. */
+.browser-dock {
+  display: flex; flex-direction: column;
+  /* Flexible, not fixed: the dock gives way instead of pushing the composer out of the
+     column (that is what hid the prompt behind the page view on a short window). */
+  flex: 0 1 auto;
+  height: clamp(220px, 42vh, 620px); min-height: 120px;
+  max-height: calc(100% - 176px);
+  border-top: 1px solid var(--line); background: var(--bg-inset);
+}
+
+.browser-splitter { flex: 0 0 auto; height: 6px; cursor: row-resize; }
+
+.browser-splitter:hover, body.dragging-browser-dock .browser-splitter { background: var(--line); }
+
+body.dragging-browser-dock { cursor: row-resize; user-select: none; }
+
+.browser-bar {
+  display: flex; flex-direction: column; align-items: stretch; gap: var(--space-6); padding: var(--space-6) var(--space-10);
+  border-bottom: 1px solid var(--line-soft); background: var(--bg-raised); flex: 0 0 auto;
+}
+
+/* Chrome-style two fixed rows: the tab strip owns the top row at the full width of the bar,
+   the address line and the window controls sit on the row below. Nothing competes for width,
+   so the strip is never squeezed by the URL field and the bar never reflows. */
+.browser-tab-row { display: flex; align-items: center; gap: var(--space-8); min-width: 0; }
+
+.browser-tabs {
+  display: flex; align-items: center; gap: var(--space-4); flex: 1 1 auto; min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin; scrollbar-color: var(--line) transparent;
+}
+
+.browser-tab,
+.browser-workspace {
+  display: inline-flex; flex: 0 0 auto; align-items: center; gap: var(--space-6); min-width: 72px; max-width: 176px;
+  padding: var(--space-4) var(--space-6) var(--space-4) var(--space-10); border: 1px solid transparent; border-radius: var(--radius-7);
+  color: var(--text-dim); font-size: var(--font-size-12); white-space: nowrap; cursor: pointer;
+}
+
+.browser-tab:hover { background: var(--bg-inset); color: var(--text); }
+
+.browser-tab.active { background: var(--bg-inset); border-color: var(--line); color: var(--text); }
+
+.browser-tab-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+.browser-tab-close {
+  padding: var(--space-2) var(--space-4); border: 0; border-radius: var(--radius-4); background: transparent;
+  color: var(--text-faint); font-size: var(--font-size-12); line-height: 1; cursor: pointer;
+}
+
+.browser-tab-close:hover { background: var(--line); color: var(--text); }
+
+/* "3/8": how many tabs the agent has open and which one is on screen, so a strip that
+   scrolls past the bar width never looks like it holds only the tabs that fit. */
+.browser-tab-counter {
+  flex: 0 0 auto; padding: var(--space-1) var(--space-6); border-radius: var(--radius-5); background: var(--bg-inset);
+  color: var(--text-dim); font-size: var(--font-size-12); font-family: var(--mono);
+}
+
+/* One entry per workspace parked off screen: the strip cannot bring a foreign tab over, so
+   the entry switches the workspace instead. */
+.browser-workspace { min-width: 0; max-width: 128px; color: var(--text-dim); border-style: dashed; }
+
+.browser-workspace-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+.browser-workspace-count { flex: 0 0 auto; opacity: 0.7; font-variant-numeric: tabular-nums; }
+
+.browser-tab-counter[hidden] { display: none; }
+
+.browser-actions { display: flex; align-items: center; gap: var(--space-6); flex: 1 1 auto; min-width: 0; }
+
+/* "↓ page.pdf": a page download always lands in <workspace>/Downloads — the chip says which
+   file, the tooltip says where, and it fades out on its own so the bar stays short. */
+.browser-download-note {
+  flex: 0 1 auto; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: var(--space-1) var(--space-6); border-radius: var(--radius-5); border: 1px solid var(--line-soft);
+  background: var(--bg-inset); color: var(--text-dim); font-size: var(--font-size-12); font-family: var(--mono);
+}
+
+.browser-download-note[hidden] { display: none; }
+
+.browser-download-note.bad { color: var(--red); border-color: var(--red); }
+
+.browser-url {
+  flex: 1 1 auto; min-width: 110px; padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--line-soft); border-radius: var(--radius-6);
+  background: var(--bg-inset); color: var(--text-dim); font-size: var(--font-size-12); font-family: var(--mono);
+}
+
+.browser-surface { flex: 1 1 auto; min-height: 0; background: var(--bg-inset); }
+
+/* Window controls. This is a panel, not an OS window: minimizing collapses it to the title
+   bar (the page view detaches, because the reserved rectangle reports no area) and
+   maximizing fills the column above the composer. */
+.browser-window-btn { min-width: 26px; padding: 0 var(--space-6); line-height: 1; }
+
+.browser-window-btn.active { color: var(--text); background: var(--bg-raised); }
+
+.browser-dock.minimized { height: auto; min-height: 0; }
+
+.browser-dock.minimized .browser-surface,
+.browser-dock.minimized .browser-splitter { display: none; }
+
+.browser-dock.maximized .browser-splitter { display: none; }

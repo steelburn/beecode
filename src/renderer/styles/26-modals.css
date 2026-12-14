@@ -1,0 +1,167 @@
+/* 26-modals.css — layer: components
+   Modal shell, the What's new dialog and the settings sheet.
+*/
+
+/* ------------------------------------------------------------- what's new dialog *//* The changelog is prose rather than a work surface: a narrow column that scrolls, with the
+   actions in a footer so "See complete changelog" and the download never scroll away. */
+.modal.whats-new {
+  width: min(680px, 100%);
+  height: min(660px, 100%);
+}
+
+.modal-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-12) var(--space-16);
+  border-top: 1px solid var(--line);
+}
+
+.modal-foot-gap { flex: 1; }
+
+.whats-new-body { gap: var(--space-16); overflow-y: auto; }
+
+.whats-new-lead {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: var(--font-size-13);
+}
+
+.whats-new-entry { display: flex; flex-direction: column; gap: var(--space-6); }
+
+.whats-new-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-8);
+}
+
+.whats-new-version {
+  color: var(--amber);
+  font-weight: 600;
+  font-size: var(--font-size-13);
+}
+
+.whats-new-date { color: var(--text-faint); font-size: var(--font-size-12); }
+
+.whats-new-text {
+  font-size: var(--font-size-13);
+  line-height: 1.55;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.whats-new-text .md-heading {
+  margin: var(--space-12) 0 var(--space-4);
+  font-size: var(--font-size-12);
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.whats-new-text .md-heading:first-child { margin-top: 0; }
+
+.whats-new-text .md-p { margin: 0 0 var(--space-6); }
+
+.whats-new-text .md-p:last-child { margin-bottom: 0; }
+
+.whats-new-text .md-list { margin: var(--space-4) 0 var(--space-8); padding-left: var(--space-20); list-style: disc; }
+
+.whats-new-text ol.md-list { list-style: decimal; }
+
+.whats-new-text .md-list .md-list { margin: var(--space-2) 0; list-style: circle; }
+
+.whats-new-text li { margin: var(--space-3) 0; }
+
+.whats-new-text a { color: var(--blue); text-decoration: none; }
+
+.whats-new-text a:hover { text-decoration: underline; }
+
+.whats-new-text code {
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-3);
+  padding: 0 var(--space-3);
+  font-family: var(--mono);
+  font-size: var(--font-size-12);
+}
+
+.whats-new-text .md-quote {
+  margin: var(--space-6) 0;
+  padding-left: var(--space-10);
+  border-left: 2px solid var(--line);
+  color: var(--text-faint);
+}
+
+/* -------------------------------------------------------- settings modal *//* Everything that is app-wide rather than session-wide lives here, behind the gear, so the
+   side panel stays a view of the running session. */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-28);
+  background: rgba(6, 8, 12, 0.62);
+}
+
+.modal {
+  display: flex;
+  flex-direction: column;
+  width: min(900px, 100%);
+  height: min(720px, 100%);
+  overflow: hidden;
+  border: 1px solid var(--sheen-strong);
+  border-radius: var(--radius-12);
+  background: var(--bg);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+
+.modal-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  padding: var(--space-13) var(--space-16);
+  border-bottom: 1px solid var(--line);
+}
+
+.modal-head h2 { flex: 1; margin: 0; font-size: var(--font-size-15); font-weight: 600; letter-spacing: 0.02em; }
+
+.modal-main { display: flex; flex: 1; min-height: 0; }
+
+.modal-nav {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 180px;
+  padding: var(--space-10);
+  border-right: 1px solid var(--line);
+}
+
+.modal-nav-item {
+  padding: var(--space-9) var(--space-10);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: none;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: var(--font-size-13);
+  text-align: left;
+  cursor: pointer;
+}
+
+.modal-nav-item:hover { background: var(--bg-hover); color: var(--text); }
+
+.modal-nav-item.active { background: var(--bg-active); color: var(--amber); }
+
+.modal-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-12);
+  min-width: 0;
+  padding: var(--space-16);
+  overflow-y: auto;
+}

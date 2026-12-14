@@ -1,0 +1,126 @@
+/* 04-shell.css — layer: components
+   The application shell: the grid, the column/float variants, the drag grips and the
+   reveal handles.
+*/
+
+.app {
+  display: grid;
+  /* Both side columns belong to the user: renderer/columns.ts rewrites these two widths
+     on a drag and sets .rail-hidden / .panel-hidden when a column is collapsed. */
+  /* Width of a collapsed column’s reveal strip. The workspace keeps this much free
+     while the column is away, so the handle never lands on the content beside it. */
+  --reveal-w: 18px;
+  grid-template-columns: var(--rail-w, 240px) minmax(0, 1fr) var(--panel-w, 360px);
+  height: 100vh;
+  position: relative;
+}
+
+.app.rail-hidden { grid-template-columns: 0 minmax(0, 1fr) var(--panel-w, 360px); }
+
+.app.rail-hidden .rail { display: none; }
+
+.app.rail-hidden .workspace { padding-left: var(--reveal-w, var(--space-18)); }
+
+.app.panel-hidden { grid-template-columns: var(--rail-w, 240px) minmax(0, 1fr) 0; }
+
+.app.panel-hidden .panel { display: none; }
+
+.app.panel-hidden .workspace { padding-right: var(--reveal-w, var(--space-18)); }
+
+/* Unpinned, the side panel is a sheet over the workspace instead of a column: it takes no
+   grid track, so the conversation keeps the width it had, and it slides away as soon as the
+   user works elsewhere. Pinned (the default) it is the third column it has always been. */
+.app.panel-float { grid-template-columns: var(--rail-w, 240px) minmax(0, 1fr) 0; }
+
+.app.panel-float.rail-hidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
+
+.app.panel-float .panel {
+  /* Fixed, not absolute: the panel is still a grid item in column 3, and an absolutely
+     positioned grid item is sized against its grid area — which float mode collapses to 0,
+     leaving a 1px hairline at the window edge. Fixed sizes the sheet against the window. */
+  position: fixed; top: 0; right: 0; bottom: 0;
+  /* Never the whole window, even on a narrow one: something has to stay clickable. */
+  width: min(var(--panel-w, 360px), calc(100% - 96px));
+  z-index: var(--z-sheet);
+  box-shadow: -16px 0 36px rgba(0, 0, 0, 0.38);
+  transition: transform 160ms ease, opacity 160ms ease;
+}
+
+/* Kept paintable while it is away, so the slide is what the user sees rather than a jump. */
+.app.panel-float.panel-hidden .panel {
+  display: flex;
+  transform: translateX(102%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.app.rail-hidden.panel-hidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
+
+/* Every shell item keeps its own track. Without this a collapsed column, being
+   display:none, is no longer a grid item at all and the remaining ones auto-place into the
+   earlier tracks - the workspace would end up in the zero-width track above. */
+.app > .rail { grid-column: 1; }
+
+.app > .workspace { grid-column: 2; }
+
+.app > .panel { grid-column: 3; }
+
+/* Column grips: a 10px strip on the inner edge of each side column, invisible until the
+   pointer or the keyboard arrives. Absolutely positioned, so it is not a grid item. */
+.col-resizer {
+  position: absolute; top: 0; bottom: 0; width: 10px; z-index: var(--z-grip);
+  cursor: col-resize; background: transparent; touch-action: none;
+  transition: background 120ms ease;
+}
+
+.col-resizer[hidden] { display: none; }
+
+.col-resizer::after {
+  content: ''; position: absolute; top: 0; bottom: 0; left: var(--space-4); width: 2px;
+  background: transparent; transition: background 120ms ease;
+}
+
+.col-resizer:hover { background: rgba(245, 179, 1, 0.07); }
+
+.col-resizer:focus-visible { background: rgba(245, 179, 1, 0.07); outline-offset: -2px; }
+
+.col-resizer:hover::after,
+.col-resizer:focus-visible::after,
+.col-resizer.dragging::after { background: var(--amber-dim); }
+
+.app.resizing { user-select: none; }
+
+/* While a grip is held the cursor has to win everywhere, including over the transcript. */
+body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none !important; }
+
+/* Each grip sits inside the column it resizes, never over the scrollbar of the column
+   beside it (a scroller's scrollbar is the outermost ~10px of its box). The amber line is
+   still drawn on the boundary itself, so the drag reads where it always did. */
+.resizer-rail { left: var(--rail-w, 240px); }
+
+.resizer-rail::after { left: -1px; }
+
+.resizer-panel { right: calc(var(--panel-w, 360px) - var(--space-10)); }
+
+.resizer-panel::after { left: -1px; }
+
+/* A collapsed column leaves a handle on its window edge. The toggle in the top bar just
+   travelled several hundred pixels away with the column, so this is the way back that
+   stays where the user can see it. */
+.col-reveal {
+  position: absolute; top: 0; bottom: 0; width: var(--reveal-w, 18px); z-index: var(--z-hover-strip);
+  display: flex; align-items: center; justify-content: center;
+  padding: 0; border: 0; background: var(--bg-inset); color: var(--text-dim);
+  font-size: var(--font-size-12); line-height: 1; cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.col-reveal[hidden] { display: none; }
+
+.reveal-rail { left: 0; border-right: 1px solid var(--line); }
+
+.reveal-panel { right: 0; border-left: 1px solid var(--line); }
+
+.col-reveal:hover { background: var(--bg-raised); color: var(--amber); }
+
+.col-reveal:focus-visible { background: var(--bg-raised); color: var(--amber); outline-offset: -2px; }

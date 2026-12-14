@@ -1,0 +1,55 @@
+/* 10-buttons.css — layer: components
+   Buttons: the .btn family (gathered here from four places in the old monolith),
+   the icon-only toolbar buttons and the theme toggle.
+*/
+
+.btn {
+  border: 1px solid var(--line); background: var(--bg-raised); color: var(--text);
+  border-radius: var(--radius-8); padding: var(--space-8) var(--space-14); font-size: var(--font-size-13); font-family: inherit; cursor: pointer;
+  transition: background .12s ease, border-color .12s ease, opacity .12s;
+}
+
+.btn:hover:not(:disabled) { background: var(--bg-active); }
+
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+
+.btn.primary { background: var(--amber); color: var(--on-amber); border-color: #c79100; font-weight: 600; }
+
+.btn.primary:hover:not(:disabled) { background: #ffc21a; }
+
+.btn.danger { border-color: var(--line-danger); color: var(--danger-text); }
+
+.btn.danger:hover:not(:disabled) { background: var(--bg-danger-soft); }
+
+.btn.ghost { background: transparent; }
+
+.btn.small { padding: var(--space-5) var(--space-9); font-size: var(--font-size-12); }
+
+/* The scheme toggle is a glyph, not an icon: same centred box as the SVG buttons. */
+#theme-toggle {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 28px; padding: var(--space-3) var(--space-6); font-size: var(--font-size-15); line-height: 1;
+  color: var(--text-dim);
+}
+
+#theme-toggle:hover:not(:disabled) { color: var(--text); }
+
+.btn.ok { border-color: var(--line-ok); color: var(--ok-text); }
+
+.btn.small.danger { color: var(--danger-text); }
+
+.browser-bar .btn.active { border-color: var(--blue); color: var(--blue); }
+
+.explorer-viewtoggle .btn.small {
+  padding: var(--space-2) var(--space-8);
+  font-size: var(--font-size-12);
+  opacity: 0.65;
+}
+
+.explorer-viewtoggle .btn.small.active {
+  opacity: 1;
+  color: var(--link);
+  background: rgba(122, 208, 255, 0.14);
+}
+
+.btn.ghost.on { color: var(--text); background: var(--bg-raised); }

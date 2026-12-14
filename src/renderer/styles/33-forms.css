@@ -1,0 +1,29 @@
+/* 33-forms.css — layer: components
+   Form controls: inputs, selects and textareas, gathered from the settings, wizard and
+   modal sections.
+*/
+
+.composer-box textarea {
+  display: block; width: 100%; resize: none; min-height: 62px; max-height: 220px;
+  background: var(--bg-raised); color: var(--text); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: var(--space-10) var(--space-12) var(--space-40); font-family: inherit; font-size: var(--font-size-15); line-height: 1.5;
+}
+
+.composer-box textarea:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; border-color: var(--amber-dim); }
+
+.card .tool-switch input { margin: 0; }
+
+/* Visually hidden, not `display: none`: the input is the switch, so it has to stay
+   focusable and keep telling the keyboard and a screen reader whether it is on. */
+.chip input { position: absolute; width: 1px; height: 1px; opacity: 0; margin: 0; pointer-events: none; }
+
+.chip:has(input:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+.agent-name input { accent-color: var(--amber); }
+
+.slate-row-promote input,
+.slate-promote input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--font-size-12);
+}

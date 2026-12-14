@@ -8,6 +8,31 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Added
+
+- **`npm run styles` guards the stylesheet structure.** It checks that every `@import`
+  resolves, that each rule sits in the layer its file declares, that the scale tokens are
+  defined, and that the `!important` count stays at today’s three, so the new layout cannot
+  rot back into an unlayered pile.
+
+### Changed
+
+- **The renderer stylesheet is split into layered modules instead of one 3,200-line file.**
+  `styles.css` is now a 47-line entry that declares `@layer reset, tokens, base, components,
+  utilities` and imports 34 numbered modules from `styles/`. The number in the filename *is*
+  the cascade order inside `components`, so a rule’s position is readable from its name
+  instead of being a line number 2,000 rows down. Nothing renders differently: every
+  original rule is still present exactly once, the 728 token substitutions expand back to
+  the literals they replaced, and the winning declaration for all 2,931 property/subject
+  pairs was recomputed before and after the split.
+- **Spacing, radius, type size and z-index come from named scales.** `--space-*`,
+  `--radius-*`, `--font-size-*` and `--z-*` sit beside the palette, which keeps its existing
+  names: `--rail-w` and `--panel-w` are written from TypeScript, and every colour differs
+  between themes, so renaming those for symmetry alone would have been churn with real
+  visual risk.
+- **Secondary type sizes move from 11px to 12px, and focus rings share one `--focus-ring`**
+  instead of three per-component colours.
+
 ## [0.2.2] - 2026-12-08
 
 ### Changed
