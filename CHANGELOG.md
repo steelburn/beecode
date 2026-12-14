@@ -10,6 +10,14 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **The Memory panel's notes folder opens.** "Show the notes folder" answered
+  `Could not open the notes folder: Error invoking remote method 'beecode:reveal-path':
+  Error: that path is outside the workspace` — user-scope notes live under `BEECODE_HOME`,
+  which by design is outside every workspace, and the reveal bridge only knew the workspace
+  root. `src/main/revealTargets.ts` now names the roots the file manager may be pointed at —
+  the live workspace plus beeCode's own `memory` folder, computed by the host and never
+  taken from the path the renderer sends — so a repo-scope notes folder keeps working and the
+  stale-renderer guard stays intact.
 - **A running slate no longer buries its own controls, so "open in browser" is there.**
   The gallery gave a run the whole pane as its rectangle, and a live page is a native view
   painted *over* the DOM: the tile with `Stop` and `open in browser` ended up underneath

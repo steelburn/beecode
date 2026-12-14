@@ -17,7 +17,7 @@ import type { BeeCodeConfig, PolicyDocument, RpcMethod, RpcRequests, ServiceEven
 import { beeCodeHome } from '../shared/tools';
 import type { ServiceSupervisor } from './serviceSupervisor';
 import type { WorkspaceTerminal } from './terminal';
-import { isInsideWorkspace } from './terminal';
+import { mayReveal, revealRoots } from './revealTargets';
 import { RunNotifier, type RunNotice } from './runNotify';
 import { copyIntoWorkspace } from './workspaceFiles';
 import type { UpdateChecker } from './updateCheck';
@@ -423,15 +423,18 @@ export function pipeServiceEvents(deps: Omit<IpcDeps, 'slateLive' | 'onboarding'
     return result.canceled ? [] : result.filePaths;
   });
 
-  // "Open in Explorer": the renderer names a path (the workspace root, or a file it is
-  // showing) and the main process decides whether it may be shown. A path outside the
-  // workspace is refused rather than opened, so a stale renderer cannot turn this into an
-  // arbitrary file-manager launch.
+  // "Open in Explorer": the renderer names a path (the workspace root, a file it is showing,
+  // or the memory notes folder) and the main process decides whether it may be shown. A path
+  // outside the allowed roots is refused rather than opened, so a stale renderer cannot turn
+  // this into an arbitrary file-manager launch.
   ipcMain.handle('beecode:reveal-path', async (_event, target: unknown): Promise<void> => {
-    const live = root();
-    const wanted = typeof target === 'string' && target.trim() ? target : live;
+    const workspace = root();
+    const wanted = typeof target === 'string' && target.trim() ? target : workspace;
     const path = resolve(wanted);
-    if (!isInsideWorkspace(live, path)) {
+    // The roots come from the host: the live workspace plus beeCode's own memory folder,
+    // which is where user-scope notes live (outside every workspace by design).
+    const roots = revealRoots(workspace);
+    if (!mayReveal(path, roots)) {
       throw new Error('that path is outside the workspace');
     }
     const info = await stat(path).catch(() => undefined);
