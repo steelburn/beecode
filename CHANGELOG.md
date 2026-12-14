@@ -37,6 +37,12 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **The prompt hint no longer runs across the attach and send buttons.** The placeholder
+  carries the send and return keys, and in a narrow chat column it wrapped onto a second
+  line that the one-line input painted over the strip the floating tools sit in. The input
+  now sizes itself to its content — placeholder included — and re-fits whenever the chat
+  column changes width.
+
 - **The floating side panel no longer covers the composer.** Unpinned, the panel is a
   `position: fixed` sheet over the workspace, so the right 360px of the chat column — the
   send button and the hint line, the two things the bottom of the column exists for — sat

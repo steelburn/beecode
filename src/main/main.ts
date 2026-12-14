@@ -803,6 +803,19 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
               tools.every((b) => Boolean(b.querySelector('svg')) && (b.textContent || '').trim() === ''),
             labelled: tools.every((b) => Boolean(b.getAttribute('aria-label'))),
             hintRow: hint ? window.getComputedStyle(hint).display : 'missing',
+            // The input's text — the placeholder included — has to fit the scroll area
+            // above the strip the tools float in. A wrapped placeholder used to paint its
+            // second line straight across the attach and send buttons.
+            textClearOfStrip: (() => {
+              const input = document.getElementById('input');
+              const strip = document.querySelector('.composer-tools');
+              if (!input || !strip) return false;
+              const pad = parseFloat(window.getComputedStyle(input).paddingBottom);
+              return (
+                input.scrollHeight <= input.clientHeight &&
+                strip.getBoundingClientRect().height <= pad
+              );
+            })(),
           };
         })(),
         // The side panel keeps the session surfaces only (subagents, activity, files):

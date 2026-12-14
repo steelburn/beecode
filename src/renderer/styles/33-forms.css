@@ -3,8 +3,11 @@
    modal sections.
 */
 
+/* The bottom padding reserves the strip the floating tools sit in, so the box must keep a
+   full line above it: 1.5em line box + 10px top + 40px strip + 2px border. */
 .composer-box textarea {
-  display: block; width: 100%; resize: none; min-height: 62px; max-height: 220px;
+  display: block; width: 100%; resize: none;
+  min-height: calc(1.5em + var(--space-10) + var(--space-40) + 2px); max-height: 220px;
   background: var(--bg-raised); color: var(--text); border: 1px solid var(--line);
   border-radius: var(--radius); padding: var(--space-10) var(--space-12) var(--space-40); font-family: inherit; font-size: var(--font-size-15); line-height: 1.5;
 }

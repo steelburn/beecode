@@ -377,6 +377,7 @@ const els = {
   app: document.getElementById('app') as HTMLElement,
   sessionList: document.getElementById('session-list') as HTMLElement,
   transcript: document.getElementById('transcript') as HTMLElement,
+  chatCol: document.getElementById('chat-col') as HTMLElement,
   browserDock: document.getElementById('browser-dock') as HTMLElement,
   workspace: document.querySelector('.workspace') as HTMLElement,
   viewTabs: document.getElementById('view-tabs') as HTMLElement,
@@ -774,6 +775,17 @@ async function readAll(): Promise<void> {
 
 /* ------------------------------------------------------------------ ui bindings */
 
+/** Size the prompt box to its content. scrollHeight counts the placeholder as well, so an
+ *  empty box grows to the wrapped hint instead of painting its second line under the
+ *  floating tool strip. The border is added back: scrollHeight leaves it out, and 2px
+ *  short of the content is enough for the browser to raise a scrollbar inside the strip. */
+function fitInput(): void {
+  if (!els.input.clientWidth) return; // not laid out yet: the CSS min-height holds
+  const borders = els.input.offsetHeight - els.input.clientHeight;
+  els.input.style.height = 'auto';
+  els.input.style.height = `${Math.min(220, els.input.scrollHeight + borders)}px`;
+}
+
 function bindUi(): void {
   // Before any paint: the options live in shared/modes, not in index.html.
   fillModeOptions();
@@ -795,10 +807,19 @@ function bindUi(): void {
   });
   bindDragAndDrop();
 
-  els.input.addEventListener('input', () => {
-    els.input.style.height = 'auto';
-    els.input.style.height = `${Math.min(220, els.input.scrollHeight)}px`;
-  });
+  els.input.addEventListener('input', fitInput);
+
+  // The placeholder wraps with the box width, so refit when the chat column changes width
+  // (window resize, side panel, split view). The column is observed, not the composer: the
+  // fit resizes the composer, and observing it echoed the change straight back.
+  let composerWidth = els.chatCol.clientWidth;
+  new ResizeObserver(() => {
+    if (els.chatCol.clientWidth === composerWidth) return;
+    composerWidth = els.chatCol.clientWidth;
+    // Deferred to the next frame: resizing the box inside the observer pass cascades into
+    // the dock and split observers and the browser reports a ResizeObserver loop.
+    requestAnimationFrame(fitInput);
+  }).observe(els.chatCol);
 
   els.stop.addEventListener('click', () => {
     if (!state.current) return;
@@ -1425,8 +1446,7 @@ function addMarks(annotations: BrowserAnnotation[]): void {
   const text = annotationsPromptText(annotations);
   const existing = els.input.value.trim();
   els.input.value = existing ? `${existing}\n\n${text}` : text;
-  els.input.style.height = 'auto';
-  els.input.style.height = `${Math.min(220, els.input.scrollHeight)}px`;
+  fitInput();
   renderAttachments();
   els.input.focus();
   setHint('Marked area added — add a note or press Enter to send it.');
@@ -1576,7 +1596,7 @@ async function sendPrompt(delivery: 'auto' | 'queue' = 'auto'): Promise<void> {
   if (!session) return;
 
   els.input.value = '';
-  els.input.style.height = 'auto';
+  fitInput();
   els.input.disabled = true;
   setHint('');
   // The chips move to the transcript with the prompt, so the composer starts empty.
@@ -2236,6 +2256,7 @@ function renderBusy(): void {
       ? 'Waiting for your approval…  (Enter to steer the turn)'
       : 'Steer the running turn…  (Enter to steer, Ctrl+Enter to queue, Esc to stop)'
     : 'Describe what to do on the desktop…  (Enter to send, Shift+Enter for a new line)';
+  fitInput();
 }
 
 function renderTranscript(scroll = true): void {

@@ -246,6 +246,7 @@ const composerUiOk =
   composerUi.iconOnly === true &&
   composerUi.insideBox === true &&
   composerUi.labelled === true &&
+  composerUi.textClearOfStrip === true &&
   Array.isArray(composerUi.ids) &&
   composerUi.ids.includes('attach') &&
   composerUi.ids.includes('send');
