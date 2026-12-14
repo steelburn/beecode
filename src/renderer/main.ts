@@ -665,14 +665,16 @@ async function boot(): Promise<void> {
     if (!next.visible && state.docs.active === BROWSER_TAB) state.docs = activateTab(state.docs, CHAT_TAB);
     // A page that arrives has to be seen. The split is the default, so the chat view shows it in
     // the stage column beside the conversation; without the split — or while a document owns the
-    // stage — the only place left for it is the Browser tab.
+    // stage — the only place left for it is the Browser tab. Only an arrival claims that: the host
+    // re-states the browser on every page event (a title change, a load cycle, a tab closing), and
+    // such a repeat says nothing about the layout — it must not pull the user off the chat view.
     // The agent opening a page wants it *beside* the conversation that asked for it, so an
     // arriving page turns the split on first — even when the user folded the split away.
     // Otherwise the page takes the whole area and the chat slides behind the Browser tab, which is
     // the layout the split is there to replace. A tab opened into a dock that is already up keeps
     // the layout it finds, and so does a page the user opened themselves.
     if (agentRevealSplits(next.revealedBy, split?.state.on ?? true, arriving)) split?.set(true);
-    const reveal = next.visible && browserNeedsTab(split?.state.on ?? false, currentView());
+    const reveal = arriving && browserNeedsTab(split?.state.on ?? false, currentView());
     dock?.render(next);
     markSessionBrowsers(sessionTabCounts(next));
     if (reveal) activateMainTab(BROWSER_TAB);

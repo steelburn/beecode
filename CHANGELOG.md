@@ -193,6 +193,12 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **The chat stays put in the single-panel layout while browser pages are open.** Every state the
+  browser host reports — a tab's title changing, a page starting or finishing a load, a tab
+  closing — was treated as a page that had just arrived, and in the single panel (split off) an
+  arriving page claims the whole main area, so the Browser tab was activated again and again and
+  the user was thrown out of the conversation a while after going back to it. Only an actual
+  arrival — a page becoming visible — reveals the tab now (`src/renderer/main.ts`).
 - **A live slate can be run again after it was closed once.** The renderer remembered the one
   automatic start per slate version in a set that was never cleared, so with
   `features.slateLiveByDefault` on, a page started the first time a slate opened and every
