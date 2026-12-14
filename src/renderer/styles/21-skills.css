@@ -102,3 +102,38 @@
 .term-input { flex: 1; min-width: 0; }
 
 .term-note { margin: var(--space-8) 0 0; }
+
+/* ------------------------------------------------------------------ memory */
+.memory-card { margin-top: var(--space-12); }
+
+.memory-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); }
+.memory-head h4 { margin: 0; }
+
+.memory-folder { display: flex; align-items: center; gap: var(--space-8); margin-top: var(--space-8); }
+
+.memory-path {
+  font-family: var(--mono); font-size: var(--font-size-12); color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+
+.memory-warn { color: var(--danger-text); }
+
+.memory-list { display: flex; flex-direction: column; gap: var(--space-4); margin-top: var(--space-8); }
+
+.memory-row {
+  display: grid; grid-template-columns: minmax(120px, 1fr) auto auto; gap: var(--space-8);
+  align-items: center; padding: var(--space-6) var(--space-8);
+  border: 1px solid var(--line); border-radius: var(--radius-6);
+}
+
+.memory-key { font-family: var(--mono); font-size: var(--font-size-12); color: var(--text); }
+
+.memory-meta { display: inline-flex; gap: var(--space-4); }
+.memory-meta .badge-user { color: var(--accent); }
+
+.memory-when {
+  font-size: var(--font-size-12); color: var(--text-faint); font-variant-numeric: tabular-nums;
+}
+
+.memory-summary { grid-column: 1 / -1; margin: 0; font-size: var(--font-size-12); }
+

@@ -1,11 +1,21 @@
 import type { ToolDefinition } from '../../shared/tools';
+import { NoteStore } from '../notestore/store';
+import type { NoteOptions } from '../notestore/store';
+import { CATEGORIES } from '../notestore/validate';
+import type { NoteCategory, NoteScope } from '../notestore/validate';
 import type { GoalStore, MemoryStore, TodoStore, TodoStatus } from '../stores';
-import { errorResult, jsonResult, str } from './registry';
+import { errorResult, jsonResult, num, str } from './registry';
 
 interface ControlToolDeps {
   goals: GoalStore;
   todos: TodoStore;
   memory: MemoryStore;
+  /** Markdown notes — the substrate memory writes onto (docs/notestore.md §7). */
+  notes: NoteStore;
+  /** `memory.inRepo` and friends — where workspace notes live. */
+  noteOptions: () => NoteOptions;
+  /** True while `memory.legacy` keeps the old JSON map as the substrate. */
+  memoryLegacy: () => boolean;
   /**
    * Whether the goal/to-do surface is on. When the user disables the feature the
    * tools disappear from the schema entirely, so the model cannot plan into a UI
@@ -15,7 +25,7 @@ interface ControlToolDeps {
 }
 
 export function controlTools(deps: ControlToolDeps): ToolDefinition[] {
-  const { goals, todos, memory } = deps;
+  const { goals, todos, memory, notes, noteOptions, memoryLegacy } = deps;
 
   const planningTools: ToolDefinition[] = deps.goalTodoEnabled
     ? [
@@ -102,46 +112,225 @@ export function controlTools(deps: ControlToolDeps): ToolDefinition[] {
       ]
     : [];
 
+  const categoryArg = (
+    args: Record<string, unknown>,
+    fallback: NoteCategory | undefined = 'context',
+  ): NoteCategory => {
+    const raw = str(args, 'category');
+    if (!raw) {
+      if (fallback) return fallback;
+      throw new Error('category is required');
+    }
+    if (!(CATEGORIES as readonly string[]).includes(raw)) {
+      throw new Error(`invalid category "${raw}" — one of ${CATEGORIES.join(', ')}`);
+    }
+    return raw as NoteCategory;
+  };
+  const scopeArg = (args: Record<string, unknown>): NoteScope | undefined => {
+    const raw = str(args, 'scope');
+    if (!raw) return undefined;
+    if (raw !== 'workspace' && raw !== 'user') {
+      throw new Error(`invalid scope "${raw}" — workspace or user`);
+    }
+    return raw;
+  };
+  const listArg = (args: Record<string, unknown>, name: string): string[] | undefined => {
+    const raw = args[name];
+    if (!Array.isArray(raw)) return undefined;
+    const items = raw.filter((item): item is string => typeof item === 'string' && item.trim() !== '');
+    return items.length ? items : undefined;
+  };
+
   return [
     ...planningTools,
     {
       name: 'memory_write',
       description:
-        'Persist a short note for this workspace (app quirks, selectors that worked, user preferences). Survives across sessions.',
+        'Save a durable note (app quirks, selectors that worked, user preferences). The note is a markdown file the user can read in the Memory panel and survives across sessions.',
       mutating: false,
       group: 'control',
       inputSchema: {
         type: 'object',
         properties: {
-          key: { type: 'string', description: 'Short identifier, e.g. "notepad-save-shortcut".' },
-          value: { type: 'string', description: 'The note (max 4000 chars).' },
+          key: {
+            type: 'string',
+            description: 'Stable identifier, e.g. "notepad-save-shortcut" (a-z, 0-9, - and _).',
+          },
+          value: { type: 'string', description: 'The note body, markdown (max 8 KB).' },
+          category: {
+            type: 'string',
+            enum: [...CATEGORIES],
+            description: 'Defaults to "context". Use "correction" for a mistake not to repeat.',
+          },
+          title: { type: 'string', description: 'One-line title.' },
+          tags: { type: 'array', items: { type: 'string' }, description: 'Search tags.' },
+          refs: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'File paths or URLs the note is about.',
+          },
+          scope: {
+            type: 'string',
+            enum: ['workspace', 'user'],
+            description:
+              '"workspace" (default) applies here only; "user" applies to every workspace.',
+          },
+          supersedes: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Keys this note replaces.',
+          },
         },
         required: ['key', 'value'],
         additionalProperties: false,
       },
       async handler(args, ctx) {
-        const key = str(args, 'key');
-        const value = str(args, 'value');
-        if (!key || value === undefined) return errorResult('key and value are required');
-        await memory.set(ctx.cwd, key, value);
-        return jsonResult({ ok: true, key });
+        const key = str(args, 'key') ?? '';
+        const value = str(args, 'value') ?? '';
+        if (!key.trim()) return errorResult('key is required');
+        if (!value.trim()) return errorResult('value is required');
+        if (memoryLegacy()) {
+          await memory.set(ctx.cwd, key, value);
+          return jsonResult({ ok: true, key, path: null, warnings: [] });
+        }
+        try {
+          const record = await notes.write(
+            ctx.cwd,
+            {
+              key,
+              category: categoryArg(args),
+              scope: scopeArg(args) ?? 'workspace',
+              title: str(args, 'title'),
+              body: value,
+              tags: listArg(args, 'tags'),
+              refs: listArg(args, 'refs'),
+              supersedes: listArg(args, 'supersedes'),
+            },
+            noteOptions(),
+          );
+          const listing = await notes.list(ctx.cwd, noteOptions());
+          const warnings = (listArg(args, 'supersedes') ?? [])
+            .filter((other) => !listing.notes.some((note) => note.key === other))
+            .map((other) => `supersedes unknown key "${other}"`);
+          return jsonResult({ ok: true, key: record.meta.key, path: record.meta.path, warnings });
+        } catch (err) {
+          return errorResult(err instanceof Error ? err.message : String(err));
+        }
       },
     },
     {
       name: 'memory_read',
-      description: 'Read workspace notes (all, or one by key).',
+      description: 'Read one memory note by key.',
       mutating: false,
       group: 'control',
       inputSchema: {
         type: 'object',
-        properties: { key: { type: 'string', description: 'Optional note key.' } },
+        properties: {
+          key: { type: 'string', description: 'The note key.' },
+          scope: { type: 'string', enum: ['workspace', 'user'], description: 'Optional scope.' },
+        },
+        required: ['key'],
         additionalProperties: false,
       },
       async handler(args, ctx) {
-        const all = await memory.read(ctx.cwd);
-        const key = str(args, 'key');
-        if (key) return jsonResult({ key, value: all[key] ?? null });
-        return jsonResult({ notes: all });
+        const key = str(args, 'key') ?? '';
+        if (!key.trim()) return errorResult('key is required');
+        if (memoryLegacy()) {
+          const all = await memory.read(ctx.cwd);
+          return jsonResult({ key, body: all[key] ?? null });
+        }
+        const record = await notes.read(ctx.cwd, key, {
+          ...noteOptions(),
+          scope: scopeArg(args),
+        });
+        if (!record) {
+          return jsonResult({ key, note: null }, { hint: 'memory_list shows what exists' });
+        }
+        return jsonResult({ key, meta: record.meta, body: record.body });
+      },
+    },
+    {
+      name: 'memory_search',
+      description:
+        'Search memory notes by keywords. Returns metadata plus a short snippet — call memory_read for the full note.',
+      mutating: false,
+      group: 'control',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Keywords, e.g. "notepad shortcut".' },
+          scope: { type: 'string', enum: ['workspace', 'user'], description: 'Optional scope.' },
+          category: { type: 'string', enum: [...CATEGORIES], description: 'Optional category.' },
+          limit: { type: 'number', description: 'Max results (default 10, max 50).' },
+        },
+        required: ['query'],
+        additionalProperties: false,
+      },
+      async handler(args, ctx) {
+        const query = str(args, 'query') ?? '';
+        if (!query.trim()) return errorResult('query is required');
+        if (memoryLegacy()) {
+          const all = await memory.read(ctx.cwd);
+          const needle = query.toLowerCase();
+          const results = Object.entries(all)
+            .filter(([key, text]) => key.toLowerCase().includes(needle) || text.toLowerCase().includes(needle))
+            .slice(0, 10)
+            .map(([key, text]) => ({ key, snippet: text.slice(0, 120) }));
+          return jsonResult({ results });
+        }
+        const results = await notes.search(ctx.cwd, query, {
+          ...noteOptions(),
+          scope: scopeArg(args),
+          category: categoryArg(args, undefined),
+          limit: num(args, 'limit', 10),
+        });
+        return jsonResult({ results });
+      },
+    },
+    {
+      name: 'memory_list',
+      description:
+        'List what memory holds: notes with their key, category, scope and summary. Set invalid to see the files that were skipped and why.',
+      mutating: false,
+      group: 'control',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          scope: { type: 'string', enum: ['workspace', 'user'], description: 'Optional scope.' },
+          category: { type: 'string', enum: [...CATEGORIES], description: 'Optional category.' },
+          invalid: { type: 'boolean', description: 'List skipped files instead of notes.' },
+          limit: { type: 'number', description: 'Max notes (default 50, max 200).' },
+          cursor: { type: 'number', description: 'Offset from a previous call.' },
+        },
+        additionalProperties: false,
+      },
+      async handler(args, ctx) {
+        if (memoryLegacy()) {
+          const all = await memory.read(ctx.cwd);
+          return jsonResult({
+            notes: Object.entries(all).map(([key, value]) => ({ key, summary: value.slice(0, 80) })),
+          });
+        }
+        const listing = await notes.list(ctx.cwd, noteOptions());
+        if (args.invalid === true) {
+          return jsonResult({ invalid: listing.skipped, dangling: listing.dangling });
+        }
+        const scope = scopeArg(args);
+        const category = categoryArg(args, undefined);
+        const limit = Math.min(Math.max(Math.trunc(num(args, 'limit', 50)), 1), 200);
+        const cursor = Math.max(Math.trunc(num(args, 'cursor', 0)), 0);
+        const filtered = listing.notes.filter(
+          (note) => (!scope || note.scope === scope) && (!category || note.category === category),
+        );
+        const page = filtered.slice(cursor, cursor + limit);
+        const next = cursor + page.length < filtered.length ? cursor + page.length : undefined;
+        return jsonResult({
+          notes: page,
+          total: filtered.length,
+          next,
+          shadowed: listing.shadowed,
+          dangling: listing.dangling,
+        });
       },
     },
     {

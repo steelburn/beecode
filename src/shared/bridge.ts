@@ -150,6 +150,8 @@ export const RENDERER_METHODS: RpcMethod[] = [
   'subagent.list',
   'subagent.cancel',
   'tools.list',
+  'memory.list',
+  'memory.reveal',
   'mcp.list',
   'mcp.reload',
   'mcp.add',

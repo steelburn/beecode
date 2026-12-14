@@ -1,8 +1,23 @@
 # NoteStore — markdown notes as the knowledge substrate
 
-Design document. Status: **proposed, not implemented.** No code in `src/` references
-`NoteStore` yet; every claim about *current* behaviour below is cited to the file and line
-it comes from.
+Design document. Status: **phase 0 implemented** (`src/service/notestore/`). Every claim
+about the *pre-migration* behaviour below is cited to the file and line it came from.
+
+What has landed, and what has not:
+
+| Piece | State |
+| --- | --- |
+| front matter parser + strict validation (§3) | done — `notestore/parse.ts`, `notestore/validate.ts` |
+| the store: two scopes, index, read/write/remove, quarantine (§2, §4, §5) | done — `notestore/store.ts` |
+| `describe()` — the two budgeted blocks with the `… N more` and skipped lines (§4.3) | done |
+| legacy JSON migration, one-way, never overwrites (§12) | done — `migrateLegacy` |
+| `memory.list` / `memory.reveal` RPC + the read-only Memory panel table (§8) | done |
+| `memory_list` / `memory_search` / `memory_write` / `memory_read` tools (§7, phase 1) | done — `tools/control.ts` over `NoteStore.search()`; the legacy map is reachable only behind `memory.legacy` |
+| `supersedes`, `expires` back-writes, ref attachment, `index.md` (§6, phase 2) | **not yet** |
+| skill / knowledge-folder indexing on the same scanner (phase 3) | **not yet** |
+
+The feature flag is `config.memory` (`shared/protocol.ts` `MemoryConfig`): `legacy: true`
+keeps the old JSON map, the default `false` reads and writes notes.
 
 This document specifies one store for every piece of durable agent knowledge — memory
 notes, and (in a later phase) skill and knowledge-folder indexing — replacing
@@ -475,7 +490,9 @@ takes down the session, so the contract is "always returns a string, possibly em
 }
 ```
 
-Absent block = defaults. `enabled: false` removes the tools from the schema and the blocks
+Absent block = defaults. Phase 0 reads `enabled`, `inRepo` and `legacy`: `commit`,
+`maxNotes`, `indexBudget`, `autoAttach` and `writeIndexFile` are reserved — `describe()` still
+uses the fixed 1000/400 budgets of §4.3 until the reflection tools land in phase 1. `enabled: false` removes the tools from the schema and the blocks
 from the prompt — the same pattern as the goals/todos tool gating, rather than tools that
 fail at call time.
 

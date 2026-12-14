@@ -5,6 +5,8 @@ import type { DesktopController } from '../desktop/controller';
 import type { McpManager } from '../mcp/manager';
 import type { PolicyEngine } from '../policy';
 import type { SkillCreateInput, SkillStore } from '../skills/store';
+import type { NoteStore } from '../notestore/store';
+import type { NoteOptions } from '../notestore/store';
 import type { SlateStore } from '../slates';
 import type { GoalStore, MemoryStore, TodoStore } from '../stores';
 import type { SubagentRunner } from '../subagents/runner';
@@ -30,6 +32,12 @@ export interface ToolDeps {
   goals: GoalStore;
   todos: TodoStore;
   memory: MemoryStore;
+  /** Markdown notes — the substrate memory writes onto (docs/notestore.md §7). */
+  notes: NoteStore;
+  /** `memory.inRepo` — where workspace notes live. */
+  noteOptions: () => NoteOptions;
+  /** True while `memory.legacy` keeps the old JSON map as the substrate. */
+  memoryLegacy: () => boolean;
   /** Goal/to-do feature switch: when false the planning tools are not registered. */
   goalTodoEnabled: boolean;
   /**
@@ -85,6 +93,8 @@ export const SUBAGENT_TOOL_ALLOWLIST = new Set([
   'todo_read',
   'goal_read',
   'memory_read',
+  'memory_search',
+  'memory_list',
   'skill',
 ]);
 
@@ -98,6 +108,9 @@ export function buildToolRegistry(deps: ToolDeps, options: { allowDelegation: bo
       goals: deps.goals,
       todos: deps.todos,
       memory: deps.memory,
+      notes: deps.notes,
+      noteOptions: deps.noteOptions,
+      memoryLegacy: deps.memoryLegacy,
       goalTodoEnabled: deps.goalTodoEnabled,
     }),
     ...skillTools({

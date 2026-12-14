@@ -18,7 +18,6 @@ import { pythonSummary } from '../python';
 import type { LlmChunk, LlmImage, LlmMessage, LlmToolSchema } from '../llm/types';
 import type { PromptImage } from '../../shared/promptImages';
 import type { Logger } from '../logger';
-import type { MemoryStore } from '../stores';
 import type { ToolRegistry } from '../tools/registry';
 
 /**
@@ -101,7 +100,8 @@ export interface AgentLoopDeps {
    */
   promoteSlates: (session: SessionState, text: string) => Promise<{ refs: SlateRef[]; text: string }>;
   log: Logger;
-  memory: MemoryStore;
+  /** Whatever store is active — legacy JSON or NoteStore — rendered as prompt text. */
+  memory: { describe(cwd: string): Promise<string> };
   /** Permission policy rendered for the system prompt. */
   describePolicy: () => string;
   listAgents: () => import('../../shared/protocol').AgentInfo[];

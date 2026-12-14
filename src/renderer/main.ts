@@ -41,6 +41,7 @@ import type {
   SkillInfo,
   SkillInstallInput,
   McpServerStatus,
+  MemoryListing,
   SubagentRunInfo,
   TodoItem,
   ToolInfo,
@@ -122,6 +123,7 @@ import {
   renderScheduler,
   renderSettings,
   renderSlates,
+  renderMemory,
   renderSubagents,
   renderTools,
 } from './panels';
@@ -294,6 +296,8 @@ interface State {
   /** Probed CLI catalogue (Settings → external agents); includes presets that are not configured. */
   detectedAgents: AgentInfo[];
   tools: ToolInfo[];
+  /** What the Memory section shows; null until it has been read from the service. */
+  memory: MemoryListing | null;
   mcpServers: McpServerStatus[];
   skills: SkillInfo[];
   /** Whether the two lists above have been read from the service at least once. */
@@ -358,6 +362,7 @@ const state: State = {
   agents: [],
   detectedAgents: [],
   tools: [],
+  memory: null,
   mcpServers: [],
   skills: [],
   integrationsLoaded: false,
@@ -3039,6 +3044,25 @@ function renderPanels(): void {
   const host = state.settings.open ? els.settingsBody : els.panelBody;
 
   /**
+   * Read the Memory section. The flag stops a failing read from repainting — and so
+   * re-reading — on every paint; a failed read leaves an empty listing on screen instead.
+   */
+  let memoryReading = false;
+  const loadMemory = async (): Promise<void> => {
+    if (memoryReading) return;
+    memoryReading = true;
+    try {
+      state.memory = await api.invoke('memory.list', {});
+    } catch (error) {
+      setHint(`Could not read memory: ${(error as Error).message}`, 'error');
+      state.memory = { store: 'notes', folder: '', notes: [], skipped: [], shadowed: [] };
+    } finally {
+      memoryReading = false;
+    }
+    renderPanels();
+  };
+
+  /**
    * The settings dialog hosts what used to be four panel tabs — General, Permissions,
    * MCP & skills and Scheduled runs — so they keep their render functions and change only
    * their host. The side panel keeps the session surfaces: subagents, activity and files.
@@ -3046,6 +3070,7 @@ function renderPanels(): void {
   const renderSettingsSection = (): void => {
     const section = state.settings.section;
     if (section === 'tools' && state.config) {
+      if (!state.memory) void loadMemory();
       renderTools(host, state.tools, state.config, async (disabled) => {
         state.config = await api.saveConfig({
           ...state.config!,
@@ -3066,6 +3091,17 @@ function renderPanels(): void {
             setHint(`Could not read the tool catalogue: ${(error as Error).message}`, 'error'),
           );
       }
+      renderMemory(host, state.memory, {
+        reveal: (folder) => {
+          void api.revealPath(folder).catch((error: unknown) =>
+            setHint(`Could not open the notes folder: ${(error as Error).message}`, 'error'),
+          );
+        },
+        refresh: () => {
+          state.memory = null;
+          void loadMemory();
+        },
+      });
       return;
     }
     if (section === 'permissions') {

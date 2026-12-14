@@ -604,6 +604,51 @@ export interface ToolsConfig {
   disabled: string[];
 }
 
+/** Durable agent memory — markdown notes in two scopes (docs/notestore.md). */
+export interface MemoryConfig {
+  /** False removes the memory tools and the prompt blocks; the notes stay on disk. */
+  enabled: boolean;
+  /** Keep workspace notes inside the repo (`<root>/.beecode/memory/notes`) instead of home. */
+  inRepo: boolean;
+  /** In-repo mode only: whether beeCode may commit a note (reserved, phase 2). */
+  commit: boolean;
+  maxNotes: { workspace: number; user: number };
+  /** Char budget for the rendered prompt block. */
+  indexBudget: number;
+  /** Attach a note when the turn touches a file it refs (reserved, phase 2). */
+  autoAttach: boolean;
+  writeIndexFile: boolean;
+  /** Read and write the legacy `<home>/memory/<slug>.json` map instead of notes. */
+  legacy: boolean;
+}
+
+/** One note as the Memory panel shows it — metadata only, never the body. */
+export interface MemoryNoteInfo {
+  key: string;
+  category: 'instruction' | 'correction' | 'preference' | 'context';
+  scope: 'user' | 'workspace';
+  trust: 'user' | 'agent';
+  title: string;
+  summary: string;
+  updated: string;
+  tags: string[];
+  refs: string[];
+  expires?: string;
+  /** File name relative to the notes folder. */
+  path: string;
+}
+
+/** What the Memory panel lists: the active store, its folder and its notes. */
+export interface MemoryListing {
+  store: 'notes' | 'legacy';
+  folder: string;
+  notes: MemoryNoteInfo[];
+  /** Files the store could not index, with the reason. */
+  skipped: Array<{ path: string; reason: string }>;
+  /** Notes hidden because a workspace note shadows the same key in user scope. */
+  shadowed: string[];
+}
+
 /** One entry of a directory listing in the workspace explorer. */
 export interface FsEntry {
   name: string;
@@ -725,6 +770,8 @@ export interface BeeCodeConfig {
   /** External MCP servers whose tools are exposed to the agent. */
   mcpServers: Record<string, McpServerConfig>;
   skills: SkillsConfig;
+  /** Durable agent memory (docs/notestore.md). */
+  memory: MemoryConfig;
   plugins: PluginsConfig;
   workspace: WorkspaceConfig;
   features: FeaturesConfig;
@@ -1574,6 +1621,13 @@ export interface RpcRequests {
     params: { id: string; version?: number; cwd?: string; sessionId?: string };
     result: SlatePackage;
   };
+  /**
+   * The Memory section of the Skills & memory panel: what the agent has been told to
+   * remember, read-only. Metadata only — the body stays in the note file.
+   */
+  'memory.list': { params: { cwd?: string }; result: MemoryListing };
+  /** Hand back the notes folder so the renderer can open it in the OS file manager. */
+  'memory.reveal': { params: { cwd?: string }; result: { folder: string } };
 }
 
 export type RpcMethod = keyof RpcRequests;

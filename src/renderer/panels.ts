@@ -15,6 +15,8 @@ import type {
   LlmPortalStatus,
   McpServerConfig,
   McpServerStatus,
+  MemoryListing,
+  MemoryNoteInfo,
   ModelPreset,
   PluginInstallResult,
   PolicyDocument,
@@ -284,6 +286,138 @@ export function renderTools(
     list,
   );
   render();
+}
+
+/* -------------------------------------------------------------------- memory */
+
+/**
+ * The Memory section: what the agent has been told to remember, read-only.
+ *
+ * Read-only on purpose — a note is a file the user owns, so the panel shows it and opens
+ * the folder rather than becoming a second editor with its own rules. The body is never
+ * sent to the renderer: key, category, scope, trust and a one-line summary is what a user
+ * needs to recognise a note, and it is what the agent itself sees.
+ */
+export function renderMemory(
+  host: HTMLElement,
+  listing: MemoryListing | null,
+  callbacks: { reveal(folder: string): void; refresh(): void },
+): void {
+  const card = h('div', { class: 'card memory-card' });
+  const head = h('div', { class: 'memory-head' });
+  head.append(h('h4', { text: 'Memory' }));
+  head.append(
+    h('button', {
+      class: 'btn ghost',
+      text: 'Refresh',
+      title: 'Re-read the notes folder',
+      on: { click: () => callbacks.refresh() },
+    }),
+  );
+  card.append(head);
+
+  if (!listing) {
+    card.append(h('p', { class: 'sub', text: 'Reading memory…' }));
+    host.append(card);
+    return;
+  }
+
+  const store =
+    listing.store === 'notes'
+      ? 'Markdown notes — one file per fact, editable in your own editor.'
+      : 'Legacy store: one JSON map per workspace. Notes take over once migration runs.';
+  card.append(h('p', { class: 'sub', text: store }));
+
+  const folderRow = h('div', { class: 'memory-folder' });
+  folderRow.append(h('code', { class: 'memory-path', text: listing.folder }));
+  folderRow.append(
+    h('button', {
+      class: 'btn ghost',
+      text: 'Open folder',
+      title: 'Show the notes folder in the file manager',
+      on: { click: () => callbacks.reveal(listing.folder) },
+    }),
+  );
+  card.append(folderRow);
+
+  if (listing.skipped.length) {
+    const reasons = [...new Set(listing.skipped.map((item) => item.reason))].sort().join(', ');
+    card.append(
+      h('p', {
+        class: 'sub memory-warn',
+        text:
+          `! ${listing.skipped.length} file(s) skipped (${reasons}) — the agent cannot see them. ` +
+          'Fix the front matter and refresh.',
+      }),
+    );
+  }
+  if (listing.shadowed.length) {
+    card.append(
+      h('p', {
+        class: 'sub',
+        text: `${listing.shadowed.length} user note(s) hidden behind a workspace note with the same key.`,
+      }),
+    );
+  }
+
+  host.append(card);
+
+  if (!listing.notes.length) {
+    host.append(
+      h('p', {
+        class: 'sub',
+        text: 'No notes yet. The agent writes one when it learns something worth keeping.',
+      }),
+    );
+    return;
+  }
+
+  const table = h('div', { class: 'memory-list' });
+  const sorted = [...listing.notes].sort(compareMemoryNotes);
+  for (const note of sorted) {
+    const row = h('div', { class: 'memory-row', title: note.title || note.key });
+    row.append(h('span', { class: 'memory-key', text: note.key }));
+    const meta = h('span', { class: 'memory-meta' });
+    meta.append(h('span', { class: 'badge', text: note.category }));
+    meta.append(
+      h('span', {
+        class: `badge${note.trust === 'user' ? ' badge-user' : ''}`,
+        text: note.trust === 'user' ? 'from you' : 'from agent',
+      }),
+    );
+    if (note.scope === 'user') meta.append(h('span', { class: 'badge', text: 'all workspaces' }));
+    row.append(meta);
+    row.append(h('span', { class: 'memory-when', text: memoryAge(note.updated) }));
+    row.append(h('span', { class: 'sub memory-summary', text: note.summary || '—' }));
+    table.append(row);
+  }
+  host.append(table);
+}
+
+/** Same order as the prompt block: category weight, then newest, then key. */
+function compareMemoryNotes(a: MemoryNoteInfo, b: MemoryNoteInfo): number {
+  const weight: Record<MemoryNoteInfo['category'], number> = {
+    instruction: 4,
+    correction: 3,
+    preference: 2,
+    context: 1,
+  };
+  const byWeight = weight[b.category] - weight[a.category];
+  if (byWeight !== 0) return byWeight;
+  const byDate = Date.parse(b.updated) - Date.parse(a.updated);
+  if (!Number.isNaN(byDate) && byDate !== 0) return byDate;
+  return a.key.localeCompare(b.key);
+}
+
+/** Ages the same way the prompt block does; an unstamped legacy entry shows as "—". */
+function memoryAge(iso: string): string {
+  if (!iso) return '—';
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return '—';
+  const hours = Math.floor(Math.max(0, Date.now() - at) / 3_600_000);
+  if (hours < 1) return 'today';
+  if (hours < 24) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
 }
 
 /* -------------------------------------------------------------- permissions */

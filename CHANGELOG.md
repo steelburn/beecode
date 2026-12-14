@@ -10,6 +10,17 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **Workspace notes are visible to the user, not just to the agent.** `memory_write`
+  wrote into a hashed JSON map nobody could read: the Skills & memory panel listed only the
+  tools, and the file was named after a hash of the working directory, so a note could be
+  recalled by the agent but never inspected by the person it was about. Notes are now plain
+  Markdown with front matter that the agent searches with `memory_list` / `memory_search`,
+  and the Skills & memory panel lists them read-only — key, category, trust, age and
+  summary — with **Open folder** to browse them in the user's own editor. Notes the parser
+  rejects are counted and listed instead of silently dropped, and the injected summary says
+  when it was truncated, so an incomplete memory can no longer pass for the whole of it. The
+  existing JSON map is migrated on first read and stays reachable behind `memory.legacy`.
+
 - **MCP servers and skills can be added straight from the chat.** Installing one meant
   leaving the conversation for Settings → MCP & Skills and filling in a wizard, so asking the
   agent for a tool it did not have yet ended in a manual detour. Two mutating agent tools now

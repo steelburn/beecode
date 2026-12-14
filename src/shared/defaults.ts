@@ -46,6 +46,16 @@ export function defaultConfig(): BeeCodeConfig {
     service: { httpPort: 4870, autoStart: true },
     mcpServers: {},
     skills: { enabled: true, dirs: [], maxBytes: 65_536 },
+    memory: {
+      enabled: true,
+      inRepo: false,
+      commit: false,
+      maxNotes: { workspace: 500, user: 300 },
+      indexBudget: 1400,
+      autoAttach: true,
+      writeIndexFile: false,
+      legacy: false,
+    },
     plugins: { enabled: true, allowExternal: true, dirs: [], disabled: [] },
     agent: {
       defaultMode: 'ask',

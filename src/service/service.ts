@@ -79,12 +79,13 @@ import {
 } from './llm/portal';
 import { listModels } from './llm/models';
 import { watchWorkspace, type WorkspaceWatch } from './fsWatch';
-import type { ModelCatalog, ModelCatalogProvider } from '../shared/protocol';
+import type { MemoryListing, ModelCatalog, ModelCatalogProvider } from '../shared/protocol';
 import { resolveApiKey } from './llm/types';
 import { PolicyEngine } from './policy';
 import { AgentLoop } from './session/AgentLoop';
 import { SessionManager } from './session/SessionManager';
 import { SessionStore } from './session/persistence';
+import { NoteStore } from './notestore/store';
 import { GoalStore, MemoryStore, TodoStore } from './stores';
 import { AGENT_PRESETS, normalizeCliAgents } from './subagents/adapters';
 import { SubagentRunner } from './subagents/runner';
@@ -136,6 +137,8 @@ export class BeeCodeService {
   private todos = new TodoStore();
   private goals = new GoalStore();
   private memory = new MemoryStore();
+  /** Markdown notes — the substrate memory migrates onto (docs/notestore.md). */
+  private notes = new NoteStore();
   /** Disk-backed transcript history: one JSON document per session. */
   private sessionStore!: SessionStore;
   private registry!: ToolRegistry;
@@ -310,6 +313,9 @@ export class BeeCodeService {
       goals: this.goals,
       todos: this.todos,
       memory: this.memory,
+      notes: this.notes,
+      noteOptions: () => this.memoryOptions(),
+      memoryLegacy: () => this.config.memory?.legacy === true,
       goalTodoEnabled: this.config.features.goalTodo,
       disabledTools: this.config.tools.disabled,
       skills: this.skills,
@@ -343,7 +349,8 @@ export class BeeCodeService {
       emit: (event) => this.emit(event),
       promoteSlates: (session, text) => this.promoteSlateFences(session, text),
       log: this.log,
-      memory: this.memory,
+      // The prompt block comes from whichever store is active — notes or legacy JSON.
+      memory: { describe: (cwd: string) => this.describeMemory(cwd) },
       describePolicy: () => this.policy.describeAllowedApps(),
       listAgents: () => this.subagents.availableAgents(),
       listSkills: (cwd) => this.skillSection(cwd),
@@ -557,6 +564,11 @@ export class BeeCodeService {
       },
       mcpServers: normalizeMcpServers({ ...base.mcpServers, ...(loaded.mcpServers ?? {}) }),
       skills: { ...base.skills, ...(loaded.skills ?? {}) },
+      memory: {
+        ...base.memory,
+        ...(loaded.memory ?? {}),
+        maxNotes: { ...base.memory.maxNotes, ...(loaded.memory?.maxNotes ?? {}) },
+      },
     };
   }
 
@@ -1539,6 +1551,14 @@ export class BeeCodeService {
       case 'tools.list':
         return this.registry.info();
 
+      /** The Memory section of the Skills & memory panel — read-only, metadata only. */
+      case 'memory.list':
+        return this.listMemory(args);
+
+      /** The folder the notes live in, created on demand, so the renderer can open it. */
+      case 'memory.reveal':
+        return this.revealMemory(args);
+
       default:
         throw new Error(`unknown method "${method}"`);
     }
@@ -1947,6 +1967,72 @@ export class BeeCodeService {
   private skillsCwd(args: Record<string, unknown>): string {
     const cwd = typeof args.cwd === 'string' ? args.cwd.trim() : '';
     return cwd || this.config.agent.workingDir;
+  }
+
+  private memoryOptions(): { inRepo: boolean } {
+    return { inRepo: this.config.memory?.inRepo ?? false };
+  }
+
+  /**
+   * The memory block of the system prompt. Notes are the substrate; the legacy JSON map is
+   * still readable behind `memory.legacy` and is migrated (never truncated) on first use.
+   */
+  private async describeMemory(cwd: string): Promise<string> {
+    const config = this.config.memory;
+    if (config && config.enabled === false) return '';
+    if (config?.legacy) return this.memory.describe(cwd);
+    const options = this.memoryOptions();
+    await this.notes.migrateLegacy(cwd, options).catch(() => ({ migrated: 0 }));
+    return this.notes.describe(cwd, options).catch(() => '');
+  }
+
+  /** What the Memory panel shows: notes when enabled, else the legacy JSON map. */
+  private async listMemory(args: Record<string, unknown>): Promise<MemoryListing> {
+    const cwd = this.skillsCwd(args);
+    const options = this.memoryOptions();
+    if (this.config.memory?.legacy) {
+      const folder = join(paths().home, 'memory');
+      const map = await this.memory.read(cwd);
+      return {
+        store: 'legacy',
+        folder,
+        notes: Object.entries(map).map(([key, value]) => ({
+          key,
+          category: 'context' as const,
+          scope: 'workspace' as const,
+          trust: 'agent' as const,
+          title: key,
+          summary: value.replace(/\s+/g, ' ').trim().slice(0, 80),
+          // The legacy map carries no timestamp: the panel shows "—" rather than a lie.
+          updated: '',
+          tags: [],
+          refs: [],
+          path: basename(folder),
+        })),
+        skipped: [],
+        shadowed: [],
+      };
+    }
+    await this.notes.migrateLegacy(cwd, options).catch(() => ({ migrated: 0 }));
+    const listing = await this.notes.list(cwd, options);
+    return {
+      store: 'notes',
+      folder: await this.notes.folder(cwd, options),
+      notes: listing.notes,
+      skipped: listing.skipped,
+      shadowed: listing.shadowed,
+    };
+  }
+
+  /** The folder the notes live in, created on demand, for the renderer to open. */
+  private async revealMemory(args: Record<string, unknown>): Promise<{ folder: string }> {
+    const cwd = this.skillsCwd(args);
+    if (this.config.memory?.legacy) {
+      const folder = join(paths().home, 'memory');
+      await mkdir(folder, { recursive: true });
+      return { folder };
+    }
+    return { folder: await this.notes.folder(cwd, this.memoryOptions()) };
   }
 
   private skillScanOptions(cwd: string) {
