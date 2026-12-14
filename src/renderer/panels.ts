@@ -301,7 +301,12 @@ export function renderTools(
 export function renderMemory(
   host: HTMLElement,
   listing: MemoryListing | null,
-  callbacks: { reveal(folder: string): void; refresh(): void },
+  callbacks: {
+    reveal(folder: string): void;
+    refresh(): void;
+    accept(id: string): void;
+    discard(id: string): void;
+  },
 ): void {
   const card = h('div', { class: 'card memory-card' });
   const head = h('div', { class: 'memory-head' });
@@ -339,6 +344,47 @@ export function renderMemory(
     }),
   );
   card.append(folderRow);
+
+  // The review card: what a subagent wanted to remember but could not write itself.
+  for (const proposal of listing.proposals.slice(0, 8)) {
+    const row = h('div', { class: 'memory-row memory-proposal', title: proposal.key });
+    row.append(h('span', { class: 'memory-key', text: proposal.key }));
+    const meta = h('span', { class: 'memory-meta' });
+    meta.append(h('span', { class: 'badge', text: proposal.category }));
+    meta.append(
+      h('span', {
+        class: 'badge badge-proposal',
+        text: proposal.scope === 'user' ? 'for every workspace' : 'for this workspace',
+      }),
+    );
+    row.append(meta);
+    row.append(
+      h('button', {
+        class: 'btn ghost',
+        text: 'Keep',
+        title: 'Write this as a real note',
+        on: { click: () => callbacks.accept(proposal.id) },
+      }),
+    );
+    row.append(
+      h('button', {
+        class: 'btn ghost',
+        text: 'Discard',
+        title: 'Drop this proposed note',
+        on: { click: () => callbacks.discard(proposal.id) },
+      }),
+    );
+    row.append(h('span', { class: 'sub memory-summary', text: proposal.summary || '—' }));
+    card.append(row);
+  }
+  if (listing.proposals.length > 8) {
+    card.append(
+      h('p', {
+        class: 'sub memory-warn',
+        text: `… ${listing.proposals.length - 8} more proposed notes — review them here or in the folder`,
+      }),
+    );
+  }
 
   if (listing.skipped.length) {
     const reasons = [...new Set(listing.skipped.map((item) => item.reason))].sort().join(', ');

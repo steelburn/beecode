@@ -95,6 +95,8 @@ export const SUBAGENT_TOOL_ALLOWLIST = new Set([
   'memory_read',
   'memory_search',
   'memory_list',
+  // Not a write for a subagent: its memory_write is staged as a proposal for the user.
+  'memory_write',
   'skill',
 ]);
 

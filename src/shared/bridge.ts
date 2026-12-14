@@ -152,6 +152,8 @@ export const RENDERER_METHODS: RpcMethod[] = [
   'tools.list',
   'memory.list',
   'memory.reveal',
+  'memory.acceptProposal',
+  'memory.discardProposal',
   'mcp.list',
   'mcp.reload',
   'mcp.add',

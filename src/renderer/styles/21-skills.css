@@ -137,3 +137,10 @@
 
 .memory-summary { grid-column: 1 / -1; margin: 0; font-size: var(--font-size-12); }
 
+/* A note a subagent proposed: a dashed row that asks the user to decide it. */
+.memory-proposal {
+  grid-template-columns: minmax(120px, 1fr) auto auto auto;
+  border-style: dashed;
+}
+.memory-meta .badge-proposal { color: var(--accent); }
+

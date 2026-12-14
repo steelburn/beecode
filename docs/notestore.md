@@ -18,7 +18,8 @@ What has landed, and what has not:
 | `supersedes` back-write and `memory_link` (§3.3, §6, phase 2) | done — `superseded_by` is in the contract, written into the replaced note and hidden from the prompt blocks; `memory_link` appends one `[[key]]` ref |
 | ref attachment (`describe({ active })` → Block C) and the `index.md` file (§4.4, §4.2) | done — `refAttachesTo`, `writeIndex`; `autoAttach` / `writeIndexFile` / `commit` are read |
 | skills on the shared scanner (§12 phase 3a) | done — `SkillStore` reads through `notestore/scan.ts` |
-| knowledge folders on that scanner + the notes review card (§12 phase 3b) | **not yet** |
+| knowledge folders on that scanner (§12 phase 3b) | done — `notestore/knowledge.ts` over the `tree` layout of `scan.ts`; the prompt block names each folder's documents |
+| the session → proposed notes review card (§8, §12 phase 3b) | done — a subagent's `memory_write` is staged by `notestore/proposals.ts`; `memory.acceptProposal` / `memory.discardProposal` decide it |
 
 The feature flag is `config.memory` (`shared/protocol.ts` `MemoryConfig`): `legacy: true`
 keeps the old JSON map, the default `false` reads and writes notes.
@@ -455,8 +456,11 @@ and is recorded as such, so a second run is a no-op rather than a re-import.
   (`electron-builder.yml` `files` allowlist already ships `dist/**` + `resources/**` only —
   verify after the first build that no `memory/` path is added). `memory.reveal` is the
   only way out of the store; there is no automatic upload.
-- **Subagents** get `memory_read`/`memory_search` but not `memory_write`: their writes are
-  staged under `memory/proposals/<session>/<key>.md` and surface as a review card. This
+- **Subagents** may read memory but not write it: their `memory_write` is staged under
+  `<notes root>/proposals/<session>/<key>.md` and is not a note — the store, the prompt and
+  every read tool skip it. The Memory section of the Skills & memory panel is the review card:
+  each row is the proposed key, category, scope and summary with **Keep** (`memory.acceptProposal`
+  — written through the normal write path) and **Discard** (`memory.discardProposal`). This
   prevents a delegated run from changing what the parent agent believes next session.
 - **Audit.** Every write/delete appends `{ at, session, tool, key, scope, trust }` to the
   existing session log. Bodies are not logged (they may hold business detail).
@@ -549,11 +553,12 @@ hand-off.
 | 1 | write/delete/list tools, `mutating: true`, RPC + panel table (key, category, trust, updated, edit/delete/reveal) | a user can review and retract a note without touching the file system |
 | 2 | `memory_search` + ref attachment | search finds a note by tag/ref/key; a note attaches when its ref file is read |
 | 3a | `SkillStore` folded onto the shared scanner | **done** — one readdir, one front-matter read, one fingerprint for notes and skills |
-| 3b | knowledge folders on the same scanner; the session → proposed notes review card | one indexer serves notes, skills and knowledge folders |
+| 3b | knowledge folders on the same scanner; the session → proposed notes review card | **done** — one indexer serves notes, skills and knowledge folders; a subagent's write is proposed, never written |
 
 The scanner is `src/service/notestore/scan.ts`. `scanMarkdown(root, { layout, candidates,
-skip, maxBytes })` returns one `ScannedFile` per item: root-relative path, item name (folder
-name for a skill, file stem for a note), the parsed front matter, the body and the raw text —
+skip, maxBytes, depth, limit })` returns one `ScannedFile` per item: root-relative path, item
+name (folder name for a skill, file stem for a note), the parsed front matter, the body and
+the raw text —
 plus a `problem` when the file could not be used (`oversize`, `unreadable`, or a
 `NoteParseError` reason). Each consumer decides what a problem means, which is the point:
 a note quarantines it and counts it, a skill keeps the tolerant line-wise reader as the

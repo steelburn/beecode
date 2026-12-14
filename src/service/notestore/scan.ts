@@ -22,13 +22,18 @@ import { NoteParseError, parseNote, type NoteValue } from './parse';
 /**
  * `flat` — every `*.md` in the root is an item (notes).
  * `dir-per-item` — a folder per item holding one of `candidates`, or a bare `*.md` (skills).
+ * `tree` — every `*.md` at any depth below the root (a knowledge folder is a docs tree).
  */
-export type ScanLayout = 'flat' | 'dir-per-item';
+export type ScanLayout = 'flat' | 'dir-per-item' | 'tree';
 
 export interface ScanOptions {
   layout?: ScanLayout;
   /** File names that identify an item folder, in preference order (`dir-per-item`). */
   candidates?: string[];
+  /** How deep `tree` walks below the root (default 6). */
+  depth?: number;
+  /** How many files `tree` returns before it stops walking (default 400). */
+  limit?: number;
   /** Basenames to ignore in the root, e.g. the generated `index.md`. */
   skip?: string[];
   /** Ceiling on the file size. A larger file comes back as `oversize`, never truncated. */
@@ -58,6 +63,8 @@ const DEFAULT_CANDIDATES = ['SKILL.md'];
 
 /** Every markdown item under `root`, in name order. A missing root is an empty list. */
 export async function scanMarkdown(root: string, options: ScanOptions = {}): Promise<ScannedFile[]> {
+  if (options.layout === 'tree') return scanTree(root, options);
+
   let entries: Dirent[];
   try {
     entries = await readdir(root, { withFileTypes: true });
@@ -138,4 +145,38 @@ function candidateIn(dir: string, candidates: string[]): string | undefined {
     if (existsSync(file)) return file;
   }
   return undefined;
+}
+
+/**
+ * The `tree` layout: a knowledge folder is an existing docs tree, not a flat folder, so the
+ * walk descends. Hidden folders and `node_modules` are never knowledge, and the walk is
+ * bounded by `depth` and `limit` — pointing a knowledge folder at a home directory must not
+ * turn one prompt build into a filesystem crawl.
+ */
+async function scanTree(root: string, options: ScanOptions): Promise<ScannedFile[]> {
+  const maxDepth = options.depth ?? 6;
+  const limit = options.limit ?? 400;
+  const out: ScannedFile[] = [];
+
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    let entries: Dirent[];
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (out.length >= limit) return;
+      if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (depth < maxDepth) await walk(full, depth + 1);
+      } else if (entry.isFile() && /\.md$/i.test(entry.name)) {
+        out.push(await readOne(root, full, entry.name.replace(/\.md$/i, ''), options.maxBytes));
+      }
+    }
+  };
+
+  await walk(root, 0);
+  return out.sort((left, right) => left.path.localeCompare(right.path));
 }

@@ -644,11 +644,25 @@ export interface MemoryNoteInfo {
   path: string;
 }
 
+/** A note a subagent staged for review instead of writing it (docs/notestore.md §8). */
+export interface MemoryProposalInfo {
+  /** Opaque review-card id; handed straight back to accept or discard. */
+  id: string;
+  key: string;
+  session: string;
+  scope: 'user' | 'workspace';
+  category: 'instruction' | 'correction' | 'preference' | 'context';
+  summary: string;
+  updated: string;
+}
+
 /** What the Memory panel lists: the active store, its folder and its notes. */
 export interface MemoryListing {
   store: 'notes' | 'legacy';
   folder: string;
   notes: MemoryNoteInfo[];
+  /** Notes a subagent staged for the user to accept or discard. */
+  proposals: MemoryProposalInfo[];
   /** Files the store could not index, with the reason. */
   skipped: Array<{ path: string; reason: string }>;
   /** `[[key]]` links in a note that point at a key no note has — memory the user
@@ -1637,6 +1651,13 @@ export interface RpcRequests {
   'memory.list': { params: { cwd?: string }; result: MemoryListing };
   /** Hand back the notes folder so the renderer can open it in the OS file manager. */
   'memory.reveal': { params: { cwd?: string }; result: { folder: string } };
+  /** Keep a staged note: it is written for real and the proposal is dropped. */
+  'memory.acceptProposal': {
+    params: { id: string; cwd?: string };
+    result: { key: string; scope: string; path: string };
+  };
+  /** Drop a staged note without writing anything. */
+  'memory.discardProposal': { params: { id: string; cwd?: string }; result: { removed: boolean } };
 }
 
 export type RpcMethod = keyof RpcRequests;

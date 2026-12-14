@@ -1,6 +1,7 @@
 import type { ToolDefinition } from '../../shared/tools';
 import { NoteStore } from '../notestore/store';
 import type { NoteOptions } from '../notestore/store';
+import { proposeNote } from '../notestore/proposals';
 import { CATEGORIES, normalizeKey } from '../notestore/validate';
 import type { NoteCategory, NoteScope } from '../notestore/validate';
 import type { GoalStore, MemoryStore, TodoStore, TodoStatus } from '../stores';
@@ -211,6 +212,39 @@ export function controlTools(deps: ControlToolDeps): ToolDefinition[] {
         const value = str(args, 'value') ?? '';
         if (!key.trim()) return errorResult('key is required');
         if (!value.trim()) return errorResult('value is required');
+        // §8: a nested agent may recall memory but may not change what every future session
+        // is told. Its write is staged for the user to keep or discard, never written.
+        if (ctx.parentSessionId) {
+          if (memoryLegacy()) {
+            return errorResult('a subagent may not write memory — only the user writes notes');
+          }
+          try {
+            const staged = await proposeNote(
+              notes,
+              ctx.cwd,
+              {
+                key,
+                value,
+                category: str(args, 'category') as NoteCategory | undefined,
+                title: str(args, 'title'),
+                scope: str(args, 'scope') as NoteScope | undefined,
+                tags: listArg(args, 'tags'),
+                refs: listArg(args, 'refs'),
+                supersedes: listArg(args, 'supersedes'),
+              },
+              { ...noteOptions(), session: ctx.sessionId },
+            );
+            return jsonResult({
+              ok: true,
+              staged: true,
+              key: staged.key,
+              path: `proposals/${staged.session}/${staged.key}.md`,
+              note: 'staged for user review — a subagent may read memory but not write it',
+            });
+          } catch (error) {
+            return errorResult((error as Error).message);
+          }
+        }
         if (memoryLegacy()) {
           await memory.set(ctx.cwd, key, value);
           return jsonResult({ ok: true, key, path: null, warnings: [] });

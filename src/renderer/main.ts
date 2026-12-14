@@ -3055,7 +3055,15 @@ function renderPanels(): void {
       state.memory = await api.invoke('memory.list', {});
     } catch (error) {
       setHint(`Could not read memory: ${(error as Error).message}`, 'error');
-      state.memory = { store: 'notes', folder: '', notes: [], skipped: [], dangling: [], shadowed: [] };
+      state.memory = {
+        store: 'notes',
+        folder: '',
+        notes: [],
+        proposals: [],
+        skipped: [],
+        dangling: [],
+        shadowed: [],
+      };
     } finally {
       memoryReading = false;
     }
@@ -3096,6 +3104,18 @@ function renderPanels(): void {
           void api.revealPath(folder).catch((error: unknown) =>
             setHint(`Could not open the notes folder: ${(error as Error).message}`, 'error'),
           );
+        },
+        accept: (id) => {
+          void api
+            .invoke('memory.acceptProposal', { id })
+            .then(() => loadMemory())
+            .catch((error: unknown) => setHint(`Could not keep that note: ${(error as Error).message}`, 'error'));
+        },
+        discard: (id) => {
+          void api
+            .invoke('memory.discardProposal', { id })
+            .then(() => loadMemory())
+            .catch((error: unknown) => setHint(`Could not discard that note: ${(error as Error).message}`, 'error'));
         },
         refresh: () => {
           state.memory = null;

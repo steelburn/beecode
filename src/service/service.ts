@@ -87,6 +87,9 @@ import { SessionManager } from './session/SessionManager';
 import { SessionStore } from './session/persistence';
 import { NoteStore } from './notestore/store';
 import type { NoteOptions } from './notestore/store';
+import { acceptProposal, discardProposal, listProposals } from './notestore/proposals';
+import { indexKnowledge } from './notestore/knowledge';
+import type { KnowledgeIndex } from './notestore/knowledge';
 import { GoalStore, MemoryStore, TodoStore } from './stores';
 import { AGENT_PRESETS, normalizeCliAgents } from './subagents/adapters';
 import { SubagentRunner } from './subagents/runner';
@@ -117,6 +120,12 @@ const FS_PREVIEW_BYTES = 256 * 1024;
 /** A shared shelf, not a filesystem import: this many knowledge folders is the ceiling. */
 const MAX_KNOWLEDGE_FOLDERS = 16;
 
+/** Markdown documents named per knowledge folder in the prompt block. */
+const KNOWLEDGE_TITLES_PER_FOLDER = 12;
+
+/** How long a scanned knowledge index is reused before the folder is walked again. */
+const KNOWLEDGE_INDEX_TTL = 30_000;
+
 /** How a knowledge folder is described to the model: local, or a mirror of what. */
 function describeKnowledgeOrigin(folder: KnowledgeFolder): string {
   if (!folder.source) return '';
@@ -126,6 +135,8 @@ function describeKnowledgeOrigin(folder: KnowledgeFolder): string {
 
 export class BeeCodeService {
   private config: BeeCodeConfig = defaultConfig();
+  /** Scanned knowledge folders, keyed by root, with the time of the scan. */
+  private knowledgeCache = new Map<string, { at: number; index: KnowledgeIndex }>();
   private log!: Logger;
   private audit!: AuditLog;
   private policy!: PolicyEngine;
@@ -1562,6 +1573,14 @@ export class BeeCodeService {
       case 'memory.reveal':
         return this.revealMemory(args);
 
+      /** Keep a note a subagent staged: it becomes a real note, the proposal is dropped. */
+      case 'memory.acceptProposal':
+        return this.acceptMemoryProposal(args);
+
+      /** Drop a note a subagent staged, without writing anything. */
+      case 'memory.discardProposal':
+        return this.discardMemoryProposal(args);
+
       default:
         throw new Error(`unknown method "${method}"`);
     }
@@ -2036,6 +2055,7 @@ export class BeeCodeService {
         skipped: [],
         dangling: [],
         shadowed: [],
+        proposals: [],
       };
     }
     await this.migrateMemoryOnce(cwd, options);
@@ -2047,7 +2067,32 @@ export class BeeCodeService {
       skipped: listing.skipped,
       dangling: listing.dangling,
       shadowed: listing.shadowed,
+      proposals: await listProposals(this.notes, cwd, options),
     };
+  }
+
+  /**
+   * Keep what a subagent proposed. Nothing an agent staged is remembered until a person
+   * clicks here: the note is written through the same path a user note takes, and the
+   * proposal file is removed only after that write succeeded.
+   */
+  private async acceptMemoryProposal(
+    args: Record<string, unknown>,
+  ): Promise<{ key: string; scope: string; path: string }> {
+    const cwd = this.skillsCwd(args);
+    return acceptProposal(this.notes, cwd, this.requireString(args, 'id'), this.memoryOptions());
+  }
+
+  /** Drop a proposed note without writing anything. */
+  private async discardMemoryProposal(args: Record<string, unknown>): Promise<{ removed: boolean }> {
+    const cwd = this.skillsCwd(args);
+    const removed = await discardProposal(
+      this.notes,
+      cwd,
+      this.requireString(args, 'id'),
+      this.memoryOptions(),
+    );
+    return { removed };
   }
 
   /** The folder the notes live in, created on demand, for the renderer to open. */
@@ -2104,11 +2149,45 @@ export class BeeCodeService {
     this.syncWorkspaceWatch();
   }
 
-  /** The read-only knowledge block of the system prompt ('' when none is attached). */
-  private knowledgeSection(): string {
+  /**
+   * The read-only knowledge block of the system prompt ('' when none is attached): each
+   * folder as before, plus what markdown it holds — scanned by the same scanner as the notes
+   * and the skills (`notestore/scan.ts`), so the agent knows what there is to read instead
+   * of guessing at a path. The scan is cached for `KNOWLEDGE_INDEX_TTL`: a knowledge folder
+   * changes when the user syncs it, not on every step of a turn.
+   */
+  private async knowledgeSection(): Promise<string> {
     const folders = this.config.workspace.knowledge ?? [];
     if (folders.length === 0) return '';
-    return folders.map((folder) => `- ${folder.path} (${folder.label})${describeKnowledgeOrigin(folder)}`).join('\n');
+    const lines: string[] = [];
+    for (const folder of folders) {
+      lines.push(`- ${folder.path} (${folder.label})${describeKnowledgeOrigin(folder)}`);
+      const index = await this.knowledgeIndex(folder.path);
+      if (!index) continue;
+      for (const doc of index.docs.slice(0, KNOWLEDGE_TITLES_PER_FOLDER)) {
+        lines.push(`  - ${doc.path} — ${doc.title}`);
+      }
+      const rest = index.total - Math.min(index.docs.length, KNOWLEDGE_TITLES_PER_FOLDER);
+      if (rest > 0) lines.push(`  … ${rest} more — fs_list ${folder.path}`);
+      if (index.skipped > 0) {
+        lines.push(`  ! ${index.skipped} file(s) skipped — too large or unreadable to index`);
+      }
+    }
+    return lines.join('\n');
+  }
+
+  /** The scanned index of one knowledge folder, cached; a missing folder scans as empty. */
+  private async knowledgeIndex(root: string): Promise<KnowledgeIndex | undefined> {
+    const hit = this.knowledgeCache.get(root);
+    const now = Date.now();
+    if (hit && now - hit.at < KNOWLEDGE_INDEX_TTL) return hit.index;
+    try {
+      const index = await indexKnowledge(root);
+      this.knowledgeCache.set(root, { at: now, index });
+      return index;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Persist a new knowledge list and keep policy, health and the UI in step. */

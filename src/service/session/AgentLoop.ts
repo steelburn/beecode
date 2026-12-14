@@ -110,7 +110,7 @@ export interface AgentLoopDeps {
   /** MCP server catalogue, rendered for the prompt. */
   describeMcp: () => string;
   /** Read-only knowledge folders rendered for the prompt ('' when none is attached). */
-  describeKnowledge: () => string;
+  describeKnowledge: () => Promise<string>;
   requestApproval: (session: SessionState, request: Omit<ApprovalRequest, 'id' | 'sessionId' | 'requestedAt'>) => Promise<'allow' | 'allow-session' | 'deny'>;
 }
 
@@ -223,7 +223,7 @@ export class AgentLoop {
             memory: await this.deps.memory.describe(session.cwd, [...touched]),
           skills: await this.deps.listSkills(session.cwd),
           mcp: this.deps.describeMcp(),
-          knowledge: this.deps.describeKnowledge(),
+          knowledge: await this.deps.describeKnowledge(),
           isSubagent: session.depth > 0,
         });
 

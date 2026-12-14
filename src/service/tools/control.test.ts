@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -40,6 +40,7 @@ function tools(
   cwd: string,
   legacy = false,
   noteOptions: NoteOptions = { inRepo: false },
+  as: { sessionId: string; parentSessionId?: string } = { sessionId: 's' },
 ): Record<string, Handler> {
   const list = controlTools({
     goals: new GoalStore(),
@@ -51,7 +52,7 @@ function tools(
     memoryLegacy: () => legacy,
     goalTodoEnabled: false,
   });
-  const ctx = { sessionId: 's', cwd, mode: 'act', workspaceRoots: [cwd] } as unknown as ToolContext;
+  const ctx = { cwd, mode: 'act', workspaceRoots: [cwd], ...as } as unknown as ToolContext;
   const out: Record<string, Handler> = {};
   for (const tool of list) {
     if (!tool.name.startsWith('memory_')) continue;
@@ -69,6 +70,54 @@ function payload(result: unknown): Record<string, unknown> {
 function text(result: unknown): string {
   return (result as { content?: string }).content ?? '';
 }
+
+/**
+ * A subagent may recall memory but may not change what every later session is told: its
+ * memory_write is staged as a proposal, and nothing is remembered until the user keeps it.
+ */
+test('memory tools: a subagent stages a proposal instead of writing a note', async () => {
+  const box = sandbox();
+  try {
+    const parent = tools(box.cwd);
+    const child = tools(box.cwd, false, { inRepo: false }, { sessionId: 'sub-9', parentSessionId: 'main' });
+
+    const staged = payload(
+      await child.memory_write({ key: 'Deploy.Step', value: 'Run npm run dist before tagging.' }),
+    );
+    assert.equal(staged.staged, true);
+    assert.equal(staged.key, 'deploy-step');
+    assert.equal(staged.path, 'proposals/sub-9/deploy-step.md');
+    assert.match(String(staged.note), /staged for user review/);
+
+    // staged, not remembered: no tool of the parent's sees it as a note
+    assert.equal((payload(await parent.memory_list({})).notes as unknown[]).length, 0);
+    assert.equal(payload(await parent.memory_search({ query: 'tagging' })).results instanceof Array, true);
+    assert.equal((payload(await parent.memory_search({ query: 'tagging' })).results as unknown[]).length, 0);
+
+    // and the write is not lost: it is on disk under proposals/<session>/
+    const root = await new NoteStore().workspaceRoot(box.cwd);
+    const file = join(root, 'proposals', 'sub-9', 'deploy-step.md');
+    assert.match(readFileSync(file, 'utf8'), /Run npm run dist before tagging/);
+
+    // the parent's own write is a note, exactly as before
+    const direct = payload(await parent.memory_write({ key: 'direct', value: 'Written by the main session.' }));
+    assert.equal(direct.staged, undefined);
+    assert.equal(payload(await parent.memory_read({ key: 'direct' })).body, 'Written by the main session.');
+  } finally {
+    box.done();
+  }
+});
+
+test('memory tools: the legacy map refuses a subagent write outright', async () => {
+  const box = sandbox();
+  try {
+    const child = tools(box.cwd, true, { inRepo: false }, { sessionId: 'sub-9', parentSessionId: 'main' });
+    const refused = text(await child.memory_write({ key: 'anything', value: 'x' }));
+    assert.match(refused, /subagent may not write memory/);
+  } finally {
+    box.done();
+  }
+});
 
 test('memory tools: write, read, search and list round-trip a note', async () => {
   const box = sandbox();

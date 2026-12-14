@@ -10,6 +10,17 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **A subagent's memory write is now a proposal, not a note.** A delegated run may recall
+  memory but no longer writes standing context: `memory_write` stages
+  `proposals/<session>/<key>.md` beside the notes, invisible to the store, the prompt and
+  every read tool, and the Memory section of the Skills & memory panel shows it as a review
+  card with **Keep** and **Discard**. Nothing an agent staged is remembered until a person
+  keeps it.
+- **The prompt says what is in each attached knowledge folder.** Knowledge folders are
+  indexed by the same scanner as memory notes and skills (a new `tree` layout), so the
+  knowledge block names up to twelve markdown documents per folder with their titles, counts
+  the rest (`… N more — fs_list <path>`) and reports any file it could not read.
+
 - **Workspace notes are visible to the user, not just to the agent.** `memory_write`
   wrote into a hashed JSON map nobody could read: the Skills & memory panel listed only the
   tools, and the file was named after a hash of the working directory, so a note could be
