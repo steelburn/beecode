@@ -4,7 +4,7 @@ import { renderSlateDiff, renderSlateDiffError } from './slateDiffView';
 import { liveSlateLabel } from './slateLive';
 import { clear, h } from './dom';
 import { stageOnScreen, watchStage, type StageWatcher } from './nativeStage';
-import { parseSlateOrigins } from './slateDocLive';
+import { galleryLiveUp, parseSlateOrigins } from './slateDocLive';
 import type { SlateLiveBounds, SlateLiveState } from '../shared/slateSandbox';
 
 /**
@@ -38,6 +38,8 @@ export interface SlateGalleryHandlers {
   /** Keep the sandboxed view aligned with the pane it covers. */
   boundsSlateLive(bounds: SlateLiveBounds): void;
   stopSlateLive(): void;
+  /** The same page in the browser the user already has. Only a page that is up has an address. */
+  openSlateLiveExternal(): void;
 }
 
 export interface SlateGalleryView {
@@ -377,7 +379,8 @@ function liveControls(
   liveView: SlateLiveState | undefined,
   bounds: () => SlateLiveBounds,
 ): HTMLElement {
-  const running = liveView?.visible === true && liveView.slateId === slate.id;
+  // One page at a time: the tile whose slate the host names is the one that has a page up.
+  const running = galleryLiveUp(liveView, slate.id);
   const allowed = slate.live === true;
 
   const origins = document.createElement('textarea');
@@ -414,6 +417,18 @@ function liveControls(
     else handlers.runSlateLive(slate.id, slate.current, bounds());
   });
 
+  // The host serves this page on a loopback address exactly as long as the run lasts, so the
+  // way out to the user's browser appears with the run and leaves with it.
+  const external = running
+    ? h('button', {
+        type: 'button',
+        class: 'btn ghost small slate-live-external',
+        text: 'open in browser',
+        title: 'Open this live page in your own browser — it keeps running here as well',
+      })
+    : null;
+  external?.addEventListener('click', () => handlers.openSlateLiveExternal());
+
   const error =
     liveView?.error && liveView.slateId === slate.id
       ? h('span', { class: 'slate-live-error', text: liveView.error })
@@ -424,6 +439,6 @@ function liveControls(
     { class: 'slate-live-controls' },
     h('label', { class: 'slate-live-consent' }, consent, h('span', { text: 'Allow scripts (live)' })),
     origins,
-    h('div', { class: 'slate-live-actions' }, run, error),
+    h('div', { class: 'slate-live-actions' }, run, external, error),
   );
 }

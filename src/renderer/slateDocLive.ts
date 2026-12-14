@@ -137,6 +137,18 @@ export function docLiveHoldsLive(
 }
 
 /**
+ * Whether the page on screen is the one a slate tile in the gallery started.
+ *
+ * The tile has no document tab and nothing to compare a version against: it names the slate it
+ * ran, and the host answers with the id it is actually showing — one page at a time, so those
+ * two together are the whole answer. Kept beside `docLiveHoldsLive` so both surfaces read the
+ * same rule about when a page is up.
+ */
+export function galleryLiveUp(live: SlateLiveState | undefined, slateId: string): boolean {
+  return live?.visible === true && live.slateId === slateId;
+}
+
+/**
  * Whether the host's last word about *this* tab's page was a refusal.
  *
  * The host runs one page at a time and reports one state, so a failure belongs to a tab only

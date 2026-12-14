@@ -24,6 +24,13 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   `src/renderer/mainArea.ts`, `src/renderer/nativeStage.test.ts`; new probe
   `scripts/probe-slate-reopen.mjs` reproduces show → hide → stale zero bounds → show in a real
   Electron window and fails without the fix.)
+- **The Slates tile offers "open in browser" for the page it started.** A slate is run
+  from its tile — the `Run v1` button — not from a document tab, so the strip button added
+  for document tabs sat on a surface nobody runs a slate from and the tile had no way out to
+  a browser at all. The tile now carries the control for exactly as long as its own page is
+  up, which is also the only window in which a loopback address exists to send
+  (`src/renderer/slateGallery.ts`, `src/renderer/slateDocLive.ts`,
+  `src/renderer/styles/28-log.css`, `src/renderer/slateDocLive.test.ts`).
 - **"Open in browser" is finally where the default setting can reach it.** The button
   existed only in the live bar, and `features.slateLiveByDefault` hides that bar the moment
   the page is up — so in the default configuration a live page had no route to the user's own

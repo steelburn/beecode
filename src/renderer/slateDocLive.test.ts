@@ -8,6 +8,7 @@ import {
   docLiveHoldsLive,
   docLiveStripExternal,
   fileDocLiveTarget,
+  galleryLiveUp,
   slateDocLiveTarget,
   slateLiveBoundsOf,
   type DocLiveTarget,
@@ -98,6 +99,16 @@ test('an ordinary file in the workspace is not a live target', () => {
     }),
     undefined,
   );
+});
+
+test('a gallery tile has a way out to the browser only while its own page is up', () => {
+  // A slate is run from its tile ("Run v1"), not from a document tab, so the tile is where the
+  // loopback page has to be reachable from the user's own browser — and only while it exists.
+  const live = { visible: true, sessionId: session, slateId: 'slides', version: 3 };
+  assert.equal(galleryLiveUp(live, 'slides'), true);
+  assert.equal(galleryLiveUp({ ...live, visible: false }, 'slides'), false);
+  assert.equal(galleryLiveUp({ ...live, slateId: 'other' }, 'slides'), false);
+  assert.equal(galleryLiveUp(undefined, 'slides'), false);
 });
 
 test('the live page belongs to a tab only for the same session, slate and version', () => {

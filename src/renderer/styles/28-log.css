@@ -263,6 +263,7 @@
 .slate-live-origins:disabled { opacity: 0.5; }
 
 .slate-live-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); }
+.slate-live-actions .slate-live-external { flex: 0 0 auto; white-space: nowrap; }
 
 .slate-live-error { color: var(--danger); font-size: var(--font-size-12); }
 
