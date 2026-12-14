@@ -101,21 +101,22 @@ shape.
 the working directory are chosen, no file editing required. It is one dialog with five
 sections: **General**, **Tools**, **Permissions**, **MCP & skills** and **Scheduled runs**.
 
-![The settings dialog, General section: provider presets, the API key and the working directory](docs/images/settings-dialog.png)
+![The settings dialog, General section: a card per model with its API key field, and the working directory](docs/images/settings-dialog.png)
 
 | Control | Effect |
 | --- | --- |
-| Provider · Model · Base URL · API key env var · Context window | one card per preset; **Base URL** is what points beeCode at a custom gateway (DeepSeek, OpenRouter, vLLM, Ollama, LM Studio) |
+| Provider · Model · Base URL · API key env var · Context window | one card per model you add; **Base URL** is what points beeCode at a custom gateway (DeepSeek, OpenRouter, vLLM, Ollama, LM Studio) |
 | **API key** (write-only) | paste the key to store it in `~/.beecode/secrets.json`; a blank field keeps the stored key, and the card shows whether one is set |
-| `default` radio | the preset a new session starts with |
-| Add model / Remove | extra presets; the service refuses a save that would leave none |
+| `default` radio | the model a new session starts with |
+| Add model / Remove | more models; removing the last one is allowed — the app then reads *No model — run setup* and stops before it sends a prompt |
 | Agent working directory | where new sessions start; empty follows the workspace folder, and an explicit folder becomes a second permitted root that survives a switch |
 | **LLM portal** (origin · e-mail · password) | sign in to an LLM access portal and let it supply the endpoint, the key and the model list — see [The LLM access portal](#the-llm-access-portal) |
 
 Saving goes through `config.set`, so the service — not the renderer — decides what is
 acceptable: ids are trimmed and de-duplicated, a trailing slash is stripped from the Base
-URL, a dangling `defaultModelId` is repointed at the first preset, a blank working
-directory falls back to the default, and a config with no usable preset is rejected. The
+URL, a dangling `defaultModelId` is repointed at the first model, a blank working
+directory falls back to the default, and an empty model list is accepted — that is what a
+fresh install ships, so the app asks for setup instead of refusing the config. The
 working directory is pushed into the policy engine as the filesystem root and created if it
 does not exist. Existing sessions keep the directory they were created with.
 

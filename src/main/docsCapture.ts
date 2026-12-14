@@ -25,6 +25,7 @@
  * how CI — and a blind agent — can tell a real capture from a blank one.
  */
 import { BrowserWindow, nativeImage } from 'electron';
+import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -133,6 +134,10 @@ export interface ImageStats {
   darkShare: number;
   /** Distinct RGB values among sampled pixels. */
   distinctColors: number;
+  /** Share of sampled pixels that differ from the dominant background colour. */
+  inkShare: number;
+  /** SHA-1 of the PNG bytes — two shots with the same sha are the same picture. */
+  sha: string;
   blank: boolean;
 }
 
@@ -148,10 +153,60 @@ export interface CaptureReport {
   regionMatch?: number;
   /** Points (`fx,fy` inside the rectangle) that did not match, for diagnosis. */
   regionMismatch?: string[];
+  /** Which API produced the screenshots: `debugger` (fresh frames) or `capturePage`. */
+  captureVia?: string;
   errors: string[];
 }
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+  /** Which path the screenshots took (`debugger` or `capturePage`) — recorded in the report. */
+const captureVia: { path?: string } = {};
+
+/** Wait for the renderer to produce the next frame after a DOM change. */
+async function settleFrame(win: BrowserWindow): Promise<void> {
+  await win.webContents
+    .executeJavaScript(
+      'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))',
+      true,
+    )
+    .catch(() => undefined);
+}
+
+/**
+ * Take a shot through the debugger instead of `capturePage`.
+ *
+ * `capturePage` hands back the frame the window painted *before* the DOM change that preceded
+ * it: the two settings sections came out byte-identical, so did the two wizard pages, and the
+ * knowledge crop was pure white while its rows were in the DOM. `Page.captureScreenshot`
+ * rasterises the renderer's current state on demand; `capturePage` stays as the fallback for a
+ * build where the debugger will not attach, and the report says which path was used.
+ */
+async function capturePng(
+  win: BrowserWindow,
+  rect?: { x: number; y: number; width: number; height: number },
+  via?: { path?: string },
+): Promise<Buffer> {
+  await settleFrame(win);
+  try {
+    const dbg = win.webContents.debugger;
+    if (!dbg.isAttached()) dbg.attach('1.3');
+    const params: Record<string, unknown> = { format: 'png', fromSurface: true };
+    if (rect) params.clip = { ...rect, scale: 1 };
+    const shot = (await dbg.sendCommand('Page.captureScreenshot', params)) as { data?: string };
+    if (shot?.data) {
+      const png = Buffer.from(shot.data, 'base64');
+      if (measure('probe', png).width > 0) {
+        if (via) via.path = 'debugger';
+        return png;
+      }
+    }
+  } catch {
+    // No debugger: fall through to capturePage and let the report record the difference.
+  }
+  if (via) via.path = 'capturePage';
+  return (await win.webContents.capturePage(rect)).toPNG();
+}
 
 function startFixtureServer(): Promise<{ url: string; server: Server }> {
   return new Promise((resolve, reject) => {
@@ -180,6 +235,7 @@ function measure(file: string, png: Buffer): ImageStats {
   let dark = 0;
   let sampled = 0;
   const colors = new Set<number>();
+  const lums: number[] = [];
   // Sample on a stride so a 2560x1600 capture stays fast but keeps its distribution.
   const stride = Math.max(1, Math.floor(pixels / 40000));
   for (let i = 0; i < pixels; i += stride) {
@@ -189,8 +245,28 @@ function measure(file: string, png: Buffer): ImageStats {
     const r = bitmap[offset + 2];
     if (r + g + b < 24) dark += 1;
     colors.add((r << 16) | (g << 8) | b);
+    lums.push(0.2126 * r + 0.7152 * g + 0.0722 * b);
     sampled += 1;
   }
+  // The dominant luminance is the background; everything far from it is ink (text, borders,
+  // controls). A surface that painted but rendered nothing is one flat colour, so ink ~0 —
+  // which is how the white-only settings dialog and the empty knowledge crop were caught.
+  const buckets = new Map<number, number>();
+  for (const value of lums) {
+    const key = Math.round(value / 8) * 8;
+    buckets.set(key, (buckets.get(key) ?? 0) + 1);
+  }
+  let background = 0;
+  let mostCommon = -1;
+  for (const [key, count] of buckets) {
+    if (count > mostCommon) {
+      mostCommon = count;
+      background = key;
+    }
+  }
+  let inked = 0;
+  for (const value of lums) if (Math.abs(value - background) > 24) inked += 1;
+  const inkShare = sampled ? inked / sampled : 0;
   const darkShare = sampled ? dark / sampled : 1;
   return {
     file,
@@ -199,7 +275,9 @@ function measure(file: string, png: Buffer): ImageStats {
     bytes: png.length,
     darkShare: Math.round(darkShare * 1000) / 1000,
     distinctColors: colors.size,
-    blank: darkShare > 0.9 || colors.size < 8,
+    inkShare: Math.round(inkShare * 1000) / 1000,
+    sha: createHash('sha1').update(png).digest('hex'),
+    blank: darkShare > 0.9 || colors.size < 8 || inkShare < 0.004,
   };
 }
 
@@ -344,7 +422,7 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
     }
 
     // The whole window: renderer capture plus the browser surface painted at its rectangle.
-    const base = await opts.window.webContents.capturePage();
+    const base = nativeImage.createFromBuffer(await capturePng(opts.window, undefined, captureVia));
     const basePng = base.toPNG();
     let composed = basePng;
     let composite: { url: string; scale: number } | null = null;
@@ -401,7 +479,7 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
     // plain window capture is the app itself — no compositing needed.
     const shoot = async (file: string): Promise<void> => {
       await delay(400);
-      const png = (await opts.window.webContents.capturePage()).toPNG();
+      const png = await capturePng(opts.window, undefined, captureVia);
       await writeFile(join(opts.outDir, file), png);
       images.push(measure(file, png));
     };
@@ -429,6 +507,31 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
         .executeJavaScript(`document.querySelectorAll('#settings-body .card').length`)
         .catch(() => 0),
     );
+    // A dialog that painted but rendered no rows is a blank white card — exactly the failure
+    // that shipped two settings shots with the same bytes. Ink in the body crop is the proof.
+    const bodyRect = (await opts.window.webContents
+      .executeJavaScript(
+        `(() => {
+          const el = document.getElementById('settings-body');
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return {
+            x: Math.round(r.x),
+            y: Math.round(r.y),
+            width: Math.round(r.width),
+            height: Math.round(r.height),
+          };
+        })()`,
+      )
+      .catch(() => null)) as Rect | null;
+    if (!bodyRect || bodyRect.width < 40 || bodyRect.height < 40) {
+      errors.push('the settings body reported no rectangle');
+    } else {
+      const bodyStats = measure('settings-body', await capturePng(opts.window, bodyRect, captureVia));
+      if (bodyStats.inkShare < 0.004) {
+        errors.push(`the settings body painted blank (ink share ${bodyStats.inkShare})`);
+      }
+    }
     await shoot('settings-dialog.png');
 
     // The same dialog on its second section — docs/mcp-and-skills.md points at it.
@@ -658,7 +761,7 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
       if (!crop) {
         errors.push('the knowledge section was not on screen');
       } else {
-        const png = (await opts.window.webContents.capturePage(crop)).toPNG();
+        const png = await capturePng(opts.window, crop, captureVia);
         await writeFile(join(opts.outDir, 'knowledge-sources.png'), png);
         images.push(measure('knowledge-sources.png', png));
       }
@@ -826,6 +929,19 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
     images.every((image) => !image.blank) &&
     errors.length === 0 &&
     (report.regionMatch ?? 0) >= 0.98;
+  // Two shots that come out byte-identical mean the capture froze before the surface changed,
+  // so the README would show one picture under two names.
+  const shaOf = (name: string): string => report.images.find((img) => img.file === name)?.sha ?? '';
+  for (const [first, second] of [
+    ['settings-dialog.png', 'settings-mcp-skills.png'],
+    ['setup-permissions.png', 'setup-ready.png'],
+  ]) {
+    if (shaOf(first) && shaOf(first) === shaOf(second)) {
+      report.errors.push(`${second} is byte-identical to ${first}: the capture froze before it changed`);
+    }
+  }
+  report.captureVia = captureVia.path ?? 'unknown';
+  if (report.errors.length > 0) report.ok = false;
   await writeFile(join(opts.outDir, 'capture-report.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
   return report;
 }

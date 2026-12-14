@@ -6,6 +6,21 @@ Each release groups its entries under **Added**, **Changed** and **Fixed**. An e
 with a bold sentence naming what changed and then explains why it changed, so a release can
 be read without the code. `[Unreleased]` holds work on `main` that has no release yet.
 
+## [Unreleased]
+
+### Fixed
+
+- **The README screenshots are taken through the debugger instead of `capturePage`.** A
+  `capturePage` on a window whose DOM changed a moment earlier hands back the frame painted
+  *before* that change: the two settings sections came out byte-identical, so did the two wizard
+  pages, and the knowledge crop was pure white while its rows were in the DOM. Every capture now
+  rasterises the renderer's current state through `Page.captureScreenshot` (with `capturePage`
+  as the fallback, recorded as `captureVia` in the report), a shot whose ink share is under 0.4%
+  counts as blank, the settings body is checked for ink in its own crop, and two shots with the
+  same SHA-1 fail the run instead of shipping one picture under two names. All nine images in
+  `docs/images/` were regenerated, and the README's model section no longer describes the sample
+  presets that no longer ship.
+
 ## [0.2.3] - 2026-12-14
 
 ### Changed
