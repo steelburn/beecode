@@ -19,6 +19,7 @@ APIs into this repo — there is no `vscode` module here.
 | 3 (before hand-off) | `npm run check` | typecheck + tests + build + Electron smoke |
 | 5 (docs) | `npm run docs:screenshots` | regenerates the README screenshots in `docs/images/` from a real run |
 | 4 (on request) | `npm run dist` | electron-builder installers |
+| 6 (manual, opt-in) | `npm run manual:check` (`wizard` / `steps` / `queue`) | drives the real app over the debugger: wizard sign-in, step-limit resume; a minute, outside `check` |
 
 `npm run smoke` launches the real app with `--smoke`, which boots the service, loads the
 renderer and prints a JSON report (`serviceReady`, `tools`, `dom.bridge`, `dom.errors`,

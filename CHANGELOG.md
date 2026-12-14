@@ -8,6 +8,18 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Added
+
+- **`npm run manual:check` drives the real app over the debugger for the flows only
+  Electron can prove.** Signing in through the wizard — endpoint, portal enable, key, model
+  hand-off and the restart after it — and raising the step limit were checked by hand, so a
+  regression looked exactly like a working build. The harness boots `dist/main.js` on a
+  scratch `BEECODE_HOME` against a mock portal and a mock OpenAI-compatible model, asserts on
+  the DOM, the config file and the requests the mock receives, and prints one PASS/FAIL line
+  per claim; the step-limit phase covers both the idle resume and the resume queued behind a
+  turn that is still running. Opt-in and outside `npm run check`: a phase waits for a real
+  wizard and takes about a minute. A failed run keeps its scratch home for inspection.
+
 ### Fixed
 
 - **A portal sign-in keeps its model when the app restarts.** The sync folded the issued key
@@ -38,6 +50,18 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   raise `agent.maxSteps` and then ask the user to send *continue* themselves. It now sends the
   resume prompt itself once the new limit is in config, queueing it behind a turn that somehow is
   still running, and says *continuing* instead of *send "continue" to resume*.
+
+- **`config.json` is replaced, never truncated.** The writer opened the real file and wrote into
+  it, so a process that died mid-write left a 0-byte `config.json` behind and the next launch
+  came up with no settings at all — the manual check caught exactly that after a sign-in. The
+  write now goes to `config.json.tmp` and is renamed into place, which is atomic, and the temp
+  file is removed when the write fails.
+
+- **The first-run wizard no longer opens on a step that is already answered.** `loadAll()` was
+  guarded by a bare flag, so the second caller — the service-ready event and the poll both ask —
+  returned while the first load was still running, and `maybeOpenSetup()` read a half-loaded
+  state. On a slow start the wizard therefore opened on *Choose a workspace*, with Continue
+  disabled, for a folder that was already configured. Callers now await the load in flight.
 
 - **The README screenshots are taken through the debugger instead of `capturePage`.** A
   `capturePage` on a window whose DOM changed a moment earlier hands back the frame painted

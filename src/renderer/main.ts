@@ -671,7 +671,13 @@ async function pollService(attempt = 0): Promise<void> {
   }
 }
 
-let loadingAll = false;
+/**
+ * The load in flight. Two callers ask for it on the way up — the status event and the poll —
+ * and the second one has to wait for the first instead of skipping it: `maybeOpenSetup`
+ * reads the state this fills, so racing past it opened the wizard on a stale "no workspace"
+ * and showed Continue disabled on a folder that was already configured.
+ */
+let loadingAll: Promise<void> | undefined;
 
 /**
  * `agents.detect` and `agents.save` answer with the *CLI* catalogue only, while
@@ -684,8 +690,13 @@ function withInternalAgent(catalogue: AgentInfo[]): AgentInfo[] {
 }
 
 async function loadAll(): Promise<void> {
-  if (loadingAll) return;
-  loadingAll = true;
+  loadingAll ??= readAll().finally(() => {
+    loadingAll = undefined;
+  });
+  await loadingAll;
+}
+
+async function readAll(): Promise<void> {
   try {
     const [
       sessions,
@@ -754,8 +765,6 @@ async function loadAll(): Promise<void> {
     }
   } catch (err) {
     setHint(`failed to load: ${(err as Error).message}`);
-  } finally {
-    loadingAll = false;
   }
 }
 

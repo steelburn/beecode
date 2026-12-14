@@ -31,6 +31,7 @@
     "package": "electron-builder --dir",
     "dist": "electron-builder",
     "smoke": "node scripts/smoke.mjs",
+    "manual:check": "node scripts/manual-check.mjs",
     "docs:screenshots": "node scripts/capture.mjs",
     "verify:driver": "node scripts/verify-driver.mjs",
     "verify:llm": "node scripts/verify-llm.mjs",
