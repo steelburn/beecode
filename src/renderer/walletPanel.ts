@@ -13,6 +13,8 @@ interface FieldSpec {
   key: string;
   label: string;
   placeholder?: string;
+  /** A pasted multi-line value (an ssh private key) needs a textarea, not a one-line input. */
+  multiline?: boolean;
 }
 
 export interface WalletKindSpec {
@@ -31,6 +33,17 @@ export const WALLET_KINDS: Record<WalletEntryKind, WalletKindSpec> = {
     secrets: [
       { key: 'username', label: 'user name' },
       { key: 'password', label: 'password' },
+    ],
+  },
+  ssh: {
+    label: 'SSH key',
+    hint:
+      'A private key for an ssh:// or git@host: git remote. The key stays sealed in the wallet and ' +
+      'is written to a private temp file only for the clone.',
+    settings: [],
+    secrets: [
+      { key: 'privateKey', label: 'private key (PEM / OpenSSH)', multiline: true },
+      { key: 'passphrase', label: 'key passphrase' },
     ],
   },
   apikey: {
@@ -176,7 +189,8 @@ function renderWalletForm(cb: WalletPanelCallbacks): HTMLElement {
     note.textContent = spec.hint;
     for (const field of spec.settings) fields.append(fieldRow(input(field.key, field.placeholder ?? ''), field.label));
     for (const field of spec.secrets) {
-      const box = input(field.key, field.placeholder ?? 'stored value is kept when left empty', 'password');
+      const placeholder = field.placeholder ?? 'stored value is kept when left empty';
+      const box = field.multiline ? textarea(field.key, placeholder) : input(field.key, placeholder, 'password');
       fields.append(fieldRow(box, field.label));
     }
   };
@@ -218,11 +232,20 @@ function input(name: string, placeholder: string, type: string = 'text'): HTMLIn
   return box;
 }
 
+/** A multi-line secret (an ssh private key): a textarea, since an input would drop the newlines. */
+function textarea(name: string, placeholder: string): HTMLTextAreaElement {
+  const box = h('textarea', { class: 'settings-input', placeholder, rows: 6 }) as HTMLTextAreaElement;
+  box.dataset.walletField = name;
+  return box;
+}
+
 /** Every field of the form, tagged so settings and secrets end up in the right bucket. */
 function collect(kind: WalletEntryKind, fields: HTMLElement): [string, string][] {
   const spec = WALLET_KINDS[kind];
   const out: [string, string][] = [];
-  const boxes = Array.from(fields.querySelectorAll<HTMLInputElement>('[data-wallet-field]'));
+  const boxes = Array.from(
+    fields.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-wallet-field]'),
+  );
   for (const box of boxes) {
     const name = box.dataset.walletField ?? '';
     const isSecret = spec.secrets.some((field) => field.key === name);

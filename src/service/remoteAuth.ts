@@ -27,6 +27,11 @@ export interface RemoteAuth {
   query: Record<string, string>;
   /** The bearer token, when one was obtained — the SharePoint mirror needs it for Graph. */
   token?: string;
+  /**
+   * An ssh key pair — the one credential a mirror cannot send as a header or a query parameter.
+   * The git mirror writes it to a private temp file for the length of the clone.
+   */
+  ssh?: { privateKey: string; passphrase?: string };
 }
 
 const DEFAULT_API_KEY_HEADER = 'x-api-key';
@@ -58,9 +63,32 @@ export async function resolveRemoteAuth(entry: WalletEntry, options: AuthOptions
       return jwtAuth(entry, resolved);
     case 'twoStep':
       return twoStepAuth(entry, resolved);
+    case 'ssh':
+      return sshAuth(entry);
     case 'sharepoint':
       return sharePointAuth(entry, resolved);
   }
+}
+
+/**
+ * An ssh entry carries key material, not a header.
+ *
+ * The key is validated here rather than at use time: a paste that lost its BEGIN line, or a
+ * passphrase typed into the key field, would otherwise surface as an opaque `Permission denied`
+ * from ssh after a round trip to the host.
+ */
+function sshAuth(entry: WalletEntry): RemoteAuth {
+  const privateKey = (entry.secrets.privateKey ?? '').trim();
+  if (!privateKey) throw new Error(`Safe Wallet entry "${entry.label}" has no private key`);
+  if (!/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(privateKey)) {
+    throw new Error(`Safe Wallet entry "${entry.label}" does not hold a PEM or OpenSSH private key`);
+  }
+  const passphrase = (entry.secrets.passphrase ?? '').trim();
+  return {
+    headers: {},
+    query: {},
+    ssh: passphrase ? { privateKey, passphrase } : { privateKey },
+  };
 }
 
 function basicAuth(entry: WalletEntry): RemoteAuth {

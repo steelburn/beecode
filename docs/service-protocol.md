@@ -192,10 +192,38 @@ search index all keep working on plain files.
 - Caps: 64 MB and 4000 files per mirror, a 30 s request timeout, WebDAV walks one level per
   `PROPFIND` request and refuses hrefs that resolve outside the collection root.
 
-`git` needs the `git` executable on `PATH` (`GIT_TERMINAL_PROMPT=0`, so a private repository
-fails instead of blocking on a credential prompt); the clone is shallow and `.git` is dropped
-afterwards. `url` sources mirror a single page or file — HTML is stored as Markdown with a
-`Source:` line naming the origin.
+`git` needs the `git` executable on `PATH`; the clone is shallow and `.git` is dropped
+afterwards. A **private** repository signs in with the Safe Wallet entry named by
+`source.auth`:
+
+- A `basic` entry becomes a `GIT_ASKPASS` helper, so git runs the HTTP negotiation itself and
+  the pair never reaches the command line. The helper is a script in a temp folder that prints
+  environment variables — no secret is written to disk — and the folder is removed when the
+  clone ends.
+- An `apikey`, `jwt` or `twoStep` entry becomes `http.extraHeader`: the entry's headers sent
+  verbatim, which is the only option for a key in a custom header.
+- Both travel as `GIT_CONFIG_*` environment variables rather than `-c` arguments, so the
+  credential is not visible in the process list. The system credential helper is cleared for
+  the clone (`credential.helper=`): Git Credential Manager is on by default on Windows,
+  answers before any higher-precedence helper, and would hand git a stale credential for the
+  same host.
+- Only `https://` remotes can be signed this way. An `ssh://` or `git@host:` remote with a
+  wallet entry is **refused with an explanation** instead of cloning anonymously, and so is an
+  entry that produced nothing a clone can send (an API key that lives in the query string).
+- A wallet entry may instead be an **`ssh` key pair**. That is the only credential an `ssh://`
+  or `git@host:` remote can use: the private key is written to a temp file (mode 600, created with
+  that mode, deleted when the clone returns) and `GIT_SSH_COMMAND` pins `-i` to it with
+  `IdentitiesOnly=yes` and `PreferredAuthentications=publickey`, so ssh-agent keys cannot answer
+  in its place. Without a stored passphrase `BatchMode=yes` makes any prompt fail at once; with one,
+  `SSH_ASKPASS` answers the passphrase prompt and refuses a host key it has never seen, so a clone
+  never trusts a new host on its own.
+- Credentials are scrubbed from the failure message, so `Authentication failed` no longer
+  echoes the token into the UI.
+- Without `source.auth`, `GIT_TERMINAL_PROMPT=0` keeps a private repository from blocking on a
+  credential prompt, and ambient credentials (ssh-agent, a configured helper) apply as before.
+
+`url` sources mirror a single page or file — HTML is stored as Markdown with a `Source:` line
+naming the origin.
 
 Every one of these calls returns the new `WorkspaceState`, and the service also pushes it as
 a `workspace.state` event, so a panel — or a second window — repaints without asking.

@@ -499,7 +499,7 @@ export interface KnowledgeRemoteSource {
  * - `sharepoint` Microsoft 365: a Graph token (app or delegated), the FedAuth cookies of a
  *                SharePoint Online session, or a sharing link that needs no credential
  */
-export type WalletEntryKind = 'basic' | 'apikey' | 'jwt' | 'twoStep' | 'sharepoint';
+export type WalletEntryKind = 'basic' | 'apikey' | 'jwt' | 'twoStep' | 'sharepoint' | 'ssh';
 
 /** A Safe Wallet entry as the renderer sees it: secret VALUES never travel. */
 export interface WalletEntryView {

@@ -340,7 +340,7 @@ function renderSourceForm(
             ),
           )
         : null,
-      ...(chosen === '' && form.kind !== 'sharepoint'
+      ...(chosen === '' && form.kind !== 'sharepoint' && form.kind !== 'git'
         ? [
             field('username', 'user (optional)'),
             field('password', 'password', 'password'),
@@ -360,7 +360,13 @@ function renderSourceForm(
       }),
       form.error
         ? h('span', { class: 'explorer-source-error', text: form.error })
-        : h('span', { class: 'explorer-source-hint', text: 'Mirrored once, then refreshed on demand.' }),
+        : h('span', {
+              class: 'explorer-source-hint',
+              text:
+                form.kind === 'git'
+                  ? 'Mirrored once, then refreshed on demand. A wallet entry signs in over https, or with an SSH key over ssh.'
+                  : 'Mirrored once, then refreshed on demand.',
+            }),
     ),
   );
 }

@@ -2020,7 +2020,9 @@ export class BeeCodeService {
     if (!id) return undefined;
     const entry = this.wallet.get(id);
     if (!entry) throw new Error(`Safe Wallet entry "${id}" no longer exists`);
-    return resolveRemoteAuth(entry, { wallet: this.wallet });
+    const auth = await resolveRemoteAuth(entry, { wallet: this.wallet });
+    // The label lets a git mirror name the entry in an "cannot authenticate" failure.
+    return { ...auth, label: entry.label };
   }
 
   /**
@@ -2269,6 +2271,11 @@ export type { RpcMethod };
 
 /** One line on what a resolved entry will send, for the Safe Wallet panel. */
 function describeAuth(auth: MirrorAuth): string {
+  if (auth.ssh) {
+    return auth.ssh.passphrase
+      ? 'ssh key ready — written to a private temp file for one clone, passphrase answered by askpass'
+      : 'ssh key ready — written to a private temp file for one clone';
+  }
   if (auth.token) return 'signed in — the token is cached and reused until it expires';
   const headers = auth.headers ?? {};
   const named = Object.keys(headers).find((name) => /^(authorization|cookie)$/i.test(name));

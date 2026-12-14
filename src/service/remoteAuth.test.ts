@@ -52,6 +52,43 @@ function jwt(seconds: number): string {
   return `eyJhbGciOiJub25lIn0.${payload}.sig`;
 }
 
+test('an ssh entry hands over the key pair, and refuses a value that is not a key', async () => {
+  const { wallet, cleanup } = sandbox();
+  try {
+    const key = '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaA==\n-----END OPENSSH PRIVATE KEY-----';
+    const saved = wallet.save({
+      label: 'Deploy key',
+      kind: 'ssh',
+      settings: {},
+      secrets: { privateKey: key, passphrase: 'correct horse' },
+    });
+    const auth = await resolveRemoteAuth(wallet.load(saved.id)!, { wallet });
+    assert.equal(auth.ssh?.privateKey, key);
+    assert.equal(auth.ssh?.passphrase, 'correct horse');
+    assert.deepEqual(auth.headers, {}, 'a key produces no header — the git mirror writes it to a file');
+
+    const noPassphrase = wallet.save({
+      label: 'Bare key',
+      kind: 'ssh',
+      settings: {},
+      secrets: { privateKey: key, passphrase: '' },
+    });
+    const bare = await resolveRemoteAuth(wallet.load(noPassphrase.id)!, { wallet });
+    assert.equal('passphrase' in (bare.ssh ?? {}), false, 'an empty passphrase is no passphrase');
+
+    const wrong = wallet.save({ label: 'Pasted wrong', kind: 'ssh', settings: {}, secrets: { privateKey: 'hunter2' } });
+    await assert.rejects(
+      () => resolveRemoteAuth(wallet.load(wrong.id)!, { wallet }),
+      /does not hold a PEM or OpenSSH private key/,
+    );
+
+    const empty = wallet.save({ label: 'Empty', kind: 'ssh', settings: {}, secrets: { privateKey: '   ' } });
+    await assert.rejects(() => resolveRemoteAuth(wallet.load(empty.id)!, { wallet }), /has no private key/);
+  } finally {
+    cleanup();
+  }
+});
+
 test('basic auth becomes an Authorization header', async () => {
   const { wallet, cleanup } = sandbox();
   try {

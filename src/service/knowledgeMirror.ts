@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cp, mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { KnowledgeRemoteKind, KnowledgeRemoteSource } from '../shared/protocol';
 
@@ -66,11 +67,15 @@ export interface MirrorRequest {
  * pure fetch-and-write step that tests can drive offline.
  */
 export interface MirrorAuth {
+  /** Wallet entry name, so a failure can say which entry the credential came from. */
+  label?: string;
   headers?: Record<string, string>;
   /** Query parameters every request URL gets, for an API key that lives in the query string. */
   query?: Record<string, string>;
   /** Bearer token for Microsoft Graph, when the entry produced one. */
   token?: string;
+  /** An ssh key pair for an `ssh://` or `git@host:` remote, written to a temp file per clone. */
+  ssh?: { privateKey: string; passphrase?: string };
 }
 
 export interface MirrorResult {
@@ -442,15 +447,326 @@ export function sanitizeSegment(segment: string): string {
 
 /* ------------------------------------------------------------------ git */
 
-/** A shallow clone, then `.git` is dropped: the mirror is a snapshot, not a working copy. */
+/** How a git remote can be handed a wallet credential. */
+export type GitAuthMode = 'askpass' | 'extraheader' | 'ssh' | 'none';
+
+/**
+ * A Safe Wallet entry translated into what `git` understands.
+ *
+ * `askpass` answers git's own username/password prompts, so git runs the HTTP negotiation itself
+ * (redirects, digest, proxies) and the credential never reaches the command line.
+ * `extraheader` sends the entry's headers verbatim — the only option for an API-key entry whose
+ * key lives in a custom header, or a token-only entry with no user name.
+ */
+export interface GitAuthPlan {
+  mode: GitAuthMode;
+  username?: string;
+  password?: string;
+  headers: Record<string, string>;
+  /** The key pair to write for an `ssh` plan. */
+  ssh?: { privateKey: string; passphrase?: string };
+  /** Values that must never be echoed back to the user. */
+  redact: string[];
+}
+
+const GIT_USER_ENV = 'BEECODE_GIT_USERNAME';
+const GIT_PASS_ENV = 'BEECODE_GIT_PASSWORD';
+const SSH_PASS_ENV = 'BEECODE_SSH_PASSPHRASE';
+
+/** Which credential a remote can use: an HTTP one, an ssh key, or neither (`file://`). */
+export function gitRemoteScheme(url: string): 'http' | 'ssh' | 'other' {
+  const trimmed = url.trim();
+  if (/^https?:\/\//i.test(trimmed)) return 'http';
+  // `ssh://git@host/path` or the scp-like `git@host:path`.
+  if (/^ssh:\/\//i.test(trimmed) || /^[\w.-]+@[\w.-]+:\S/.test(trimmed)) return 'ssh';
+  return 'other';
+}
+
+/** `Authorization: Basic …` → the pair behind it, or undefined for any other scheme. */
+function parseBasic(header: string): { username: string; password: string } | undefined {
+  const match = /^basic\s+(\S+)$/i.exec(header.trim());
+  if (!match) return undefined;
+  const decoded = Buffer.from(match[1], 'base64').toString('utf8');
+  const cut = decoded.indexOf(':');
+  if (cut < 0) return undefined;
+  return { username: decoded.slice(0, cut), password: decoded.slice(cut + 1) };
+}
+
+/**
+ * Decide how (and whether) a wallet entry can authenticate a git remote.
+ *
+ * Throws instead of returning `none` when an entry *was* named but cannot be used: a non-http
+ * remote, or an entry that only produced a query parameter. Cloning anonymously in that case is
+ * what used to surface as a bare `Authentication failed` with no hint that the wallet was ignored.
+ */
+export function planGitAuth(url: string, auth?: MirrorAuth): GitAuthPlan {
+  if (!auth) return { mode: 'none', headers: {}, redact: [] };
+  const where = auth.label ? `Safe Wallet entry "${auth.label}"` : 'the Safe Wallet entry';
+
+  const scheme = gitRemoteScheme(url);
+
+  if (auth.ssh) {
+    if (scheme !== 'ssh') {
+      throw new Error(
+        `${where} holds an ssh key, which only an ssh:// or git@host: remote can use — pick an ` +
+          'HTTP credential entry for this URL, or mirror the repository over ssh',
+      );
+    }
+    if (!auth.ssh.privateKey.trim()) throw new Error(`${where} holds an empty private key`);
+    return { mode: 'ssh', ssh: auth.ssh, headers: {}, redact: sshRedactions(auth.ssh) };
+  }
+
+  if (scheme !== 'http') {
+    throw new Error(
+      `${where} cannot authenticate this git remote: a wallet entry holds HTTP credentials, so use ` +
+        'an https:// URL — or pick an SSH key entry, or clear the Safe Wallet selection and let ' +
+        'ssh-agent do it',
+    );
+  }
+
+  const headers: Record<string, string> = {};
+  for (const [name, value] of Object.entries(auth.headers ?? {})) {
+    const key = name.trim();
+    if (!key || /[\r\n]/.test(key) || /[\r\n]/.test(value)) {
+      throw new Error(`${where} produced an unusable HTTP header`);
+    }
+    headers[key] = value.trim();
+  }
+  if (auth.token) headers.authorization = `Bearer ${auth.token}`;
+
+  if (Object.keys(headers).length === 0) {
+    const inQuery = Object.keys(auth.query ?? {}).length > 0;
+    throw new Error(
+      `${where} provides no HTTP credential a git clone can send` +
+        (inQuery ? ' (its API key is a query parameter, which git cannot attach)' : ''),
+    );
+  }
+
+  const redact = new Set<string>();
+  for (const value of Object.values(headers)) {
+    redact.add(value).add(value.replace(/^\S+\s+/, ''));
+    const basic = parseBasic(value);
+    if (basic) redact.add(basic.password).add(basic.username);
+  }
+
+  // A single named Basic credential becomes an askpass answer; anything else goes verbatim.
+  const names = Object.keys(headers);
+  const basic =
+    names.length === 1 && /^authorization$/i.test(names[0]) ? parseBasic(headers[names[0]]) : undefined;
+  if (basic?.username) {
+    return { mode: 'askpass', username: basic.username, password: basic.password, headers: {}, redact: [...redact] };
+  }
+  return { mode: 'extraheader', headers, redact: [...redact] };
+}
+
+/**
+ * Environment for the `git` child: credential reset, askpass answers, or `http.extraHeader`.
+ *
+ * The values travel as `GIT_CONFIG_*` environment variables rather than `-c` arguments, so the
+ * secret never shows up in the process list. The system helper is cleared first: Git Credential
+ * Manager is on by default on Windows and answers before any higher-precedence helper, which would
+ * hand the clone a stale credential for the same host.
+ */
+export function gitAuthEnv(plan: GitAuthPlan, askpass?: string, keyFile?: string): Record<string, string> {
+  if (plan.mode === 'ssh') {
+    const sshEnv: Record<string, string> = {};
+    if (keyFile) sshEnv.GIT_SSH_COMMAND = gitSshCommand(keyFile, { batch: !plan.ssh?.passphrase });
+    if (askpass && plan.ssh?.passphrase) {
+      sshEnv.SSH_ASKPASS = askpass;
+      // ssh only consults askpass with a terminal attached, which a sync does not have.
+      sshEnv.SSH_ASKPASS_REQUIRE = 'force';
+      sshEnv[SSH_PASS_ENV] = plan.ssh.passphrase;
+    }
+    return sshEnv;
+  }
+
+  const config: [string, string][] = [];
+  if (plan.mode !== 'none') config.push(['credential.helper', '']);
+  if (plan.mode === 'extraheader') {
+    for (const [name, value] of Object.entries(plan.headers)) {
+      config.push(['http.extraHeader', `${name}: ${value}`]);
+    }
+  }
+
+  const env: Record<string, string> = {};
+  config.forEach(([key, value], index) => {
+    env[`GIT_CONFIG_KEY_${index}`] = key;
+    env[`GIT_CONFIG_VALUE_${index}`] = value;
+  });
+  if (config.length) env.GIT_CONFIG_COUNT = String(config.length);
+
+  if (plan.mode === 'askpass' && askpass) {
+    env.GIT_ASKPASS = askpass;
+    // Without this git only consults the helper when it has a terminal, and a sync has none.
+    env.GIT_ASKPASS_REQUIRE = 'force';
+    env[GIT_USER_ENV] = plan.username ?? '';
+    env[GIT_PASS_ENV] = plan.password ?? '';
+  }
+  return env;
+}
+
+/**
+ * The `ssh` command git should run for one clone.
+ *
+ * `IdentitiesOnly=yes` keeps ssh-agent keys out of the attempt, so the wallet key is the one that
+ * answers; `PreferredAuthentications=publickey` stops ssh falling back to a password prompt nobody
+ * can answer. `BatchMode=yes` — used when no passphrase is stored — turns any remaining prompt
+ * (a host key to confirm, say) into an immediate failure instead of a sync that hangs.
+ */
+export function gitSshCommand(keyFile: string, options: { batch: boolean }): string {
+  const key = keyFile.replace(/\\/g, '/').replace(/"/g, '');
+  const parts = ['ssh', `-i "${key}"`, '-o IdentitiesOnly=yes', '-o PreferredAuthentications=publickey'];
+  if (options.batch) parts.push('-o BatchMode=yes');
+  return parts.join(' ');
+}
+
+/**
+ * Materialise a private key for one clone, readable only by the current user.
+ *
+ * The mode is set when the file is opened, so there is no window in which the key sits there
+ * world-readable. OpenSSH refuses a PEM without a trailing newline, and a pasted key often
+ * arrives without one.
+ */
+export async function writePrivateKey(dir: string, privateKey: string): Promise<string> {
+  const file = join(dir, 'id_key');
+  const text = privateKey.endsWith('\n') ? privateKey : `${privateKey}\n`;
+  await writeFile(file, text, { encoding: 'utf8', mode: 0o600 });
+  await chmod(file, 0o600).catch(() => undefined);
+  return file;
+}
+
+/**
+ * Write the askpass helper that answers git's prompts.
+ *
+ * The script holds no secret: it prints the environment variables the clone passes, so a stale
+ * copy left in a temp folder leaks nothing. Windows gets a batch file (no `node` dependency — the
+ * service may be running inside Electron, where `process.execPath` is not a plain node).
+ * Delayed expansion is used on Windows, so a password containing `!` is the one shape it cannot
+ * answer — cmd would eat the `!` before `echo` sees it.
+ */
+export async function writeAskpass(dir: string): Promise<string> {
+  const windows = process.platform === 'win32';
+  const file = join(dir, windows ? 'askpass.cmd' : 'askpass.sh');
+  const body = windows
+    ? [
+        '@echo off',
+        'setlocal enabledelayedexpansion',
+        'echo %~1| findstr /i /b /c:"username" >nul',
+        // Delayed expansion is what keeps a `&` or `|` in a password from being parsed as
+        // a command separator; `set /p <nul` would be safer still but exits 1, which git reads
+        // as "no answer".
+        `if errorlevel 1 (echo !${GIT_PASS_ENV}!) else (echo !${GIT_USER_ENV}!)`,
+        '',
+      ].join('\r\n')
+    : [
+        '#!/bin/sh',
+        'case "$1" in',
+        `  [Uu]sername*) printf '%s' "$${GIT_USER_ENV}" ;;`,
+        `  *) printf '%s' "$${GIT_PASS_ENV}" ;;`,
+        'esac',
+        '',
+      ].join('\n');
+  await writeFile(file, body, 'utf8');
+  if (!windows) await chmod(file, 0o700);
+  return file;
+}
+
+/**
+ * Askpass for ssh itself: it answers the key passphrase and refuses everything else.
+ *
+ * ssh asks the same helper about a host key it has never seen and about a password it would
+ * otherwise prompt for; answering "no" keeps a clone from trusting an unknown host on its own or
+ * falling back to a credential nobody stored.
+ */
+export async function writeSshAskpass(dir: string): Promise<string> {
+  const windows = process.platform === 'win32';
+  const file = join(dir, windows ? 'ssh-askpass.cmd' : 'ssh-askpass.sh');
+  const body = windows
+    ? [
+        '@echo off',
+        'setlocal enabledelayedexpansion',
+        'echo %~1| findstr /i /c:"passphrase" >nul',
+        'if errorlevel 1 goto refuse',
+        `echo !${SSH_PASS_ENV}!`,
+        'exit /b 0',
+        ':refuse',
+        'echo no',
+        '',
+      ].join('\r\n')
+    : [
+        '#!/bin/sh',
+        'case "$1" in',
+        `  *assphrase*) printf '%s' "$${SSH_PASS_ENV}" ;;`,
+        "  *) printf '%s' no ;;",
+        'esac',
+        '',
+      ].join('\n');
+  await writeFile(file, body, 'utf8');
+  if (!windows) await chmod(file, 0o700);
+  return file;
+}
+
+/** The passphrase and the key body must never come back in an error message. */
+function sshRedactions(ssh: { privateKey: string; passphrase?: string }): string[] {
+  const out: string[] = [];
+  if (ssh.passphrase) out.push(ssh.passphrase);
+  for (const line of ssh.privateKey.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed.length >= 16 && !trimmed.startsWith('-----')) out.push(trimmed);
+  }
+  return out;
+}
+
+/** Keep a credential out of a message the user (or a screenshot) can see. */
+export function redactSecrets(text: string, secrets: string[]): string {
+  let out = text.replace(/(\/\/)[^/@\s:]+:[^/@\s]*@/g, '$1***@');
+  for (const secret of secrets) {
+    // A one-character user name would redact half the message; only real secrets are worth it.
+    if (secret.length >= 4) out = out.split(secret).join('***');
+  }
+  return out;
+}
+
+/**
+ * A shallow clone, then `.git` is dropped: the mirror is a snapshot, not a working copy.
+ * A wallet-backed credential reaches the clone as askpass answers or `http.extraHeader`.
+ */
 async function mirrorGit(request: MirrorRequest & { dest: string; source: KnowledgeRemoteSource }): Promise<void> {
+  const plan = planGitAuth(request.source.url, request.auth);
   const args = ['clone', '--depth', '1', '--quiet'];
   if (request.source.ref) args.push('--branch', request.source.ref);
   args.push('--', request.source.url, request.dest);
-  const result = await runGit(request.gitCommand ?? 'git', args, GIT_TIMEOUT_MS);
-  if (result.code !== 0) {
-    const detail = result.stderr.trim().split('\n').filter(Boolean).slice(-3).join(' ');
-    throw new Error(detail || `git clone failed with exit code ${result.code}`);
+
+  // The helper script and the key file exist only for the length of the clone.
+  const scratch =
+    plan.mode === 'askpass' || plan.mode === 'ssh'
+      ? await mkdtemp(join(tmpdir(), 'beecode-git-'))
+      : undefined;
+  try {
+    let askpass: string | undefined;
+    let keyFile: string | undefined;
+    if (scratch && plan.mode === 'askpass') askpass = await writeAskpass(scratch);
+    if (scratch && plan.mode === 'ssh' && plan.ssh) {
+      keyFile = await writePrivateKey(scratch, plan.ssh.privateKey);
+      if (plan.ssh.passphrase) askpass = await writeSshAskpass(scratch);
+    }
+    const result = await runGit(
+      request.gitCommand ?? 'git',
+      args,
+      GIT_TIMEOUT_MS,
+      gitAuthEnv(plan, askpass, keyFile),
+    );
+    if (result.code !== 0) {
+      const detail = result.stderr.trim().split('\n').filter(Boolean).slice(-3).join(' ');
+      const safe = redactSecrets(detail, plan.redact);
+      const hint =
+        plan.mode === 'ssh' && /host key/i.test(detail)
+          ? ' — connect to the host once with ssh to trust its key'
+          : '';
+      throw new Error(`${safe || `git clone failed with exit code ${result.code}`}${hint}`);
+    }
+  } finally {
+    if (scratch) await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
   }
   await rm(join(request.dest, '.git'), { recursive: true, force: true });
 }
@@ -459,11 +775,12 @@ function runGit(
   command: string,
   args: string[],
   timeoutMs: number,
+  extraEnv: Record<string, string> = {},
 ): Promise<{ code: number | null; stderr: string; stdout: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       windowsHide: true,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...extraEnv },
     });
     let stdout = '';
     let stderr = '';

@@ -85,6 +85,25 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **A Safe Wallet entry now signs in to a private `git` knowledge source.** Picking one for a
+  `git` source resolved the entry and then dropped it: the clone ran anonymously and failed
+  with git's bare `Authentication failed`, so a private repository could only be mirrored by
+  embedding a token in the URL — plain text in `config.json`, and echoed back into the UI
+  whenever the clone failed. A `basic` entry is now answered through a `GIT_ASKPASS` helper
+  (a temp script that prints environment variables, so no secret is written to disk and
+  nothing reaches the command line) and an API-key, JWT or two-step entry is sent as
+  `http.extraHeader`; both travel as `GIT_CONFIG_*` variables. The system credential helper is
+  cleared for the clone, because Git Credential Manager answers first otherwise and would hand
+  git a stale credential for the same host. An entry that cannot work — a wallet credential on
+  an `ssh://` remote, or a key that only lives in the query string — is now refused with an
+  explanation, and credentials are scrubbed from the error that surfaces. The legacy
+  user/password pair, which git never read, is hidden for git sources. A wallet entry may also
+  be an **SSH key**: it covers `ssh://` and `git@host:` remotes, where no HTTP credential can
+  reach. The key is written to a temp file created mode 600 for one clone and deleted afterwards,
+  `ssh` is pinned to that identity (`IdentitiesOnly=yes`), a stored passphrase is answered by an
+  askpass helper that refuses a host key it cannot verify, and an entry that was named but cannot
+  sign in is refused with an explanation instead of falling back to an anonymous clone.
+
 - **The prompt hint no longer runs across the attach and send buttons.** The placeholder
   carries the send and return keys, and in a narrow chat column it wrapped onto a second
   line that the one-line input painted over the strip the floating tools sit in. The input
