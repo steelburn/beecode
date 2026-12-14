@@ -21,6 +21,19 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   when it was truncated, so an incomplete memory can no longer pass for the whole of it. The
   existing JSON map is migrated on first read and stays reachable behind `memory.legacy`.
 
+- **Notes can be deleted, every scope has a ceiling, and a note write is a real mutation.**
+  A first pass of the note store left three holes: the agent could only ever add notes
+  (a scope that filled up had no way back), `maxNotes` and `indexBudget` were documented
+  but read by nothing, and `memory_write` was marked non-mutating, so a plan-mode session
+  could write standing context the user never saw and never got an audit line.
+  `memory_delete` removes a note by key, the cap is counted from disk before a write and
+  the refusal names the tool that frees a slot, `indexBudget` sizes the two prompt blocks
+  together (and an agent block squeezed out of that budget is named rather than dropped in
+  silence), `memory_write` now refuses in plan mode and a user-scope write asks for
+  approval because every workspace reads it, and both writes and deletes land in the audit
+  log. The Memory panel also lists `[[key]]` references that point at a note which does
+  not exist.
+
 - **MCP servers and skills can be added straight from the chat.** Installing one meant
   leaving the conversation for Settings → MCP & Skills and filling in a wizard, so asking the
   agent for a tool it did not have yet ended in a manual detour. Two mutating agent tools now

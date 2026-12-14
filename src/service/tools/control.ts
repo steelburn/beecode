@@ -1,9 +1,10 @@
 import type { ToolDefinition } from '../../shared/tools';
 import { NoteStore } from '../notestore/store';
 import type { NoteOptions } from '../notestore/store';
-import { CATEGORIES } from '../notestore/validate';
+import { CATEGORIES, normalizeKey } from '../notestore/validate';
 import type { NoteCategory, NoteScope } from '../notestore/validate';
 import type { GoalStore, MemoryStore, TodoStore, TodoStatus } from '../stores';
+import type { AuditLog } from '../audit';
 import { errorResult, jsonResult, num, str } from './registry';
 
 interface ControlToolDeps {
@@ -16,6 +17,8 @@ interface ControlToolDeps {
   noteOptions: () => NoteOptions;
   /** True while `memory.legacy` keeps the old JSON map as the substrate. */
   memoryLegacy: () => boolean;
+  /** The durable "what did the agent do" trail — a note write or delete lands here. */
+  audit: AuditLog;
   /**
    * Whether the goal/to-do surface is on. When the user disables the feature the
    * tools disappear from the schema entirely, so the model cannot plan into a UI
@@ -25,7 +28,7 @@ interface ControlToolDeps {
 }
 
 export function controlTools(deps: ControlToolDeps): ToolDefinition[] {
-  const { goals, todos, memory, notes, noteOptions, memoryLegacy } = deps;
+  const { goals, todos, memory, notes, noteOptions, memoryLegacy, audit } = deps;
 
   const planningTools: ToolDefinition[] = deps.goalTodoEnabled
     ? [
@@ -147,7 +150,26 @@ export function controlTools(deps: ControlToolDeps): ToolDefinition[] {
       name: 'memory_write',
       description:
         'Save a durable note (app quirks, selectors that worked, user preferences). The note is a markdown file the user can read in the Memory panel and survives across sessions.',
-      mutating: false,
+      // A write is a mutation, so plan mode must refuse it (§14.1). It still runs without
+      // an approval card in act mode: a note is bounded, reviewable in the Memory panel
+      // and reversible with memory_delete — except a user-scope note, which every
+      // workspace will read.
+      mutating: true,
+      preview(args) {
+        const key = str(args, 'key') ?? '';
+        if (scopeArg(args) === 'user') {
+          return {
+            requiresApproval: true,
+            summary: `Write the user-scope note "${key}"`,
+            reason: 'a user note applies to every workspace, not just this one',
+          };
+        }
+        return {
+          requiresApproval: false,
+          summary: `Write the workspace note "${key}"`,
+          reason: 'a workspace note, readable and removable in the Memory panel',
+        };
+      },
       group: 'control',
       inputSchema: {
         type: 'object',
@@ -212,6 +234,13 @@ export function controlTools(deps: ControlToolDeps): ToolDefinition[] {
           const warnings = (listArg(args, 'supersedes') ?? [])
             .filter((other) => !listing.notes.some((note) => note.key === other))
             .map((other) => `supersedes unknown key "${other}"`);
+          audit.record({
+            sessionId: ctx.sessionId,
+            tool: 'memory_write',
+            action: 'memory-write',
+            target: record.meta.path,
+            outcome: 'allowed',
+          });
           return jsonResult({ ok: true, key: record.meta.key, path: record.meta.path, warnings });
         } catch (err) {
           return errorResult(err instanceof Error ? err.message : String(err));
@@ -331,6 +360,55 @@ export function controlTools(deps: ControlToolDeps): ToolDefinition[] {
           shadowed: listing.shadowed,
           dangling: listing.dangling,
         });
+      },
+    },
+    {
+      name: 'memory_delete',
+      description:
+        'Delete a memory note by key, so a stale or wrong note stops being recalled. The file is removed from the notes folder; tell the user which key you deleted.',
+      // Destructive and with no undo, and there is nothing to show in a preview: the
+      // default approval card is the whole safety net (§14.1).
+      mutating: true,
+      group: 'control',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          key: { type: 'string', description: 'The note key to delete.' },
+          scope: {
+            type: 'string',
+            enum: ['workspace', 'user'],
+            description: 'Optional scope; both scopes are searched when omitted.',
+          },
+        },
+        required: ['key'],
+        additionalProperties: false,
+      },
+      async handler(args, ctx) {
+        const key = normalizeKey(str(args, 'key') ?? '');
+        if (!key) return errorResult('key is required');
+        if (memoryLegacy()) {
+          return errorResult('memory_delete needs the notes store; memory.legacy leaves the old map read-only');
+        }
+        const scope = scopeArg(args);
+        const removed = await notes.remove(ctx.cwd, key, {
+          ...noteOptions(),
+          ...(scope ? { scope } : {}),
+        });
+        if (!removed) {
+          return jsonResult({
+            removed: false,
+            key,
+            hint: 'no note had that key — memory_list shows what exists',
+          });
+        }
+        audit.record({
+          sessionId: ctx.sessionId,
+          tool: 'memory_delete',
+          action: 'memory-delete',
+          target: key,
+          outcome: 'allowed',
+        });
+        return jsonResult({ removed: true, key });
       },
     },
     {

@@ -105,6 +105,7 @@ export function buildToolRegistry(deps: ToolDeps, options: { allowDelegation: bo
     ...fileTools({ policy: deps.policy, audit: deps.audit }),
     ...shellTools({ policy: deps.policy, audit: deps.audit }),
     ...controlTools({
+      audit: deps.audit,
       goals: deps.goals,
       todos: deps.todos,
       memory: deps.memory,

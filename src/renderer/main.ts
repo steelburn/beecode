@@ -3055,7 +3055,7 @@ function renderPanels(): void {
       state.memory = await api.invoke('memory.list', {});
     } catch (error) {
       setHint(`Could not read memory: ${(error as Error).message}`, 'error');
-      state.memory = { store: 'notes', folder: '', notes: [], skipped: [], shadowed: [] };
+      state.memory = { store: 'notes', folder: '', notes: [], skipped: [], dangling: [], shadowed: [] };
     } finally {
       memoryReading = false;
     }

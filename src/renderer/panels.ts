@@ -359,6 +359,18 @@ export function renderMemory(
       }),
     );
   }
+  if (listing.dangling.length) {
+    const named = listing.dangling.slice(0, 3).join(', ');
+    const more = listing.dangling.length > 3 ? ', …' : '';
+    card.append(
+      h('p', {
+        class: 'sub memory-warn',
+        text:
+          `${listing.dangling.length} [[link]](s) point at a note that does not exist ` +
+          `(${named}${more}) — the agent can follow neither end of that reference.`,
+      }),
+    );
+  }
 
   host.append(card);
 

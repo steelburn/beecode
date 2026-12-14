@@ -12,8 +12,10 @@ What has landed, and what has not:
 | `describe()` — the two budgeted blocks with the `… N more` and skipped lines (§4.3) | done |
 | legacy JSON migration, one-way, never overwrites (§12) | done — `migrateLegacy` |
 | `memory.list` / `memory.reveal` RPC + the read-only Memory panel table (§8) | done |
-| `memory_list` / `memory_search` / `memory_write` / `memory_read` tools (§7, phase 1) | done — `tools/control.ts` over `NoteStore.search()`; the legacy map is reachable only behind `memory.legacy` |
-| `supersedes`, `expires` back-writes, ref attachment, `index.md` (§6, phase 2) | **not yet** |
+| `memory_list` / `memory_search` / `memory_write` / `memory_read` / `memory_delete` tools (§7, phase 1) | done — `tools/control.ts` over `NoteStore.search()`; the legacy map is reachable only behind `memory.legacy` |
+| `maxNotes` cap per scope (§5.4) and `indexBudget` (§4.3) | done — the cap is counted from disk before the write; the budget sizes both prompt blocks |
+| dangling `[[key]]` refs shown in the Memory panel (§8) | done — `MemoryListing.dangling` |
+| `supersedes`, `expires` back-writes, ref attachment, `index.md` (§6, phase 2) | **not yet** — the fields parse and are honoured, but nothing back-writes them and no attached block is emitted |
 | skill / knowledge-folder indexing on the same scanner (phase 3) | **not yet** |
 
 The feature flag is `config.memory` (`shared/protocol.ts` `MemoryConfig`): `legacy: true`
@@ -490,11 +492,16 @@ takes down the session, so the contract is "always returns a string, possibly em
 }
 ```
 
-Absent block = defaults. Phase 0 reads `enabled`, `inRepo` and `legacy`: `commit`,
-`maxNotes`, `indexBudget`, `autoAttach` and `writeIndexFile` are reserved — `describe()` still
-uses the fixed 1000/400 budgets of §4.3 until the reflection tools land in phase 1. `enabled: false` removes the tools from the schema and the blocks
-from the prompt — the same pattern as the goals/todos tool gating, rather than tools that
-fail at call time.
+Absent block = defaults. What reads what today:
+
+| Key | Read by |
+| --- | --- |
+| `enabled` | removes the tools from the schema and the blocks from the prompt — the same pattern as the goals/todos gating, rather than tools that fail at call time |
+| `inRepo` | `NoteStore.roots` — workspace notes under `<cwd>/.beecode/memory/notes` |
+| `legacy` | keeps the old JSON map as the substrate for reads and writes |
+| `maxNotes` | `NoteStore.write` — counted from disk before the write, the refusal names `memory_delete` |
+| `indexBudget` | `NoteStore.describe` — the two blocks share it, in the 1000/400 split of §4.3 |
+| `commit`, `autoAttach`, `writeIndexFile` | **nothing yet** — declared, documented, phase 2 |
 
 ---
 
@@ -596,18 +603,23 @@ Two consequences decide this design:
    without a card even on a `mutating: true` tool (`slates.ts:226`, asserted at
    `slates.test.ts:167-168`). So `mutating: true` + no-card preview = "plan mode refuses,
    act mode writes silently" — exactly what a note write needs.
-2. **Today's `mutating: false` on `memory_write` is wrong in a specific way.** A plan-mode
+2. **A `mutating: false` on `memory_write` is wrong in a specific way.** A plan-mode
    session may write notes, gets no approval card, and is not audited. A planning agent can
    therefore accrue standing context the user never saw — the defect this appendix settles.
+   Both memory mutators now carry `mutating: true` and the preview below.
 
 ### 14.1 Settled flags
 
 | Tool | `mutating` | `preview` | Rationale |
 | --- | --- | --- | --- |
 | `memory_read`, `memory_search`, `memory_list` | `false` | — | read-only; **must** stay usable in plan mode |
-| `memory_write`, `memory_link` | `true` | `{ requiresApproval: false, reason: 'note is bounded, reviewable, reversible via memory_delete' }` | plan mode must not write; act mode must not nag |
-| `memory_write` with `scope: 'user'` | `true` | `{ requiresApproval: true }` | cross-repo blast radius |
-| `memory_delete` | `true` | **none** | falls through to the default card (`AgentLoop.ts:423`); destructive, no undo |
+| `memory_write` | `true` | `{ requiresApproval: false }` | plan mode must not write; act mode must not nag |
+| `memory_write` with `scope: 'user'` | `true` | `{ requiresApproval: true }` | every workspace reads a user note |
+| `memory_delete` | `true` | **none** | falls through to the default card; destructive, no undo |
+| `memory_link` | — | — | **no tool yet** |
+
+`memory_write` and `memory_delete` are wired as above and record `memory-write` /
+`memory-delete` in the audit log.
 
 Handlers additionally call
 `audit.record({ action: 'memory-write' | 'memory-delete' | 'memory-link', target: <note path>, outcome: 'allowed' })`

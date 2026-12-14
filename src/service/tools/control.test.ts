@@ -3,13 +3,15 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { AuditLog } from '../audit';
 import { NoteStore } from '../notestore/store';
+import type { NoteOptions } from '../notestore/store';
 import { GoalStore, MemoryStore, TodoStore } from '../stores';
 import { controlTools } from './control';
 import type { ToolContext } from '../../shared/tools';
 
 /**
- * The memory surface the agent actually calls: four tools over NoteStore, with the legacy
+ * The memory surface the agent actually calls: five tools over NoteStore, with the legacy
  * JSON map reachable only when memory.legacy is on.
  */
 
@@ -34,13 +36,18 @@ function sandbox(): { home: string; cwd: string; done(): void } {
 
 type Handler = (args: Record<string, unknown>) => Promise<unknown>;
 
-function tools(cwd: string, legacy = false): Record<string, Handler> {
+function tools(
+  cwd: string,
+  legacy = false,
+  noteOptions: NoteOptions = { inRepo: false },
+): Record<string, Handler> {
   const list = controlTools({
     goals: new GoalStore(),
     todos: new TodoStore(),
     memory: new MemoryStore(),
     notes: new NoteStore(),
-    noteOptions: () => ({ inRepo: false }),
+    noteOptions: () => noteOptions,
+    audit: new AuditLog(join(tmpdir(), 'memory-tools-audit.jsonl')),
     memoryLegacy: () => legacy,
     goalTodoEnabled: false,
   });
@@ -164,6 +171,46 @@ test('memory tools: legacy mode still reads and writes the old JSON map', async 
     assert.equal((found.results as Array<{ key: string }>)[0].key, 'legacy-key');
     const listed = payload(await api.memory_list({}));
     assert.equal((listed.notes as Array<{ key: string }>)[0].key, 'legacy-key');
+  } finally {
+    box.done();
+  }
+});
+
+test('memory tools: memory_delete removes the note and says so when there was none', async () => {
+  const box = sandbox();
+  try {
+    const api = tools(box.cwd);
+    await api.memory_write({ key: 'temporary', value: 'only true today' });
+    assert.equal(payload(await api.memory_list({})).total, 1);
+
+    const removed = payload(await api.memory_delete({ key: 'temporary' }));
+    assert.equal(removed.removed, true);
+    assert.equal(removed.key, 'temporary');
+    assert.equal(payload(await api.memory_list({})).total, 0);
+
+    const missing = payload(await api.memory_delete({ key: 'never-existed' }));
+    assert.equal(missing.removed, false);
+    assert.match(String(missing.hint), /memory_list/);
+
+    const legacy = tools(box.cwd, true);
+    assert.match(String(payload(await legacy.memory_delete({ key: 'temporary' })).error), /memory\.legacy/);
+  } finally {
+    box.done();
+  }
+});
+
+test('memory tools: a full scope refuses a new key and the error names the way out', async () => {
+  const box = sandbox();
+  try {
+    const api = tools(box.cwd, false, { inRepo: false, maxNotes: { workspace: 1, user: 10 } });
+    await api.memory_write({ key: 'first', value: 'one' });
+    const full = payload(await api.memory_write({ key: 'second', value: 'two' }));
+    assert.match(String(full.error), /the workspace memory scope is full \(1 notes\)/);
+    assert.match(String(full.error), /memory_delete/);
+    assert.equal(payload(await api.memory_list({})).total, 1);
+
+    await api.memory_delete({ key: 'first' });
+    assert.equal(payload(await api.memory_write({ key: 'second', value: 'two' })).ok, true);
   } finally {
     box.done();
   }

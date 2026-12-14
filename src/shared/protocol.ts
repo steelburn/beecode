@@ -335,7 +335,10 @@ export interface AuditEntry {
     | 'subagent'
     | 'browser'
     | 'plugin'
-    | 'slate-live';
+    | 'slate-live'
+    | 'memory-write'
+    | 'memory-delete'
+    | 'memory-link';
   app?: string;
   target?: string;
   outcome: 'allowed' | 'denied' | 'approved' | 'denied-by-user' | 'cancelled' | 'failed';
@@ -645,6 +648,9 @@ export interface MemoryListing {
   notes: MemoryNoteInfo[];
   /** Files the store could not index, with the reason. */
   skipped: Array<{ path: string; reason: string }>;
+  /** `[[key]]` links in a note that point at a key no note has — memory the user
+   *  believes is connected but is not. */
+  dangling: string[];
   /** Notes hidden because a workspace note shadows the same key in user scope. */
   shadowed: string[];
 }

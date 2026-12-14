@@ -86,6 +86,7 @@ import { AgentLoop } from './session/AgentLoop';
 import { SessionManager } from './session/SessionManager';
 import { SessionStore } from './session/persistence';
 import { NoteStore } from './notestore/store';
+import type { NoteOptions } from './notestore/store';
 import { GoalStore, MemoryStore, TodoStore } from './stores';
 import { AGENT_PRESETS, normalizeCliAgents } from './subagents/adapters';
 import { SubagentRunner } from './subagents/runner';
@@ -139,6 +140,8 @@ export class BeeCodeService {
   private memory = new MemoryStore();
   /** Markdown notes — the substrate memory migrates onto (docs/notestore.md). */
   private notes = new NoteStore();
+  /** Working directories whose legacy JSON map this session already migrated (§12). */
+  private migratedMemory = new Set<string>();
   /** Disk-backed transcript history: one JSON document per session. */
   private sessionStore!: SessionStore;
   private registry!: ToolRegistry;
@@ -1969,8 +1972,25 @@ export class BeeCodeService {
     return cwd || this.config.agent.workingDir;
   }
 
-  private memoryOptions(): { inRepo: boolean } {
-    return { inRepo: this.config.memory?.inRepo ?? false };
+  private memoryOptions(): NoteOptions {
+    const config = this.config.memory;
+    return {
+      inRepo: config?.inRepo ?? false,
+      ...(config?.maxNotes ? { maxNotes: config.maxNotes } : {}),
+      ...(config?.indexBudget ? { indexBudget: config.indexBudget } : {}),
+    };
+  }
+
+  /**
+   * Migrate the legacy map once per working directory per session. `describe()` runs on
+   * every turn, so re-statting the old JSON each time would be a file read per turn for a
+   * migration that is a no-op after the first.
+   */
+  private async migrateMemoryOnce(cwd: string, options: NoteOptions): Promise<void> {
+    const memo = `${options.inRepo ? 'repo' : 'home'}:${cwd.toLowerCase()}`;
+    if (this.migratedMemory.has(memo)) return;
+    this.migratedMemory.add(memo);
+    await this.notes.migrateLegacy(cwd, options).catch(() => ({ migrated: 0 }));
   }
 
   /**
@@ -1982,7 +2002,7 @@ export class BeeCodeService {
     if (config && config.enabled === false) return '';
     if (config?.legacy) return this.memory.describe(cwd);
     const options = this.memoryOptions();
-    await this.notes.migrateLegacy(cwd, options).catch(() => ({ migrated: 0 }));
+    await this.migrateMemoryOnce(cwd, options);
     return this.notes.describe(cwd, options).catch(() => '');
   }
 
@@ -2010,16 +2030,18 @@ export class BeeCodeService {
           path: basename(folder),
         })),
         skipped: [],
+        dangling: [],
         shadowed: [],
       };
     }
-    await this.notes.migrateLegacy(cwd, options).catch(() => ({ migrated: 0 }));
+    await this.migrateMemoryOnce(cwd, options);
     const listing = await this.notes.list(cwd, options);
     return {
       store: 'notes',
       folder: await this.notes.folder(cwd, options),
       notes: listing.notes,
       skipped: listing.skipped,
+      dangling: listing.dangling,
       shadowed: listing.shadowed,
     };
   }

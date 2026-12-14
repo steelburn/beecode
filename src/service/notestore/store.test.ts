@@ -329,3 +329,95 @@ test('search: limit is clamped, and ties break deterministically on key', async 
     box.done();
   }
 });
+
+test('write: a scope at its cap refuses a new key but still updates an existing one', async () => {
+  const box = sandbox();
+  try {
+    const store = new NoteStore();
+    const options = { maxNotes: { workspace: 2, user: 100 } };
+    await store.write(box.cwd, { key: 'one', category: 'context', body: 'a' }, options);
+    await store.write(box.cwd, { key: 'two', category: 'context', body: 'b' }, options);
+    await assert.rejects(
+      () => store.write(box.cwd, { key: 'three', category: 'context', body: 'c' }, options),
+      /the workspace memory scope is full \(2 notes\)/,
+    );
+    // The cap bounds how many notes there are, not whether an existing one can be fixed.
+    await store.write(box.cwd, { key: 'one', category: 'context', body: 'a, corrected' }, options);
+    assert.equal((await store.read(box.cwd, 'one'))?.body.trim(), 'a, corrected');
+    // Removing one frees the slot again.
+    await store.remove(box.cwd, 'two', options);
+    await store.write(box.cwd, { key: 'three', category: 'context', body: 'c' }, options);
+    assert.deepEqual(
+      (await store.list(box.cwd, options)).notes.map((note) => note.key).sort(),
+      ['one', 'three'],
+    );
+  } finally {
+    box.done();
+  }
+});
+
+test('remove: deleting a note takes the file off disk and out of every listing', async () => {
+  const box = sandbox();
+  try {
+    const store = new NoteStore();
+    await store.write(box.cwd, { key: 'stale', category: 'context', body: 'no longer true' });
+    assert.equal(await store.remove(box.cwd, 'stale'), true);
+    assert.equal((await store.list(box.cwd)).notes.length, 0);
+    assert.equal(await store.read(box.cwd, 'stale'), undefined);
+    const folder = await store.folder(box.cwd);
+    assert.ok(readdirSync(folder).includes('stale.md') === false, 'the file left the notes folder');
+    // Absence is not an error — a second delete just reports that nothing was there.
+    assert.equal(await store.remove(box.cwd, 'stale'), false);
+  } finally {
+    box.done();
+  }
+});
+
+test('describe: indexBudget caps the two blocks together and says what did not fit', async () => {
+  const box = sandbox();
+  try {
+    const store = new NoteStore();
+    for (let i = 0; i < 8; i++) {
+      await store.write(box.cwd, {
+        key: `user-note-${i}`,
+        category: 'context',
+        trust: 'user',
+        summary: `a user note about topic ${i}`,
+        body: `body ${i}`,
+      });
+      await store.write(box.cwd, {
+        key: `agent-note-${i}`,
+        category: 'context',
+        trust: 'agent',
+        summary: `an agent note about topic ${i}`,
+        body: `body ${i}`,
+      });
+    }
+    const roomy = await store.describe(box.cwd);
+    const tight = await store.describe(box.cwd, { indexBudget: 260 });
+    assert.ok(tight.length < roomy.length, 'a smaller budget yields a smaller block');
+    assert.match(tight, /more — memory_search/, 'the truncated user block still counts what it left out');
+    assert.match(tight, /AGENT NOTES/);
+    // Squeezed to almost nothing the agent block no longer fits what is left of the budget,
+    // and the notes it held are named rather than dropped in silence.
+    const tiny = await store.describe(box.cwd, { indexBudget: 120 });
+    assert.match(tiny, /AGENT NOTES: \d+ not shown/);
+  } finally {
+    box.done();
+  }
+});
+
+test('describe: a roomy indexBudget shows the agent block in full', async () => {
+  const box = sandbox();
+  try {
+    const store = new NoteStore();
+    await store.write(box.cwd, { key: 'pref', category: 'preference', trust: 'user', body: 'use tabs' });
+    await store.write(box.cwd, { key: 'quirk', category: 'context', trust: 'agent', body: 'ctrl+s works' });
+    const text = await store.describe(box.cwd, { indexBudget: 4000 });
+    assert.match(text, /AGENT NOTES/);
+    assert.match(text, /quirk/);
+    assert.doesNotMatch(text, /not shown/);
+  } finally {
+    box.done();
+  }
+});
