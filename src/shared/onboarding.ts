@@ -6,7 +6,7 @@
  * The sequence lives here as plain data so the renderer can paint it and the main process can
  * persist "this already happened" without either one owning the other's copy.
  */
-import type { AgentMode, ModelPreset } from './protocol';
+import type { AgentMode, ModelPreset, ProviderId } from './protocol';
 
 export type OnboardingStepId = 'welcome' | 'workspace' | 'model' | 'permissions' | 'ready';
 
@@ -78,6 +78,101 @@ export function modelReady(models: readonly ModelPreset[], defaultModelId: strin
   return chosen ? presetReady(chosen) : false;
 }
 
+/* ------------------------------------------------------------ pointing at a model */
+
+/**
+ * A kind of endpoint — never a model. Setup asks which family the user is pointing at and lets
+ * the endpoint say which model ids it serves: a list of samples here would be a guess that goes
+ * stale the week a provider ships a new one, and setup is exactly where a wrong guess is worst.
+ */
+export interface ProviderKind {
+  provider: ProviderId;
+  label: string;
+  /** The host has to be typed: no default is worth guessing for these. */
+  needsBaseUrl: boolean;
+  baseUrlHint: string;
+  /** The shape of a model id, as a stand-in — not a recommendation. */
+  modelHint: string;
+}
+
+export const PROVIDER_KINDS: readonly ProviderKind[] = [
+  { provider: 'anthropic', label: 'Anthropic', needsBaseUrl: false, baseUrlHint: '', modelHint: 'claude-sonnet-4-5' },
+  { provider: 'openai', label: 'OpenAI', needsBaseUrl: false, baseUrlHint: '', modelHint: 'gpt-4o' },
+  {
+    provider: 'azure-openai',
+    label: 'Azure OpenAI',
+    needsBaseUrl: true,
+    baseUrlHint: 'https://<resource>.openai.azure.com',
+    modelHint: 'deployment name',
+  },
+  {
+    provider: 'ollama',
+    label: 'Ollama (this machine)',
+    needsBaseUrl: true,
+    baseUrlHint: 'http://127.0.0.1:11434/v1',
+    modelHint: 'llama3.1',
+  },
+  {
+    provider: 'openai-compatible',
+    label: 'Any OpenAI-compatible endpoint',
+    needsBaseUrl: true,
+    baseUrlHint: 'https://api.example.com/v1',
+    modelHint: 'model id',
+  },
+];
+
+export function providerKind(provider: string): ProviderKind | undefined {
+  return PROVIDER_KINDS.find((kind) => kind.provider === provider);
+}
+
+/** What the user typed on the "provider and key" tab. */
+export interface ManualModelInput {
+  provider: ProviderId;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+}
+
+/**
+ * An endpoint on this machine answers without a token; anything reached over the network is
+ * assumed to want one, because a missing key is the failure that costs a round trip to find.
+ */
+export function isLocalEndpoint(baseUrl: string): boolean {
+  return /^(https?:\/\/)?(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|host\.docker\.internal)(:|\/|$)/i.test(
+    baseUrl.trim(),
+  );
+}
+
+/** Why the entered model cannot be used yet, or undefined when it can. */
+export function manualModelProblem(input: ManualModelInput): string | undefined {
+  const kind = providerKind(input.provider);
+  if (!kind) return 'Pick the provider this model belongs to.';
+  if (kind.needsBaseUrl && !input.baseUrl.trim()) return 'Enter the endpoint this provider answers on.';
+  if (!input.model.trim()) return 'Enter the model id — the name the provider expects.';
+  if (!input.apiKey.trim() && !isLocalEndpoint(input.baseUrl)) return 'Paste the key this endpoint wants.';
+  return undefined;
+}
+
+/**
+ * The preset a hand-configured model becomes. The key rides along as `apiKey` and is stripped
+ * into secrets.json on save, so it never reaches config.json.
+ */
+export function manualModelPreset(input: ManualModelInput): ModelPreset {
+  const kind = providerKind(input.provider);
+  const model = input.model.trim();
+  const preset: ModelPreset = {
+    id: 'manual',
+    label: kind ? kind.label : model,
+    provider: input.provider,
+    model,
+  };
+  const baseUrl = input.baseUrl.trim().replace(/\/+$/, '');
+  if (baseUrl) preset.baseUrl = baseUrl;
+  const apiKey = input.apiKey.trim();
+  if (apiKey) preset.apiKey = apiKey;
+  return preset;
+}
+
 /**
  * Why the user cannot leave this step yet, or undefined when they can. A sentence rather than
  * a boolean: the button stays disabled and says what is missing next to it.
@@ -87,7 +182,7 @@ export function blockingReason(step: OnboardingStepId, facts: OnboardingFacts): 
     return 'Pick a folder to continue — beeCode needs one place it is allowed to work.';
   }
   if (step === 'model' && !facts.modelReady) {
-    return 'Add a key for the chosen provider, or pick one that runs locally.';
+    return 'Sign in, or name a provider and paste its key — nothing can answer yet.';
   }
   return undefined;
 }

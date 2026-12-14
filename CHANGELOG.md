@@ -12,17 +12,27 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 - **A first-run wizard asks for the three decisions the app cannot make alone: the workspace,
   the model, and the mode sessions start in.** It opens once, on the first start that is not the
-  offline smoke gate, and walks five pages — welcome, folder, provider/key, permission mode, and
-  a summary that repeats the answers back. Each page writes through the path Settings already
-  uses (the folder picker, `config.set`, `session.setMode`), so a half-finished run leaves a
-  working app and a folder-less app is still stopped by the workspace gate rather than by the
-  wizard; skipping counts as done, so it does not nag on every launch, and Settings →
-  **Run setup again** re-opens the same pages prefilled. The flag is one JSON file the main
-  process owns, so a wiped renderer bundle cannot claim setup happened.
+  offline smoke gate, and walks five pages — welcome, folder, model (sign in, or a provider
+  and its key), permission mode, and a summary that repeats the answers back. Each page writes
+  through the path Settings already uses (the folder picker, `config.set`, `session.setMode`),
+  so a half-finished run leaves a working app and a folder-less app is still stopped by the
+  workspace gate rather than by the wizard; skipping counts as done, so it does not nag on
+  every launch, and Settings → **Run setup again** re-opens the same pages prefilled. The flag
+  is one JSON file the main process owns, so a wiped renderer bundle cannot claim setup ran.
 - **`npm run styles` guards the stylesheet structure.** It checks that every `@import`
   resolves, that each rule sits in the layer its file declares, that the scale tokens are
   defined, and that the `!important` count stays at today’s three, so the new layout cannot
   rot back into an unlayered pile.
+- **Setup offers no sample models: the model page is a sign-in, or a provider and its key.**
+  The page used to list the presets the app ships with and ask which one to use, so a fresh
+  install could be "finished" by clicking a model nobody held a key for. It is now two tabs —
+  sign in to the LLM portal (endpoint, account, password; the portal hands back the key, the
+  endpoint and the model list), or name the provider family (Anthropic, OpenAI, Azure OpenAI,
+  Ollama, any OpenAI-compatible endpoint), the model id and the key. The provider list is a set
+  of endpoint kinds and never names a model, because the endpoint is the authority on what it
+  serves. A local endpoint is allowed without a key; saving the manual tab replaces the model
+  list with the one configured model, so Settings stops offering endpoints nobody chose, and the
+  key still lands in `secrets.json` rather than `config.json`.
 
 ### Changed
 

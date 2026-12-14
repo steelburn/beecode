@@ -23,7 +23,7 @@ import {
   type WhatsNewModel,
 } from './whatsNew';
 import { AGENT_MODES, MODE_LABELS, describeMode } from '../shared/modes';
-import { modelReady } from '../shared/onboarding';
+import { manualModelPreset, manualModelProblem, modelReady } from '../shared/onboarding';
 import type {
   AgentInfo,
   ApprovalRequest,
@@ -122,7 +122,7 @@ import {
   renderTools,
 } from './panels';
 import { renderPlan, renderWorkspaceGate, type WorkspaceActions } from './plan';
-import { openOnboardingWizard, type OnboardingModelChoice } from './onboardingWizard';
+import { openOnboardingWizard } from './onboardingWizard';
 
 declare global {
   interface Window {
@@ -3203,11 +3203,11 @@ function openSetupWizard(): { close(): void } {
       modelReady: modelReady(state.config?.models ?? [], state.config?.defaultModelId),
     }),
     mode: () => state.current?.mode ?? rememberedMode(),
-    presets: () => state.config?.models ?? [],
-    modelChoice: (): OnboardingModelChoice => {
+    portalOrigin: () => state.config?.portal?.origin?.trim() || 'https://enter.ne1.dev',
+    modelSummary: () => {
       const presets = state.config?.models ?? [];
-      const preset = presets.find((entry) => entry.id === state.config?.defaultModelId) ?? presets[0];
-      return { presetId: preset?.id ?? '', model: preset?.model ?? '', apiKey: '' };
+      const preset = presets.find((entry) => entry.id === state.config?.defaultModelId);
+      return preset ? `${preset.label} · ${preset.model}` : 'not chosen yet';
     },
     recents: () => state.workspace?.recent ?? [],
     pickWorkspace: async () => {
@@ -3219,24 +3219,25 @@ function openSetupWizard(): { close(): void } {
     saveModel: async (choice) => {
       const config = state.config;
       if (!config) return 'beeCode is still starting — try again in a moment.';
-      const preset = config.models.find((entry) => entry.id === choice.presetId);
-      if (!preset) return 'That provider is no longer configured.';
-      const key = choice.apiKey.trim();
-      const model = choice.model.trim() || preset.model;
-      // The typed key is write-only: it leaves on the chosen preset and is stripped before the
-      // config comes back, so every other preset gets an explicit undefined.
-      const models = config.models.map((entry) => ({
-        ...entry,
-        apiKey: entry.id === preset.id && key ? key : undefined,
-        model: entry.id === preset.id ? model : entry.model,
-      }));
-      try {
-        state.config = await api.saveConfig({ ...config, defaultModelId: preset.id, models });
-      } catch (err) {
-        return `Could not save the model: ${(err as Error).message}`;
+      if (choice.kind === 'signin') {
+        if (!choice.email.trim()) return 'Enter the e-mail the account is under.';
+        if (!choice.password) return 'Enter the password for that account.';
+        const status = await api.invoke('portal.sync', {
+          origin: choice.origin.trim(),
+          email: choice.email.trim(),
+          password: choice.password,
+        });
+        state.config = await api.invoke('config.get', {});
+        if (status.error) return `portal: ${status.error}`;
+        renderPanels();
+        return undefined;
       }
-      // The settings sheet is usually open behind the wizard ("Run setup again"): repaint it,
-      // so the model it lists is the one that was just saved.
+      const problem = manualModelProblem(choice);
+      if (problem) return problem;
+      const preset = manualModelPreset(choice);
+      // The samples the app ships with are dropped here: setup leaves exactly the model the user
+      // configured, so Settings does not keep offering endpoints nobody chose.
+      state.config = await api.saveConfig({ ...config, defaultModelId: preset.id, models: [preset] });
       renderPanels();
       return undefined;
     },

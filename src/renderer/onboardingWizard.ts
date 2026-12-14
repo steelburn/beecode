@@ -10,31 +10,64 @@
 import { AGENT_MODES, MODE_LABELS } from '../shared/modes';
 import {
   ONBOARDING_STEPS,
+  PROVIDER_KINDS,
   blockingReason,
   isLastStep,
+  manualModelProblem,
   nextStep,
   previousStep,
-  presetReady,
+  providerKind,
   startStep,
   type OnboardingFacts,
   type OnboardingStepId,
 } from '../shared/onboarding';
-import type { AgentMode, ModelPreset } from '../shared/protocol';
+import type { AgentMode, ProviderId } from '../shared/protocol';
 import { clear, h } from './dom';
 
-/** What the model page collects; an empty `apiKey` means "keep whatever is stored". */
-export interface OnboardingModelChoice {
-  presetId: string;
+/**
+ * What the model page hands the app once the user is done deciding: either the sign-in that
+ * makes the portal mint a key, or the provider and key typed under it. There is no third way
+ * and no sample to pick, because a model nobody configured cannot answer.
+ */
+export type OnboardingModelChoice =
+  | { kind: 'signin'; origin: string; email: string; password: string }
+  | { kind: 'key'; provider: ProviderId; baseUrl: string; model: string; apiKey: string };
+
+/** The form itself, kept across re-renders so switching tabs does not lose what was typed. */
+export interface ModelDraft {
+  /** Which of the two ways the page is showing. */
+  path: 'signin' | 'key';
+  origin: string;
+  email: string;
+  password: string;
+  provider: ProviderId;
+  baseUrl: string;
   model: string;
   apiKey: string;
+}
+
+/** An empty model page: the portal, at the host this app already knows. */
+export function initialModelDraft(origin: string): ModelDraft {
+  return {
+    path: 'signin',
+    origin,
+    email: '',
+    password: '',
+    provider: 'anthropic',
+    baseUrl: '',
+    model: '',
+    apiKey: '',
+  };
 }
 
 export interface OnboardingDeps {
   /** Workspace root and whether the selected model can answer — the two gates. */
   facts(): OnboardingFacts;
   mode(): AgentMode;
-  presets(): ModelPreset[];
-  modelChoice(): OnboardingModelChoice;
+  /** Origin to prefill on the sign-in page: the portal host this app would talk to. */
+  portalOrigin(): string;
+  /** One line naming the model in use now, for the last page. */
+  modelSummary(): string;
   /** Folders the user worked in before, newest first. */
   recents(): string[];
   /** The native picker, followed by the app's own workspace switch. */
@@ -50,7 +83,7 @@ export interface OnboardingDeps {
 
 interface Draft {
   step: OnboardingStepId;
-  model: OnboardingModelChoice;
+  model: ModelDraft;
   mode: AgentMode;
   /** A save that failed — shown instead of the blocking reason. */
   error?: string;
@@ -69,7 +102,7 @@ function baseName(path: string): string {
 export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
   const draft: Draft = {
     step: startStep(deps.facts(), deps.mode()),
-    model: deps.modelChoice(),
+    model: initialModelDraft(deps.portalOrigin()),
     mode: deps.mode(),
     busy: false,
   };
@@ -113,17 +146,11 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
   );
 
   /**
-   * The facts as the current page sees them. A key typed into the model page counts before it
-   * has been saved — the Continue button is what saves it, so gating on the stored config alone
-   * would leave the user holding a filled-in form and a dead button.
+   * The facts as the current page sees them, read live. Both gates — the folder and the model —
+   * are decided by state the app has already saved: the model page finishes its own sign-in or
+   * key before the footer can advance, so nothing is ever held only in the form.
    */
-  const facts = (): OnboardingFacts => {
-    const live = deps.facts();
-    if (draft.step !== 'model' || live.modelReady) return live;
-    const preset = deps.presets().find((entry) => entry.id === draft.model.presetId);
-    const typed = preset !== undefined && !presetReady(preset) && draft.model.apiKey.trim() !== '';
-    return typed ? { ...live, modelReady: true } : live;
-  };
+  const facts = (): OnboardingFacts => deps.facts();
 
   const field = (label: string, control: HTMLElement, note?: string): HTMLElement =>
     h(
@@ -205,69 +232,187 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
     return wrap;
   };
 
-  const saveModel = async (): Promise<boolean> => {
-    const error = await deps.saveModel(draft.model);
-    if (!error) return true;
-    draft.error = error;
-    return false;
-  };
-
+  /**
+   * The model page: two ways in and nothing pre-decided. Either the portal signs in and hands
+   * back a key, or the user names the endpoint and pastes the key themselves — there is no list
+   * of samples, because a model nobody configured cannot answer and picking one only looks
+   * finished.
+   */
   const modelPage = (): HTMLElement => {
-    const presets = deps.presets();
+    const live = facts();
+    const model = draft.model;
     const wrap = h('div', { class: 'onboarding-stack' });
-    if (!presets.length) {
-      wrap.append(h('p', { class: 'onboarding-warn', text: 'No model providers are configured yet. Settings → Model is where a preset is added.' }));
+
+    wrap.append(
+      h('p', {
+        class: `onboarding-status ${live.modelReady ? 'ok' : ''}`.trim(),
+        text: live.modelReady
+          ? `Configured: ${deps.modelSummary()}`
+          : 'No model is configured yet. Sign in below, or name the provider and paste its key.',
+      }),
+    );
+
+    const tabs = h('div', { class: 'onboarding-tabs', role: 'tablist' });
+    const tabFor = (path: ModelDraft['path'], label: string): HTMLElement => {
+      const active = model.path === path;
+      const button = h('button', {
+        class: `onboarding-tab ${active ? 'active' : ''}`.trim(),
+        type: 'button',
+        role: 'tab',
+        'aria-selected': active ? 'true' : 'false',
+        text: label,
+      });
+      button.addEventListener('click', () => {
+        if (model.path === path) return;
+        model.path = path;
+        draft.error = undefined;
+        render();
+      });
+      return button;
+    };
+    tabs.append(tabFor('signin', 'Sign in'), tabFor('key', 'Provider and key'));
+    wrap.append(tabs);
+
+    const submit = (choice: OnboardingModelChoice): void => {
+      void (async () => {
+        draft.busy = true;
+        draft.error = undefined;
+        render();
+        try {
+          const error = await deps.saveModel(choice);
+          if (error) draft.error = error;
+          else model.password = '';
+        } finally {
+          draft.busy = false;
+          if (document.body.contains(backdrop)) render();
+        }
+      })();
+    };
+
+    const textField = (
+      label: string,
+      value: string,
+      placeholder: string,
+      type: 'text' | 'password' | 'email',
+      onInput: (next: string) => void,
+      note?: string,
+    ): HTMLElement => {
+      const input = h('input', { class: 'wizard-input', type, placeholder, autocomplete: 'off', 'aria-label': label }) as HTMLInputElement;
+      input.value = value;
+      input.addEventListener('input', () => onInput(input.value));
+      if (type === 'password') input.value = value;
+      return field(label, input, note);
+    };
+
+    if (model.path === 'signin') {
+      const origin = model.origin || deps.portalOrigin();
+      wrap.append(
+        textField('End point', origin, 'https://enter.ne1.dev', 'text', (next) => {
+          model.origin = next;
+        }),
+        textField('Account e-mail', model.email, 'you@example.com', 'email', (next) => {
+          model.email = next;
+        }),
+        textField(
+          'Password',
+          model.password,
+          '',
+          'password',
+          (next) => {
+            model.password = next;
+          },
+          'Write-only: the password goes to secrets.json and is never written to config.json.',
+        ),
+      );
+      const filled = Boolean(origin.trim() && model.email.trim() && model.password);
+      const go = h('button', {
+        class: 'btn primary small onboarding-action',
+        type: 'button',
+        text: draft.busy ? 'Signing in…' : 'Sign in',
+      }) as HTMLButtonElement;
+      go.disabled = draft.busy || !filled;
+      go.addEventListener('click', () => {
+        submit({
+          kind: 'signin',
+          origin: origin.trim() || deps.portalOrigin(),
+          email: model.email.trim(),
+          password: model.password,
+        });
+      });
+      wrap.append(
+        go,
+        h('p', {
+          class: 'onboarding-note',
+          text: 'Signing in reads the key, the endpoint and the model list from the portal. Nothing is typed here beyond the account.',
+        }),
+      );
       return wrap;
     }
 
-    const chosen = presets.find((preset) => preset.id === draft.model.presetId) ?? presets[0];
-    // The draft follows the list: a preset removed in Settings must not stay selected here.
-    if (draft.model.presetId !== chosen.id) {
-      draft.model = { presetId: chosen.id, model: chosen.model, apiKey: '' };
-    }
-
+    const kind = providerKind(model.provider) ?? PROVIDER_KINDS[0];
     const select = h('select', { class: 'wizard-input', 'aria-label': 'Provider' }) as HTMLSelectElement;
-    for (const preset of presets) select.append(h('option', { value: preset.id, text: preset.label }));
-    select.value = chosen.id;
+    for (const option of PROVIDER_KINDS) select.append(h('option', { value: option.provider, text: option.label }));
+    select.value = kind.provider;
     select.addEventListener('change', () => {
-      const picked = presets.find((preset) => preset.id === select.value);
-      draft.model = { presetId: select.value, model: picked?.model ?? '', apiKey: '' };
+      model.provider = select.value as ProviderId;
+      draft.model.baseUrl = '';
       draft.error = undefined;
       render();
     });
-    wrap.append(field('Provider', select));
+    wrap.append(field('Provider', select, 'The family of endpoint, not a model — pick what you are pointing at.'));
 
-    const modelInput = h('input', { class: 'wizard-input', type: 'text', 'aria-label': 'Model' }) as HTMLInputElement;
-    modelInput.value = draft.model.model;
-    modelInput.addEventListener('input', () => {
-      draft.model.model = modelInput.value;
-    });
-    wrap.append(field('Model', modelInput, 'The model name the endpoint expects, exactly as it spells it.'));
-
-    if (presetReady(chosen)) {
-      wrap.append(h('p', { class: 'onboarding-note', text: 'This provider is already reachable — nothing else to enter.' }));
-    } else {
-      const keyInput = h('input', {
-        class: 'wizard-input',
-        type: 'password',
-        autocomplete: 'off',
-        placeholder: chosen.apiKeyEnv ? `Paste a key, or set ${chosen.apiKeyEnv}` : 'Paste your key',
-        'aria-label': 'API key',
-      }) as HTMLInputElement;
-      keyInput.value = draft.model.apiKey;
-      keyInput.addEventListener('input', () => {
-        draft.model.apiKey = keyInput.value;
-      });
+    if (kind.needsBaseUrl) {
       wrap.append(
-        field(
-          'API key',
-          keyInput,
-          chosen.apiKeyEnv
-            ? `Stored in secrets.json, not in config.json. Leave empty to use ${chosen.apiKeyEnv} from the environment.`
-            : 'Stored in secrets.json, not in config.json.',
-        ),
+        textField('End point', model.baseUrl, kind.baseUrlHint, 'text', (next) => {
+          model.baseUrl = next;
+        }),
       );
     }
+    wrap.append(
+      textField(
+        'Model',
+        model.model,
+        kind.modelHint,
+        'text',
+        (next) => {
+          model.model = next;
+        },
+        'The id the provider expects, spelled the way it spells it.',
+      ),
+      textField(
+        'API key',
+        model.apiKey,
+        kind.needsBaseUrl ? 'Paste the key, if this endpoint needs one' : 'Paste your key',
+        'password',
+        (next) => {
+          model.apiKey = next;
+        },
+        'Stored in secrets.json, never in config.json.',
+      ),
+    );
+
+    const problem = manualModelProblem({
+      provider: kind.provider,
+      baseUrl: model.baseUrl,
+      model: model.model,
+      apiKey: model.apiKey,
+    });
+    const go = h('button', {
+      class: 'btn primary small onboarding-action',
+      type: 'button',
+      text: draft.busy ? 'Saving…' : 'Use this model',
+    }) as HTMLButtonElement;
+    go.disabled = draft.busy || problem !== undefined;
+    go.addEventListener('click', () => {
+      submit({ kind: 'key', provider: kind.provider, baseUrl: model.baseUrl, model: model.model, apiKey: model.apiKey });
+    });
+    wrap.append(
+      go,
+      h('p', {
+        class: 'onboarding-note',
+        text: problem ?? 'Saving this replaces the model list with the one you configured here.',
+      }),
+    );
     return wrap;
   };
 
@@ -303,10 +448,9 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
 
   const readyPage = (): HTMLElement => {
     const facts = deps.facts();
-    const preset = deps.presets().find((entry) => entry.id === draft.model.presetId);
     const rows: Array<[string, string]> = [
       ['Workspace', facts.workspaceRoot || 'not chosen yet'],
-      ['Model', preset ? `${preset.label} · ${draft.model.model || preset.model}` : 'not chosen yet'],
+      ['Model', deps.modelSummary()],
       ['Starts in', MODE_LABELS[draft.mode].label],
     ];
     const wrap = h('div', { class: 'onboarding-stack' });
@@ -366,7 +510,7 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
   /* ---------------------------------------------------------------- advance */
 
   const commit = async (): Promise<boolean> => {
-    if (draft.step === 'model') return saveModel();
+    if (draft.step === 'model') return true;
     if (draft.step === 'permissions') {
       const error = await deps.saveMode(draft.mode);
       if (!error) return true;
