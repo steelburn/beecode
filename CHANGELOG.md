@@ -85,6 +85,16 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **The gallery shows its Skill Categories, titled, above the market list.** The row of
+  category chips sat under the toolbar in the markup but nowhere on screen: it is a scroll
+  container inside the card column, so its automatic minimum height is 0, and at the default
+  flex-shrink a long list shrank it to a three-pixel sliver — a scrollbar line and nothing
+  else. The row now keeps its own height and the result list is the only part that gives way,
+  and the chips sit in a titled block — "Skill Categories" beside the bucket and entry counts
+  — so "All", "Productivity", "Design & UI/UX" and the rest read as the filter they are
+  rather than as anonymous buttons. The Electron smoke now measures that block and its title;
+  before it only counted the chips in the DOM, which passed while they were invisible.
+
 - **A Safe Wallet entry now signs in to a private `git` knowledge source.** Picking one for a
   `git` source resolved the entry and then dropped it: the clone ran anonymously and failed
   with git's bare `Authentication failed`, so a private repository could only be mirrored by

@@ -126,6 +126,22 @@ export function renderGalleryCard(cb: GalleryCardCallbacks): HTMLElement {
   }
   const reload = h('button', { class: 'btn small ghost', type: 'button', text: 'Reload' });
   const chips = h('div', { class: 'gallery-chips' });
+  /**
+   * Skill Categories: the chip row under its own title. Bare chips read as anonymous buttons,
+   * and the count says how much the catalog holds before the list is scrolled at all.
+   */
+  const chipsCount = h('span', { class: 'gallery-categories-count' });
+  const categories = h(
+    'section',
+    { class: 'gallery-categories', 'aria-label': 'Skill Categories' },
+    h(
+      'div',
+      { class: 'gallery-categories-head' },
+      h('span', { class: 'gallery-categories-title', text: 'Skill Categories' }),
+      chipsCount,
+    ),
+    chips,
+  );
 
   const fill = h('i', {});
   const track = h('div', { class: 'gallery-progress-track' }, fill);
@@ -245,6 +261,7 @@ export function renderGalleryCard(cb: GalleryCardCallbacks): HTMLElement {
 
   const paintChips = (): void => {
     clear(chips);
+    chipsCount.textContent = categoriesSeen ? '' : 'reading the catalog…';
     // A cold start has no buckets to measure yet: placeholders say "still reading", where one
     // chip labelled "All" with no count would say "the categories are gone".
     if (!categoriesSeen) {
@@ -266,6 +283,7 @@ export function renderGalleryCard(cb: GalleryCardCallbacks): HTMLElement {
       chips.append(chip);
     };
     const total = state.categories.reduce((sum, entry) => sum + entry.items, 0);
+    chipsCount.textContent = `${state.categories.length} categories · ${total.toLocaleString()} entries`;
     add('all', 'All', total);
     for (const entry of state.categories) add(entry.id, entry.label, entry.items);
   };
@@ -542,7 +560,7 @@ export function renderGalleryCard(cb: GalleryCardCallbacks): HTMLElement {
       reload,
       h('span', { class: 'sub', text: 'the snapshot is cached on disk — reload only to re-read it' }),
     ),
-    chips,
+    categories,
     bar,
     detailBox,
     confirmRow,

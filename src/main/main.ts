@@ -1508,7 +1508,19 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           tabButton("Browse")?.click();
           await sleep(200);
           installedView.backToBrowse = tabOn("Browse");
-          installedView.browse = { results: box(".gallery-results"), card: box(".gallery-card") };
+          // Counting chips is not enough: the row is a flex child of the card column, so a long
+          // list can crush it to a sliver while it stays in the DOM. Measure its height, here,
+          // while the browse pane is still mounted.
+          installedView.browse = {
+            results: box(".gallery-results"),
+            card: box(".gallery-card"),
+            chips: box(".gallery-chips"),
+            categories: box(".gallery-categories"),
+            categoriesTitle:
+              document.querySelector(".gallery-categories-title")?.textContent?.trim() ?? "",
+            categoriesCount:
+              document.querySelector(".gallery-categories-count")?.textContent?.trim() ?? "",
+          };
           // Back to chat: the tab stays in the strip, the panel stays out of the way.
           document.querySelector('.view-tab[data-tab="chat"] .view-tab-label')?.click();
           await sleep(200);

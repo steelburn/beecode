@@ -341,7 +341,13 @@ const galleryOk =
       Array.isArray(gallery.categories) &&
       gallery.categories.length > 1 &&
       gallery.categoryOn === true &&
-      gallery.categoryRows > 0));
+      gallery.categoryRows > 0 &&
+      // Titled, not a bare strip of buttons, and readable above the entries it filters — a
+      // long list used to crush the row to a three-pixel sliver.
+      gallery.installed?.browse?.categoriesTitle === 'Skill Categories' &&
+      /^\d+ categories · [\d,]+ entries$/.test(gallery.installed?.browse?.categoriesCount ?? '') &&
+      (gallery.installed?.browse?.categories?.h ?? 0) >= 40 &&
+      (gallery.installed?.browse?.chips?.h ?? 0) >= 18));
 if (!galleryOk) console.error(`[smoke] gallery tab check failed: ${JSON.stringify(gallery)}`);
 // The card's second tab answers "what is already installed": the Installed pane lists the MCP
 // servers and skills the service reports, and going back to Browse restores the catalog.

@@ -24,9 +24,41 @@
   margin: 0;
 }
 
+/* The category row wears a title: unlabelled chips under the toolbar read as anonymous
+   buttons, and the count says how much the catalog holds before the list is scrolled. */
+.gallery-categories {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.gallery-categories-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-8);
+}
+
+.gallery-categories-title {
+  color: var(--text-faint);
+  font-size: var(--font-size-12);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.gallery-categories-count {
+  color: var(--text-faint);
+  font-size: var(--font-size-12);
+}
+
 /* One row of buckets: it scrolls sideways rather than wrapping into a wall of chips. */
 .gallery-chips {
   display: flex;
+  /* It is a scroll container inside the card column, so its automatic minimum height is 0: at the
+     default flex-shrink a long list crushed this row to a 3px sliver and the categories went
+     with it. The row keeps its own height; the list is the only thing that gives way. */
+  flex: 0 0 auto;
   gap: var(--space-6);
   padding-bottom: var(--space-2);
   overflow-x: auto;
