@@ -8,88 +8,6 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
-### Added
-
-- **A help system, in the app and over MCP.** The manual is one catalogue
-  (`src/shared/helpTopics.ts`, 18 topics across four categories) read by two surfaces: a
-  **Help** tab in the main area — the topbar `?`, `Ctrl+Shift+H`, searchable, remembered
-  across restarts like the gallery — and a **Help MCP server** (`dist/help-mcp.js`) that
-  serves the same topics to any MCP client as `help_topics`, `help_search` and `help_read`
-  plus one `beecode-help://<id>` resource per topic. Without a second place to edit, the
-  tab cannot drift from what an agent is told. `npm run help:mcp` runs the server; the
-  Electron smoke gate opens the tab, filters it and closes it again
-  (`src/renderer/helpPanel.ts`, `src/helpmcp/server.ts`, `docs/help.md`).
-
-### Fixed
-
-- **The Memory panel's notes folder opens.** "Show the notes folder" answered
-  `Could not open the notes folder: Error invoking remote method 'beecode:reveal-path':
-  Error: that path is outside the workspace` — user-scope notes live under `BEECODE_HOME`,
-  which by design is outside every workspace, and the reveal bridge only knew the workspace
-  root. `src/main/revealTargets.ts` now names the roots the file manager may be pointed at —
-  the live workspace plus beeCode's own `memory` folder, computed by the host and never
-  taken from the path the renderer sends — so a repo-scope notes folder keeps working and the
-  stale-renderer guard stays intact.
-- **A running slate no longer buries its own controls, so "open in browser" is there.**
-  The gallery gave a run the whole pane as its rectangle, and a live page is a native view
-  painted *over* the DOM: the tile with `Stop` and `open in browser` ended up underneath
-  the page, which is why the button was visible only for the moment between the click and
-  the page attaching. A live bar now sits above the page — it names the run and carries
-  both controls — and the page fills the pane minus that bar (`pageBox`), so the way out
-  to the browser and the way to stop stay reachable for the whole run
-  (`src/renderer/slateGallery.ts`, `src/renderer/styles/28-log.css`).
-
-- **A live page comes back after the user looked at the chat.** Run v1, switch to Chat,
-  switch back, Run v1 again and nothing appeared — for good, until the app was restarted.
-  Two things together. The Slates gallery's stage watcher asked `!pane.isConnected`, and
-  that pane (`#doc-pane`) stays in the document when the Chat tab takes over: it is only
-  `hidden`, so the watcher never stood down and reported the empty rectangle it measured
-  every frame — the renderer's word for "something covers the page". `SlateLiveHost` kept
-  that verdict, so the next `show()` found itself under an overlay that was not there,
-  attached nothing and answered `visible: false` with no error at all. The host now takes
-  its covered verdict from the rectangle the run itself came with (`claimRunBounds`), and the watcher asks
-  `stageOnScreen` (`isConnected && !hidden`) so a pane put away reports nothing.
-  (`src/main/slate/host.ts`, `src/renderer/nativeStage.ts`, `src/renderer/slateGallery.ts`,
-  `src/renderer/mainArea.ts`, `src/renderer/nativeStage.test.ts`; new probe
-  `scripts/probe-slate-reopen.mjs` reproduces show → hide → stale zero bounds → show in a real
-  Electron window and fails without the fix.)
-- **The Slates tile offers "open in browser" for the page it started.** A slate is run
-  from its tile — the `Run v1` button — not from a document tab, so the strip button added
-  for document tabs sat on a surface nobody runs a slate from and the tile had no way out to
-  a browser at all. The tile now carries the control for exactly as long as its own page is
-  up, which is also the only window in which a loopback address exists to send
-  (`src/renderer/slateGallery.ts`, `src/renderer/slateDocLive.ts`,
-  `src/renderer/styles/28-log.css`, `src/renderer/slateDocLive.test.ts`).
-- **"Open in browser" is finally where the default setting can reach it.** The button
-  existed only in the live bar, and `features.slateLiveByDefault` hides that bar the moment
-  the page is up — so in the default configuration a live page had no route to the user's own
-  browser at all. The tab strip now carries the same button next to the switch that stops the
-  page, drawn from the bar's own builder so there are not two of them, and only while a page
-  is actually up: the loopback address the browser is sent to exists for exactly as long as
-  the run does. `docLiveStripExternal` names that rule and is tested for the automatic mode,
-  a page that is down, another tab's page and no target at all.
-  (`src/renderer/mainArea.ts`, `src/renderer/slateDocLive.ts`,
-  `src/renderer/styles/24-doc-pane.css`, `src/renderer/slateDocLive.test.ts`.)
-
-- **A slate opens live again after the first time.** Chromium aborts a navigation the app
-  itself replaces, so when a tab asked for its page again while the previous ask was still
-  on its way — switching back to the tab, or a changed version's tab repainting 29 ms
-  later — the abandoned `loadURL` rejected with ERR_ABORTED and the host published that
-  abort as the answer: the live page was reported failed while it had in fact loaded, and
-  the next attempt landed in the same race, so no slate opened live any more.
-  `SlateLiveHost` now keeps that bookkeeping in `LiveNavigation`: only a navigation that
-  actually starts takes a number, a second ask for the address already on its way joins
-  that navigation instead of aborting it, and neither an abort a newer ask caused nor a
-  joined ask's arrival can leave the address looking like it is still loading. A refusal
-  now also says so where it happened: the live bar is rendered for
-  a page that did not attach even with `slateLiveByDefault` on (the reason used to live
-  only in the tab switch's tooltip), the reason is appended to
-  `~/.beecode/logs/service.log`, and the smoke gate asserts both the re-show and the
-  double ask. (`src/main/slate/host.ts`, new `src/main/slate/liveNav.ts`,
-  `src/main/main.ts`, `src/renderer/slateDocLive.ts`, `src/renderer/mainArea.ts`,
-  `scripts/smoke.mjs`; new offline tests `liveNav.test.ts` for the join/settle ordering
-  and the per-tab match of a reported failure in `slateDocLive.test.ts`.)
-
 ## [0.3.0] - 2026-12-15
 
 ### Added
@@ -275,6 +193,16 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   turn that is still running. Opt-in and outside `npm run check`: a phase waits for a real
   wizard and takes about a minute. A failed run keeps its scratch home for inspection.
 
+- **A help system, in the app and over MCP.** The manual is one catalogue
+  (`src/shared/helpTopics.ts`, 18 topics across four categories) read by two surfaces: a
+  **Help** tab in the main area — the topbar `?`, `Ctrl+Shift+H`, searchable, remembered
+  across restarts like the gallery — and a **Help MCP server** (`dist/help-mcp.js`) that
+  serves the same topics to any MCP client as `help_topics`, `help_search` and `help_read`
+  plus one `beecode-help://<id>` resource per topic. Without a second place to edit, the
+  tab cannot drift from what an agent is told. `npm run help:mcp` runs the server; the
+  Electron smoke gate opens the tab, filters it and closes it again
+  (`src/renderer/helpPanel.ts`, `src/helpmcp/server.ts`, `docs/help.md`).
+
 ### Changed
 
 - **The transcript no longer drags you back to the bottom while you read it.** New output
@@ -409,6 +337,74 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   same SHA-1 fail the run instead of shipping one picture under two names. All nine images in
   `docs/images/` were regenerated, and the README's model section no longer describes the sample
   presets that no longer ship.
+
+- **The Memory panel's notes folder opens.** "Show the notes folder" answered
+  `Could not open the notes folder: Error invoking remote method 'beecode:reveal-path':
+  Error: that path is outside the workspace` — user-scope notes live under `BEECODE_HOME`,
+  which by design is outside every workspace, and the reveal bridge only knew the workspace
+  root. `src/main/revealTargets.ts` now names the roots the file manager may be pointed at —
+  the live workspace plus beeCode's own `memory` folder, computed by the host and never
+  taken from the path the renderer sends — so a repo-scope notes folder keeps working and the
+  stale-renderer guard stays intact.
+- **A running slate no longer buries its own controls, so "open in browser" is there.**
+  The gallery gave a run the whole pane as its rectangle, and a live page is a native view
+  painted *over* the DOM: the tile with `Stop` and `open in browser` ended up underneath
+  the page, which is why the button was visible only for the moment between the click and
+  the page attaching. A live bar now sits above the page — it names the run and carries
+  both controls — and the page fills the pane minus that bar (`pageBox`), so the way out
+  to the browser and the way to stop stay reachable for the whole run
+  (`src/renderer/slateGallery.ts`, `src/renderer/styles/28-log.css`).
+
+- **A live page comes back after the user looked at the chat.** Run v1, switch to Chat,
+  switch back, Run v1 again and nothing appeared — for good, until the app was restarted.
+  Two things together. The Slates gallery's stage watcher asked `!pane.isConnected`, and
+  that pane (`#doc-pane`) stays in the document when the Chat tab takes over: it is only
+  `hidden`, so the watcher never stood down and reported the empty rectangle it measured
+  every frame — the renderer's word for "something covers the page". `SlateLiveHost` kept
+  that verdict, so the next `show()` found itself under an overlay that was not there,
+  attached nothing and answered `visible: false` with no error at all. The host now takes
+  its covered verdict from the rectangle the run itself came with (`claimRunBounds`), and the watcher asks
+  `stageOnScreen` (`isConnected && !hidden`) so a pane put away reports nothing.
+  (`src/main/slate/host.ts`, `src/renderer/nativeStage.ts`, `src/renderer/slateGallery.ts`,
+  `src/renderer/mainArea.ts`, `src/renderer/nativeStage.test.ts`; new probe
+  `scripts/probe-slate-reopen.mjs` reproduces show → hide → stale zero bounds → show in a real
+  Electron window and fails without the fix.)
+- **The Slates tile offers "open in browser" for the page it started.** A slate is run
+  from its tile — the `Run v1` button — not from a document tab, so the strip button added
+  for document tabs sat on a surface nobody runs a slate from and the tile had no way out to
+  a browser at all. The tile now carries the control for exactly as long as its own page is
+  up, which is also the only window in which a loopback address exists to send
+  (`src/renderer/slateGallery.ts`, `src/renderer/slateDocLive.ts`,
+  `src/renderer/styles/28-log.css`, `src/renderer/slateDocLive.test.ts`).
+- **"Open in browser" is finally where the default setting can reach it.** The button
+  existed only in the live bar, and `features.slateLiveByDefault` hides that bar the moment
+  the page is up — so in the default configuration a live page had no route to the user's own
+  browser at all. The tab strip now carries the same button next to the switch that stops the
+  page, drawn from the bar's own builder so there are not two of them, and only while a page
+  is actually up: the loopback address the browser is sent to exists for exactly as long as
+  the run does. `docLiveStripExternal` names that rule and is tested for the automatic mode,
+  a page that is down, another tab's page and no target at all.
+  (`src/renderer/mainArea.ts`, `src/renderer/slateDocLive.ts`,
+  `src/renderer/styles/24-doc-pane.css`, `src/renderer/slateDocLive.test.ts`.)
+
+- **A slate opens live again after the first time.** Chromium aborts a navigation the app
+  itself replaces, so when a tab asked for its page again while the previous ask was still
+  on its way — switching back to the tab, or a changed version's tab repainting 29 ms
+  later — the abandoned `loadURL` rejected with ERR_ABORTED and the host published that
+  abort as the answer: the live page was reported failed while it had in fact loaded, and
+  the next attempt landed in the same race, so no slate opened live any more.
+  `SlateLiveHost` now keeps that bookkeeping in `LiveNavigation`: only a navigation that
+  actually starts takes a number, a second ask for the address already on its way joins
+  that navigation instead of aborting it, and neither an abort a newer ask caused nor a
+  joined ask's arrival can leave the address looking like it is still loading. A refusal
+  now also says so where it happened: the live bar is rendered for
+  a page that did not attach even with `slateLiveByDefault` on (the reason used to live
+  only in the tab switch's tooltip), the reason is appended to
+  `~/.beecode/logs/service.log`, and the smoke gate asserts both the re-show and the
+  double ask. (`src/main/slate/host.ts`, new `src/main/slate/liveNav.ts`,
+  `src/main/main.ts`, `src/renderer/slateDocLive.ts`, `src/renderer/mainArea.ts`,
+  `scripts/smoke.mjs`; new offline tests `liveNav.test.ts` for the join/settle ordering
+  and the per-tab match of a reported failure in `slateDocLive.test.ts`.)
 
 ## [0.2.3] - 2026-12-14
 
