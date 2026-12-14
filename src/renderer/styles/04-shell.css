@@ -61,8 +61,12 @@
    in the smoke run holds the chat to its full width). What it must not cover is the strip the
    user acts on: while it is up, the composer keeps its input, send button and hint line clear
    of it, so the controls never sit underneath the panel that was just used. */
+/* The inset is clamped to what the chat column can afford: with a doc tab split open beside
+   the transcript the column is under 360px wide, and a full sheet-width inset would leave the
+   input and send button nothing (measured: 18px send, 0px box). clamp() keeps the input at
+   ~300px of column and lets the sheet overlap only when there is no room left to give. */
 .app.panel-float:not(.panel-hidden) .composer {
-  padding-right: calc(var(--sheet-w) + var(--space-18));
+  padding-right: clamp(var(--space-18), calc(100% - 300px), calc(var(--sheet-w) + var(--space-18)));
 }
 
 
