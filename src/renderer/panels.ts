@@ -41,6 +41,8 @@ export interface PanelCallbacks {
   removeMcpServer?(name: string): Promise<void>;
   /** Bounce the background service (Settings → General keeps the only button for it). */
   restartService?(): Promise<{ ok: boolean }>;
+  /** Re-open the first-run wizard: the same pages, prefilled from the current config. */
+  rerunSetup?(): void;
   /** Probe the configured endpoint for the models it advertises (Settings model picker). */
   listModels?(input: {
     presetId?: string;
@@ -2019,6 +2021,28 @@ function renderConfigCards(draft: BeeCodeConfig, note: Note, cb: PanelCallbacks)
     ),
   );
 
+  // Setup is not a setting, but this is where a user looks when the *starting state* is wrong,
+  // and re-walking five pages beats hunting for where a folder or a key is kept.
+  const setupCard = h(
+    'div',
+    { class: 'card' },
+    h('h4', { text: 'Setup' }),
+    h('p', {
+      class: 'sub',
+      text: 'The first-run wizard asks for a workspace, a model and the mode sessions start in. Run it again to walk those pages — nothing is reset, each page opens on the answer in use now.',
+    }),
+    h(
+      'div',
+      { class: 'settings-actions' },
+      h('button', {
+        class: 'btn small',
+        type: 'button',
+        text: 'Run setup again',
+        on: { click: () => cb.rerunSetup?.() },
+      }),
+    ),
+  );
+
   const desktopCard = h(
     'div',
     { class: 'card' },
@@ -2139,7 +2163,7 @@ function renderConfigCards(draft: BeeCodeConfig, note: Note, cb: PanelCallbacks)
     ),
   );
 
-  return [agentCard, serviceCard, desktopCard, browserCard, subagentCard];
+  return [agentCard, setupCard, serviceCard, desktopCard, browserCard, subagentCard];
 }
 
 /**

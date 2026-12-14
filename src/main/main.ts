@@ -24,6 +24,7 @@ import { WorkspaceTerminal } from './terminal';
 import { createPluginHostBridge, type PluginHostBridge } from './pluginHost';
 import { ServiceSupervisor } from './serviceSupervisor';
 import { WhatsNew } from './whatsNew';
+import { Onboarding } from './onboarding';
 
 const isDev = process.env.NODE_ENV === 'development';
 /**
@@ -33,6 +34,12 @@ const isDev = process.env.NODE_ENV === 'development';
  * is a bug in the gate, not an acceptable side effect of running it.
  */
 const isSmoke = process.argv.includes('--smoke');
+/**
+ * `--capture-docs` drives the window for the README screenshots. Like the smoke gate it must
+ * not stop on a dialog, so first-run setup reports itself done there too — a screenshot of a
+ * grey wizard backdrop helps nobody.
+ */
+const isCapture = process.argv.some((arg) => arg.startsWith('--capture-docs'));
 /** Far enough off every monitor that a painted smoke window is never seen. */
 const SMOKE_ORIGIN = -32000;
 /**
@@ -221,6 +228,16 @@ async function bootstrap(): Promise<void> {
     quiet: isSmoke,
   });
 
+  // Whether first-run setup already happened. Quiet when the app is being driven rather than
+  // used: the smoke gate clicks through a real window and a screenshot run must not capture a
+  // wizard backdrop, so both report setup as done. Its own file, so a hand-edited config cannot
+  // claim setup was finished.
+  const onboarding = new Onboarding({
+    statePath: join(beeCodeHome(), 'onboarding.json'),
+    currentVersion: app.getVersion(),
+    quiet: isSmoke || isCapture,
+  });
+
   // Decided before any window exists: the surface a BrowserWindow paints comes from here,
   // and native chrome — title bar, dialogs, scrollbars — follows `themeSource`, not tokens.
   await windowTheme.load();
@@ -260,6 +277,7 @@ async function bootstrap(): Promise<void> {
     updates,
     downloads,
     whatsNew,
+    onboarding,
     theme: windowTheme,
     browserCommand: (command) => browserHost?.command(command),
     slateLive: (command) => {
@@ -311,7 +329,14 @@ async function bootstrap(): Promise<void> {
   if (!ok) console.error('[main] agent service failed to start — see ~/.beecode/logs/service.log');
 
   if (isSmoke) {
-    await runSmokeCheck(ok);
+    // A probe that throws used to leave the window open: the gate then hung for its full
+    // 240 s timeout and wrote no report at all. Fail loudly instead.
+    try {
+      await runSmokeCheck(ok);
+    } catch (err) {
+      console.error(`[smoke] probe crashed: ${(err as Error)?.stack ?? String(err)}`);
+      app.exit(1);
+    }
     return;
   }
 

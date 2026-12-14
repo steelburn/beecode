@@ -23,6 +23,7 @@ import { copyIntoWorkspace } from './workspaceFiles';
 import type { UpdateChecker } from './updateCheck';
 import type { UpdateDownloader } from './updateDownload';
 import type { WhatsNew } from './whatsNew';
+import type { Onboarding } from './onboarding';
 
 export interface IpcDeps {
   supervisor: ServiceSupervisor;
@@ -51,6 +52,8 @@ export interface IpcDeps {
   downloads: UpdateDownloader;
   /** The bundled changelog and the version this user last saw. */
   whatsNew: WhatsNew;
+  /** Whether first-run setup already happened. */
+  onboarding: Onboarding;
   /**
    * The colour-scheme choice, mirrored from the renderer. The host needs it on disk because
    * the window it paints exists before the page that chose the scheme.
@@ -347,6 +350,16 @@ export function registerIpc(deps: IpcDeps): void {
     deps.whatsNew.acknowledge(typeof version === 'string' ? version : undefined),
   );
 
+  // First-run setup. Only the flag is kept here: the wizard is renderer code, but the answer
+  // has to outlive the profile and the bundle that showed it.
+  ipcMain.handle('beecode:onboarding-state', async () => deps.onboarding.state());
+
+  ipcMain.handle('beecode:onboarding-complete', async () => deps.onboarding.complete());
+
+  ipcMain.handle('beecode:onboarding-skip', async () => deps.onboarding.skip());
+
+  ipcMain.handle('beecode:onboarding-reset', async () => deps.onboarding.reset());
+
   ipcMain.handle('beecode:open-external', async (_event, url: string) => {
     // Only http(s) — never let the page hand us a file:// or custom-scheme URI.
     if (!/^https?:\/\//i.test(url)) throw new Error('only http(s) links can be opened');
@@ -355,7 +368,7 @@ export function registerIpc(deps: IpcDeps): void {
 }
 
 /** Forward service events to the renderer, dropping them when the window is gone. */
-export function pipeServiceEvents(deps: Omit<IpcDeps, 'slateLive'>): void {
+export function pipeServiceEvents(deps: Omit<IpcDeps, 'slateLive' | 'onboarding'>): void {
   /** The live workspace root: reveal and copy are checked against what is open right now. */
   const root = (): string => deps.workspaceRoot?.() || deps.workspace;
 

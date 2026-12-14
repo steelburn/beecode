@@ -3,6 +3,7 @@ import type { BrowserPanelApi } from './browser';
 import type { SlateLiveBounds, SlateLiveState } from './slateSandbox';
 import type { TerminalApi } from './terminal';
 import type { WhatsNewView } from './changelog';
+import type { OnboardingState } from './onboarding';
 import type { UpdateDownloadState, UpdateStatus } from './update';
 import type { ThemeMode } from './theme';
 import type {
@@ -215,6 +216,21 @@ export interface SlateLiveApi {
   onAnnotation(listener: (event: AnnotationEvent) => void): () => void;
 }
 
+/**
+ * First-run setup as the main process sees it: whether it already happened, and the three ways
+ * that answer changes. The wizard itself is renderer code; this only carries the flag.
+ */
+export interface OnboardingApi {
+  /** Read on start — `complete: false` is what opens the wizard. */
+  state(): Promise<OnboardingState>;
+  /** The user reached the last page and pressed the button. */
+  complete(): Promise<OnboardingState>;
+  /** The user closed the wizard: do not ask again, but remember it was not finished. */
+  skip(): Promise<OnboardingState>;
+  /** Settings → "Run setup again". */
+  reset(): Promise<OnboardingState>;
+}
+
 export interface UpdateApi {
   /**
    * The last status the main process holds, without asking GitHub: the renderer asks once on
@@ -295,6 +311,8 @@ export interface BeeCodeBridge {
    * and streams its scrollback back over IPC; the renderer only renders it.
    */
   updates: UpdateApi;
+
+  onboarding: OnboardingApi;
 
   terminal: TerminalApi;
 

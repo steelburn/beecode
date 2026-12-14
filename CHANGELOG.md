@@ -10,6 +10,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **A first-run wizard asks for the three decisions the app cannot make alone: the workspace,
+  the model, and the mode sessions start in.** It opens once, on the first start that is not the
+  offline smoke gate, and walks five pages — welcome, folder, provider/key, permission mode, and
+  a summary that repeats the answers back. Each page writes through the path Settings already
+  uses (the folder picker, `config.set`, `session.setMode`), so a half-finished run leaves a
+  working app and a folder-less app is still stopped by the workspace gate rather than by the
+  wizard; skipping counts as done, so it does not nag on every launch, and Settings →
+  **Run setup again** re-opens the same pages prefilled. The flag is one JSON file the main
+  process owns, so a wiped renderer bundle cannot claim setup happened.
 - **`npm run styles` guards the stylesheet structure.** It checks that every `@import`
   resolves, that each rule sits in the layer its file declares, that the scale tokens are
   defined, and that the `!important` count stays at today’s three, so the new layout cannot
@@ -32,6 +41,14 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   visual risk.
 - **Secondary type sizes move from 11px to 12px, and focus rings share one `--focus-ring`**
   instead of three per-component colours.
+
+### Fixed
+
+- **A smoke probe that throws no longer hangs the gate.** `runSmokeCheck()` was awaited
+  unguarded, so an exception inside the in-page probe left the window open and wrote no
+  report at all: `npm run smoke` waited out its full 240 s timeout and then printed only
+  "no report written", which said nothing about the cause. The throw is now logged with its
+  stack and the process exits 1 straight away.
 
 ## [0.2.2] - 2026-12-08
 

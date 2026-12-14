@@ -130,6 +130,19 @@ const bridge: BeeCodeBridge = {
 
   // Is there a newer published installer? The question is asked in the main process — this
   // document's CSP has no connect-src, and opening the download needs the shell.
+  // First-run setup: the wizard is renderer code and this is only the before/after flag it
+  // reads on start and writes when it ends. It lives in the main process because the answer
+  // has to survive a wiped profile and a reinstall of the renderer bundle.
+  onboarding: {
+    state: () => ipcRenderer.invoke('beecode:onboarding-state'),
+
+    complete: () => ipcRenderer.invoke('beecode:onboarding-complete'),
+
+    skip: () => ipcRenderer.invoke('beecode:onboarding-skip'),
+
+    reset: () => ipcRenderer.invoke('beecode:onboarding-reset'),
+  },
+
   updates: {
     status: () => ipcRenderer.invoke('beecode:update-check', false),
 

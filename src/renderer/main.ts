@@ -23,6 +23,7 @@ import {
   type WhatsNewModel,
 } from './whatsNew';
 import { AGENT_MODES, MODE_LABELS, describeMode } from '../shared/modes';
+import { modelReady } from '../shared/onboarding';
 import type {
   AgentInfo,
   ApprovalRequest,
@@ -121,6 +122,7 @@ import {
   renderTools,
 } from './panels';
 import { renderPlan, renderWorkspaceGate, type WorkspaceActions } from './plan';
+import { openOnboardingWizard, type OnboardingModelChoice } from './onboardingWizard';
 
 declare global {
   interface Window {
@@ -658,6 +660,8 @@ async function pollService(attempt = 0): Promise<void> {
   renderStatus();
   if (status.supervisor === 'ready') {
     await loadAll();
+    // Setup is offered once the config is in: every page reads it.
+    await maybeOpenSetup();
     return;
   }
   if (attempt < 40) {
@@ -2756,6 +2760,9 @@ function renderPanels(): void {
       renderPanels();
     },
     restartService: () => api.restartService(),
+    rerunSetup: () => {
+      openSetupWizard();
+    },
     pickDirectory: async (options?: { title?: string; defaultPath?: string }) => api.pickDirectory(options),
     /** The workspaces a scheduled run may start in: the open root first, then the recents. */
     workspaceChoices: () =>
@@ -3175,6 +3182,110 @@ const workspaceActions: WorkspaceActions = {
     renderPanels();
   },
 };
+
+/* ---------------------------------------------------------------- setup wizard */
+
+/** Set once per window: setup is offered on the first service-ready paint, never again. */
+let setupOffered = false;
+
+/**
+ * First-run setup, and Settings → "Run setup again".
+ *
+ * A dialog over the app rather than a gate: the workspace gate already refuses work that needs
+ * a folder, so nothing has to be locked while the wizard is open. Everything it changes goes
+ * through the ordinary paths — the folder picker, `config.set`, the mode switch — which is why
+ * a half-finished run leaves a working app and simply opens again next launch.
+ */
+function openSetupWizard(): { close(): void } {
+  return openOnboardingWizard({
+    facts: () => ({
+      workspaceRoot: state.workspace?.root ?? '',
+      modelReady: modelReady(state.config?.models ?? [], state.config?.defaultModelId),
+    }),
+    mode: () => state.current?.mode ?? rememberedMode(),
+    presets: () => state.config?.models ?? [],
+    modelChoice: (): OnboardingModelChoice => {
+      const presets = state.config?.models ?? [];
+      const preset = presets.find((entry) => entry.id === state.config?.defaultModelId) ?? presets[0];
+      return { presetId: preset?.id ?? '', model: preset?.model ?? '', apiKey: '' };
+    },
+    recents: () => state.workspace?.recent ?? [],
+    pickWorkspace: async () => {
+      await workspaceActions.choose();
+    },
+    useWorkspace: async (path) => {
+      await workspaceActions.useRecent(path);
+    },
+    saveModel: async (choice) => {
+      const config = state.config;
+      if (!config) return 'beeCode is still starting — try again in a moment.';
+      const preset = config.models.find((entry) => entry.id === choice.presetId);
+      if (!preset) return 'That provider is no longer configured.';
+      const key = choice.apiKey.trim();
+      const model = choice.model.trim() || preset.model;
+      // The typed key is write-only: it leaves on the chosen preset and is stripped before the
+      // config comes back, so every other preset gets an explicit undefined.
+      const models = config.models.map((entry) => ({
+        ...entry,
+        apiKey: entry.id === preset.id && key ? key : undefined,
+        model: entry.id === preset.id ? model : entry.model,
+      }));
+      try {
+        state.config = await api.saveConfig({ ...config, defaultModelId: preset.id, models });
+      } catch (err) {
+        return `Could not save the model: ${(err as Error).message}`;
+      }
+      // The settings sheet is usually open behind the wizard ("Run setup again"): repaint it,
+      // so the model it lists is the one that was just saved.
+      renderPanels();
+      return undefined;
+    },
+    saveMode: async (mode) => {
+      const config = state.config;
+      if (!config) return 'beeCode is still starting — try again in a moment.';
+      try {
+        state.config = await api.saveConfig({ ...config, agent: { ...config.agent, defaultMode: mode } });
+        // The remembered mode decides what the *next* session starts in; a session that is
+        // already open is switched too, because the user just said how they want it to behave.
+        rememberMode(mode);
+        els.modeSelect.value = mode;
+        if (state.current && state.current.mode !== mode) {
+          await api.invoke('session.setMode', { sessionId: state.current.id, mode });
+          state.current.mode = mode;
+        }
+      } catch (err) {
+        return `Could not save the mode: ${(err as Error).message}`;
+      }
+      syncModeHint();
+      return undefined;
+    },
+    closed: (finished) => void setupClosed(finished),
+  });
+}
+
+/** The wizard left the screen: record it, so the next launch goes straight to the app. */
+async function setupClosed(finished: boolean): Promise<void> {
+  try {
+    if (finished) await api.onboarding.complete();
+    else await api.onboarding.skip();
+  } catch {
+    // A flag that cannot be written is not worth an error dialog: worst case it opens again.
+  }
+  if (finished) setHint('Setup complete — Settings can change any of it later.');
+}
+
+/** Offer setup once, when the main process says it never ran on this machine. */
+async function maybeOpenSetup(): Promise<void> {
+  if (setupOffered) return;
+  setupOffered = true;
+  try {
+    const onboarding = await api.onboarding.state();
+    if (!onboarding.complete) openSetupWizard();
+  } catch {
+    // An unreadable flag means "not set up": one extra wizard beats a user who never sees it.
+    setupOffered = false;
+  }
+}
 
 function paintWorkspaceGate(): void {
   renderWorkspaceGate(els.workspaceGate, state.workspace, workspaceActions);
