@@ -499,8 +499,11 @@ the app preferences live. It opens as a dialog over the workspace and closes wit
 - **MCP & skills** — every configured server, skill and plugin with what it contributed.
 - **Appearance** — the colour scheme, toggled quickly with the ◐ button in the topbar.
   The button cycles System, Light and Dark and then every palette in the catalogue: the
-  shipped Midnight, Ember, Sepia and Liquid Glass (the one palette that also blurs its
-  surfaces), plus whatever sits in \`~/.beecode/themes/\` — one JSON
+  fifteen shipped ones (Midnight, Ember, Sepia, Liquid Glass, Obsidian Terminal, Alabaster
+  Editorial, Nordic Slate, Synthwave Midnight, Matcha Botanical, Solarized Amber,
+  Neo-Brutalist Pop, Frost Glassmorphism, Monochrome Swiss, Deep Oceanic and Dawn), of
+  which Liquid Glass and Frost Glassmorphism also blur their surfaces, plus whatever sits
+  in \`~/.beecode/themes/\` — one JSON
   file per theme, described in docs/theming.md.
 
 ## Where the files are

@@ -47,18 +47,32 @@ leaves out still resolve.
 
 ## The colours the app ships
 
+Fifteen palettes ship: the four the app grew up with, and eleven whose colour anchors
+come from the fifteen-theme AetherOS prototype.
+
 | Id | Label | Paints over |
 | --- | --- | --- |
 | `midnight` | Midnight | dark — cool navy surfaces, blue accent |
 | `ember` | Ember | dark — brown-grey surfaces, orange accent |
 | `sepia` | Sepia | light — paper instead of white, ink instead of black |
-| `liquid-glass` | Liquid Glass | dark — frosted translucent surfaces over an aurora; the only one that also declares `effects` |
+| `liquid-glass` | Liquid Glass | dark — frosted translucent surfaces over an aurora; declares `effects` |
+| `obsidian` | Obsidian Terminal | dark — slate black, sky-blue accent |
+| `alabaster` | Alabaster Editorial | light — warm paper, burnt-orange accent, teal secondary |
+| `nordic` | Nordic Slate | light — cool grey-blue, crisp blue accent |
+| `synthwave` | Synthwave Midnight | dark — indigo black, neon rose and cyan |
+| `matcha` | Matcha Botanical | light — soft green paper, moss accent |
+| `solarized` | Solarized Amber | dark — low-blue warm dark, amber accent |
+| `brutalist` | Neo-Brutalist Pop | light — off-white, ink rules, violet accent |
+| `frost` | Frost Glassmorphism | light — translucent white glass over a periwinkle canvas; declares `effects` |
+| `swiss` | Monochrome Swiss | light — white, ink black, one crimson accent |
+| `oceanic` | Deep Oceanic | dark — deep water blue, bright cyan accent |
+| `dawn` | Dawn | light — apricot cream, plum ink, coral accent |
 
 ## Adding your own
 
 Drop a JSON file into `<beeCode home>/themes/` — `~/.beecode/themes/` on a default install —
 and it appears in the catalogue on the next launch. The rail's theme button then cycles
-`System`, `Light`, `Dark`, `Midnight`, `Ember`, `Sepia`, `Liquid Glass`, and yours.
+`System`, `Light`, `Dark`, the fifteen shipped palettes in the order above, and yours.
 
 ```json
 {

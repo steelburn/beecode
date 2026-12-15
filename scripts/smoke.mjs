@@ -729,7 +729,9 @@ const themeOk =
   theme.repainted === true &&
   theme.choices >= 3 &&
   theme.schemes?.length === 2 &&
-  theme.frosted?.length === 1 &&
+  // Two shipped palettes declare `effects` — liquid-glass and frost — so the walk has to
+  // find exactly two frosted steps, and each of them has to reach a real backdrop-filter.
+  theme.frosted?.length === 2 &&
   theme.frosted.every((s) => s.blur !== '' && /blur\(/.test(s.filter));
 
 // The tokens re-point floating surfaces too: a menu that kept its dark card while the page

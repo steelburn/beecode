@@ -869,7 +869,7 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             theme: root.dataset.theme || '',
             bg: window.getComputedStyle(document.body).backgroundColor,
             menu: menuSurface(),
-            // A palette may switch a paint effect on (the frost of liquid-glass). What lands
+            // A palette may switch a paint effect on (liquid-glass and frost do). What lands
             // in the DOM is a flag, two numbers, and — if 36-glass.css is wired in — a real
             // backdrop-filter on the chrome. The walk below checks the last of those, because
             // a flag nobody answers is a theme that silently stays flat.

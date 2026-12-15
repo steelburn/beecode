@@ -136,10 +136,11 @@ The theme button in the rail cycles **System**, **Light**, **Dark** and then eve
 the catalogue. The three modes paint the schemes in `src/renderer/styles/01-tokens.css`; a
 palette is a named set of *overrides* on top of one of them — it names the kind it paints
 over and only the tokens it changes, so the ones it leaves out keep the shipped value for its
-kind. Four ship with the app — **Midnight**, **Ember**, **Sepia** and **Liquid Glass** — and a JSON file dropped
-into `~/.beecode/themes/` joins them on the next launch, with no rebuild and no change to a
-component stylesheet. The window behind the page follows the palette as well, so a light
-palette on a dark desktop does not flash. See [docs/theming.md](docs/theming.md) for the file
+kind. Fifteen ship with the app — **Midnight**, **Ember**, **Sepia** and **Liquid Glass**, plus
+eleven from the AetherOS set (**Obsidian Terminal** through **Dawn**) — and a JSON file
+dropped into `~/.beecode/themes/` joins them on the next launch, with no rebuild and no
+change to a component stylesheet. The window behind the page follows the palette as well,
+so a light palette on a dark desktop does not flash. See [docs/theming.md](docs/theming.md) for the file
 format and the token contract.
 
 ### Updates

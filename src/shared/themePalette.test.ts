@@ -173,10 +173,14 @@ test('every shipped palette passes the same validator a user file goes through',
   }
 });
 
-test('liquid-glass is the palette that asks for the frost', () => {
+test('the glass palettes are the ones that ask for the frost', () => {
+  const glassy = BUILTIN_PALETTES.filter((palette) => (palette.effects?.blur ?? 0) > 0).map((palette) => palette.id);
+  assert.deepEqual(glassy, ['liquid-glass', 'frost'], 'only the two glass palettes blur');
   const glass = BUILTIN_PALETTES.find((palette) => palette.id === 'liquid-glass');
   assert.ok(glass, 'liquid-glass is shipped');
   assert.equal(glass.kind, 'dark');
   assert.ok((glass.effects?.blur ?? 0) > 0, 'it declares a blur');
   assert.ok(glass.windowBackground, 'an opaque window background, so the first frame is not a flash');
+  const frost = BUILTIN_PALETTES.find((palette) => palette.id === 'frost');
+  assert.equal(frost?.kind, 'light', 'frost is the light half of the pair');
 });
