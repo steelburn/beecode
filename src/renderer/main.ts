@@ -89,13 +89,14 @@ import { renderExplorer, type ExplorerState, type KnowledgeSourceForm } from './
 import { changeTouchesFolder, sameListing } from './fsChange';
 import { labelForValue, modelGroups, modelValue, parseModelValue, type ModelGroup } from './modelOptions';
 import {
-  applyThemeMode,
-  nextThemeMode,
-  readThemeMode,
-  themeIcon,
-  themeLabel,
-  writeThemeMode,
+  applyThemeChoice,
+  nextThemeChoice,
+  readThemeChoice,
+  themeChoiceIcon,
+  themeChoiceLabel,
+  writeThemeChoice,
 } from './theme';
+import type { ThemePalette } from '../shared/themePalette';
 import type { FsChange, ModelCatalog } from '../shared/protocol';
 import { mountMainArea, releaseAutoLive, type MainArea } from './mainArea';
 import { agentRevealSplits, browserNeedsTab, initSplit, type MainAreaMode, type Split } from './split';
@@ -497,34 +498,50 @@ let dockModeBeforeTab: DockMode = 'normal';
 
 /* ---------------------------------------------------------------- theme */
 
+/** The palette catalogue — the shipped themes plus the user's — read once at boot. */
+let themePalettes: readonly ThemePalette[] = [];
+
+async function loadThemePalettes(): Promise<void> {
+  try {
+    themePalettes = await window.beeCode.themes();
+  } catch {
+    /* the three modes still work without a catalogue */
+  }
+}
+
 /**
  * The colour scheme is one attribute on <html>: the stylesheet is written against tokens and
  * `[data-theme='light']` re-points them, so no component knows which scheme is on — the rail,
- * the transcript, the panels and the modals all follow from that one rule.
+ * the transcript, the panels and the modals all follow from that one rule. A palette adds a
+ * second attribute and a few inline custom properties on top of that base.
  *
  * The choice is remembered per window and defaults to the system, so a light desktop opens a
  * light window without the user hunting for a setting first.
  */
 function paintTheme(): void {
-  const mode = readThemeMode();
-  const theme = applyThemeMode(mode);
+  const stored = readThemeChoice();
+  const applied = applyThemeChoice(stored, themePalettes);
+  // A choice nothing answers to — a theme file removed since it was picked — is replaced by
+  // what actually took effect, so the store stops pointing at a theme that is gone.
+  if (applied.choice !== stored) writeThemeChoice(applied.choice);
   // The page is painted; the window behind it is not. Mirroring the choice lets the host
   // repaint that surface now and remember it for the next launch.
-  void window.beeCode.themeMode(mode).catch(() => undefined);
-  els.themeToggle.textContent = themeIcon(mode);
-  els.themeToggle.dataset.theme = theme;
-  els.themeToggle.setAttribute('aria-label', `Colour scheme: ${themeLabel(mode)}`);
-  els.themeToggle.title = `Colour scheme: ${themeLabel(mode)} — ${theme} right now. Click to change.`;
+  void window.beeCode.themeMode(applied.choice).catch(() => undefined);
+  const label = themeChoiceLabel(applied.choice, themePalettes);
+  els.themeToggle.textContent = themeChoiceIcon(applied.choice, themePalettes);
+  els.themeToggle.dataset.theme = applied.kind;
+  els.themeToggle.setAttribute('aria-label', `Colour scheme: ${label}`);
+  els.themeToggle.title = `Colour scheme: ${label} — ${applied.kind} right now. Click to change.`;
 }
 
 function bindTheme(): void {
   els.themeToggle.addEventListener('click', () => {
-    writeThemeMode(nextThemeMode(readThemeMode()));
+    writeThemeChoice(nextThemeChoice(readThemeChoice(), themePalettes));
     paintTheme();
   });
   // An explicit choice outranks the OS, so only the "system" mode follows a live change.
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-    if (readThemeMode() === 'system') paintTheme();
+    if (readThemeChoice() === 'system') paintTheme();
   });
 }
 
@@ -538,6 +555,10 @@ async function boot(): Promise<void> {
   // The Help tab is restored the same way, and its own switch is painted with the gallery's.
   if (galleryShown && readGalleryReturn()) state.docs = activateTab(state.docs, GALLERY_TAB);
   if (helpShown && readHelpReturn()) state.docs = activateTab(state.docs, HELP_TAB);
+
+  // Read the catalogue before the first paint, so a remembered palette does not flash its
+  // base scheme first.
+  await loadThemePalettes();
   paintTheme();
   bindUi();
   paintGalleryToggle();

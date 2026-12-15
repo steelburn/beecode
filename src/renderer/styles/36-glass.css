@@ -1,0 +1,28 @@
+/* 36-glass.css — layer: components
+   What a palette's `effects` block buys: frosted surfaces over a colour field. Nothing here
+   names a theme — the rules key on the `data-effects` flag renderer/theme.ts sets from the
+   palette, and on the two custom properties it writes, so a palette without `effects` (or a
+   build without this file) simply never enters them.
+*/
+
+/* The colour field the frost has to smear. It is a background *image* on the page, so --bg
+   stays a plain colour: the window background, the scrollbar gutters and every colour-mix
+   that needs a flat value keep working. */
+[data-effects~='glass'] body {
+  background-image:
+    radial-gradient(58% 52% at 12% 6%, rgba(88, 142, 255, 0.3), transparent 68%),
+    radial-gradient(46% 44% at 88% 16%, rgba(186, 122, 255, 0.24), transparent 70%),
+    radial-gradient(62% 56% at 58% 98%, rgba(64, 214, 196, 0.2), transparent 72%);
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+}
+
+/* The frosted chrome. backdrop-filter is what turns the tint a palette puts in --panel and
+   --bg-raised into glass; the blur radius and saturation are the palette's own numbers, with
+   a fallback so a stray property cannot leave the surfaces unblurred. */
+[data-effects~='glass'] .rail,
+[data-effects~='glass'] .panel,
+[data-effects~='glass'] .composer,
+[data-effects~='glass'] .modal {
+  backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 180%));
+}

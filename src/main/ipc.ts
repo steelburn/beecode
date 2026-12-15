@@ -3,6 +3,7 @@ import { readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { changesWorkspace, type BrowserPanelCommand } from '../shared/browser';
 import type { SlateLiveCommand, SlateLiveState } from '../shared/slateSandbox';
+import type { ThemeRegistry } from './themeRegistry';
 import type { WindowTheme } from './windowTheme';
 import {
   RENDERER_METHODS,
@@ -59,6 +60,8 @@ export interface IpcDeps {
    * the window it paints exists before the page that chose the scheme.
    */
   theme: WindowTheme;
+  /** The palette catalogue the renderer picks its choice from. */
+  themes: ThemeRegistry;
   /** Panel geometry and chrome commands for the internal browser view. */
   browserCommand: (command: BrowserPanelCommand) => void;
   /**
@@ -248,13 +251,19 @@ export function registerIpc(deps: IpcDeps): void {
 
   // The renderer decides the scheme; the host owns the window. Recording the choice both
   // repaints the surface behind the page now and decides the one painted on the next launch.
-  ipcMain.handle('beecode:theme-mode', async (_event, mode: unknown) => {
-    const background = await deps.theme.set(mode);
+  // The choice is a mode (`system`, `light`, `dark`) or the id of a palette: an id the
+  // catalogue no longer holds reads as `system`, so a deleted theme is not a stuck window.
+  ipcMain.handle('beecode:theme-mode', async (_event, choice: unknown) => {
+    const background = await deps.theme.set(choice);
     nativeTheme.themeSource = deps.theme.mode;
     const win = deps.getWindow();
     if (win && !win.isDestroyed()) win.setBackgroundColor(background);
-    return deps.theme.mode;
+    return deps.theme.choice;
   });
+
+  // The palette catalogue: the shipped themes plus the user's. Cheap — the registry caches,
+  // and the renderer asks once at boot.
+  ipcMain.handle('beecode:themes', () => deps.themes.list());
 
   ipcMain.handle('beecode:policy-get', () => deps.supervisor.request('policy.get', {}));
 

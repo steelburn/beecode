@@ -487,7 +487,7 @@ the app's own process; nothing is fetched from the network to open a document.
     title: 'Settings, models and endpoints',
     category: 'Reference',
     summary: 'Where the model, the endpoint and the app preferences are set.',
-    keywords: ['settings', 'model', 'endpoint', 'llm', 'api key', 'config', 'theme'],
+    keywords: ['settings', 'model', 'endpoint', 'llm', 'api key', 'config', 'theme', 'palette'],
     body: `
 **Settings** — the gear in the topbar, or \`Ctrl+,\` — is where the endpoint, the model and
 the app preferences live. It opens as a dialog over the workspace and closes with \`Esc\`.
@@ -498,6 +498,10 @@ the app preferences live. It opens as a dialog over the workspace and closes wit
 - **Permissions** — the policy edited in place: desktop actions, shell commands, paths.
 - **MCP & skills** — every configured server, skill and plugin with what it contributed.
 - **Appearance** — the colour scheme, toggled quickly with the ◐ button in the topbar.
+  The button cycles System, Light and Dark and then every palette in the catalogue: the
+  shipped Midnight, Ember, Sepia and Liquid Glass (the one palette that also blurs its
+  surfaces), plus whatever sits in \`~/.beecode/themes/\` — one JSON
+  file per theme, described in docs/theming.md.
 
 ## Where the files are
 
@@ -506,6 +510,7 @@ the app preferences live. It opens as a dialog over the workspace and closes wit
 | \`~/.beecode/config.json\` | settings, \`mcpServers\`, feature flags |
 | \`~/.beecode/policy.json\` | the permission policy |
 | \`~/.beecode/skills/\` | your skills |
+| \`~/.beecode/themes/\` | your colour palettes, one JSON file per theme |
 
 A model key can also come from the environment, which keeps it out of the config file.
 `,

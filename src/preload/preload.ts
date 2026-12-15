@@ -19,7 +19,9 @@ import type { RpcMethod, RpcRequests, ServiceEvent } from '../shared/protocol';
 const bridge: BeeCodeBridge = {
   appInfo: () => ipcRenderer.invoke('beecode:app-info'),
 
-  themeMode: (mode) => ipcRenderer.invoke('beecode:theme-mode', mode),
+  themeMode: (choice) => ipcRenderer.invoke('beecode:theme-mode', choice),
+
+  themes: () => ipcRenderer.invoke('beecode:themes'),
 
   serviceStatus: () => ipcRenderer.invoke('beecode:service-status'),
 

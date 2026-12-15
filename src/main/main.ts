@@ -1,9 +1,11 @@
 import { app, BrowserWindow, dialog, globalShortcut, Menu, nativeImage, nativeTheme, net, Notification, protocol, shell, Tray } from 'electron';
 import { WINDOW_BACKGROUND } from '../shared/theme';
+import { USER_THEME_DIR } from '../shared/themes';
 import { UPDATE_CHECK_INTERVAL_MS, UPDATE_REPO, formatUpdateSize, updateNotice } from '../shared/update';
 import { UpdateChecker, githubJsonFetcher } from './updateCheck';
 import { UpdateDownloader } from './updateDownload';
 import type { RunNotice } from './runNotify';
+import { ThemeRegistry } from './themeRegistry';
 import { WindowTheme } from './windowTheme';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { appendFileSync, existsSync } from 'node:fs';
@@ -64,6 +66,9 @@ protocol.registerSchemesAsPrivileged([
 
 let mainWindow: BrowserWindow | null = null;
 
+/** The palette catalogue: the shipped themes plus what the user dropped in their folder. */
+const themeRegistry = new ThemeRegistry({ dir: join(beeCodeHome(), USER_THEME_DIR) });
+
 /**
  * The colour-scheme choice, as the host remembers it.
  *
@@ -76,6 +81,7 @@ let mainWindow: BrowserWindow | null = null;
 const windowTheme = new WindowTheme({
   statePath: join(beeCodeHome(), 'window-theme.json'),
   systemPrefersDark: () => nativeTheme.shouldUseDarkColors,
+  palettes: () => themeRegistry.snapshot,
 });
 
 /** The sandboxed page a *live* slate runs in — the only web contents a slate owns. */
@@ -294,6 +300,7 @@ async function bootstrap(): Promise<void> {
     whatsNew,
     onboarding,
     theme: windowTheme,
+    themes: themeRegistry,
     browserCommand: (command) => browserHost?.command(command),
     slateLive: (command) => {
       const host = slateLiveHost;
@@ -328,6 +335,7 @@ async function bootstrap(): Promise<void> {
     downloads,
     whatsNew,
     theme: windowTheme,
+    themes: themeRegistry,
     restartService: async () => ({ ok: false }),
   });
 
@@ -861,10 +869,23 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             theme: root.dataset.theme || '',
             bg: window.getComputedStyle(document.body).backgroundColor,
             menu: menuSurface(),
+            // A palette may switch a paint effect on (the frost of liquid-glass). What lands
+            // in the DOM is a flag, two numbers, and — if 36-glass.css is wired in — a real
+            // backdrop-filter on the chrome. The walk below checks the last of those, because
+            // a flag nobody answers is a theme that silently stays flat.
+            effects: root.dataset.effects || '',
+            glassBlur: root.style.getPropertyValue('--glass-blur'),
+            glassFilter:
+              window.getComputedStyle(document.querySelector('.rail') || document.body)
+                .backdropFilter || '',
           });
+          // The catalogue is the three modes plus every palette: the walk has to come back to
+          // where it started, or a theme is unreachable from the one control that picks them.
+          const catalogue = await window.beeCode.themes().catch(() => []);
+          const steps = 3 + catalogue.length;
           const start = snap();
           const after = [];
-          for (let i = 0; i < 3; i += 1) {
+          for (let i = 0; i < steps; i += 1) {
             toggle?.click();
             await sleep(40);
             after.push(snap());
@@ -873,12 +894,17 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             toggle: !!toggle,
             glyph: ((toggle && toggle.textContent) || '').trim().length > 0,
             start,
-            cycle: after.length === 3 && after[2].mode === start.mode,
+            cycle: after.length === steps && after[steps - 1].mode === start.mode,
+            choices: steps,
             schemes: Array.from(new Set([start.theme].concat(after.map((s) => s.theme)))).sort(),
             repainted: new Set([start.bg].concat(after.map((s) => s.bg))).size > 1,
             surfaces: [start]
               .concat(after)
               .map((s) => ({ theme: s.theme, bg: s.bg, menu: s.menu })),
+            frosted: [start]
+              .concat(after)
+              .filter((s) => s.effects === 'glass')
+              .map((s) => ({ mode: s.mode, blur: s.glassBlur, filter: s.glassFilter })),
           };
         })(),
         // The bar loses words, it does not overlap them: squeezed, a field keeps its label
@@ -2168,20 +2194,39 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
   // moment to repaint — the colour is applied across a process boundary.
   if (win && !win.isDestroyed()) {
     const samples: { theme: string; expected: string; colour: string }[] = [];
-    for (let step = 0; step < 3; step += 1) {
-      const theme = await win.webContents
+    // The walk follows the whole catalogue — the three modes and then every palette — because
+    // a palette carries a background of its own and the host has to paint *that*, not the one
+    // the base scheme under it would give.
+    const steps = Number(
+      await win.webContents
+        .executeJavaScript('window.beeCode.themes().then((list) => 3 + list.length).catch(() => 3)')
+        .catch(() => 3),
+    ) || 3;
+    for (let step = 0; step < steps; step += 1) {
+      const probe = await win.webContents
         .executeJavaScript(
-          "(() => { document.getElementById('theme-toggle')?.click(); return document.documentElement.dataset.theme || ''; })()",
+          `(async () => {
+            document.getElementById('theme-toggle')?.click();
+            const root = document.documentElement;
+            const palettes = await window.beeCode.themes().catch(() => []);
+            const palette = palettes.find((candidate) => candidate.id === root.dataset.palette);
+            return {
+              theme: root.dataset.theme || '',
+              background: palette ? palette.windowBackground || (palette.tokens && palette.tokens['--bg']) || '' : '',
+            };
+          })()`,
         )
-        .catch(() => '');
-      const expected = (WINDOW_BACKGROUND as Record<string, string>)[String(theme)] ?? '';
+        .catch(() => ({ theme: '', background: '' }));
+      const expected = String(
+        probe.background || (WINDOW_BACKGROUND as Record<string, string>)[String(probe.theme)] || '',
+      ).toLowerCase();
       const deadline = Date.now() + 2000;
       let colour = win.getBackgroundColor().toLowerCase();
       while (Date.now() < deadline && colour !== expected) {
         await new Promise((resolve) => setTimeout(resolve, 50));
         colour = win.getBackgroundColor().toLowerCase();
       }
-      samples.push({ theme: String(theme), expected, colour });
+      samples.push({ theme: String(probe.theme), expected, colour });
     }
     dom.windowBackground = samples;
   }

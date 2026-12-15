@@ -719,14 +719,18 @@ const layoutOk =
   layout.panelBack === true;
 
 const theme = report.dom?.theme ?? {};
-// One attribute re-points the tokens: the toggle has to cycle through all three modes, land
-// back where it started, and actually change what is painted.
+// One attribute re-points the tokens: the toggle has to walk the whole catalogue — the three
+// modes and then every palette — land back where it started, and actually change what is
+// painted.
 const themeOk =
   theme.toggle === true &&
   theme.glyph === true &&
   theme.cycle === true &&
   theme.repainted === true &&
-  theme.schemes?.length === 2;
+  theme.choices >= 3 &&
+  theme.schemes?.length === 2 &&
+  theme.frosted?.length === 1 &&
+  theme.frosted.every((s) => s.blur !== '' && /blur\(/.test(s.filter));
 
 // The tokens re-point floating surfaces too: a menu that kept its dark card while the page
 // went to paper leaves dark text on a dark card - unreadable, and invisible to the check
@@ -750,7 +754,7 @@ const windowSamples = report.dom?.windowBackground ?? [];
 const windowSample = (theme) => windowSamples.find((sample) => sample.theme === theme);
 const windowBgOk =
   Array.isArray(windowSamples) &&
-  windowSamples.length === 3 &&
+  windowSamples.length === (theme.choices ?? 3) &&
   windowSamples.every((sample) => sample.colour === sample.expected) &&
   (hexLuminance(windowSample('light')?.colour) ?? 0) > 0.5 &&
   (hexLuminance(windowSample('dark')?.colour) ?? 1) < 0.5;

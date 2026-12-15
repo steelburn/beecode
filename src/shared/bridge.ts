@@ -5,7 +5,7 @@ import type { TerminalApi } from './terminal';
 import type { WhatsNewView } from './changelog';
 import type { OnboardingState } from './onboarding';
 import type { UpdateDownloadState, UpdateStatus } from './update';
-import type { ThemeMode } from './theme';
+import type { ThemePalette } from './themePalette';
 import type {
   BeeCodeConfig,
   PolicyDocument,
@@ -281,9 +281,15 @@ export interface BeeCodeBridge {
   appInfo(): Promise<AppInfo>;
   /**
    * Mirror the colour-scheme choice into the host, which paints the window *before* this page
-   * exists — the next launch then opens in this scheme instead of flashing the default.
+   * exists — the next launch then opens in this scheme instead of flashing the default. The
+   * choice is a mode or the id of a palette; the host answers with the one it kept.
    */
-  themeMode(mode: ThemeMode): Promise<ThemeMode>;
+  themeMode(choice: string): Promise<string>;
+  /**
+   * The palette catalogue: the themes the app ships plus whatever the user put in their
+   * theme folder. Asked for once at boot; the host caches the answer.
+   */
+  themes(): Promise<ThemePalette[]>;
   serviceStatus(): Promise<ServiceStatusPayload>;
   restartService(): Promise<{ ok: boolean }>;
   /** Toggle the Chromium developer tools (Console) for the app window. */

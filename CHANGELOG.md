@@ -8,6 +8,27 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Added
+
+- **Extensible themes: a palette catalogue layered on the light/dark base.** The theme button
+  used to cycle three fixed modes and nothing else. A *palette* is now a named set of token
+  overrides on top of one of those bases — it names the kind it paints over and only the
+  tokens it changes, so a theme inherits the rest instead of restating forty values. Four
+  ship with the app (Midnight, Ember, Sepia, Liquid Glass), and any JSON file dropped into
+  `~/.beecode/themes/` joins them on the next launch, with no rebuild and no change to a
+  component stylesheet. Values are validated before they reach the document — an unknown
+  token, a stray `;`, a `url(...)` — and one malformed file costs its own theme only. The
+  window background follows the palette, and a theme deleted while it was selected falls back
+  to the system instead of leaving a stuck window. See docs/theming.md.
+
+- **A palette can ask for frosted glass.** An optional `effects` block —
+  `{ "blur": 22, "saturate": 180 }`, numbers only — is turned by the renderer into
+  `--glass-blur` / `--glass-saturate` plus a `data-effects` flag, and
+  `src/renderer/styles/36-glass.css` answers with a `backdrop-filter` frost over an aurora
+  painted onto the page background. **Liquid Glass** is the shipped palette that uses it, and
+  a user theme can declare the same block. `--bg` stays a flat colour, so the window
+  background, the scrollbar gutters and the first frame are unaffected.
+
 ## [0.3.0] - 2026-12-15
 
 ### Added
