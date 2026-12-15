@@ -128,6 +128,10 @@ export const RENDERER_METHODS: RpcMethod[] = [
   'wallet.save',
   'wallet.remove',
   'wallet.test',
+  // The assisted Microsoft 365 sign-in the SharePoint source form drives: the renderer starts the
+  // flow, shows the code, and polls it — the OAuth details never leave the service.
+  'sharepoint.signInStart',
+  'sharepoint.signInPoll',
   'fs.list',
   'fs.read',
   'goal.set',

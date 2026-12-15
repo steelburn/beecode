@@ -137,6 +137,13 @@ export function assertSourceUrl(kind: KnowledgeRemoteKind, url: string): string 
     if (!/^https?:\/\/\S+$/i.test(encoded)) {
       throw new Error(`a ${kind} source needs an http:// or https:// URL`);
     }
+    // A URL that names a list (…/Lists/Tasks/AllItems.aspx) is not a library: JSON/Graph would
+    // silently fall back to the site's default document library, so refuse it and name the fix.
+    if (/\/lists\//i.test(encoded)) {
+      throw new Error(
+        'that URL points at a SharePoint list, not a document library — paste the library URL instead (for example …/sites/team/Shared Documents)',
+      );
+    }
     return encoded;
   }
   if (!/^https?:\/\/\S+$/i.test(trimmed)) {

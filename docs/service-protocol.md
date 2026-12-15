@@ -69,6 +69,8 @@ curl -s -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:4870/events
 | `wallet.save` | `{ entry: WalletEntryInput }` | `{ entry: WalletEntryView }` — an empty secret keeps the stored one |
 | `wallet.remove` | `{ id }` | `{ removed: boolean }` |
 | `wallet.test` | `{ id }` | `WalletTestResult` — resolves the entry the way a mirror would and says what answered |
+| `sharepoint.signInStart` | `{ tenantId?, clientId? }` | `MicrosoftSignInPrompt` — start the assisted Microsoft 365 sign-in as the given app registration (falls back to the service default); the OAuth device code stays in the service |
+| `sharepoint.signInPoll` | `{ flowId }` | `SharePointSignInPoll` — `pending` / `slow_down` while the user signs in, `done` with the wallet entry it filed |
 | `audit.list` | `{ limit? }` | `AuditEntry[]` |
 | `agents.list` | `{}` | `AgentInfo[]` |
 | `subagent.list` | `{}` | `SubagentRunInfo[]` |
@@ -251,6 +253,26 @@ rather than park secrets in the clear.
   stored, so re-labelling cannot wipe a password; changing any secret drops the cached session.
 - `wallet.remove` deletes the entry; a source still naming it falls back to anonymous.
 - `wallet.test` resolves the entry the way a mirror would and reports what answered.
+- `sharepoint.signInStart` + `sharepoint.signInPoll` are the assisted Microsoft 365 sign-in:
+    the OAuth device code flow, run so that a SharePoint library needs no hand-filled wallet entry
+    and the user never meets a tenant id, a client id or a scope. `clientId` is the one technical
+    value the caller may pass: the Application (client) ID from the SharePoint form, because
+    Microsoft refuses Graph scopes for the built-in public client (`AADSTS65002`). It must be a
+    36-character id — anything else is rejected before a request is sent — and it is written into
+    the wallet entry the sign-in files, so the next source can prefill it. `start` returns the short code
+    to show and the page to type it on; polling resolves to `pending` (keep going) or `slow_down`
+    (back off — Microsoft asked for it), and `done` creates the `sharepoint` entry in `graph` mode
+    the mirror already reads, returning it with its id. The access and refresh tokens are written
+    to the secrets file and are never returned to the caller. A flow is polled, not awaited: the
+    user is in another window while it completes, and an unused code expires (15 minutes by
+    default), after which `poll` answers `error` and the sign-in has to be started again.
+    An `error` result carries an optional `adminConsentUrl` when the tenant demands an
+    administrator's consent — the page an admin opens once to approve beeCode for the whole
+    organisation. Its `error` text names the AADSTS case in words a non-technical user can act
+    on: administrator consent, a conditional access block on device code sign-in, or an
+    application that is not permitted to request the permissions at all (nothing a user can
+    fix). Trace and correlation ids are stripped; unknown codes keep Microsoft's wording with
+    the AADSTS number.
 
 `src/service/remoteAuth.ts` resolves an entry into HTTP headers, query parameters and — for
 Graph — a bearer token. Kinds: `basic`, `apikey` (header or `query:<name>`), `jwt` (refresh

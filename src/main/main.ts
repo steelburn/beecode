@@ -1658,6 +1658,34 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             body: article ? (article.textContent || '').length : 0,
             filtered: filtered,
           };
+          // The card is read in the split main area, where the pane is barely wider than the
+          // topic list: the article column has to stay readable, and a long article has to
+          // scroll vertically inside its own column rather than painting past the card.
+          const box = (el) => (el ? el.getBoundingClientRect() : null);
+          const cardBox = box(card);
+          const paneBox = box(document.getElementById('doc-pane'));
+          const columnsBox = box(document.querySelector('.help-columns'));
+          const bodyBox = box(document.querySelector('.help-body'));
+          out.cardFits = Boolean(cardBox && paneBox && cardBox.bottom <= paneBox.bottom + 1);
+          out.columnsFit = Boolean(columnsBox && cardBox && columnsBox.bottom <= cardBox.bottom + 1);
+          out.articleWidth = bodyBox ? Math.round(bodyBox.width) : 0;
+          const topicsBox = document.querySelector('.help-topics');
+          out.topicsScrollable = Boolean(
+            topicsBox && topicsBox.scrollHeight > topicsBox.clientHeight + 1,
+          );
+          let deepest = { overflow: 0, moved: false, topic: '' };
+          for (const entry of document.querySelectorAll('.help-topic')) {
+            entry.click();
+            const column = document.querySelector('.help-article');
+            if (!column) continue;
+            const overflow = column.scrollHeight - column.clientHeight;
+            if (overflow > deepest.overflow) {
+              column.scrollTop = 40;
+              deepest = { overflow, moved: column.scrollTop > 0, topic: entry.dataset.topic || '' };
+              column.scrollTop = 0;
+            }
+          }
+          out.articleScroll = deepest;
           button.click();
           await sleep(400);
           out.closed = !document.querySelector('.help-card');

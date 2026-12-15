@@ -205,6 +205,12 @@ body.drag-files .explorer-note-drop { display: inline; }
   background: var(--sheen-soft);
 }
 
+.explorer-source-signin {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
 .explorer-source-row {
   display: flex;
   align-items: center;

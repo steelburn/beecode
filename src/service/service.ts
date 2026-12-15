@@ -26,6 +26,7 @@ import type {
   KnowledgeRemoteSource,
   WalletEntryKind,
   WalletTestResult,
+  SharePointSignInPoll,
   WorkspaceState,
   FsEntry,
   FsFile,
@@ -44,6 +45,7 @@ import { assertSourceUrl, deriveSourceLabel, mirrorCacheKey, mirrorKnowledgeSour
 import type { MirrorAuth } from './knowledgeMirror';
 import { resolveRemoteAuth } from './remoteAuth';
 import { WalletStore } from './wallet';
+import { MicrosoftSignIn, type FetchLike } from './microsoftSignIn';
 import { BUILTIN_PLUGINS } from '../plugins/builtin';
 import { PluginHost } from '../plugins/host';
 import type { PluginDesktopBridge, PluginLlmBridge } from '../plugins/types';
@@ -102,6 +104,8 @@ export interface ServiceOptions {
   version: string;
   /** Overrides config.agent.workingDir (used by the Electron main process). */
   workspace?: string;
+  /** Lets a test answer the Microsoft sign-in requests itself, so no suite ever hits the network. */
+  fetch?: FetchLike;
 }
 
 /**
@@ -194,7 +198,15 @@ export class BeeCodeService {
   /** Safe Wallet: sealed credentials a remote source points at (see wallet.ts). */
   private readonly wallet = new WalletStore({ warn: (message) => this.log?.warn(message) });
 
-  private constructor(private readonly options: ServiceOptions) {}
+  /**
+   * The assisted Microsoft 365 sign-in. It owns the pending device-code flows, so it has to
+   * outlive the request that started one.
+   */
+  private readonly microsoftSignIn: MicrosoftSignIn;
+
+  private constructor(private readonly options: ServiceOptions) {
+    this.microsoftSignIn = new MicrosoftSignIn({ fetch: options.fetch });
+  }
 
   static async create(options: ServiceOptions): Promise<BeeCodeService> {
     const service = new BeeCodeService(options);
@@ -852,6 +864,15 @@ export class BeeCodeService {
 
       case 'wallet.test':
         return this.testWalletEntry(this.requireString(args, 'id'));
+
+      case 'sharepoint.signInStart':
+        return this.microsoftSignIn.start({
+          tenantId: typeof args.tenantId === 'string' ? args.tenantId : undefined,
+          clientId: typeof args.clientId === 'string' ? args.clientId : undefined,
+        });
+
+      case 'sharepoint.signInPoll':
+        return this.pollSharePointSignIn(this.requireString(args, 'flowId'));
 
       case 'knowledge.add':
         return this.addKnowledgeFolder(
@@ -2224,12 +2245,53 @@ export class BeeCodeService {
    */
   private async remoteAuth(source: KnowledgeRemoteSource): Promise<MirrorAuth | undefined> {
     const id = source.auth?.trim();
-    if (!id) return undefined;
+    if (!id) {
+      // A SharePoint mirror talks to Graph, which never accepts an anonymous request: say so
+      // here, where the source kind is known, instead of failing inside the mirror.
+      if (source.kind === 'sharepoint') {
+        throw new Error(
+          'a SharePoint library needs a Safe Wallet entry that produces a Microsoft Graph token — create one in Settings → MCP & skills → Safe Wallet (kind "SharePoint", mode "graph") and pick it for this source',
+        );
+      }
+      return undefined;
+    }
     const entry = this.wallet.get(id);
     if (!entry) throw new Error(`Safe Wallet entry "${id}" no longer exists`);
     const auth = await resolveRemoteAuth(entry, { wallet: this.wallet });
+    // The mirror only speaks Graph, so a cookie session or a sharing link — both useful
+    // elsewhere — is refused here with the entry, its mode and the way out.
+    if (source.kind === 'sharepoint' && !auth.token && !auth.headers?.authorization) {
+      const mode = (entry.settings?.mode || 'graph').trim();
+      const how = entry.kind === 'sharepoint' ? `SharePoint, mode "${mode}"` : entry.kind;
+      throw new Error(
+        `Safe Wallet entry "${entry.label}" (${how}) does not produce a Microsoft Graph token — a SharePoint library needs an entry whose mode is "graph"`,
+      );
+    }
     // The label lets a git mirror name the entry in an "cannot authenticate" failure.
     return { ...auth, label: entry.label };
+  }
+
+  /**
+   * `sharepoint.signInPoll`: one poll of a pending sign-in. A finished flow files its refresh
+   * token in the Safe Wallet under a `sharepoint` entry in `graph` mode — the shape the mirror
+   * already knows — so the user never meets a mode, a scope or an app registration.
+   */
+  private async pollSharePointSignIn(flowId: string): Promise<SharePointSignInPoll> {
+    const result = await this.microsoftSignIn.poll(flowId);
+    if (result.status !== 'done') return result;
+    const entry = this.wallet.save({
+      label: 'Microsoft 365',
+      kind: 'sharepoint',
+      settings: {
+        mode: 'graph',
+        tenantId: result.tenantId,
+        clientId: result.clientId,
+        scope: result.scope,
+      },
+      secrets: { token: result.token, refreshToken: result.refreshToken },
+    });
+    this.log.info('microsoft 365 sign-in stored in the safe wallet', { entry: entry.id });
+    return { status: 'done', id: entry.id, entries: this.wallet.list() };
   }
 
   /**

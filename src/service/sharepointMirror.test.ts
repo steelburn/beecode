@@ -94,6 +94,28 @@ test('a SharePoint mirror without a Graph token says so before touching the netw
   assert.equal(existsSync(join(root, 'library')), false);
 });
 
+test('a SharePoint list URL is refused before any request', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'bee-sharepoint-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const seen: string[] = [];
+
+  // Graph would happily walk the site's default document library for a list URL, so the
+  // mistake has to be caught by the location check rather than by the response.
+  await assert.rejects(
+    mirrorKnowledgeSource({
+      source: {
+        kind: 'sharepoint',
+        url: 'https://contoso.sharepoint.com/sites/team/Lists/Tasks/AllItems.aspx',
+      },
+      dest: join(root, 'list'),
+      fetchImpl: graphFetch(seen),
+      auth: { headers: { authorization: 'Bearer graph-token' } },
+    }),
+    /points at a SharePoint list, not a document library/,
+  );
+  assert.equal(seen.length, 0, 'the list URL is refused before any request');
+});
+
 test('a sharing link is resolved through the Graph /shares endpoint', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'bee-sharepoint-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

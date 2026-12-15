@@ -10,6 +10,39 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **The SharePoint sign-in form asks for the app registration id, so no environment variable is
+  needed.** Microsoft will not issue Graph tokens to the public client beeCode fell back to
+  (`AADSTS65002`), which left `BEECODE_MS_CLIENT_ID` — a developer's answer — as the only way
+  in. The form now has an **app registration id** field: the id travels to the service with
+  `sharepoint.signInStart`, is checked to be a 36-character id before anything is sent to
+  Microsoft (a typo is reported as a typo, not as an AADSTS code), and is kept in the Safe Wallet
+  entry the sign-in produces, so the next SharePoint source prefills it. Leaving the field empty
+  keeps the old behaviour.
+- **SharePoint without a wallet entry: one sign-in instead of five technical fields.** Attaching a
+  SharePoint library used to mean filling a Safe Wallet entry by hand — mode, tenant id, client
+  id, scope and a secret — which nobody outside IT can do, and a pasted token expired within the
+  hour. The SharePoint form now offers **sign in with Microsoft**: beeCode runs the OAuth device
+  code flow, shows the short code to type, opens Microsoft's page in the browser, and files the
+  refresh token as a `graph`-mode `sharepoint` entry the mirror already reads — then selects that
+  entry, so "attach" is all that is left. Two RPCs (`sharepoint.signInStart` /
+  `sharepoint.signInPoll`) keep the OAuth details in the service: the renderer never sees a
+  tenant, a scope or a token (the app registration id it sends is public). See
+  docs/service-protocol.md.
+
+- **A refused Microsoft sign-in now says who has to act, and hands over the approval link.**
+  Microsoft answers a refused device code sign-in with an AADSTS code, a trace id and a
+  correlation id — unusable for the audience beeCode is built for. The three cases that
+  actually happen are now spelled out: `AADSTS65001` / `90094` / `90095` mean a Microsoft 365
+  administrator has to approve beeCode for the organisation, so the form shows an **approve for
+  my organisation** button that opens Microsoft's admin consent page (the poll result carries
+  the optional `adminConsentUrl`); `AADSTS53003` and friends mean the tenant blocks device code
+  sign-in; `AADSTS65002` means the application beeCode signs in as is not authorised to request
+  these permissions — the built-in client was used instead of the organisation's own app
+  registration, so the message points at the app registration id field instead of blaming the
+  wallet. Trace and correlation ids are stripped; an
+  unknown code keeps Microsoft's wording with its AADSTS number intact. See
+  docs/service-protocol.md.
+
 - **Extensible themes: a palette catalogue layered on the light/dark base.** The theme button
   used to cycle three fixed modes and nothing else. A *palette* is now a named set of token
   overrides on top of one of those bases — it names the kind it paints over and only the
@@ -54,6 +87,46 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   with the network off. `--display` is a new token, `var(--sans)` by default, that `h1`–`h4`
   read. A stack is validated as family names only, so a paren, a semicolon or a backslash is
   refused rather than escaped, and a user theme can declare the same block.
+
+### Fixed
+
+- **A SharePoint library knowledge source now names the credential it is missing.** Attaching a
+  SharePoint URL without a usable Graph credential failed deep inside the mirror with
+  `SharePoint needs a Safe Wallet entry that produces a Microsoft Graph token` — a message that
+  names neither the entry involved nor the way out. The source is now refused at attach time with
+  the fix spelled out (Settings → MCP & skills → Safe Wallet, kind "SharePoint", mode "graph"),
+  and an entry that exists but yields no token — a `cookie` session or a `shareLink` — is named
+  with its mode instead of blamed in the abstract. A URL that points at a list
+  (`…/Lists/Tasks/AllItems.aspx`) is refused as well: Graph would have walked the site's default
+  document library instead, mirroring the wrong content with no error at all.
+  (`src/service/service.ts`, `src/service/knowledgeMirror.ts`, `src/service/service.test.ts`,
+  `src/service/sharepointMirror.test.ts`.)
+
+- **The admin-approval link actually opens Microsoft's consent page.** The "approve for my
+  organisation" link was built without a `scope`, which Microsoft's v2 `adminconsent` endpoint
+  refuses outright (`AADSTS900144: The request body must contain 'scope'`) — so an administrator
+  clicking it saw an error instead of the approval screen. The Graph scopes the sign-in asks for
+  now travel with the link, and the URL is asserted in the sign-in tests.
+
+- **A signed-in SharePoint source really reaches Graph, and the tests prove it end to end.** The
+  device-code sign-in, the Safe Wallet entry it files and the mirror that needs that token used to
+  be covered by separate tests, which left the join between them unverified. One integration test
+  now walks the whole way: sign in, paste a SharePoint *list* URL (refused for its own reason — a
+  list is not a document library — and no longer for the missing credential), then mirror a
+  library through an offline Graph stub that asserts every request carries the bearer token the
+  sign-in obtained.
+
+- **The Help tab no longer turns its article into a one-character-wide column.** Split on — the
+  default — the document pane is half the main area, so the card's fixed 200–280px topic list
+  left the article a couple of dozen pixels: a topic read as a tower of single letters under an
+  endless scrollbar, which is what "the Help page does not scroll" looks like. The card is its
+  own query container now and the two columns stack below 620px of card width — the list on top,
+  bounded by `fit-content` so a filtered list of two topics does not keep its share, the article
+  on everything under it — and the sidebar returns as soon as the pane is wide enough. Picking
+  another topic also opens it at its head instead of wherever the last one was scrolled to. The
+  Electron smoke run measures the article width in the split pane and fails below 220px.
+  (`src/renderer/styles/35-help.css`, `src/renderer/helpPanel.ts`, `src/main/main.ts`,
+  `scripts/smoke.mjs`.)
 
 ## [0.3.0] - 2026-12-15
 

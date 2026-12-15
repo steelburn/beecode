@@ -3179,6 +3179,8 @@ function renderPanels(): void {
     contextMenu: (entry: { path: string; dir: boolean } | undefined, at: { x: number; y: number }) =>
       showExplorerMenu(entry, at),
     addKnowledge: () => void addKnowledgeFolder(),
+    signInMicrosoft: () => void startMicrosoftSignIn(),
+    openSignInPage: (url: string) => void api.openExternal(url),
     removeKnowledge: (path: string) => void detachKnowledgeFolder(path),
     toggleKnowledgeSource: () => toggleKnowledgeSourceForm(),
     editKnowledgeSource: (patch: Partial<KnowledgeSourceForm>) => {
@@ -3797,6 +3799,98 @@ function editKnowledgeSourceForm(patch: Partial<KnowledgeSourceForm>): void {
   const form = state.explorer.sourceForm;
   if (!form) return;
   state.explorer = { ...state.explorer, sourceForm: { ...form, ...patch } };
+}
+
+/**
+ * Start the assisted Microsoft 365 sign-in for the SharePoint source being added.
+ *
+ * The service runs the OAuth device code flow and returns a short code; the form shows it and the
+ * browser opens on Microsoft's page. Tenant, client id and scope stay inside the service, and the
+ * Safe Wallet entry files itself when the user finishes signing in.
+ */
+async function startMicrosoftSignIn(): Promise<void> {
+  try {
+    const clientId = (state.explorer.sourceForm?.clientId ?? '').trim();
+    const prompt = await api.invoke(
+      'sharepoint.signInStart',
+      clientId === '' ? {} : { clientId },
+    );
+    const form = state.explorer.sourceForm;
+    if (!form) return;
+    state.explorer = {
+      ...state.explorer,
+      sourceForm: {
+        ...form,
+        signIn: { userCode: prompt.userCode, verificationUri: prompt.verificationUri },
+      },
+    };
+    renderPanels();
+    void api.openExternal(prompt.verificationUri);
+    void pollMicrosoftSignIn(prompt.flowId, prompt.expiresIn);
+  } catch (error) {
+    editMicrosoftSignIn({ error: (error as Error).message });
+  }
+}
+
+/** Keep the code or the failure on the form, and repaint so the user can see it. */
+function editMicrosoftSignIn(patch: {
+  userCode?: string;
+  verificationUri?: string;
+  error?: string;
+  adminConsentUrl?: string;
+}): void {
+  const form = state.explorer.sourceForm;
+  if (!form) return;
+  const signIn = { userCode: '', verificationUri: '', ...form.signIn, ...patch };
+  state.explorer = { ...state.explorer, sourceForm: { ...form, signIn } };
+  renderPanels();
+}
+
+/**
+ * Poll the pending sign-in until it finishes or the code expires. On success the wallet entry the
+ * service filed is selected on the form, so "attach" is the only thing left for the user to do.
+ */
+async function pollMicrosoftSignIn(flowId: string, expiresIn: number): Promise<void> {
+  const deadline = Date.now() + expiresIn * 1000;
+  let wait = 5000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, wait));
+    let result: {
+      status: string;
+      id?: string;
+      entries?: typeof state.wallet;
+      error?: string;
+      adminConsentUrl?: string;
+    };
+    try {
+      result = await api.invoke('sharepoint.signInPoll', { flowId });
+    } catch (error) {
+      editMicrosoftSignIn({ error: (error as Error).message });
+      return;
+    }
+    if (result.status === 'pending') continue;
+    if (result.status === 'slow_down') {
+      wait += 5000;
+      continue;
+    }
+    if (result.status === 'done') {
+      const form = state.explorer.sourceForm;
+      if (!form) return;
+      if (result.entries) state.wallet = result.entries;
+      state.explorer = {
+        ...state.explorer,
+        sourceForm: { ...form, auth: result.id, signIn: undefined, error: undefined },
+      };
+      renderPanels();
+      return;
+    }
+    editMicrosoftSignIn({
+      error: result.error ?? 'the sign-in failed',
+      adminConsentUrl: result.adminConsentUrl,
+    });
+    return;
+  }
+  editMicrosoftSignIn({ error: 'the sign-in timed out — start it again' });
 }
 
 /**

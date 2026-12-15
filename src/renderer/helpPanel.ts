@@ -129,6 +129,9 @@ export function renderHelpCard(
   function paintTopic(): void {
     const topic = findHelpTopic(selectedId);
     clear(article);
+    // A new article starts at its head: the pane keeps its scroll offset across a repaint,
+    // so picking another topic would otherwise open it half-scrolled (or bottom-clamped).
+    article.scrollTop = 0;
     if (!topic) {
       article.append(h('p', { class: 'help-empty', text: 'Pick a topic on the left.' }));
       return;

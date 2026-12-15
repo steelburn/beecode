@@ -374,6 +374,15 @@ const helpOk =
   help.body > 200 &&
   help.filtered >= 1 &&
   help.filtered < help.topics &&
+  // The card is bounded by its pane, its columns by the card, a long topic scrolls inside
+  // the article column rather than painting past the card — and the article still has a
+  // readable width: the split pane squeezed it to a few pixels, one character per line.
+  help.cardFits === true &&
+  help.columnsFit === true &&
+  help.articleWidth >= 220 &&
+  help.topicsScrollable === true &&
+  help.articleScroll?.overflow > 0 &&
+  help.articleScroll?.moved === true &&
   help.closed === true;
 if (!helpOk) console.error(`[smoke] help tab check failed: ${JSON.stringify(help)}`);
 // The card's second tab answers "what is already installed": the Installed pane lists the MCP

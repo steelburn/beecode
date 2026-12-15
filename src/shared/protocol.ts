@@ -538,6 +538,27 @@ export interface WalletEntryInput {
 }
 
 /** Result of `wallet.test`: did the entry produce usable credentials. */
+/**
+ * A Microsoft 365 sign-in in progress. `userCode` is the only thing the user ever sees — the
+ * OAuth device code stays inside the service.
+ */
+export interface MicrosoftSignInPrompt {
+  flowId: string;
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  tenantId: string;
+  clientId: string;
+  scope: string;
+}
+
+/** One poll of a pending sign-in. `done` carries the wallet entry the sign-in created. */
+export type SharePointSignInPoll =
+  | { status: 'pending' }
+  | { status: 'slow_down' }
+  | { status: 'done'; id: string; entries: WalletEntryView[] }
+  | { status: 'error'; error: string; adminConsentUrl?: string };
+
 export interface WalletTestResult {
   ok: boolean;
   /** One line the settings panel can show as-is. */
@@ -1469,6 +1490,13 @@ export interface RpcRequests {
   'wallet.remove': { params: { id: string }; result: { entries: WalletEntryView[] } };
   /** Resolve the entry's credentials once, to see that they work before a remote uses them. */
   'wallet.test': { params: { id: string }; result: WalletTestResult };
+  /**
+   * Start an assisted Microsoft 365 sign-in: the user is shown a short code, signs in on
+   * Microsoft's own page, and ends up with a Safe Wallet entry without typing a credential.
+   */
+  'sharepoint.signInStart': { params: { tenantId?: string; clientId?: string }; result: MicrosoftSignInPrompt };
+  /** Poll a pending sign-in; `done` creates the Safe Wallet entry and returns it. */
+  'sharepoint.signInPoll': { params: { flowId: string }; result: SharePointSignInPoll };
   /** Re-mirror one remote source, or every one when no path is given. */
   'knowledge.sync': { params: { path?: string }; result: WorkspaceState };
   'knowledge.remove': { params: { path: string }; result: WorkspaceState };

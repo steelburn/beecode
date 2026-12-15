@@ -13,6 +13,14 @@
   flex-direction: column;
   gap: var(--space-6);
   min-height: 0;
+  /* The columns scroll, the card does not: without this a card taller than the pane
+     paints past it (the pane clips nothing) instead of handing the overflow to its columns. */
+  overflow: hidden;
+  /* The card is its own container so the columns can answer to the width they were given:
+     with the main area split, the pane is barely wider than the topic list (see the container
+     query at the end of this file). */
+  container-type: inline-size;
+  container-name: help;
   padding: var(--space-6);
   background: var(--bg-raised);
   border: 1px solid var(--line);
@@ -74,6 +82,10 @@
 .help-columns {
   display: grid;
   grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
+  /* The row is pinned to the grid's own height on purpose: an implicit auto row is sized by
+     what it holds, and an article is easily taller than the pane — the row would grow past
+     the card and the article's overflow-y would never engage. */
+  grid-template-rows: minmax(0, 1fr);
   gap: var(--space-6);
   min-height: 0;
   flex: 1 1 auto;
@@ -87,6 +99,7 @@
   gap: var(--space-2);
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding-right: var(--space-2);
   border-right: 1px solid var(--line-soft);
 }
@@ -154,6 +167,7 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding-right: var(--space-2);
 }
 
@@ -208,4 +222,26 @@
 .help-body pre code {
   background: transparent;
   padding: 0;
+}
+
+/* ------------------------------------------------------------------ narrow */
+
+/* Split on, the document pane is half the main area — barely wider than the 200-280px topic
+   list, which left the article a couple of dozen pixels: one character per line, a page of
+   text turned into an endless tower. Below 620px of card the list goes on top (bounded by
+   fit-content so a filtered list of two topics does not keep the whole share) and the
+   article takes everything under it. */
+@container help (max-width: 620px) {
+  .help-columns {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: fit-content(34%) minmax(0, 1fr);
+  }
+
+  .help-topics {
+    /* The divider moves from the right of the list to under it. */
+    border-right: 0;
+    border-bottom: 1px solid var(--line-soft);
+    padding-right: 0;
+    padding-bottom: var(--space-3);
+  }
 }

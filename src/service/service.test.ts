@@ -330,6 +330,19 @@ test('background service answers JSON-RPC over loopback HTTP', async () => {
     const blocked = await rpc('fs.list', { path: shelf });
     assert.match(blocked.error?.message ?? '', /outside the workspace/);
 
+    // A SharePoint library mirrors through Graph, so it refuses to start without a credential
+    // that can produce a token — and says which credential would.
+    const noWallet = await rpc('knowledge.addSource', {
+      kind: 'sharepoint',
+      url: 'https://contoso.sharepoint.com/sites/team/Shared Documents',
+    });
+    assert.match(noWallet.error?.message ?? '', /create one in Settings/);
+    const listUrl = await rpc('knowledge.addSource', {
+      kind: 'sharepoint',
+      url: 'https://contoso.sharepoint.com/sites/team/Lists/Tasks/AllItems.aspx',
+    });
+    assert.match(listUrl.error?.message ?? '', /SharePoint list, not a document library/);
+
     // Remote sources: a URL is mirrored into beeCode's own cache, then readable like any other
     // knowledge folder, and the entry keeps where it came from.
     const pages = createServer((request, response) => {
@@ -666,6 +679,211 @@ test('a pinned agent working directory survives a workspace switch', async () =>
     // ...and the skills that count are the pinned folder's, not the new root's.
     const listed = (await service.handle('skill.list', {})) as SkillListResult;
     assert.deepEqual(listed.skills.map((skill) => skill.name), ['pinned-skill']);
+  } finally {
+    await service.shutdown();
+    if (previousHome === undefined) delete process.env.BEECODE_HOME;
+    else process.env.BEECODE_HOME = previousHome;
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('a sharepoint sign-in files a Microsoft 365 wallet entry the user never has to fill in', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'beecode-ms-'));
+  const previousHome = process.env.BEECODE_HOME;
+  process.env.BEECODE_HOME = home;
+  const { BeeCodeService } = await import('./service');
+  // Answers both legs of the OAuth device code flow: the code request and the token exchange.
+  const fetch = async (url: string) => {
+    const body = url.endsWith('/devicecode')
+      ? {
+          device_code: 'device-secret',
+          user_code: 'WXYZ-9876',
+          verification_uri: 'https://microsoft.com/devicelogin',
+          expires_in: 900,
+        }
+      : { access_token: 'graph-token', refresh_token: 'refresh-token', expires_in: 3600 };
+    return { ok: true, status: 200, text: async () => JSON.stringify(body) };
+  };
+  const service = await BeeCodeService.create({ transport: 'http', version: 'test', fetch: fetch as never });
+  try {
+    const prompt = (await service.handle('sharepoint.signInStart', {})) as {
+      flowId: string;
+      userCode: string;
+      verificationUri: string;
+    };
+    assert.equal(prompt.userCode, 'WXYZ-9876');
+    assert.equal(prompt.verificationUri, 'https://microsoft.com/devicelogin');
+
+    const done = (await service.handle('sharepoint.signInPoll', { flowId: prompt.flowId })) as {
+      status: string;
+      id?: string;
+      entries?: Array<{ id: string; kind: string; settings: Record<string, string>; secretNames: string[] }>;
+    };
+    assert.equal(done.status, 'done');
+    const entry = (done.entries ?? []).find((candidate) => candidate.id === done.id);
+    assert.equal(entry?.kind, 'sharepoint');
+    // Exactly the shape the SharePoint mirror reads — the user saw none of it.
+    assert.equal(entry?.settings.mode, 'graph');
+    assert.equal(entry?.settings.tenantId, 'organizations');
+    assert.deepEqual([...(entry?.secretNames ?? [])].sort(), ['refreshToken', 'token']);
+    // The tokens stay in the secrets file; only the entry's shape travels to the renderer.
+    assert.doesNotMatch(JSON.stringify(done), /refresh-token|graph-token|device-secret/);
+  } finally {
+    await service.shutdown();
+    if (previousHome === undefined) delete process.env.BEECODE_HOME;
+    else process.env.BEECODE_HOME = previousHome;
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('the sign-in runs as the app registration id the form sends, and the wallet entry keeps it', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'beecode-ms-app-'));
+  const previousHome = process.env.BEECODE_HOME;
+  process.env.BEECODE_HOME = home;
+  const { BeeCodeService } = await import('./service');
+  const appId = '11111111-2222-3333-4444-555555555555';
+  const deviceRequests: string[] = [];
+  const fetch = async (url: string, init?: { body?: string }) => {
+    if (url.endsWith('/devicecode')) deviceRequests.push(String(init?.body ?? ''));
+    const body = url.endsWith('/devicecode')
+      ? {
+          device_code: 'device-secret',
+          user_code: 'WXYZ-9876',
+          verification_uri: 'https://microsoft.com/devicelogin',
+          expires_in: 900,
+        }
+      : { access_token: 'graph-token', refresh_token: 'refresh-token', expires_in: 3600 };
+    return { ok: true, status: 200, text: async () => JSON.stringify(body) };
+  };
+  const service = await BeeCodeService.create({
+    transport: 'http',
+    version: 'test',
+    fetch: fetch as never,
+  });
+  try {
+    const prompt = (await service.handle('sharepoint.signInStart', { clientId: appId })) as {
+      flowId: string;
+      clientId: string;
+    };
+    assert.equal(prompt.clientId, appId);
+    assert.match(deviceRequests[0] ?? '', new RegExp('client_id=' + appId));
+
+    const done = (await service.handle('sharepoint.signInPoll', { flowId: prompt.flowId })) as {
+      status: string;
+      id?: string;
+      entries?: Array<{ id: string; kind: string; settings: Record<string, string> }>;
+    };
+    assert.equal(done.status, 'done');
+    const entry = (done.entries ?? []).find((candidate) => candidate.id === done.id);
+    assert.equal(entry?.settings.clientId, appId);
+  } finally {
+    await service.shutdown();
+    if (previousHome === undefined) delete process.env.BEECODE_HOME;
+    else process.env.BEECODE_HOME = previousHome;
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('signing in with Microsoft unblocks a pasted SharePoint URL — a list is refused, a library mirrors with the wallet token', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'beecode-ms-url-'));
+  const previousHome = process.env.BEECODE_HOME;
+  process.env.BEECODE_HOME = home;
+  const { BeeCodeService } = await import('./service');
+  const { WalletStore } = await import('./wallet');
+  const { resolveRemoteAuth } = await import('./remoteAuth');
+  const { mirrorKnowledgeSource } = await import('./knowledgeMirror');
+  type FetchLike = import('./knowledgeMirror').FetchLike;
+  const LIBRARY = 'https://contoso.sharepoint.com/sites/team/Shared Documents';
+  const SITE_ID = 'contoso.sharepoint.com,site-1,web-1';
+  // Answers both legs of the device code flow: the code request and the token exchange.
+  const oauth = async (url: string) => {
+    const body = url.endsWith('/devicecode')
+      ? {
+          device_code: 'device-secret',
+          user_code: 'WXYZ-9876',
+          verification_uri: 'https://microsoft.com/devicelogin',
+          expires_in: 900,
+        }
+      : { access_token: 'graph-token', refresh_token: 'refresh-token', expires_in: 3600 };
+    return { ok: true, status: 200, text: async () => JSON.stringify(body) };
+  };
+  const service = await BeeCodeService.create({ transport: 'http', version: 'test', fetch: oauth as never });
+  try {
+    const prompt = (await service.handle('sharepoint.signInStart', {})) as { flowId: string };
+    const signedIn = (await service.handle('sharepoint.signInPoll', { flowId: prompt.flowId })) as {
+      status: string;
+      id?: string;
+    };
+    assert.equal(signedIn.status, 'done');
+
+    // Pasting a SharePoint *list* URL now fails for the URL's own reason — a list is not a
+    // document library — instead of the "no Safe Wallet entry produces a Graph token" wall.
+    await assert.rejects(
+      () =>
+        service.handle('knowledge.addSource', {
+          kind: 'sharepoint',
+          url: 'https://contoso.sharepoint.com/sites/team/Lists/Tasks/AllItems.aspx',
+          auth: signedIn.id,
+        }),
+      (error: Error) => {
+        assert.match(error.message, /SharePoint list, not a document library/);
+        assert.doesNotMatch(error.message, /Safe Wallet entry/);
+        return true;
+      }
+    );
+
+    // The entry the sign-in filed is what a pasted library URL mirrors with: it resolves to the
+    // Microsoft Graph token, and that token is what Graph sees on the walk.
+    const store = new WalletStore();
+    const view = store.list().find((candidate) => candidate.kind === 'sharepoint');
+    assert.ok(view, 'the sign-in filed a SharePoint wallet entry');
+    const entry = store.load(view.id);
+    assert.ok(entry, 'the entry loads its sealed secrets');
+    const auth = await resolveRemoteAuth(entry, { wallet: store, fetch: oauth as never });
+    assert.equal(auth.token, 'graph-token');
+
+    const routes: Record<string, string> = {
+      'https://graph.microsoft.com/v1.0/sites/contoso.sharepoint.com:/sites/team': JSON.stringify({ id: SITE_ID }),
+      ['https://graph.microsoft.com/v1.0/sites/' + SITE_ID + '/drives']: JSON.stringify({
+        value: [{ id: 'drive-1', driveType: 'documentLibrary', webUrl: LIBRARY }],
+      }),
+      'https://graph.microsoft.com/v1.0/drives/drive-1/items/root/children?$top=200': JSON.stringify({
+        value: [{ id: 'item-1', name: 'policy.md', file: { mimeType: 'text/markdown' } }],
+      }),
+      'https://graph.microsoft.com/v1.0/drives/drive-1/items/item-1/content':
+        '# Policy\n\nEvery change needs a review.\n',
+    };
+    let graphCalls = 0;
+    const graph: FetchLike = async (url, init) => {
+      graphCalls += 1;
+      const body = routes[url];
+      if (body === undefined) {
+        return {
+          ok: false,
+          status: 404,
+          headers: { get: () => null },
+          text: async () => '',
+          arrayBuffer: async () => new ArrayBuffer(0),
+        };
+      }
+      assert.equal(init?.headers?.authorization, 'Bearer graph-token');
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        text: async () => body,
+        arrayBuffer: async () => new TextEncoder().encode(body).buffer as ArrayBuffer,
+      };
+    };
+    const outcome = await mirrorKnowledgeSource({
+      source: { kind: 'sharepoint', url: LIBRARY },
+      dest: join(home, 'library'),
+      auth,
+      fetchImpl: graph,
+    });
+    assert.equal(outcome.files, 1);
+    assert.ok(graphCalls >= 3, 'the mirror walked Graph with the token the sign-in obtained');
+    assert.match(await readFile(join(home, 'library', 'policy.md'), 'utf8'), /Every change needs a review/);
   } finally {
     await service.shutdown();
     if (previousHome === undefined) delete process.env.BEECODE_HOME;

@@ -33,10 +33,22 @@ export interface KnowledgeSourceForm {
    * the entry's own secrets are resolved by the service on every sync.
    */
   auth?: string;
+  /**
+   * App registration id the Microsoft sign-in runs as — the Application (client) ID of the Entra
+   * app the user's administrator registered. Empty means "use the id remembered from an earlier
+   * sign-in", and if there is none the service falls back to its built-in client, which Microsoft
+   * will not issue Graph tokens to.
+   */
+  clientId?: string;
   /** Set while the first mirror runs, so the form cannot be submitted twice. */
   busy?: boolean;
   /** Why the last attempt failed. */
   error?: string;
+  /**
+   * A Microsoft 365 sign-in in progress: the short code to type on Microsoft's page. Set while
+   * the sign-in runs and dropped once the wallet entry it produces is selected.
+   */
+  signIn?: { userCode: string; verificationUri: string; error?: string; adminConsentUrl?: string };
 }
 
 export interface ExplorerState {
@@ -67,6 +79,13 @@ export interface ExplorerCallbacks {
   open: (path?: string) => void;
   /** Open a file as a tab in the main area — the only place a file is shown. */
   openDoc: (path: string) => void;
+  /**
+   * Sign in to Microsoft 365 for a SharePoint library. The service runs the OAuth flow and the
+   * form shows the code it hands back — no wallet entry, tenant or client id to type.
+   */
+  signInMicrosoft: () => void;
+  /** Open Microsoft's sign-in page in the user's browser, where that code is typed. */
+  openSignInPage: (url: string) => void;
   /**
    * Show a path in the OS file manager: the folder currently listed, or the workspace root.
    * The renderer cannot do this itself — the shell lives in the main process.
@@ -263,6 +282,84 @@ function syncLabel(folder: KnowledgeFolder): string {
 }
 
 /**
+ * The assisted Microsoft 365 sign-in, as the SharePoint form shows it.
+ *
+ * Nobody outside IT can supply a tenant id and a scope, so the form asks for the one value IT can
+ * hand over — the app registration id — and runs the OAuth flow behind a button: the service hands
+ * back a short code to type on Microsoft's own page. The Safe Wallet entry appears by itself, and
+ * gets selected here, when the sign-in lands.
+ */
+function microsoftSignInRow(
+  form: KnowledgeSourceForm,
+  cb: ExplorerCallbacks,
+  rememberedClientId = '',
+): HTMLElement {
+  const prompt = form.signIn;
+  const clientId = form.clientId ?? rememberedClientId;
+  return h(
+    'div',
+    { class: 'explorer-source-signin' },
+    h(
+      'div',
+      { class: 'explorer-source-row' },
+      h('button', {
+        class: 'btn small',
+        type: 'button',
+        text: prompt ? 'sign in again' : 'sign in with Microsoft',
+        title: 'Sign in with your own Microsoft 365 account — beeCode never sees the password',
+        on: { click: () => cb.signInMicrosoft() },
+      }),
+      prompt
+        ? h('span', {
+            class: 'explorer-source-hint',
+            text: 'code ' + prompt.userCode + ' — enter it on the Microsoft page',
+          })
+        : h('span', { class: 'explorer-source-hint', text: 'one sign-in, no keys to copy' }),
+      prompt
+        ? h('button', {
+            class: 'btn ghost small',
+            type: 'button',
+            text: 'open the page',
+            on: { click: () => cb.openSignInPage(prompt.verificationUri) },
+          })
+        : null,
+      prompt?.error ? h('span', { class: 'explorer-source-error', text: prompt.error }) : null,
+      prompt?.adminConsentUrl
+        ? h('button', {
+            class: 'btn ghost small',
+            type: 'button',
+            text: 'approve for my organisation',
+            title:
+              'Opens the Microsoft approval page — a Microsoft 365 administrator signs in once and ' +
+              'beeCode can then read SharePoint for everyone',
+            on: { click: () => cb.openSignInPage(prompt.adminConsentUrl as string) },
+          })
+        : null,
+    ),
+    h(
+      'div',
+      { class: 'explorer-source-row' },
+      h('input', {
+        class: 'explorer-source-field',
+        type: 'text',
+        placeholder: 'app registration id',
+        value: clientId,
+        title:
+          'The Application (client) ID your Microsoft 365 administrator registered for beeCode — ' +
+          'it is what lets Microsoft hand out a SharePoint token',
+        on: {
+          input: (event) =>
+            cb.editKnowledgeSource({ clientId: (event.target as HTMLInputElement).value }),
+        },
+      }),
+      clientId.trim() === ''
+        ? h('span', { class: 'explorer-source-hint', text: 'this id comes from your IT admin' })
+        : null,
+    ),
+  );
+}
+
+/**
  * The "add a remote source" form.
  *
  * Fields appear per kind: a ref only means something to git, credentials only to WebDAV. The
@@ -277,6 +374,10 @@ function renderSourceForm(
   const spec = SOURCE_KINDS.find((entry) => entry.kind === form.kind) ?? SOURCE_KINDS[0];
   const entries = wallet ?? [];
   const chosen = form.auth ?? '';
+  /** Every SharePoint entry remembers the app it signed in with — reuse it so nobody retypes it. */
+  const rememberedClientId =
+    entries.find((entry) => entry.kind === 'sharepoint' && (entry.settings.clientId ?? '') !== '')
+      ?.settings.clientId ?? '';
   const kindField = h('select', {
     class: 'explorer-source-field kind',
     title: 'Where the knowledge comes from',
@@ -347,6 +448,7 @@ function renderSourceForm(
           ]
         : []),
     ),
+    form.kind === 'sharepoint' ? microsoftSignInRow(form, cb, rememberedClientId) : null,
     h(
       'div',
       { class: 'explorer-source-row' },
