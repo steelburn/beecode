@@ -115,6 +115,27 @@ export interface TodoItem {
   activeForm?: string;
 }
 
+/**
+ * Why a goal left the live plan: `completed` — every step was ticked off; `superseded` — a
+ * different objective arrived while steps were still open.
+ */
+export type GoalArchiveReason = 'completed' | 'superseded';
+
+/**
+ * A goal that left the live plan, kept with the steps it ended on. A session that moves on to
+ * another objective would otherwise lose what the last one was and how far it got.
+ */
+export interface ArchivedGoal {
+  /** The goal as it last read. */
+  goal: SessionGoal;
+  /** The steps it had when it was archived, with the statuses they ended on. */
+  todos: TodoItem[];
+  /** Steps still open at that moment; 0 when every step was done. */
+  remaining: number;
+  reason: GoalArchiveReason;
+  archivedAt: string;
+}
+
 export interface SessionSummary {
   id: string;
   title: string;
@@ -159,6 +180,8 @@ export interface SessionSnapshot extends SessionSummary {
   usage?: { inputTokens: number; outputTokens: number };
   /** Current working plan (goal/to-do feature); absent when the feature is off. */
   todos?: TodoItem[];
+  /** Goals this session has already moved past, newest first. */
+  archivedGoals?: ArchivedGoal[];
   /** True when this snapshot was rehydrated from disk rather than kept in memory. */
   restored?: boolean;
 }
@@ -1730,7 +1753,7 @@ export type ServiceEvent =
   | { type: 'approval.request'; payload: ApprovalRequest }
   | { type: 'approval.resolved'; payload: { sessionId: string; approvalId: string; decision: string } }
   | { type: 'subagent.update'; payload: SubagentRunInfo }
-  | { type: 'session.goal'; payload: { sessionId: string; goal?: SessionGoal } }
+  | { type: 'session.goal'; payload: { sessionId: string; goal?: SessionGoal; archived?: ArchivedGoal[] } }
   | { type: 'session.todos'; payload: { sessionId: string; todos: TodoItem[] } }
   | { type: 'scheduler.changed'; payload: { schedules: Schedule[] } }
   | { type: 'desktop.activity'; payload: AuditEntry }

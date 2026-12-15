@@ -372,7 +372,14 @@ Register it in ~/.beecode/config.json under mcpServers, or in any MCP client:
   { "command": "node", "args": ["<path to>/dist/help-mcp.js"] }
 `;
 
+/**
+ * Whether this module is the CLI, rather than a library import or a bundled test file.
+ *
+ * Under `node --test` the bundle IS the entry point, so `require.main === module` alone would
+ * start the stdio server on the runner's own stdin and keep the test process alive for ever.
+ */
 function invokedDirectly(): boolean {
+  if (process.env.NODE_TEST_CONTEXT) return false;
   return typeof require !== 'undefined' && typeof module !== 'undefined' && require.main === module;
 }
 

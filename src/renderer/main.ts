@@ -28,6 +28,7 @@ import { manualModelPreset, manualModelProblem, modelReady } from '../shared/onb
 import type {
   AgentInfo,
   ApprovalRequest,
+  ArchivedGoal,
   AuditEntry,
   BeeCodeConfig,
   CliAgentEntry,
@@ -299,6 +300,8 @@ interface State {
   /** Goal + plan of the current session, mirrored from `session.goal` / `session.todos`. */
   goal?: SessionGoal;
   todos: TodoItem[];
+  /** Goals the session already moved past, newest first — carried by the same goal event. */
+  archived: ArchivedGoal[];
   /** Last directory the user picked; new sessions start there. */
   lastCwd?: string;
   /** Model chosen before the session exists; session.create consumes it. */
@@ -391,6 +394,7 @@ const state: State = {
   attachments: [],
   marks: [],
   todos: [],
+  archived: [],
   audit: [],
   subagents: [],
   schedules: [],
@@ -1158,6 +1162,7 @@ function startSessionDraft(): void {
   state.entries = [];
   state.goal = undefined;
   state.todos = [];
+  state.archived = [];
   state.approval = undefined;
   clearQuestion();
   setAttachments([]);
@@ -1250,6 +1255,7 @@ async function openSession(sessionId: string): Promise<void> {
   // from disk, the goal and items are the same ones the agent wrote.
   state.goal = snapshot.goal;
   state.todos = snapshot.todos ?? [];
+  state.archived = snapshot.archivedGoals ?? [];
   void api
     .invoke('todo.list', { sessionId })
     .then(({ todos }) => {
@@ -1946,6 +1952,8 @@ function handleEvent(event: import('../shared/protocol').ServiceEvent): void {
     case 'session.goal':
       if (event.payload.sessionId !== state.current?.id) return;
       state.goal = event.payload.goal;
+      // The archive travels with the goal; a `goal.clear` carries none, so keep what we have.
+      if (event.payload.archived) state.archived = event.payload.archived;
       if (state.current) state.current.goal = event.payload.goal;
       renderGoalPanel();
       break;
@@ -3562,6 +3570,7 @@ function renderGoalPanel(): void {
       enabled: state.config?.features?.goalTodo !== false,
       goal: state.goal,
       todos: state.todos,
+      archived: state.archived,
     },
     {
       setGoal: async (text: string) => {
@@ -3760,6 +3769,7 @@ async function applyWorkspace(path: string): Promise<void> {
       state.entries = [];
       state.goal = undefined;
       state.todos = [];
+      state.archived = [];
       state.approval = undefined;
       state.question = undefined;
       await newSession();

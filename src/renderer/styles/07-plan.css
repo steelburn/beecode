@@ -61,6 +61,43 @@
 
 .plan-item.completed .plan-mark { color: var(--green); }
 
+/* The goals this session moved past: folded away until the user asks for them. */
+.plan-archive-toggle {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: var(--space-6);
+  padding: 0; border: 0; background: none; cursor: pointer;
+  font-size: var(--font-size-12); color: var(--text-faint);
+}
+.plan-archive-toggle:hover { color: var(--text-dim); }
+
+.plan-archive-list {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: var(--space-8);
+  max-height: 180px; overflow-y: auto;
+}
+
+.plan-archive-entry {
+  display: flex; flex-direction: column; gap: var(--space-3);
+  padding-left: var(--space-8); border-left: 2px solid var(--line);
+}
+
+.plan-archive-goal {
+  font-size: var(--font-size-13); color: var(--text-dim);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.plan-archive-meta { font-size: var(--font-size-12); color: var(--text-faint); }
+
+.plan-archive-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+
+.plan-archive-step {
+  display: flex; align-items: baseline; gap: var(--space-8);
+  font-size: var(--font-size-12); color: var(--text-faint);
+}
+.plan-archive-step .plan-mark { flex: none; font-family: var(--mono); }
+.plan-archive-step .plan-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-archive-step.completed .plan-text { text-decoration: line-through; }
+.plan-archive-step.in_progress .plan-mark { color: var(--amber); }
+
 .topbar {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-8) var(--space-16);
   flex-wrap: wrap;

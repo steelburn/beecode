@@ -93,7 +93,7 @@ import type { NoteOptions } from './notestore/store';
 import { acceptProposal, discardProposal, listProposals } from './notestore/proposals';
 import { indexKnowledge } from './notestore/knowledge';
 import type { KnowledgeIndex } from './notestore/knowledge';
-import { GoalStore, MemoryStore, TodoStore } from './stores';
+import { applyGoal, GoalStore, MemoryStore, TodoStore } from './stores';
 import { AGENT_PRESETS, normalizeCliAgents } from './subagents/adapters';
 import { SubagentRunner } from './subagents/runner';
 import { buildToolRegistry, type ToolDeps } from './tools/index';
@@ -244,9 +244,10 @@ export class BeeCodeService {
       this.emit({ type: 'session.todos', payload: { sessionId, todos } });
       this.sessions?.persistNow(sessionId);
     });
-    this.goals.onWrite((sessionId, goal) => {
+    this.goals.onWrite((sessionId, goal, archived) => {
       if (!this.deps.goalTodoEnabled) return;
-      this.emit({ type: 'session.goal', payload: { sessionId, goal } });
+      // The archive rides on the goal event: the panel repaints the whole plan from the pair.
+      this.emit({ type: 'session.goal', payload: { sessionId, goal, archived } });
       this.sessions?.persistNow(sessionId);
     });
 
@@ -922,7 +923,8 @@ export class BeeCodeService {
         const sessionId = this.requireString(args, 'sessionId');
         this.sessions.get(sessionId);
         // The store notifies -> the service emits `session.goal` and persists the transcript.
-        this.goals.set(sessionId, typeof args.text === 'string' ? args.text : '');
+        // `applyGoal` archives the goal this text replaces, exactly as the tool does.
+        applyGoal(this.goals, this.todos, sessionId, typeof args.text === 'string' ? args.text : '');
         return this.sessions.snapshot(sessionId);
       }
 

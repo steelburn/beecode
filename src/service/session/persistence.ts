@@ -133,10 +133,11 @@ export class SessionStore {
     const scoped = workspace
       ? records.filter((record) => !record.workspace || record.workspace === workspace)
       : records;
-    return scoped.map(({ entries, messages, todos, ...rest }) => {
+    return scoped.map(({ entries, messages, todos, archivedGoals, ...rest }) => {
       void entries;
       void messages;
       void todos;
+      void archivedGoals;
       return rest as unknown as SessionSummary;
     });
   }

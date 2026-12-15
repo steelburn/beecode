@@ -4,6 +4,7 @@ import type { NoteOptions } from '../notestore/store';
 import { proposeNote } from '../notestore/proposals';
 import { CATEGORIES, normalizeKey } from '../notestore/validate';
 import type { NoteCategory, NoteScope } from '../notestore/validate';
+import { applyGoal } from '../stores';
 import type { GoalStore, MemoryStore, TodoStore, TodoStatus } from '../stores';
 import type { AuditLog } from '../audit';
 import { errorResult, jsonResult, num, str } from './registry';
@@ -87,7 +88,7 @@ export function controlTools(deps: ControlToolDeps): ToolDefinition[] {
         {
           name: 'goal_write',
           description:
-            'Set (or with an empty text, clear) the objective of this session — one short outcome line. Keep it stable: rewrite it only when the objective itself changes, not to restate progress.',
+            'Set (or with an empty text, clear) the objective of this session — one short outcome line. Keep it stable: rewrite it only when the objective itself changes, not to restate progress. Rewording the same objective keeps the to-do list; naming a DIFFERENT one archives the old goal with its steps and starts a clean list.',
           mutating: false,
           group: 'control',
           inputSchema: {
@@ -99,8 +100,13 @@ export function controlTools(deps: ControlToolDeps): ToolDefinition[] {
             additionalProperties: false,
           },
           async handler(args, ctx) {
-            const goal = goals.set(ctx.sessionId, str(args, 'text') ?? '');
-            return jsonResult({ goal: goal ?? null });
+            const write = applyGoal(goals, todos, ctx.sessionId, str(args, 'text') ?? '');
+            return jsonResult({
+              goal: write.goal ?? null,
+              // The goal this write replaced, when the objective really changed: the agent has
+              // to know its plan was archived rather than carried into the new objective.
+              archived: write.archived ?? null,
+            });
           },
         },
         {

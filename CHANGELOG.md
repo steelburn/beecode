@@ -8,6 +8,8 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-16
+
 ### Added
 
 - **The SharePoint sign-in form asks for the app registration id, so no environment variable is
@@ -88,6 +90,19 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   read. A stack is validated as family names only, so a paren, a semicolon or a backslash is
   refused rather than escaped, and a user theme can declare the same block.
 
+- **A new objective archives the old goal and the steps it ended on, instead of wiping them.**
+  Setting a different goal used to leave no trace of the goal it replaced: its to-do list was
+  either kept under a heading it no longer belonged to or cleared with no way back. A goal that
+  is a different objective now moves the previous one — the goal text, the steps with their
+  final marks and how many were still open — into a folded "N archived goals" list under the
+  plan, and the new objective starts on a clean list. A reworded goal is still an edit and
+  keeps its steps: two texts stay the same objective while they share at least 70% of their
+  content words, so "ship the installer" and "ship the NSIS installer" do not archive anything,
+  while unrelated work does. Clearing the goal leaves the steps alone, and the archive keeps the
+  newest 20 goals, survives a session reload and goes away with the session.
+  (`src/service/stores.ts`, `src/shared/protocol.ts`, `src/renderer/plan.ts`,
+  `src/service/stores.test.ts`.)
+
 ### Changed
 
 - **The Safe Wallet is its own Configuration section, behind Developer mode.** It used to be the
@@ -99,6 +114,14 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   General.
 
 ### Fixed
+
+- **`npm test` finishes again in a terminal, and the suite runs in about half the time.** The
+  Help MCP's entry-point guard was `require.main === module`, which is also true for the bundled
+  test file: the stdio server attached itself to the runner's own stdin and the process never
+  exited once its tests were done, so the whole run hung behind it. The guard now steps aside
+  under `node --test`; the 121 test bundles are built a few at a time instead of one after
+  another, which was over a minute of the gate on its own; and the slate host tests retry their
+  temp-folder cleanup, which Windows could refuse with `EBUSY` just after killing the host.
 
 - **A SharePoint library knowledge source now names the credential it is missing.** Attaching a
   SharePoint URL without a usable Graph credential failed deep inside the mirror with

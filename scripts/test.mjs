@@ -33,21 +33,29 @@ await rm(outDir, { recursive: true, force: true });
 
 const outputs = [];
 try {
+  // A few bundles in flight at once: esbuild keeps one process per build, so the whole suite
+  // used to spend well over a minute just waiting for them one after another.
+  const inFlight = [];
   for (const file of selected) {
     const outfile = join(outDir, relative(resolve(root, 'src'), file).replace(/\\/g, '/').replace(/\.ts$/, '.cjs'));
-    await esbuild.build({
-      entryPoints: [file],
-      outfile,
-      bundle: true,
-      platform: 'node',
-      format: 'cjs',
-      target: 'node20',
-      sourcemap: 'inline',
-      logLevel: 'warning',
-    });
     outputs.push(outfile);
-    console.log(`[test] bundled ${relative(root, file)}`);
+    inFlight.push(
+      esbuild
+        .build({
+          entryPoints: [file],
+          outfile,
+          bundle: true,
+          platform: 'node',
+          format: 'cjs',
+          target: 'node20',
+          sourcemap: 'inline',
+          logLevel: 'warning',
+        })
+        .then(() => console.log(`[test] bundled ${relative(root, file)}`)),
+    );
+    if (inFlight.length >= 8) await Promise.all(inFlight.splice(0));
   }
+  await Promise.all(inFlight);
 } catch (err) {
   console.error('[test] bundling failed:', err);
   process.exit(1);

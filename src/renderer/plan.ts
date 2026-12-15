@@ -1,4 +1,4 @@
-import type { SessionGoal, TodoItem, WorkspaceState } from '../shared/protocol';
+import type { ArchivedGoal, SessionGoal, TodoItem, WorkspaceState } from '../shared/protocol';
 import { clear, h } from './dom';
 
 /**
@@ -14,6 +14,8 @@ export interface PlanState {
   enabled: boolean;
   goal?: SessionGoal;
   todos: TodoItem[];
+  /** Goals this session has already moved past, newest first. */
+  archived: ArchivedGoal[];
 }
 
 export interface PlanActions {
@@ -56,6 +58,31 @@ function writePlanCollapsed(collapsed: boolean): void {
   }
 }
 
+const PLAN_ARCHIVE_KEY = 'beecode.plan.archiveOpen';
+
+/** The archived list starts folded: it is history, not the work in hand. */
+function readArchiveOpen(): boolean {
+  try {
+    return localStorage.getItem(PLAN_ARCHIVE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeArchiveOpen(open: boolean): void {
+  try {
+    localStorage.setItem(PLAN_ARCHIVE_KEY, open ? '1' : '0');
+  } catch {
+    /* storage unavailable: the list simply stays folded */
+  }
+}
+
+/** A short local rendering of when a goal was archived. */
+function archivedWhen(iso: string): string {
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? iso : at.toLocaleString();
+}
+
 export function renderPlan(host: HTMLElement, state: PlanState, actions: PlanActions): void {
   clear(host);
   if (!state.enabled) {
@@ -63,8 +90,8 @@ export function renderPlan(host: HTMLElement, state: PlanState, actions: PlanAct
     return;
   }
   host.classList.remove('hidden');
-  const todos = state.todos;
-  if (!state.goal && !todos.length) return;
+  const { todos, archived } = state;
+  if (!state.goal && !todos.length && !archived.length) return;
 
   const collapsed = readPlanCollapsed();
 
@@ -187,6 +214,56 @@ export function renderPlan(host: HTMLElement, state: PlanState, actions: PlanAct
       );
     }
     card.append(list);
+  }
+
+  /* ----- the goals this session has already moved past ----- */
+  if (archived.length) {
+    const open = readArchiveOpen();
+    card.append(
+      h('button', {
+        class: 'plan-archive-toggle',
+        type: 'button',
+        text: `${open ? '▾' : '▸'} ${archived.length} archived goal${archived.length === 1 ? '' : 's'}`,
+        title: open ? 'Hide the goals this session moved past' : 'Show the goals this session moved past',
+        on: {
+          click: () => {
+            writeArchiveOpen(!open);
+            renderPlan(host, state, actions);
+          },
+        },
+      }),
+    );
+    if (open) {
+      const list = h('ol', { class: 'plan-archive-list' });
+      for (const entry of archived) {
+        const done = entry.todos.filter((item) => item.status === 'completed').length;
+        const row = h(
+          'li',
+          { class: `plan-archive-entry ${entry.reason}` },
+          h('div', { class: 'plan-archive-goal', text: entry.goal.text, title: entry.goal.text }),
+          h('div', {
+            class: 'plan-archive-meta',
+            text: `${entry.reason === 'completed' ? 'completed' : 'superseded'} · ${done}/${entry.todos.length} steps · ${archivedWhen(entry.archivedAt)}`,
+          }),
+        );
+        if (entry.todos.length) {
+          const steps = h('ul', { class: 'plan-archive-steps' });
+          for (const step of entry.todos) {
+            steps.append(
+              h(
+                'li',
+                { class: `plan-archive-step ${step.status}` },
+                h('span', { class: 'plan-mark', text: STATUS_MARK[step.status] }),
+                h('span', { class: 'plan-text', text: step.content, title: step.content }),
+              ),
+            );
+          }
+          row.append(steps);
+        }
+        list.append(row);
+      }
+      card.append(list);
+    }
   }
 
   host.append(card);

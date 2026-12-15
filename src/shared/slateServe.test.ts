@@ -78,6 +78,22 @@ async function unpack(manifest: SlateAppManifest, files: Record<string, string>)
   return dir;
 }
 
+/**
+ * Remove a test folder. Windows keeps the sqlite files of a just-killed host locked for a
+ * moment, so the unlink is retried instead of failing the test with EBUSY.
+ */
+async function cleanup(dir: string): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await rm(dir, { recursive: true, force: true });
+      return;
+    } catch (err) {
+      if (attempt >= 20) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+}
+
 /** Start the archive's host and wait until it says which port it took. */
 async function start(dir: string, args: string[] = []): Promise<Running> {
   const child = spawn(process.execPath, [join(dir, SLATE_SERVE_NAME), '--port', '0', ...args], {
@@ -255,7 +271,7 @@ test('the packaged host serves the folder and answers the form post', async () =
     }
   } finally {
     await server.stop();
-    await rm(dir, { recursive: true, force: true });
+    await cleanup(dir);
   }
 });
 
@@ -281,7 +297,7 @@ test('a slate without a form serves read-only, and refuses what it cannot answer
     assert.equal(put.status, 405);
   } finally {
     await server.stop();
-    await rm(dir, { recursive: true, force: true });
+    await cleanup(dir);
   }
 });
 
@@ -317,7 +333,7 @@ test('a node without node:sqlite keeps working on the json-lines sink', async ()
     await assert.rejects(readFile(join(dir, 'submissions.db')), 'the fallback writes no database');
   } finally {
     await server.stop();
-    await rm(dir, { recursive: true, force: true });
+    await cleanup(dir);
   }
 });
 
@@ -393,7 +409,7 @@ test('a first start is quiet: node:sqlite imports without the experimental warni
     await server.stop();
   }
   assert.equal(rows(dir).length, 1);
-  await rm(dir, { recursive: true, force: true });
+  await cleanup(dir);
 });
 
 test('two hosts share one archive without losing or renumbering a submission', async () => {
@@ -434,7 +450,7 @@ test('two hosts share one archive without losing or renumbering a submission', a
       .sort(),
     ['a-1', 'a-2', 'a-3', 'b-1', 'b-2', 'b-3']
   );
-  await rm(dir, { recursive: true, force: true });
+  await cleanup(dir);
 });
 
 test('--retention forgets what is too old, and the numbering moves on', async () => {
@@ -461,7 +477,7 @@ test('--retention forgets what is too old, and the numbering moves on', async ()
     rows(dir).map((row) => row.id),
     ['still-here', 'after-the-sweep']
   );
-  await rm(dir, { recursive: true, force: true });
+  await cleanup(dir);
 });
 
 test('--keep bounds the archive to its newest submissions', async () => {
@@ -487,7 +503,7 @@ test('--keep bounds the archive to its newest submissions', async () => {
     rows(dir).map((row) => row.id),
     ['seed-3', 'one-more']
   );
-  await rm(dir, { recursive: true, force: true });
+  await cleanup(dir);
 });
 
 test('--encrypt keeps the answers unreadable on disk, and --export is the way back', async () => {
@@ -527,7 +543,7 @@ test('--encrypt keeps the answers unreadable on disk, and --export is the way ba
   const refused = await runToExit(dir, ['--encrypt', '--key-file=other.txt', '--export=wrong.json']);
   assert.equal(refused.code, 1);
   assert.match(refused.err, /does not open the submissions/);
-  await rm(dir, { recursive: true, force: true });
+  await cleanup(dir);
 });
 
 test('an archive collects in bulk: no row count of its own stops it', async () => {
@@ -564,7 +580,7 @@ test('an archive collects in bulk: no row count of its own stops it', async () =
   const stored = rows(dir);
   assert.equal(stored.length, total);
   assert.equal(stored[total - 1]!.n, total);
-  await rm(dir, { recursive: true, force: true });
+  await cleanup(dir);
 });
 
 test('--max is how a limit is asked for, and retention says it is temporary', async () => {
@@ -597,7 +613,7 @@ test('--max is how a limit is asked for, and retention says it is temporary', as
     await server.stop();
   }
   assert.equal(rows(dir).length, 3, 'the refused submission is not stored');
-  await rm(dir, { recursive: true, force: true });
+  await cleanup(dir);
 });
 
 test('the json-lines sink prunes by rewriting the file it appends to', async () => {
@@ -621,7 +637,7 @@ test('the json-lines sink prunes by rewriting the file it appends to', async () 
   assert.equal(lines.length, 1);
   const kept = JSON.parse(lines[0]) as { id: string; n: number; fields: { hours: number } };
   assert.deepEqual({ id: kept.id, n: kept.n, fields: kept.fields }, { id: 'jsonl-new', n: 4, fields: { hours: 4 } });
-  await rm(dir, { recursive: true, force: true });
+  await cleanup(dir);
 });
 
 test('a declared limit becomes the archive default, without --max', async () => {
@@ -650,6 +666,6 @@ test('a declared limit becomes the archive default, without --max', async () => 
     assert.deepEqual({ ok: body.ok, limit: body.limit }, { ok: false, limit: 2 });
   } finally {
     await server.stop();
-    await rm(dir, { recursive: true, force: true });
+    await cleanup(dir);
   }
 });

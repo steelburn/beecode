@@ -57,6 +57,7 @@ export class SessionManager {
       ...snapshotSession(session),
       goal: this.deps.goals.read(session.id),
       todos: this.deps.todos.read(session.id),
+      archivedGoals: this.deps.goals.readArchive(session.id),
     };
   }
 
@@ -118,6 +119,7 @@ export class SessionManager {
       if (this.sessions.has(record.id) || record.parentSessionId) continue;
       this.sessions.set(record.id, this.stateFrom(record));
       this.deps.goals.restore(record.id, record.goal);
+      this.deps.goals.restoreArchive(record.id, record.archivedGoals);
       this.deps.todos.restore(record.id, record.todos);
       restored += 1;
     }
@@ -139,6 +141,7 @@ export class SessionManager {
       if (record && !record.parentSessionId) {
         this.sessions.set(record.id, this.stateFrom(record));
         this.deps.goals.restore(record.id, record.goal);
+        this.deps.goals.restoreArchive(record.id, record.archivedGoals);
         this.deps.todos.restore(record.id, record.todos);
       }
     }
@@ -290,7 +293,7 @@ export class SessionManager {
     if (session?.abort) session.abort.abort();
     this.sessions.delete(id);
     this.queue.delete(id);
-    this.deps.goals.clear(id);
+    this.deps.goals.forget(id);
     this.deps.todos.clear(id);
     void this.deps.store?.delete(id);
   }
