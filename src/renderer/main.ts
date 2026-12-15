@@ -130,6 +130,7 @@ import {
   renderMemory,
   renderSubagents,
   renderTools,
+  renderWallet,
 } from './panels';
 import { renderPlan, renderWorkspaceGate, type WorkspaceActions } from './plan';
 import { openOnboardingWizard } from './onboardingWizard';
@@ -278,7 +279,14 @@ window.addEventListener('unhandledrejection', (event) => rendererErrors.push(Str
 type PanelTab = 'subagents' | 'activity' | 'explorer' | 'slates';
 
 /** Settings dialog sections: one per card group that used to be a panel tab of its own. */
-type SettingsSection = 'general' | 'tools' | 'permissions' | 'integrations' | 'automation';
+type SettingsSection =
+  | 'general'
+  | 'tools'
+  | 'permissions'
+  | 'integrations'
+  | 'automation'
+  // Developer mode only for now: paintSettingsNav hides the nav item without it.
+  | 'wallet';
 
 interface State {
   info?: AppInfo;
@@ -3311,7 +3319,11 @@ function renderPanels(): void {
       return;
     }
     if (section === 'integrations') {
-      renderIntegrations(host, state.mcpServers, state.skills, state.plugins, state.config, callbacks, state.wallet);
+      renderIntegrations(host, state.mcpServers, state.skills, state.plugins, state.config, callbacks);
+      return;
+    }
+    if (section === 'wallet') {
+      renderWallet(host, state.wallet, callbacks);
       return;
     }
     if (section === 'automation') {
@@ -3336,6 +3348,9 @@ function renderPanels(): void {
   };
 
   if (state.settings.open) {
+      // The nav is repainted with the section: Developer mode decides which items exist, and it
+      // arrives with the config this render may just have read.
+      paintSettingsNav();
       renderSettingsSection();
       // The update row is painted after the config form, not woven into it: it writes no
       // config, and the form is rebuilt from a draft on every keystroke.
@@ -3498,6 +3513,13 @@ function setSettingsOpen(open: boolean, section?: SettingsSection): void {
 
 /** Mark the section the dialog is showing; also run on open so the state survives a reload. */
 function paintSettingsNav(): void {
+  // Developer mode gates what is not ready for general release: the Safe Wallet (Configuration →
+  // Safe Wallet) is one such surface, so its nav item exists only while features.developerMode is
+  // on. Reaching the section without it falls back to General.
+  const developer = state.config?.features?.developerMode === true;
+  const walletItem = els.settingsNav.querySelector<HTMLButtonElement>('.modal-nav-item[data-settings="wallet"]');
+  if (walletItem) walletItem.hidden = !developer;
+  if (!developer && state.settings.section === 'wallet') state.settings.section = 'general';
   for (const item of els.settingsNav.querySelectorAll<HTMLButtonElement>('.modal-nav-item')) {
     const active = item.dataset.settings === state.settings.section;
     item.classList.toggle('active', active);

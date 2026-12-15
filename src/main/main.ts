@@ -1267,6 +1267,16 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             pluginDrop: !!body.querySelector('.plugin-drop'),
             pluginDropButtons: body.querySelectorAll('.plugin-drop button').length,
             skillRemoves: body.querySelectorAll('.skill-remove').length,
+            // The Safe Wallet is its own section now, gated by Developer mode: it left this
+            // section's cards and its nav item stays hidden while the flag is off.
+            walletCard: Array.from(body.querySelectorAll('.card .head')).some(
+              (n) => (n.textContent || '').trim() === 'Safe Wallet',
+            ),
+            walletNav: (() => {
+              const item = document.querySelector('#settings-nav .modal-nav-item[data-settings="wallet"]');
+              if (!item) return 'missing';
+              return item.hidden ? 'hidden' : 'shown';
+            })(),
           };
           document.getElementById('close-settings')?.click();
           return out;

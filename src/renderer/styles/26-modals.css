@@ -156,6 +156,9 @@
 
 .modal-nav-item.active { background: var(--bg-active); color: var(--amber); }
 
+/* Developer-mode-only sections keep their nav item in the DOM and hide it. */
+.modal-nav-item[hidden] { display: none; }
+
 .modal-body {
   display: flex;
   flex: 1;

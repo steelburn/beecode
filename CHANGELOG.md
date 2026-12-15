@@ -88,6 +88,16 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   read. A stack is validated as family names only, so a paren, a semicolon or a backslash is
   refused rather than escaped, and a user theme can declare the same block.
 
+### Changed
+
+- **The Safe Wallet is its own Configuration section, behind Developer mode.** It used to be the
+  last card of Configuration → MCP & skills, below the plugins and the skill drop target, where
+  nothing pointed at it next to the credentials it actually feeds. It is now a **Safe Wallet**
+  item in the settings dialog's nav with a section of its own. Because it is not ready for
+  general release, that item appears only while `features.developerMode` is on — Developer
+  mode is the switch unreleased surfaces use, so reaching the section without it falls back to
+  General.
+
 ### Fixed
 
 - **A SharePoint library knowledge source now names the credential it is missing.** Attaching a

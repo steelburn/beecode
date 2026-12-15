@@ -137,6 +137,9 @@ section, and the tool reports that nothing is installed.
 
 ![The MCP & skills section of the settings dialog](images/settings-mcp-skills.png)
 
+The **Safe Wallet** used to be a card at the bottom of this section; it now has a section of
+its own, **Configuration → Safe Wallet**, which is shown only while Developer mode is on.
+
 The service exposes both lists over RPC, so the renderer shows them in the **MCP & skills**
 section of the settings dialog: every configured server with its connection state, its
 identity and the

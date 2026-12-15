@@ -223,6 +223,9 @@ const integrationsOk =
   (integrations.headings ?? []).includes('MCP servers') &&
   (integrations.headings ?? []).includes('Plugins') &&
   (integrations.headings ?? []).includes('Skills');
+// The Safe Wallet moved out of MCP & skills into its own section, which Developer mode gates:
+// the card is gone from here and the nav item is in the DOM but hidden by default.
+const walletGateOk = integrations.walletCard === false && integrations.walletNav === 'hidden';
 
 // Every bundled plugin must reach the Plugins card as a row with its source badge, so a
 // starter that fails to load fails the smoke run instead of only the service log.
@@ -868,6 +871,7 @@ const ok =
   toolsOk &&
   permissionsOk &&
   integrationsOk &&
+  walletGateOk &&
   pluginsOk &&
   composerOk &&
   composerUiOk &&
@@ -925,6 +929,8 @@ if (!permissionsOk)
   console.error(`[smoke] permissions section check failed: ${JSON.stringify(permissions)}`);
 if (!integrationsOk)
   console.error(`[smoke] integrations section check failed: ${JSON.stringify(integrations)}`);
+if (!walletGateOk)
+  console.error(`[smoke] Safe Wallet section gate check failed: ${JSON.stringify(integrations)}`);
 if (!pluginsOk) console.error(`[smoke] plugins card check failed: ${JSON.stringify(integrations)}`);
 if (!silentOk) console.error(`[smoke] silent browser drive check failed: ${JSON.stringify(silent)}`);
 if (!isolationOk)

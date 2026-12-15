@@ -109,7 +109,8 @@ shape.
 
 **Settings** — the gear in the topbar, or `Ctrl+,` — is where the endpoint, the model and
 the working directory are chosen, no file editing required. It is one dialog with five
-sections: **General**, **Tools**, **Permissions**, **MCP & skills** and **Scheduled runs**.
+sections: **General**, **Tools**, **Permissions**, **MCP & skills** and **Scheduled runs** —
+plus **Safe Wallet**, which appears only while Developer mode is on.
 
 ![The settings dialog, General section: a card per model with its API key field, and the working directory](docs/images/settings-dialog.png)
 

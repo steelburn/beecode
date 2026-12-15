@@ -1309,7 +1309,6 @@ export function renderIntegrations(
   plugins: PluginInfo[] | undefined,
   config: BeeCodeConfig | undefined,
   cb: PanelCallbacks,
-  wallet?: WalletEntryView[],
 ): void {
   clear(host);
   if (!servers || !skills) {
@@ -1590,7 +1589,15 @@ export function renderIntegrations(
         : null,
     ),
   );
-  host.append(renderWalletCard(wallet, cb));
+}
+
+/**
+ * The Safe Wallet, hosted by its own Configuration section instead of sitting at the bottom of
+ * MCP & skills. The section only exists while Developer mode is on (see paintSettingsNav).
+ */
+export function renderWallet(host: HTMLElement, entries: WalletEntryView[] | undefined, cb: PanelCallbacks): void {
+  clear(host);
+  host.append(renderWalletCard(entries, cb));
 }
 
 /**

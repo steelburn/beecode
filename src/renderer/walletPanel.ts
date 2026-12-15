@@ -2,7 +2,7 @@ import type { WalletEntryInput, WalletEntryKind, WalletEntryView, WalletTestResu
 import { h } from './dom';
 
 /**
- * The Safe Wallet, as Settings → MCP & skills shows it.
+ * The Safe Wallet, as its own Configuration section shows it.
  *
  * Only the shape of an entry is edited here — label, kind and the non-secret settings — plus the
  * secret values when the user types new ones. The service never sends a value back, so an empty

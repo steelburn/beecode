@@ -221,6 +221,9 @@
             <button type="button" class="modal-nav-item" data-settings="permissions">Permissions</button>
             <button type="button" class="modal-nav-item" data-settings="integrations">MCP &amp; skills</button>
             <button type="button" class="modal-nav-item" data-settings="automation">Scheduled runs</button>
+            <!-- Safe Wallet is its own section; for now it is Developer mode only, so the item
+                 starts hidden and paintSettingsNav reveals it when features.developerMode is on. -->
+            <button type="button" class="modal-nav-item" data-settings="wallet" hidden>Safe Wallet</button>
           </nav>
           <div class="modal-body" id="settings-body"></div>
         </div>
