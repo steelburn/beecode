@@ -13,10 +13,12 @@
 
 import { THEME_MODES, isThemeMode, resolveThemeMode } from '../shared/theme';
 import {
+  THEME_FONT_TOKENS,
   isThemeId,
   nextThemeChoice,
   resolveThemeChoice,
   themeChoices,
+  type ThemeFontSlot,
   type ThemePalette,
 } from '../shared/themePalette';
 import type { ResolvedTheme, ThemeMode } from '../shared/theme';
@@ -109,6 +111,8 @@ export function applyThemeMode(mode: ThemeMode, prefersDark = systemPrefersDark(
 
 /** The tokens the last palette wrote, so the next choice can take them back off again. */
 const appliedTokens = new Set<string>();
+/** The font properties the last palette wrote, for the same reason. */
+const appliedFonts = new Set<string>();
 
 export interface AppliedTheme {
   /** The base scheme in force — `data-theme` on the document. */
@@ -157,6 +161,25 @@ export function applyThemeChoice(
     root.style.removeProperty('--glass-saturate');
     delete root.dataset.effects;
   }
+  // Typography. A palette names stacks, never CSS: each slot writes the custom property the
+  // stylesheet already reads (--display, --sans, --mono) and a data-fonts flag for diagnostics.
+  // Nothing is written for a palette that says nothing, so the base scheme's type stands —
+  // and the previous palette's stacks come off first, exactly as its tokens do.
+  const fonts = resolved.palette?.fonts;
+  for (const name of appliedFonts) root.style.removeProperty(name);
+  appliedFonts.clear();
+  if (fonts) {
+    for (const [slot, stack] of Object.entries(fonts)) {
+      const name = THEME_FONT_TOKENS[slot as ThemeFontSlot];
+      if (!name) continue;
+      root.style.setProperty(name, stack);
+      appliedFonts.add(name);
+    }
+    root.dataset.fonts = Object.keys(fonts).join(' ');
+  } else {
+    delete root.dataset.fonts;
+  }
+
   for (const [name, value] of Object.entries(tokens)) {
     root.style.setProperty(name, value);
     appliedTokens.add(name);

@@ -505,6 +505,10 @@ the app preferences live. It opens as a dialog over the workspace and closes wit
   which Liquid Glass and Frost Glassmorphism also blur their surfaces, plus whatever sits
   in \`~/.beecode/themes/\` — one JSON
   file per theme, described in docs/theming.md.
+- **Typography** — a palette also names the faces it recommends (a \`fonts\` block
+  writing \`--display\`, \`--sans\` and \`--mono\`), so Synthwave sets its headings in
+  Space Grotesk and its body in DM Sans while Sepia reads as Newsreader with IBM Plex Mono.
+  The fourteen families come with the app, so the type is right offline too.
 
 ## Where the files are
 

@@ -27,6 +27,7 @@ Three attributes describe the state of the document:
 | `data-theme` | the resolved base kind, `light` or `dark` — what the stylesheet keys on |
 | `data-palette` | the palette id in force, or `base` when a bare mode is selected |
 | `data-theme-mode` | the *choice* as stored: a mode, or a palette id |
+| `data-fonts` | the font slots the palette set — `display sans` — absent when it set none |
 
 ## The token contract
 
@@ -102,6 +103,7 @@ and it appears in the catalogue on the next launch. The rail's theme button then
 | `tokens` | yes | one or more `"--token": "value"` pairs from the contract above |
 | `windowBackground` | no | the colour behind the first frame; defaults to the palette's `--bg` |
 | `effects` | no | `{ "blur": 0–40, "saturate": 100–300 }` — frosted glass, see below |
+| `fonts` | no | `{ "display": …, "sans": …, "mono": … }` — font stacks, see below |
 
 `id` may not be `system`, `light` or `dark`, because those words already name a choice. A file
 may not reuse a shipped palette's id either: silently replacing `midnight` is much harder to
@@ -139,6 +141,58 @@ gutters and every `color-mix` that needs a colour keep working. A palette that o
 An unknown key under `effects` is an error, not a shrug — `"blurr"` would otherwise mean
 "no effects", and its author would be left staring at a theme that silently did nothing.
 
+### Typography
+
+A palette may also name the faces it recommends. `fonts` takes three stacks — `display` for
+`h1`–`h4`, `sans` for body and interface text, `mono` for code, ids and the rail's counters —
+and each one is written to the custom property the stylesheet already reads: `--display`,
+`--sans`, `--mono`. A palette that leaves the block out keeps the base scheme's type, and
+`--display` is `var(--sans)` until something says otherwise, so one stack often covers both.
+
+```json
+{
+  "id": "synthwave",
+  "label": "Synthwave",
+  "kind": "dark",
+  "tokens": { "--bg": "#0d0221", "--accent": "#ff2a6d" },
+  "fonts": {
+    "display": "\"Space Grotesk\", -apple-system, \"Segoe UI\", sans-serif",
+    "sans": "\"DM Sans\", -apple-system, \"Segoe UI\", sans-serif",
+    "mono": "\"Space Mono\", ui-monospace, Consolas, monospace"
+  }
+}
+```
+
+The fifteen shipped palettes take their typography from the same AetherOS prototype as their
+colours. `—` means the palette recommends its body face for headings too:
+
+| Palette | display | sans | mono |
+| --- | --- | --- | --- |
+| Midnight | — | "Plus Jakarta Sans" | "JetBrains Mono" |
+| Ember | "Space Grotesk" | "Inter" | "JetBrains Mono" |
+| Sepia | "Newsreader" | "IBM Plex Sans" | "IBM Plex Mono" |
+| Liquid Glass | — | "Plus Jakarta Sans" | "JetBrains Mono" |
+| Obsidian Terminal | — | "Inter" | "JetBrains Mono" |
+| Alabaster Editorial | "Newsreader" | "Plus Jakarta Sans" | "JetBrains Mono" |
+| Nordic Slate | — | "IBM Plex Sans" | "JetBrains Mono" |
+| Synthwave Midnight | "Space Grotesk" | "DM Sans" | "Space Mono" |
+| Matcha Botanical | "Outfit" | "Nunito Sans" | "JetBrains Mono" |
+| Solarized Amber | — | "Plus Jakarta Sans" | "JetBrains Mono" |
+| Neo-Brutalist Pop | "Archivo Black" | "Space Mono" | "Space Mono" |
+| Frost Glassmorphism | — | "Inter" | "JetBrains Mono" |
+| Monochrome Swiss | — | "Inter" | "JetBrains Mono" |
+| Deep Oceanic | "Exo 2" | "Inter" | "Roboto Mono" |
+| Dawn | "Outfit" | "Plus Jakarta Sans" | "JetBrains Mono" |
+
+**The faces ship with the app.** `src/renderer/styles/00-fonts.css` declares the
+`@font-face` rules and `src/renderer/fonts/` holds the woff2 files — latin subset only, a
+variable face where the family has one, 519 KB in total. Nothing is fetched over the network:
+the renderer has to paint correctly offline, and a remote stylesheet has no place in a desktop
+app's first frame. A stack may still name a family that is merely installed on the machine; the
+rule is that the *first* family of every shipped stack is one that ships, which a test asserts
+by reading `00-fonts.css`. Text outside the latin range falls through to the next family, so
+every stack ends in a generic.
+
 ### What is refused, and why
 
 A theme file is data from outside the app, so it is checked before a single byte of it reaches
@@ -151,6 +205,9 @@ and nothing else:
   `!important`
 - a missing or blank `label`, a `kind` that is not `light` or `dark`, a `tokens` object with
   nothing in it, or invalid JSON
+- a `fonts` slot that is not `display`, `sans` or `mono`, or a stack that is not a non-empty
+  string of family names — anything with a paren, a semicolon or a backslash, or a stack longer
+  than 160 characters
 
 Values are otherwise left alone, so `#2e3440`, `rgb(46 52 64)`, `var(--amber)` and
 `color-mix(in srgb, var(--accent) 20%, transparent)` all work.
@@ -177,4 +234,6 @@ built-in can do, a user theme can do, and the reverse.
 | `src/main/themeRegistry.ts` | the catalogue: shipped palettes plus `themes/*.json`, cached |
 | `src/main/windowTheme.ts` | the host's copy of the choice; the window background per choice |
 | `src/renderer/theme.ts` | applying a choice to the document, and the toggle's labels |
+| `src/renderer/styles/00-fonts.css` | the `@font-face` rules for the faces the palettes recommend |
+| `src/renderer/fonts/` | those faces as woff2 — latin subset, shipped with the app |
 | `src/renderer/styles/01-tokens.css` | the base schemes and the tokens a palette overrides |

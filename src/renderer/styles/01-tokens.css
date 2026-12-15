@@ -67,6 +67,9 @@
   --radius: 10px;
   --mono: ui-monospace, SFMono-Regular, 'Cascadia Mono', Menlo, Consolas, monospace;
   --sans: -apple-system, 'Segoe UI Variable Text', 'Segoe UI', Roboto, sans-serif;
+  /* The heading face. Separate from --sans only because a palette may recommend a display
+     typeface for headings while keeping the interface on something quieter. */
+  --display: var(--sans);
   color-scheme: dark;
 }
 

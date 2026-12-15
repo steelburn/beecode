@@ -140,7 +140,10 @@ kind. Fifteen ship with the app — **Midnight**, **Ember**, **Sepia** and **Liq
 eleven from the AetherOS set (**Obsidian Terminal** through **Dawn**) — and a JSON file
 dropped into `~/.beecode/themes/` joins them on the next launch, with no rebuild and no
 change to a component stylesheet. The window behind the page follows the palette as well,
-so a light palette on a dark desktop does not flash. See [docs/theming.md](docs/theming.md) for the file
+so a light palette on a dark desktop does not flash. A palette may also name its typography —
+a `fonts` block writing `--display`, `--sans` and `--mono` — which is how Synthwave gets Space
+Grotesk over DM Sans and Sepia Newsreader over IBM Plex Mono; the fourteen families ship with
+the app, so the type is right offline. See [docs/theming.md](docs/theming.md) for the file
 format and the token contract.
 
 ### Updates

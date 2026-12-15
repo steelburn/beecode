@@ -10,6 +10,7 @@
 */
 @layer reset, tokens, base, components, utilities;
 
+@import url("./styles/00-fonts.css") layer(tokens);
 @import url("./styles/01-tokens.css") layer(tokens);
 @import url("./styles/02-reset.css") layer(reset);
 @import url("./styles/03-base.css") layer(base);

@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { BUILTIN_PALETTES } from './themes';
 import {
+  THEME_FONT_SLOTS,
+  THEME_FONT_TOKENS,
   THEME_TOKENS,
   isSafeThemeValue,
   isThemeId,
@@ -183,4 +185,122 @@ test('the glass palettes are the ones that ask for the frost', () => {
   assert.ok(glass.windowBackground, 'an opaque window background, so the first frame is not a flash');
   const frost = BUILTIN_PALETTES.find((palette) => palette.id === 'frost');
   assert.equal(frost?.kind, 'light', 'frost is the light half of the pair');
+});
+
+test('a palette may name the three faces, and they survive parsing', () => {
+  const parsed = parseThemePalette(
+    {
+      label: 'Nord',
+      kind: 'dark',
+      tokens: { '--bg': '#2e3440' },
+      fonts: {
+        display: '"Space Grotesk", sans-serif',
+        sans: '"DM Sans", -apple-system, sans-serif',
+        mono: '"Space Mono", ui-monospace, monospace',
+      },
+    },
+    'user',
+    'nord',
+  );
+  assert.deepEqual(parsed.errors, []);
+  assert.deepEqual(parsed.palette?.fonts, {
+    display: '"Space Grotesk", sans-serif',
+    sans: '"DM Sans", -apple-system, sans-serif',
+    mono: '"Space Mono", ui-monospace, monospace',
+  });
+});
+
+test('a palette that names no faces has none, rather than an empty block', () => {
+  const parsed = parseThemePalette({ ...ocean, fonts: {} }, 'user');
+  assert.deepEqual(parsed.errors, []);
+  assert.equal(parsed.palette?.fonts, undefined, 'nothing to apply is not the same as nothing said');
+});
+
+test('a font stack may only name families', () => {
+  const bad = [
+    '',
+    '   ',
+    12,
+    'x'.repeat(161),
+    '"DM Sans", sans-serif; color: red',
+    'url(https://example.test/x.woff2)',
+    '"DM Sans" } body { color: red',
+    'expression(alert(1))',
+    'Inter\\9',
+  ];
+  for (const value of bad) {
+    const parsed = parseThemePalette({ ...ocean, fonts: { sans: value } }, 'user');
+    assert.ok(parsed.errors.length > 0, 'refused: ' + JSON.stringify(value));
+    assert.equal(parsed.palette?.fonts, undefined, 'and nothing of it kept: ' + JSON.stringify(value));
+  }
+});
+
+test('an unknown font slot is an error, not a silent no-op', () => {
+  const parsed = parseThemePalette({ ...ocean, fonts: { code: '"Space Mono", monospace' } }, 'user');
+  assert.equal(parsed.palette?.fonts, undefined);
+  assert.match(parsed.errors.join(' '), /unknown font slot "code"/);
+});
+
+test('a fonts block that is not an object is refused whole', () => {
+  for (const value of ['Inter', 7, ['Inter'], true]) {
+    const parsed = parseThemePalette({ ...ocean, fonts: value }, 'user');
+    assert.equal(parsed.palette?.fonts, undefined);
+    assert.match(parsed.errors.join(' '), /fonts must be an object/);
+  }
+});
+
+const FONTS = readFileSync('src/renderer/styles/00-fonts.css', 'utf8');
+
+test('every shipped palette names its faces, and every stack ends in a generic', () => {
+  assert.equal(BUILTIN_PALETTES.length, 15, 'the AetherOS set plus the four that shipped first');
+  for (const palette of BUILTIN_PALETTES) {
+    assert.ok(palette.fonts, palette.id + ' names its faces');
+    for (const slot of THEME_FONT_SLOTS) {
+      const stack: string | undefined = palette.fonts?.[slot];
+      if (!stack) continue;
+      assert.match(stack, /(sans-serif|serif|monospace)$/, palette.id + ' ' + slot + ' ends in a generic');
+      assert.equal(stack, stack.trim(), palette.id + ' ' + slot + ' is not padded');
+      for (const family of stack.split(',')) {
+        assert.ok(family.trim().length > 0, palette.id + ' ' + slot + ': empty family');
+      }
+    }
+    assert.ok(palette.fonts?.sans, palette.id + ' names a body face');
+    assert.ok(palette.fonts?.mono, palette.id + ' names a mono face');
+  }
+});
+
+test('every face a shipped palette leads with is served by the app, not by the network', () => {
+  const served = new Set([...FONTS.matchAll(/font-family:\s*'([^']+)'/g)].map((m) => m[1]));
+  for (const palette of BUILTIN_PALETTES) {
+    for (const slot of THEME_FONT_SLOTS) {
+      const stack: string | undefined = palette.fonts?.[slot];
+      if (!stack) continue;
+      const lead = (stack.match(/^"([^"]+)"/) ?? [])[1];
+      assert.ok(lead, palette.id + ' ' + slot + ' leads with a quoted family');
+      assert.ok(served.has(lead), palette.id + ' ' + slot + ': ' + lead + ' is not in 00-fonts.css');
+    }
+  }
+  assert.ok(!/https?:/.test(FONTS), 'the stylesheet points at local files only');
+});
+
+test('the palettes that recommend a display face are the ones that set one', () => {
+  const withDisplay = BUILTIN_PALETTES.filter((p) => p.fonts?.display).map((p) => p.id);
+  // catalogue order: the four that shipped first, then the AetherOS eleven
+  assert.deepEqual(withDisplay, [
+    'ember', 'sepia', 'alabaster', 'synthwave', 'matcha', 'brutalist', 'oceanic', 'dawn',
+  ]);
+  const brutalist = BUILTIN_PALETTES.find((p) => p.id === 'brutalist');
+  assert.match(brutalist?.fonts?.display ?? '', /^"Archivo Black"/, 'a display face for the headings');
+  assert.match(brutalist?.fonts?.sans ?? '', /^"Space Mono"/, 'and mono everywhere else, as the prototype says');
+  const synthwave = BUILTIN_PALETTES.find((p) => p.id === 'synthwave');
+  assert.match(synthwave?.fonts?.display ?? '', /^"Space Grotesk"/);
+  assert.match(synthwave?.fonts?.sans ?? '', /^"DM Sans"/);
+  assert.match(synthwave?.fonts?.mono ?? '', /^"Space Mono"/);
+});
+
+test('the font slots map onto the custom properties the stylesheet already reads', () => {
+  assert.deepEqual(THEME_FONT_SLOTS, ['display', 'sans', 'mono']);
+  assert.equal(THEME_FONT_TOKENS.display, '--display');
+  assert.equal(THEME_FONT_TOKENS.sans, '--sans');
+  assert.equal(THEME_FONT_TOKENS.mono, '--mono');
 });

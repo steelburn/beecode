@@ -874,6 +874,11 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             // backdrop-filter on the chrome. The walk below checks the last of those, because
             // a flag nobody answers is a theme that silently stays flat.
             effects: root.dataset.effects || '',
+            // A palette also names the faces it recommends. The stack lands as an inline custom
+            // property on the root, so a step can be told apart from a bare mode: the walk below
+            // checks the themes disagree about type as well as colour.
+            fonts: root.dataset.fonts || '',
+            sans: root.style.getPropertyValue('--sans').trim(),
             glassBlur: root.style.getPropertyValue('--glass-blur'),
             glassFilter:
               window.getComputedStyle(document.querySelector('.rail') || document.body)
@@ -905,6 +910,11 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
               .concat(after)
               .filter((s) => s.effects === 'glass')
               .map((s) => ({ mode: s.mode, blur: s.glassBlur, filter: s.glassFilter })),
+            faces: document.fonts ? document.fonts.size : 0,
+            typed: [start].concat(after).filter((s) => s.sans !== '').length,
+            typefaces: Array.from(
+              new Set([start].concat(after).map((s) => s.sans).filter(Boolean)),
+            ).length,
           };
         })(),
         // The bar loses words, it does not overlap them: squeezed, a field keeps its label

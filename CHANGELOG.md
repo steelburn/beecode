@@ -44,6 +44,17 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   (docs/theming.md, README, the theming help topic and the two glass-palette test
   assertions updated.)
 
+- **Palettes can name their own typography.** A `fonts` block — `{ "display", "sans", "mono" }`,
+  each a font stack — is written by the renderer to `--display`, `--sans` and `--mono`, so the
+  fifteen shipped palettes now paint with the faces the AetherOS prototype recommends for them:
+  Synthwave on Space Grotesk and DM Sans, Sepia on Newsreader with IBM Plex Mono, Neo-Brutalist
+  on Archivo Black over Space Mono, and so on. The fourteen families ship with the app as woff2
+  in `src/renderer/fonts/`, declared in `src/renderer/styles/00-fonts.css` — latin subset,
+  variable where the family has one, 519 KB in total — because the first frame has to be right
+  with the network off. `--display` is a new token, `var(--sans)` by default, that `h1`–`h4`
+  read. A stack is validated as family names only, so a paren, a semicolon or a backslash is
+  refused rather than escaped, and a user theme can declare the same block.
+
 ## [0.3.0] - 2026-12-15
 
 ### Added

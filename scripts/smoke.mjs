@@ -728,6 +728,12 @@ const themeOk =
   theme.cycle === true &&
   theme.repainted === true &&
   theme.choices >= 3 &&
+  // Every palette names the faces it recommends: fifteen of them set a stack, the stacks
+  // differ, and the @font-face rules registered — otherwise the themes share one typeface and
+  // only the colours changed.
+  theme.typed >= 15 &&
+  theme.typefaces >= 5 &&
+  theme.faces >= 18 &&
   theme.schemes?.length === 2 &&
   // Two shipped palettes declare `effects` — liquid-glass and frost — so the walk has to
   // find exactly two frosted steps, and each of them has to reach a real backdrop-filter.

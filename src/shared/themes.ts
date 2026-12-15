@@ -15,6 +15,10 @@ const midnight: ThemePalette = {
   label: 'Midnight',
   kind: 'dark',
   source: 'builtin',
+  fonts: {
+    sans: '"Plus Jakarta Sans", -apple-system, "Segoe UI", sans-serif',
+    mono: '"JetBrains Mono", ui-monospace, Consolas, monospace',
+  },
   tokens: {
     '--bg': '#0a1020',
     '--bg-raised': '#101a2e',
@@ -58,6 +62,11 @@ const ember: ThemePalette = {
   label: 'Ember',
   kind: 'dark',
   source: 'builtin',
+  fonts: {
+    display: '"Space Grotesk", -apple-system, "Segoe UI", sans-serif',
+    sans: '"Inter", -apple-system, "Segoe UI", sans-serif',
+    mono: '"JetBrains Mono", ui-monospace, Consolas, monospace',
+  },
   tokens: {
     '--bg': '#14100d',
     '--bg-raised': '#1c1712',
@@ -91,6 +100,11 @@ const sepia: ThemePalette = {
   label: 'Sepia',
   kind: 'light',
   source: 'builtin',
+  fonts: {
+    display: '"Newsreader", "Georgia", serif',
+    sans: '"IBM Plex Sans", -apple-system, "Segoe UI", sans-serif',
+    mono: '"IBM Plex Mono", ui-monospace, Consolas, monospace',
+  },
   tokens: {
     '--bg': '#f6efe1',
     '--bg-raised': '#fdf8ee',
@@ -139,6 +153,10 @@ const liquidGlass: ThemePalette = {
   source: 'builtin',
   windowBackground: '#0b1220',
   effects: { blur: 22, saturate: 180 },
+  fonts: {
+    sans: '"Plus Jakarta Sans", -apple-system, "Segoe UI", sans-serif',
+    mono: '"JetBrains Mono", ui-monospace, Consolas, monospace',
+  },
   tokens: {
     '--bg': '#0b1220',
     '--bg-raised': 'rgba(30, 46, 78, 0.55)',
@@ -180,6 +198,10 @@ const obsidian: ThemePalette = {
   label: 'Obsidian Terminal',
   kind: 'dark',
   source: 'builtin',
+  fonts: {
+    sans: '"Inter", -apple-system, "Segoe UI", sans-serif',
+    mono: '"JetBrains Mono", ui-monospace, Consolas, monospace',
+  },
   tokens: {
     '--bg': '#0b0e14',
     '--bg-raised': '#131720',
@@ -237,6 +259,11 @@ const alabaster: ThemePalette = {
   label: 'Alabaster Editorial',
   kind: 'light',
   source: 'builtin',
+  fonts: {
+    display: '"Newsreader", "Georgia", serif',
+    sans: '"Plus Jakarta Sans", -apple-system, "Segoe UI", sans-serif',
+    mono: '"JetBrains Mono", ui-monospace, Consolas, monospace',
+  },
   tokens: {
     '--bg': '#faf8f5',
     '--bg-raised': '#ffffff',
@@ -294,6 +321,10 @@ const nordic: ThemePalette = {
   label: 'Nordic Slate',
   kind: 'light',
   source: 'builtin',
+  fonts: {
+    sans: '"IBM Plex Sans", -apple-system, "Segoe UI", sans-serif',
+    mono: '"JetBrains Mono", ui-monospace, Consolas, monospace',
+  },
   tokens: {
     '--bg': '#f1f5f9',
     '--bg-raised': '#ffffff',
@@ -351,6 +382,11 @@ const synthwave: ThemePalette = {
   label: 'Synthwave Midnight',
   kind: 'dark',
   source: 'builtin',
+  fonts: {
+    display: '"Space Grotesk", -apple-system, "Segoe UI", sans-serif',
+    sans: '"DM Sans", -apple-system, "Segoe UI", sans-serif',
+    mono: '"Space Mono", ui-monospace, Consolas, monospace',
+  },
   tokens: {
     '--bg': '#090514',
     '--bg-raised': '#120b24',
@@ -408,6 +444,11 @@ const matcha: ThemePalette = {
   label: 'Matcha Botanical',
   kind: 'light',
   source: 'builtin',
+  fonts: {
+    display: '"Outfit", -apple-system, "Segoe UI", sans-serif',
+    sans: '"Nunito Sans", -apple-system, "Segoe UI", sans-serif',
+    mono: '"JetBrains Mono", ui-monospace, Consolas, monospace',
+  },
   tokens: {
     '--bg': '#f4f7f4',
     '--bg-raised': '#ffffff',
@@ -465,6 +506,10 @@ const solarized: ThemePalette = {
   label: 'Solarized Amber',
   kind: 'dark',
   source: 'builtin',
+  fonts: {
+    sans: '"Plus Jakarta Sans", -apple-system, "Segoe UI", sans-serif',
+    mono: '"JetBrains Mono", ui-monospace, Consolas, monospace',
+  },
   tokens: {
     '--bg': '#14110f',
     '--bg-raised': '#1e1916',
@@ -522,6 +567,11 @@ const brutalist: ThemePalette = {
   label: 'Neo-Brutalist Pop',
   kind: 'light',
   source: 'builtin',
+  fonts: {
+    display: '"Archivo Black", -apple-system, "Segoe UI", sans-serif',
+    sans: '"Space Mono", ui-monospace, Consolas, monospace',
+    mono: '"Space Mono", ui-monospace, Consolas, monospace',
+  },
   tokens: {
     '--bg': '#fffdf7',
     '--bg-raised': '#ffffff',
@@ -580,6 +630,10 @@ const frost: ThemePalette = {
   kind: 'light',
   source: 'builtin',
   effects: { blur: 16 },
+  fonts: {
+    sans: '"Inter", -apple-system, "Segoe UI", sans-serif',
+    mono: '"JetBrains Mono", ui-monospace, Consolas, monospace',
+  },
   tokens: {
     '--bg': '#e0e7ff',
     '--bg-raised': 'rgba(255, 255, 255, 0.65)',
@@ -637,6 +691,10 @@ const swiss: ThemePalette = {
   label: 'Monochrome Swiss',
   kind: 'light',
   source: 'builtin',
+  fonts: {
+    sans: '"Inter", "Helvetica Neue", -apple-system, "Segoe UI", sans-serif',
+    mono: '"JetBrains Mono", ui-monospace, Consolas, monospace',
+  },
   tokens: {
     '--bg': '#ffffff',
     '--bg-raised': '#f7f7f7',
@@ -694,6 +752,11 @@ const oceanic: ThemePalette = {
   label: 'Deep Oceanic',
   kind: 'dark',
   source: 'builtin',
+  fonts: {
+    display: '"Exo 2", -apple-system, "Segoe UI", sans-serif',
+    sans: '"Inter", -apple-system, "Segoe UI", sans-serif',
+    mono: '"Roboto Mono", ui-monospace, Consolas, monospace',
+  },
   tokens: {
     '--bg': '#04131c',
     '--bg-raised': '#08202e',
@@ -751,6 +814,11 @@ const dawn: ThemePalette = {
   label: 'Dawn',
   kind: 'light',
   source: 'builtin',
+  fonts: {
+    display: '"Outfit", -apple-system, "Segoe UI", sans-serif',
+    sans: '"Plus Jakarta Sans", -apple-system, "Segoe UI", sans-serif',
+    mono: '"JetBrains Mono", ui-monospace, Consolas, monospace',
+  },
   tokens: {
     '--bg': '#fdf6f0',
     '--bg-raised': '#ffffff',

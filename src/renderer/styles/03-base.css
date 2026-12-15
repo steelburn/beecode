@@ -9,6 +9,10 @@
    offset further down. */
 :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
+/* Headings read the one display slot, so a palette that recommends a display typeface
+   reaches the session and settings titles without a component knowing which theme is on. */
+h1, h2, h3, h4 { font-family: var(--display); }
+
 html, body {
   margin: 0;
   height: 100%;

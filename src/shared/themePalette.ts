@@ -92,6 +92,32 @@ export interface ThemeEffects {
   saturate?: number;
 }
 
+/**
+ * The faces a palette asks for. Each slot holds a *font stack* — a comma-separated list of
+ * family names ending in a generic — and nothing else: no `url()`, no `@font-face`, no CSS.
+ * Every family the shipped palettes name is served from `styles/00-fonts.css` and the woff2
+ * files beside it; a family merely installed on the machine works too, and one that is neither
+ * falls through to the next name in the stack, so a typo degrades to the generic rather than
+ * to a missing glyph.
+ */
+export interface ThemeFonts {
+  /** Headings — the app's `h1`–`h4`. */
+  display?: string;
+  /** Body and interface text — the `--sans` token. */
+  sans?: string;
+  /** Code, ids and the rail's counters — the `--mono` token. */
+  mono?: string;
+}
+
+/** The slots a palette may set, and the custom property each one writes on the root. */
+export const THEME_FONT_SLOTS = ['display', 'sans', 'mono'] as const;
+export type ThemeFontSlot = (typeof THEME_FONT_SLOTS)[number];
+export const THEME_FONT_TOKENS: Record<ThemeFontSlot, string> = {
+  display: '--display',
+  sans: '--sans',
+  mono: '--mono',
+};
+
 export interface ThemePalette {
   /** kebab-case and unique across both sources; this is the value stored as the user's choice. */
   id: string;
@@ -103,6 +129,8 @@ export interface ThemePalette {
   windowBackground?: string;
   /** Optional paint effect — today only the frost of `liquid-glass`. Absent means flat. */
   effects?: ThemeEffects;
+  /** Optional typography. Absent means the base scheme's `--sans` and `--mono` stand. */
+  fonts?: ThemeFonts;
   source: ThemeSource;
 }
 
@@ -114,6 +142,9 @@ const PALETTE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_ID_LENGTH = 48;
 const MAX_LABEL_LENGTH = 60;
 const MAX_VALUE_LENGTH = 160;
+const MAX_FONT_STACK_LENGTH = 160;
+/** A stack names families and nothing else — no parens, no semicolons, no escapes. */
+const FONT_STACK = /^[A-Za-z0-9 .,'"_-]+$/;
 /** Anything that could end the declaration, open a block, or reach outside the stylesheet. */
 const UNSAFE_VALUE = /[;{}<>\\\n\r]|\/\*|\*\/|url\s*\(|expression\s*\(|javascript:|!important/i;
 
@@ -194,6 +225,7 @@ export function parseThemePalette(input: unknown, source: ThemeSource, fallbackI
   }
 
   const effects = parseThemeEffects(raw.effects, errors);
+  const fonts = parseThemeFonts(raw.fonts, errors);
 
   if (errors.length > 0) return { errors };
   return {
@@ -204,6 +236,7 @@ export function parseThemePalette(input: unknown, source: ThemeSource, fallbackI
       tokens,
       windowBackground,
       effects,
+      fonts,
       source,
     },
     errors,
@@ -294,4 +327,43 @@ export function parseThemeEffects(input: unknown, errors: string[]): ThemeEffect
     }
   }
   return Object.keys(effects).length > 0 ? effects : undefined;
+}
+
+/**
+ * Validate a palette's `fonts` block. Three stacks, each checked against a whitelist of
+ * characters rather than the blacklist the colour values use: a stack has no business
+ * containing anything but family names, so a paren, a semicolon or a backslash is refused
+ * outright instead of being argued about. An unknown slot is an error for the same reason an
+ * unknown effect key is — "monospace" is a value, not a slot, and the author of a theme that
+ * says `"code": ...` should be told rather than quietly ignored.
+ */
+export function parseThemeFonts(input: unknown, errors: string[]): ThemeFonts | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (typeof input !== 'object' || Array.isArray(input)) {
+    errors.push('fonts must be an object of { display, sans, mono }');
+    return undefined;
+  }
+  const raw = input as Record<string, unknown>;
+  const fonts: ThemeFonts = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!(THEME_FONT_SLOTS as readonly string[]).includes(key)) {
+      errors.push(`unknown font slot "${key}" (expected display, sans or mono)`);
+      continue;
+    }
+    if (typeof value !== 'string' || value.trim().length === 0) {
+      errors.push(`fonts.${key} must be a non-empty font stack`);
+      continue;
+    }
+    const stack = value.trim();
+    if (stack.length > MAX_FONT_STACK_LENGTH) {
+      errors.push(`fonts.${key} is longer than ${MAX_FONT_STACK_LENGTH} characters`);
+      continue;
+    }
+    if (!FONT_STACK.test(stack)) {
+      errors.push(`unsafe value for fonts.${key}: a stack may only name families`);
+      continue;
+    }
+    fonts[key as ThemeFontSlot] = stack;
+  }
+  return Object.keys(fonts).length > 0 ? fonts : undefined;
 }
