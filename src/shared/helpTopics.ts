@@ -498,6 +498,94 @@ the app's own process; nothing is fetched from the network to open a document.
 `,
   },
   {
+    id: 'icons',
+    title: 'What the icons do',
+    category: 'Reference',
+    summary: 'The glyph-only buttons in the window chrome and inside the panels, one by one.',
+    keywords: ['icons', 'icon', 'glyph', 'button', 'toolbar', 'topbar', 'rail', 'chrome', 'panel', 'explorer', 'gallery', 'memory', 'document', 'legend'],
+    body: `
+Most of beeCode is buttons with words on them. The glyph-only ones are the chrome around the
+window — present in every session, and each naming itself when you hover it — plus a handful
+that sit inside the panels. Here they are in the order you meet them.
+
+## The left rail
+
+| Glyph | What it does |
+| --- | --- |
+| \`＋\` beside the name | Start a new session (\`Ctrl+N\`) |
+| \`▸\` / \`▾\` on a group header | Collapse or expand that workspace's sessions; the chips beside it count what is in there (\`open\`, \`2 busy\`, \`●\` unread, the session count) |
+| the dot at the foot | The agent service's state — a status, not a button |
+| \`⟳\` beside the dot | Restart the agent service; the session, its transcript and its files stay |
+| the badge at the foot | There only when a newer installer has been published — it opens the release notes |
+
+## The topbar
+
+| Glyph | What it does |
+| --- | --- |
+| folder + path | This session's workspace folder — click to change it |
+| \`◐\` | The colour scheme: click to cycle the list Appearance shows |
+| the *how much it decides* select | see *How much beeCode decides* |
+| the model select | the model that answers this session |
+| \`«\` | Hide the navigation column |
+| \`»\` | Hide the side panel |
+| the terminal prompt \`>_\` | The workspace terminal drawer (\`Ctrl+Backtick\`) |
+| the globe | The embedded browser tab (\`Ctrl+Shift+B\`) |
+| the two columns | Split the main area: chat beside the document or browser (\`Ctrl+Shift+S\`) |
+| the four squares | The Skills & MCP gallery (\`Ctrl+Shift+G\`) |
+| \`?\` | This manual, as a tab beside the chat (\`Ctrl+Shift+H\`) |
+| the gear | Settings (\`Ctrl+,\`) |
+
+A hidden column leaves a chevron on the window edge pointing back in: \`»\` for the rail,
+\`«\` for the side panel. The **New messages** pill with a chevron appears over the bottom of
+the transcript when you have scrolled up and a later message arrived; it jumps to the newest
+one.
+
+## The composer
+
+| Glyph | What it does |
+| --- | --- |
+| the paperclip | Attach files to the prompt |
+| the plug | Add an MCP server or create a skill — the dialog behind Settings → MCP & skills |
+| the up arrow | Send the prompt (\`Enter\`; \`Shift+Enter\` for a new line) |
+| the square | Stop the running turn — it replaces the arrow while one runs |
+
+## Anywhere
+
+| Glyph | What it does |
+| --- | --- |
+| \`✕\` | Close whatever it sits in — a main-area tab, the settings dialog (\`Esc\`), a notice, the What's new card. The tooltip names the thing |
+| the pin | The side panel: pinned it is a column, unpinned it floats over the chat |
+
+## Inside a panel
+
+Panels mostly name their buttons in words — **Refresh**, **Open folder**, **Keep** and
+**Discard** in the Memory card; **Copy**, **Download…** and **Package .zip** in a document's
+toolbar; **Details**, **Install**, **Reload** and **Load more** in the gallery; **Run**,
+**Stop** and **Clear** in the terminal drawer. The glyph-only ones inside a panel are these:
+
+| Glyph | Where | What it does |
+| --- | --- | --- |
+| \`⟳\` | Workspace files card | Reload the folder you are looking at; on a mirrored folder row it re-mirrors that source now |
+| \`↑ up\` | The file breadcrumb | Go up to the parent folder |
+| \`▶\` / \`■\` / \`↻\` *Live* | A slate document's toolbar | Run, stop or retry the live page |
+| \`✎\` | Plan card, GOAL row | Edit the goal |
+| \`✕\` | Plan card, GOAL row | Clear the goal |
+| \`✕\` | A document tab | Close that tab — the tooltip names the file |
+| \`✕\` | An attachment chip under the composer | Remove that attachment |
+| \`✕\` | The terminal drawer's header | Hide the terminal |
+| \`✕\` | A session row in the rail | Delete the session |
+
+- Not buttons: \`▸\` for a folder and \`·\` for a file in the file list.
+- Two of the buttons above still say something, so they read fine on their own: the
+  breadcrumb \`↑ up\`, and the live switch, whose word follows the state.
+
+Every other button inside a panel carries a tooltip of its own, so hovering is always the
+short way to an answer.
+
+*Related: Keyboard shortcuts · How much beeCode decides · Settings, models and endpoints.*
+`,
+  },
+  {
     id: 'settings',
     title: 'Settings, models and endpoints',
     category: 'Reference',

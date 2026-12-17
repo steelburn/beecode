@@ -3,8 +3,8 @@
  *
  * One implementation with two mount points in mind (the Help tab today), and one catalogue
  * behind it — `src/shared/helpTopics.ts`, the same topics the Help MCP server serves. The
- * card owns nothing but which topic is selected, so a repaint from the service cannot lose
- * the reader's place: that state lives here, in the closure.
+ * card owns the reader's place — the open topic and the list's scroll — and it keeps both by
+ * moving the highlight in place: opening a topic never rebuilds the list under the pointer.
  */
 
 import { clear, h, renderMarkdown } from './dom';
@@ -80,6 +80,15 @@ export function renderHelpCard(
     return query ? HELP_TOPICS.filter((topic) => helpMatchesQuery(topic, query)) : HELP_TOPICS;
   }
 
+  /** Move the highlight to `selectedId` in place: the list keeps its scroll and its focus. */
+  function markSelection(): void {
+    for (const button of list.querySelectorAll<HTMLButtonElement>('.help-topic')) {
+      const active = button.dataset.topic === selectedId;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-current', active ? 'true' : 'false');
+    }
+  }
+
   function topicButton(topic: HelpTopic): HTMLElement {
     const active = topic.id === selectedId;
     return h(
@@ -93,7 +102,9 @@ export function renderHelpCard(
         on: {
           click: () => {
             selectedId = topic.id;
-            paintList();
+            // Rebuilding the list here would throw it back to the top, and a reader who
+            // clicked a topic halfway down would lose their place in it.
+            markSelection();
             paintTopic();
           },
         },

@@ -23,6 +23,17 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   (`src/shared/workspaceGuide.ts`) printed in two places — under the picker on the wizard's
   workspace page, and in a *Managing workspaces* card in Settings → Workspace.
 
+- **The glyph-only buttons now say what they are.** The chrome is wordless by design — `◐`,
+  `?`, `«`, the terminal prompt, the plug in the composer — and nothing in the manual named
+  them, so the only way to learn a button was to hover it. A *What the icons do* topic in the
+  Reference category lists them group by group (left rail, topbar, composer, and the `✕` and
+  pin that appear everywhere), each with the shortcut it duplicates. It then does the panels
+  the same way — the `⟳` and `↑ up` of the file card, the `▶ Live` switch on a document's
+  toolbar, the `✎` and `✕` of a plan card, the `✕` that closes a tab, drops an attachment,
+  hides the terminal or deletes a session — and says outright that the Memory card, the
+  document toolbar and the gallery label their buttons in words, so nobody hunts for a glyph
+  legend there.
+
 ### Changed
 
 - **Settings is a menu of sections instead of one long page.** Every feature had added its own
@@ -37,6 +48,14 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   Appearance is gated on the real thing: the section must list at least two schemes, exactly one
   marked current, and pressing another has to repaint the ◐ button and then put the original
   scheme back; the workspace guide must list its rows with a title and a description each.
+
+### Fixed
+
+- **The Help tab keeps the reader’s place.** A repaint of the main area — a service update, a
+  turn streaming in — rebuilt the whole Help card, which threw the reader back to the first
+  topic with the topic list scrolled to the top, and selecting a topic rebuilt the list under
+  the pointer as well. Selecting now moves the highlight in place, and a repaint reuses the
+  card already in the pane, so the open topic and both scroll positions survive.
 
 ## [0.3.1] - 2026-12-16
 

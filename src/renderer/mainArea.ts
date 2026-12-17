@@ -145,6 +145,14 @@ export interface MainArea {
  */
 let liveStage: StageWatcher | null = null;
 
+/**
+ * The Help card in the pane right now, if any. The card owns the reader's place (the open
+ * topic, the list's scroll, the article's scroll), so a repaint reuses the mounted one
+ * instead of rebuilding the manual under the pointer. It drops out with the pane when
+ * another view takes over, which is what makes the next Help open build a fresh card.
+ */
+let mountedHelp: HTMLElement | null = null;
+
 export function mountMainArea(host: MainAreaHost, handlers: MainAreaHandlers): MainArea {
   // Window resizes and dock drags both land here: the watcher follows a move by itself, this
   // only makes it report on the same frame as the relayout instead of the next one.
@@ -185,8 +193,11 @@ export function mountMainArea(host: MainAreaHost, handlers: MainAreaHandlers): M
       } else if (helpActive) {
         liveStage?.stop();
         liveStage = null;
-        clear(host.pane);
-        handlers.renderHelp?.(host.pane);
+        if (mountedHelp === null || !host.pane.contains(mountedHelp)) {
+          clear(host.pane);
+          handlers.renderHelp?.(host.pane);
+          mountedHelp = host.pane.firstElementChild as HTMLElement | null;
+        }
       } else if (slateActive) {
         // The gallery keeps its own pane observer; nothing here owns a stage rectangle.
         liveStage?.stop();
