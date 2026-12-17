@@ -42,6 +42,7 @@ import { describeSchedule, formatMoment } from '../shared/schedule';
 import type { DirectoryPickerOptions, InstalledApp } from '../shared/bridge';
 import { clear, h } from './dom';
 import { renderWalletCard } from './walletPanel';
+import { workspaceGuideList } from './workspaceGuide';
 
 export interface PanelCallbacks {
   savePolicy(next: PolicyDocument): Promise<void>;
@@ -2306,6 +2307,36 @@ function settingsChoice<T extends string>(
   return select;
 }
 
+/** Which Settings page a config card belongs to. General used to hold all of them. */
+export type ConfigTab = 'general' | 'models' | 'workspace' | 'desktop' | 'agents';
+
+/**
+ * The heading card a split page opens with. The sub line carries the whole of the page's
+ * explanation, because the cards under it were written to stand alone.
+ */
+const CONFIG_TAB_HEAD: Record<ConfigTab, { title: string; sub: string }> = {
+  general: {
+    title: 'General',
+    sub: 'App-wide switches: run setup again, the background service and developer mode. Press Save changes for these to reach config.json.',
+  },
+  models: {
+    title: 'Models',
+    sub: 'Endpoint, model and keys. The default is what a new session starts with; API keys go to secrets.json, never to config.json.',
+  },
+  workspace: {
+    title: 'Workspace',
+    sub: 'The folder beeCode may read, write and run commands in. Changing it starts new sessions in the new folder — sessions already open keep theirs.',
+  },
+  desktop: {
+    title: 'Desktop',
+    sub: 'What beeCode may drive on your desktop, and the browser dock it opens pages in. Screenshots and clicks are tool calls, so Permissions still applies.',
+  },
+  agents: {
+    title: 'Agents',
+    sub: 'How the loop behaves and who it may delegate to: the step cap, subagents, and the external CLI agents it can call.',
+  },
+};
+
 /**
  * Every config.json field the Permissions section does not own, editable here.
  *
@@ -2313,7 +2344,12 @@ function settingsChoice<T extends string>(
  * and settings must then actually contain that field. Rules (what the agent may do) stay in
  * the Permissions section; preferences (how it runs) live here.
  */
-function renderConfigCards(draft: BeeCodeConfig, note: Note, cb: PanelCallbacks): HTMLElement[] {
+function renderConfigCards(
+  draft: BeeCodeConfig,
+  note: Note,
+  cb: PanelCallbacks,
+  tab: ConfigTab,
+): HTMLElement[] {
   const touch = (): void => note('unsaved changes');
 
   const agentCard = h(
@@ -2590,7 +2626,17 @@ function renderConfigCards(draft: BeeCodeConfig, note: Note, cb: PanelCallbacks)
     devToolsButton,
   );
 
-  return [agentCard, setupCard, serviceCard, desktopCard, browserCard, subagentCard, developerCard];
+  // One Settings page per group: the same cards, only the ones the page owns.
+  const cards: Array<[ConfigTab, HTMLElement]> = [
+    ['agents', agentCard],
+    ['general', setupCard],
+    ['general', serviceCard],
+    ['desktop', desktopCard],
+    ['desktop', browserCard],
+    ['agents', subagentCard],
+    ['general', developerCard],
+  ];
+  return cards.filter(([owner]) => owner === tab).map(([, card]) => card);
 }
 
 /**
@@ -2604,6 +2650,7 @@ export function renderSettings(
   config: BeeCodeConfig,
   cb: PanelCallbacks,
   agents: AgentInfo[] = [],
+  tab: ConfigTab = 'general',
 ): void {
   const draft: BeeCodeConfig = {
     ...config,
@@ -2664,10 +2711,10 @@ export function renderSettings(
       h(
         'div',
         { class: 'card settings-head' },
-        h('h4', { text: 'Settings' }),
+        h('h4', { text: CONFIG_TAB_HEAD[tab].title }),
         h('p', {
           class: 'sub',
-          text: 'Endpoint, model and working directory. Applied immediately. API keys are stored in secrets.json — never in config.json.',
+          text: CONFIG_TAB_HEAD[tab].sub,
         }),
         h(
           'div',
@@ -2678,420 +2725,443 @@ export function renderSettings(
       ),
     );
 
-    /* ----- model presets ----- */
-    if (!draft.models.length) {
-      // A fresh install ships no presets, so this is the first thing the page shows.
-      host.append(
-        h(
-          'div',
-          { class: 'card' },
-          h('h4', { text: 'No model yet' }),
-          h('p', {
-            class: 'sub',
-            text: 'beeCode ships no presets. Run setup to sign in or name a provider and paste its key, or add a model below.',
-          }),
-        ),
-      );
-    }
-    draft.models.forEach((preset, index) => {
-      const radio = h('input', { type: 'radio', class: 'settings-radio-input' });
-      radio.name = 'beecode-default-model';
-      radio.checked = draft.defaultModelId === preset.id;
-      radio.addEventListener('change', () => {
-        draft.defaultModelId = preset.id;
-        paint();
-      });
-
-      const provider = h('select', { class: 'settings-input' });
-      for (const id of PROVIDER_IDS) {
-        const option = h('option', { text: id });
-        option.value = id;
-        option.selected = id === preset.provider;
-        provider.append(option);
-      }
-      const picker = modelPicker({
-        preset,
-        draftKey: () => keys[preset.id],
-        listModels: cb.listModels,
-        setNote,
-      });
-      provider.addEventListener('change', () => {
-        preset.provider = provider.value as ProviderId;
-        picker.schedule();
-        setNote('unsaved changes');
-      });
-
-      const contextWindow = h('input', { class: 'settings-input', type: 'number', min: '0' });
-      contextWindow.value = preset.contextWindow ? String(preset.contextWindow) : '';
-      contextWindow.addEventListener('change', () => {
-        const parsed = Number(contextWindow.value);
-        preset.contextWindow = Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
-        setNote('unsaved changes');
-      });
-
-      host.append(
-        h(
-          'div',
-          { class: 'card' },
+    if (tab === 'models') {
+      /* ----- model presets ----- */
+      if (!draft.models.length) {
+        // A fresh install ships no presets, so this is the first thing the page shows.
+        host.append(
           h(
             'div',
-            { class: 'settings-row' },
-            h('label', { class: 'settings-default' }, radio, h('span', { text: 'default' })),
-            settingsInput(preset.label, (next) => {
-              preset.label = next;
-              setNote('unsaved changes');
-            }, 'Label'),
-            h('span', { class: 'sub mono', text: preset.id }),
-            h('button', {
-              class: 'btn small danger',
-              type: 'button',
-              text: 'Remove',
-              on: {
-                click: () => {
-                  // Removing the last one is allowed: an empty list is the state a fresh
-                  // install starts in, and setup can configure a model again.
-                  draft.models.splice(index, 1);
-                  if (draft.defaultModelId === preset.id) draft.defaultModelId = draft.models[0]?.id ?? '';
-                  paint();
-                },
-              },
+            { class: 'card' },
+            h('h4', { text: 'No model yet' }),
+            h('p', {
+              class: 'sub',
+              text: 'beeCode ships no presets. Run setup to sign in or name a provider and paste its key, or add a model below.',
             }),
           ),
+        );
+      }
+      draft.models.forEach((preset, index) => {
+        const radio = h('input', { type: 'radio', class: 'settings-radio-input' });
+        radio.name = 'beecode-default-model';
+        radio.checked = draft.defaultModelId === preset.id;
+        radio.addEventListener('change', () => {
+          draft.defaultModelId = preset.id;
+          paint();
+        });
+
+        const provider = h('select', { class: 'settings-input' });
+        for (const id of PROVIDER_IDS) {
+          const option = h('option', { text: id });
+          option.value = id;
+          option.selected = id === preset.provider;
+          provider.append(option);
+        }
+        const picker = modelPicker({
+          preset,
+          draftKey: () => keys[preset.id],
+          listModels: cb.listModels,
+          setNote,
+        });
+        provider.addEventListener('change', () => {
+          preset.provider = provider.value as ProviderId;
+          picker.schedule();
+          setNote('unsaved changes');
+        });
+
+        const contextWindow = h('input', { class: 'settings-input', type: 'number', min: '0' });
+        contextWindow.value = preset.contextWindow ? String(preset.contextWindow) : '';
+        contextWindow.addEventListener('change', () => {
+          const parsed = Number(contextWindow.value);
+          preset.contextWindow = Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+          setNote('unsaved changes');
+        });
+
+        host.append(
           h(
             'div',
-            { class: 'settings-grid' },
-            settingsField('Provider', provider),
-            settingsField('Model', picker.el),
-            settingsField(
-              'Base URL',
-              settingsInput(preset.baseUrl ?? '', (next) => {
-                preset.baseUrl = next || undefined;
+            { class: 'card' },
+            h(
+              'div',
+              { class: 'settings-row' },
+              h('label', { class: 'settings-default' }, radio, h('span', { text: 'default' })),
+              settingsInput(preset.label, (next) => {
+                preset.label = next;
                 setNote('unsaved changes');
-                picker.schedule();
-              }, 'https://api.example.com/v1'),
-            ),
-            settingsField(
-              'API key env var (optional)',
-              settingsInput(preset.apiKeyEnv ?? '', (next) => {
-                preset.apiKeyEnv = next || undefined;
-                setNote('unsaved changes');
-                picker.schedule();
-              }, 'optional, e.g. OPENAI_API_KEY'),
-            ),
-            settingsField(
-              'API key',
-              h('input', {
-                class: 'settings-input',
-                type: 'password',
-                autocomplete: 'off',
-                placeholder: preset.hasKey ? 'stored — leave blank to keep' : 'paste the key to store it',
+              }, 'Label'),
+              h('span', { class: 'sub mono', text: preset.id }),
+              h('button', {
+                class: 'btn small danger',
+                type: 'button',
+                text: 'Remove',
                 on: {
-                  input: (event: Event) => {
-                    keys[preset.id] = (event.target as HTMLInputElement).value;
-                    setNote('unsaved changes');
-                    picker.schedule();
+                  click: () => {
+                    // Removing the last one is allowed: an empty list is the state a fresh
+                    // install starts in, and setup can configure a model again.
+                    draft.models.splice(index, 1);
+                    if (draft.defaultModelId === preset.id) draft.defaultModelId = draft.models[0]?.id ?? '';
+                    paint();
                   },
                 },
               }),
             ),
-            settingsField('Context window', contextWindow),
-          ),
-          h('p', {
-            class: 'sub',
-            text: preset.baseUrl
-              ? `Endpoint: ${preset.baseUrl}`
-              : 'Endpoint: provider default. Set a Base URL for a custom or self-hosted gateway.',
-          }),
-          h('p', {
-            class: 'sub',
-            text: preset.hasKey
-              ? 'Key: stored — leave the field blank to keep it.'
-              : 'Key: not set — paste one above; a stored key wins over the env var and .env.llm API_KEY',
-          }),
-        ),
-      );
-    });
-
-    host.append(
-      h(
-        'div',
-        { class: 'card' },
-        h('button', {
-          class: 'btn small',
-          type: 'button',
-          text: '+ Add model',
-          on: {
-            click: () => {
-              draft.models.push({
-                id: uniqueModelId(draft.models, 'custom'),
-                label: 'Custom model',
-                provider: 'openai-compatible',
-                model: '',
-                baseUrl: '',
-                apiKeyEnv: 'BEECODE_LLM_API_KEY',
-              });
-              paint();
-            },
-          },
-        }),
-        h('p', {
-          class: 'sub',
-          text: 'The key itself is read from the named environment variable at request time — it is never written to config.json.',
-        }),
-      ),
-    );
-
-    /* ----- LLM portal ----- */
-    const portal = draft.portal;
-    const portalLine = h('p', { class: 'sub' });
-    const portalShow = (status: LlmPortalStatus | undefined): void => {
-      if (!status) return;
-      if (status.error) {
-        portalLine.textContent = `portal: ${status.error}`;
-        return;
-      }
-      if (!status.enabled) {
-        portalLine.textContent = `Not used — a preset the portal delivered earlier keeps working. Origin: ${status.origin}`;
-        return;
-      }
-      if (!status.connected) {
-        portalLine.textContent = `Not signed in — press Connect to read the key, endpoint and models for ${status.email || 'your account'}.`;
-        return;
-      }
-      const count = status.models.length;
-      const list = count
-        ? `${count} model${count === 1 ? '' : 's'} (${status.models.slice(0, 3).join(', ')}${count > 3 ? ', …' : ''})`
-        : 'no model list';
-      const expiry = status.keyExpiresAt
-        ? `, key valid until ${new Date(status.keyExpiresAt).toLocaleDateString()}`
-        : '';
-      portalLine.textContent = `Connected as ${status.email} — ${list}${expiry} via ${status.baseUrl ?? status.origin}`;
-    };
-    portalShow(portalStatusCache);
-    if (!portalStatusCache) {
-      void cb.portalStatus
-        ?.()
-        .then((status) => {
-          portalStatusCache = status;
-          portalShow(status);
-        })
-        .catch(() => undefined);
-    }
-    const portalOriginInput = h('input', {
-      class: 'settings-input',
-      value: portal.origin,
-      placeholder: 'https://enter.ne1.dev',
-      on: {
-        input: (event: Event) => {
-          portal.origin = (event.target as HTMLInputElement).value;
-          setNote('unsaved changes');
-        },
-      },
-    });
-    const portalEmailInput = h('input', {
-      class: 'settings-input',
-      value: portal.email,
-      placeholder: 'you@example.com',
-      on: {
-        input: (event: Event) => {
-          portal.email = (event.target as HTMLInputElement).value;
-          setNote('unsaved changes');
-        },
-      },
-    });
-    const portalPasswordInput = h('input', {
-      class: 'settings-input',
-      type: 'password',
-      placeholder: 'portal password — kept in secrets.json, never in config.json',
-      on: { input: () => setNote('unsaved changes') },
-    });
-    const connectPortal = async (): Promise<void> => {
-      portal.enabled = true;
-      const password = portalPasswordInput.value;
-      portalPasswordInput.value = '';
-      portalLine.textContent = 'signing in to the portal…';
-      try {
-        const answer = await cb.portalSync?.({
-          origin: portal.origin,
-          email: portal.email,
-          password,
-        });
-        if (!answer) {
-          portalLine.textContent = 'portal sync is not available in this build';
-          return;
-        }
-        portalStatusCache = answer.status;
-        // The service folded the portal's preset into the stored config: adopt it so pressing
-        // Save does not write this draft's pre-sync model list back over it.
-        draft.models = answer.config.models.map((preset) => ({ ...preset, apiKey: undefined }));
-        draft.defaultModelId = answer.config.defaultModelId;
-        draft.portal = { ...answer.config.portal };
-        paint();
-        setNote(answer.status.error ? `portal: ${answer.status.error}` : 'portal connected ✓');
-      } catch (error) {
-        portalLine.textContent = `portal: ${error instanceof Error ? error.message : String(error)}`;
-      }
-    };
-
-    host.append(
-      h(
-        'div',
-        { class: 'card' },
-        h('h4', { text: 'LLM portal' }),
-        h('p', {
-          class: 'sub',
-          text: 'Read the endpoint, the key and the model list straight from an LLM access portal instead of typing them. The issued key AND the password go to secrets.json — config.json only keeps the origin and the account.',
-        }),
-        portalLine,
-        h(
-          'div',
-          { class: 'settings-grid' },
-          settingsField('Origin', portalOriginInput),
-          settingsField('Account e-mail', portalEmailInput),
-          settingsField('Password', portalPasswordInput),
-        ),
-        h(
-          'div',
-          { class: 'settings-row' },
-          h('button', {
-            class: 'btn small',
-            type: 'button',
-            text: 'Connect',
-            on: { click: () => void connectPortal() },
-          }),
-          h('button', {
-            class: 'btn small',
-            type: 'button',
-            text: portal.enabled ? 'Turn portal off' : 'Turn portal on',
-            on: {
-              click: () => {
-                portal.enabled = !portal.enabled;
-                paint();
-                setNote(portal.enabled ? 'portal enabled — unsaved changes' : 'portal off — unsaved changes');
-              },
-            },
-          }),
-        ),
-      ),
-    );
-
-    /* ----- workspace ----- */
-    const workspace = draft.workspace;
-    const pickWorkspace = async (): Promise<void> => {
-      const picked = await cb.pickDirectory?.({
-        title: 'Choose a workspace folder',
-        defaultPath: workspace.root || workspace.recent[0],
-      });
-      if (!picked) return;
-      setNote('applying the workspace…');
-      try {
-        await cb.setWorkspace?.(picked);
-        setNote('workspace saved ✓');
-      } catch (error) {
-        setNote(`workspace failed: ${(error as Error).message}`);
-      }
-    };
-
-    host.append(
-      h(
-        'div',
-        { class: 'card' },
-        h('h4', { text: 'Workspace' }),
-        h('p', {
-          class: 'sub',
-          text: 'The folder the agent reads, writes and runs commands in. beeCode never falls back to its installation directory: with no workspace the file and shell tools are refused. Existing sessions keep the folder they were created with.',
-        }),
-        h(
-          'div',
-          { class: 'settings-row' },
-          h('span', {
-            class: 'settings-path',
-            text: workspace.root || 'no workspace folder selected',
-            title: workspace.root,
-          }),
-          h('button', {
-            class: 'btn small',
-            type: 'button',
-            text: workspace.root ? 'Change…' : 'Choose…',
-            on: { click: () => void pickWorkspace() },
-          }),
-          workspace.root
-            ? h('button', {
-                class: 'btn small danger',
-                type: 'button',
-                text: 'Forget',
-                on: {
-                  click: async () => {
-                    await cb.forgetWorkspace?.(workspace.root);
-                    setNote('workspace forgotten');
-                  },
-                },
-              })
-            : null,
-        ),
-        workspace.recent.length
-          ? h(
+            h(
               'div',
-              { class: 'settings-recent' },
-              h('span', { class: 'sub', text: 'Recent' }),
-              ...workspace.recent.map((path) =>
-                h('button', {
-                  class: 'settings-recent-item',
-                  type: 'button',
-                  text: path,
-                  title: `Use ${path}`,
+              { class: 'settings-grid' },
+              settingsField('Provider', provider),
+              settingsField('Model', picker.el),
+              settingsField(
+                'Base URL',
+                settingsInput(preset.baseUrl ?? '', (next) => {
+                  preset.baseUrl = next || undefined;
+                  setNote('unsaved changes');
+                  picker.schedule();
+                }, 'https://api.example.com/v1'),
+              ),
+              settingsField(
+                'API key env var (optional)',
+                settingsInput(preset.apiKeyEnv ?? '', (next) => {
+                  preset.apiKeyEnv = next || undefined;
+                  setNote('unsaved changes');
+                  picker.schedule();
+                }, 'optional, e.g. OPENAI_API_KEY'),
+              ),
+              settingsField(
+                'API key',
+                h('input', {
+                  class: 'settings-input',
+                  type: 'password',
+                  autocomplete: 'off',
+                  placeholder: preset.hasKey ? 'stored — leave blank to keep' : 'paste the key to store it',
                   on: {
-                    click: async () => {
-                      await cb.setWorkspace?.(path);
-                      setNote('workspace saved ✓');
+                    input: (event: Event) => {
+                      keys[preset.id] = (event.target as HTMLInputElement).value;
+                      setNote('unsaved changes');
+                      picker.schedule();
                     },
                   },
                 }),
               ),
-            )
-          : null,
-      ),
-    );
+              settingsField('Context window', contextWindow),
+            ),
+            h('p', {
+              class: 'sub',
+              text: preset.baseUrl
+                ? `Endpoint: ${preset.baseUrl}`
+                : 'Endpoint: provider default. Set a Base URL for a custom or self-hosted gateway.',
+            }),
+            h('p', {
+              class: 'sub',
+              text: preset.hasKey
+                ? 'Key: stored — leave the field blank to keep it.'
+                : 'Key: not set — paste one above; a stored key wins over the env var and .env.llm API_KEY',
+            }),
+          ),
+        );
+      });
 
-    /* ----- feature switches ----- */
-    host.append(
-      h(
-        'div',
-        { class: 'card' },
-        h('h4', { text: 'Goal & to-do' }),
-        h('p', {
-          class: 'sub',
-          text: 'Adds the goal_write / todo_write tools and the plan panel above the composer. Turning it off removes the tools from the model schema, so the agent cannot plan into a panel that is hidden.',
-        }),
-        toggle('Show the goal and the plan', draft.features.goalTodo, (checked) => {
-          draft.features.goalTodo = checked;
-          setNote('unsaved changes — press Save');
-        }),
-      ),
-    );
+      host.append(
+        h(
+          'div',
+          { class: 'card' },
+          h('button', {
+            class: 'btn small',
+            type: 'button',
+            text: '+ Add model',
+            on: {
+              click: () => {
+                draft.models.push({
+                  id: uniqueModelId(draft.models, 'custom'),
+                  label: 'Custom model',
+                  provider: 'openai-compatible',
+                  model: '',
+                  baseUrl: '',
+                  apiKeyEnv: 'BEECODE_LLM_API_KEY',
+                });
+                paint();
+              },
+            },
+          }),
+          h('p', {
+            class: 'sub',
+            text: 'The key itself is read from the named environment variable at request time — it is never written to config.json.',
+          }),
+        ),
+      );
 
-    /* ----- slates ----- */
-    host.append(
-      h(
-        'div',
-        { class: 'card' },
-        h('h4', { text: 'Slates and live pages' }),
-        h('p', {
-          class: 'sub',
-          text: 'A slate version is HTML built by its own scripts, so it opens live: the scripts run in the slate sandbox and the page reaches only the origins the slate declares. The live bar is gone with this on \u2014 the page fills its whole tab.',
-        }),
-        toggle('Open live pages automatically', draft.features.slateLiveByDefault, (checked) => {
-          draft.features.slateLiveByDefault = checked;
-          setNote('unsaved changes \u2014 press Save');
-        }),
-      ),
-    );
+      /* ----- LLM portal ----- */
+      const portal = draft.portal;
+      const portalLine = h('p', { class: 'sub' });
+      const portalShow = (status: LlmPortalStatus | undefined): void => {
+        if (!status) return;
+        if (status.error) {
+          portalLine.textContent = `portal: ${status.error}`;
+          return;
+        }
+        if (!status.enabled) {
+          portalLine.textContent = `Not used — a preset the portal delivered earlier keeps working. Origin: ${status.origin}`;
+          return;
+        }
+        if (!status.connected) {
+          portalLine.textContent = `Not signed in — press Connect to read the key, endpoint and models for ${status.email || 'your account'}.`;
+          return;
+        }
+        const count = status.models.length;
+        const list = count
+          ? `${count} model${count === 1 ? '' : 's'} (${status.models.slice(0, 3).join(', ')}${count > 3 ? ', …' : ''})`
+          : 'no model list';
+        const expiry = status.keyExpiresAt
+          ? `, key valid until ${new Date(status.keyExpiresAt).toLocaleDateString()}`
+          : '';
+        portalLine.textContent = `Connected as ${status.email} — ${list}${expiry} via ${status.baseUrl ?? status.origin}`;
+      };
+      portalShow(portalStatusCache);
+      if (!portalStatusCache) {
+        void cb.portalStatus
+          ?.()
+          .then((status) => {
+            portalStatusCache = status;
+            portalShow(status);
+          })
+          .catch(() => undefined);
+      }
+      const portalOriginInput = h('input', {
+        class: 'settings-input',
+        value: portal.origin,
+        placeholder: 'https://enter.ne1.dev',
+        on: {
+          input: (event: Event) => {
+            portal.origin = (event.target as HTMLInputElement).value;
+            setNote('unsaved changes');
+          },
+        },
+      });
+      const portalEmailInput = h('input', {
+        class: 'settings-input',
+        value: portal.email,
+        placeholder: 'you@example.com',
+        on: {
+          input: (event: Event) => {
+            portal.email = (event.target as HTMLInputElement).value;
+            setNote('unsaved changes');
+          },
+        },
+      });
+      const portalPasswordInput = h('input', {
+        class: 'settings-input',
+        type: 'password',
+        placeholder: 'portal password — kept in secrets.json, never in config.json',
+        on: { input: () => setNote('unsaved changes') },
+      });
+      const connectPortal = async (): Promise<void> => {
+        portal.enabled = true;
+        const password = portalPasswordInput.value;
+        portalPasswordInput.value = '';
+        portalLine.textContent = 'signing in to the portal…';
+        try {
+          const answer = await cb.portalSync?.({
+            origin: portal.origin,
+            email: portal.email,
+            password,
+          });
+          if (!answer) {
+            portalLine.textContent = 'portal sync is not available in this build';
+            return;
+          }
+          portalStatusCache = answer.status;
+          // The service folded the portal's preset into the stored config: adopt it so pressing
+          // Save does not write this draft's pre-sync model list back over it.
+          draft.models = answer.config.models.map((preset) => ({ ...preset, apiKey: undefined }));
+          draft.defaultModelId = answer.config.defaultModelId;
+          draft.portal = { ...answer.config.portal };
+          paint();
+          setNote(answer.status.error ? `portal: ${answer.status.error}` : 'portal connected ✓');
+        } catch (error) {
+          portalLine.textContent = `portal: ${error instanceof Error ? error.message : String(error)}`;
+        }
+      };
+
+      host.append(
+        h(
+          'div',
+          { class: 'card' },
+          h('h4', { text: 'LLM portal' }),
+          h('p', {
+            class: 'sub',
+            text: 'Read the endpoint, the key and the model list straight from an LLM access portal instead of typing them. The issued key AND the password go to secrets.json — config.json only keeps the origin and the account.',
+          }),
+          portalLine,
+          h(
+            'div',
+            { class: 'settings-grid' },
+            settingsField('Origin', portalOriginInput),
+            settingsField('Account e-mail', portalEmailInput),
+            settingsField('Password', portalPasswordInput),
+          ),
+          h(
+            'div',
+            { class: 'settings-row' },
+            h('button', {
+              class: 'btn small',
+              type: 'button',
+              text: 'Connect',
+              on: { click: () => void connectPortal() },
+            }),
+            h('button', {
+              class: 'btn small',
+              type: 'button',
+              text: portal.enabled ? 'Turn portal off' : 'Turn portal on',
+              on: {
+                click: () => {
+                  portal.enabled = !portal.enabled;
+                  paint();
+                  setNote(portal.enabled ? 'portal enabled — unsaved changes' : 'portal off — unsaved changes');
+                },
+              },
+            }),
+          ),
+        ),
+      );
+    }
+
+    if (tab === 'workspace') {
+      /* ----- workspace ----- */
+      const workspace = draft.workspace;
+      const pickWorkspace = async (): Promise<void> => {
+        const picked = await cb.pickDirectory?.({
+          title: 'Choose a workspace folder',
+          defaultPath: workspace.root || workspace.recent[0],
+        });
+        if (!picked) return;
+        setNote('applying the workspace…');
+        try {
+          await cb.setWorkspace?.(picked);
+          setNote('workspace saved ✓');
+        } catch (error) {
+          setNote(`workspace failed: ${(error as Error).message}`);
+        }
+      };
+
+      host.append(
+        h(
+          'div',
+          { class: 'card' },
+          h('h4', { text: 'Workspace' }),
+          h('p', {
+            class: 'sub',
+            text: 'The folder the agent reads, writes and runs commands in. beeCode never falls back to its installation directory: with no workspace the file and shell tools are refused. Existing sessions keep the folder they were created with.',
+          }),
+          h(
+            'div',
+            { class: 'settings-row' },
+            h('span', {
+              class: 'settings-path',
+              text: workspace.root || 'no workspace folder selected',
+              title: workspace.root,
+            }),
+            h('button', {
+              class: 'btn small',
+              type: 'button',
+              text: workspace.root ? 'Change…' : 'Choose…',
+              on: { click: () => void pickWorkspace() },
+            }),
+            workspace.root
+              ? h('button', {
+                  class: 'btn small danger',
+                  type: 'button',
+                  text: 'Forget',
+                  on: {
+                    click: async () => {
+                      await cb.forgetWorkspace?.(workspace.root);
+                      setNote('workspace forgotten');
+                    },
+                  },
+                })
+              : null,
+          ),
+          workspace.recent.length
+            ? h(
+                'div',
+                { class: 'settings-recent' },
+                h('span', { class: 'sub', text: 'Recent' }),
+                ...workspace.recent.map((path) =>
+                  h('button', {
+                    class: 'settings-recent-item',
+                    type: 'button',
+                    text: path,
+                    title: `Use ${path}`,
+                    on: {
+                      click: async () => {
+                        await cb.setWorkspace?.(path);
+                        setNote('workspace saved ✓');
+                      },
+                    },
+                  }),
+                ),
+              )
+            : null,
+        ),
+      );
+
+      // The folder is the one setting whose consequences outlive the dialog, so the page says
+      // what switching it does and does not do — the same words the setup wizard shows.
+      host.append(
+        h(
+          'div',
+          { class: 'card' },
+          h('h4', { text: 'Managing workspaces' }),
+          h('p', {
+            class: 'sub',
+            text: 'Where the folder is switched, and what each switch leaves alone.',
+          }),
+          workspaceGuideList(),
+        ),
+      );
+    }
+
+    if (tab === 'general') {
+      /* ----- feature switches ----- */
+      host.append(
+        h(
+          'div',
+          { class: 'card' },
+          h('h4', { text: 'Goal & to-do' }),
+          h('p', {
+            class: 'sub',
+            text: 'Adds the goal_write / todo_write tools and the plan panel above the composer. Turning it off removes the tools from the model schema, so the agent cannot plan into a panel that is hidden.',
+          }),
+          toggle('Show the goal and the plan', draft.features.goalTodo, (checked) => {
+            draft.features.goalTodo = checked;
+            setNote('unsaved changes — press Save');
+          }),
+        ),
+      );
+
+      /* ----- slates ----- */
+      host.append(
+        h(
+          'div',
+          { class: 'card' },
+          h('h4', { text: 'Slates and live pages' }),
+          h('p', {
+            class: 'sub',
+            text: 'A slate version is HTML built by its own scripts, so it opens live: the scripts run in the slate sandbox and the page reaches only the origins the slate declares. The live bar is gone with this on \u2014 the page fills its whole tab.',
+          }),
+          toggle('Open live pages automatically', draft.features.slateLiveByDefault, (checked) => {
+            draft.features.slateLiveByDefault = checked;
+            setNote('unsaved changes \u2014 press Save');
+          }),
+        ),
+      );
+    }
 
     /* ----- everything else in config.json ----- */
-    host.append(...renderConfigCards(draft, setNote, cb));
+    host.append(...renderConfigCards(draft, setNote, cb, tab));
 
-    /* ----- external CLI agents ----- */
-    host.append(renderAgentsCard(agents, cb, setNote));
+    if (tab === 'agents') {
+      /* ----- external CLI agents ----- */
+      host.append(renderAgentsCard(agents, cb, setNote));
+    }
 
     /*
      * The cards run past a screen and the header scrolls away with the only Save button,

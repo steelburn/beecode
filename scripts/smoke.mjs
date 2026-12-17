@@ -190,6 +190,31 @@ const toolsOk =
   tools.on > 0 &&
   tools.on <= tools.rows;
 
+// The colour scheme is offered in Settings → Appearance as well as in the wizard, and both
+// write the same choice: pressing an option has to repaint the window and move the ◐ button.
+const appearance = report.dom?.appearance ?? {};
+const appearanceOk =
+  appearance.dialog === true &&
+  appearance.navLabel === 'Appearance' &&
+  (appearance.options ?? 0) >= 2 &&
+  appearance.labelled === true &&
+  appearance.icons === true &&
+  appearance.oneActive === true &&
+  appearance.flipped === true &&
+  appearance.restored === true &&
+  appearance.stable === true;
+
+// The workspace guide is written once and printed in the wizard and in Settings → Workspace;
+// this is the Settings half, so a rewrite that drops a row or empties a description fails.
+const guide = report.dom?.workspaceGuide ?? {};
+const guideOk =
+  guide.dialog === true &&
+  guide.navLabel === 'Workspace' &&
+  (guide.cards ?? 0) >= 2 &&
+  (guide.rows ?? 0) >= 4 &&
+  guide.titled === true &&
+  guide.described === true;
+
 // Permissions is a settings section now: the policy cards come from the service, the
 // side panel keeps only the session surfaces.
 const permissions = report.dom?.permissions ?? {};
@@ -869,6 +894,8 @@ const ok =
   slatesOk &&
   liveSlateOk &&
   toolsOk &&
+  appearanceOk &&
+  guideOk &&
   permissionsOk &&
   integrationsOk &&
   walletGateOk &&
@@ -925,6 +952,10 @@ if (!markdownOk) console.error(`[smoke] markdown/chart render check failed: ${JS
 if (!settingsOk)
   console.error(`[smoke] settings switch check failed: ${JSON.stringify(settings)}`);
 if (!toolsOk) console.error(`[smoke] tools section check failed: ${JSON.stringify(tools)}`);
+if (!appearanceOk)
+  console.error(`[smoke] appearance section check failed: ${JSON.stringify(appearance)}`);
+if (!guideOk)
+  console.error(`[smoke] workspace guide check failed: ${JSON.stringify(guide)}`);
 if (!permissionsOk)
   console.error(`[smoke] permissions section check failed: ${JSON.stringify(permissions)}`);
 if (!integrationsOk)

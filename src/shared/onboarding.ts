@@ -1,14 +1,15 @@
 /**
  * First-run setup: the steps the wizard has, and what "done" means.
  *
- * Setup is three decisions the app cannot make for the user — where to work, which model to
- * think with, and how much it may do without asking — plus a last page that repeats them back.
+ * Setup is four decisions the app cannot make for the user — where to work, which model to
+ * think with, how much it may do without asking, and how it should look — plus a last page that
+ * repeats them back.
  * The sequence lives here as plain data so the renderer can paint it and the main process can
  * persist "this already happened" without either one owning the other's copy.
  */
 import type { AgentMode, ModelPreset, ProviderId } from './protocol';
 
-export type OnboardingStepId = 'welcome' | 'workspace' | 'model' | 'permissions' | 'ready';
+export type OnboardingStepId = 'welcome' | 'workspace' | 'model' | 'permissions' | 'appearance' | 'ready';
 
 export interface OnboardingStep {
   id: OnboardingStepId;
@@ -42,6 +43,11 @@ export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
     id: 'permissions',
     title: 'Decide how much it may do',
     lead: 'You can change this per session; this is only where it starts.',
+  },
+  {
+    id: 'appearance',
+    title: 'Pick a colour scheme',
+    lead: 'Only paint: the ◐ button in the top bar cycles the same schemes later.',
   },
   {
     id: 'ready',

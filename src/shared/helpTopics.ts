@@ -100,6 +100,21 @@ Once a folder is configured the gate gives way to the chat, and the session titl
 topbar shows the folder you are working in. Without a folder the gate is the only action
 on screen — that is deliberate, not a bug.
 
+## Managing workspaces
+
+- **One folder at a time.** The workspace is the only place beeCode reads, writes and runs
+  commands in; with no folder chosen the file, search and shell tools are refused rather
+  than pointed at a guess.
+- **Switch from the folder under the session title.** It opens a menu: *Other workspaces*
+  lists the folders you worked in before, one click each, and *Open another folder as
+  workspace…* picks a new one.
+- **Switch in Settings.** *Settings → Workspace* shows the folder in force with **Change…**
+  and **Forget**, then the recent folders; any of them can be chosen there.
+- **Sessions keep their folder.** An older session remembers the workspace it ran in, so
+  returning to it does not move it to the newest one.
+- **Forget is not delete.** Forgetting a folder only drops it from the list of recent
+  folders. Nothing on disk is removed, and the folder can be chosen again at any time.
+
 ## Related
 
 - *Your first task* walks through the first request.
@@ -494,21 +509,40 @@ the app preferences live. It opens as a dialog over the workspace and closes wit
 
 ## What is in there
 
-- **Model** — the provider, the endpoint and the model id the agent talks to.
+The sections are a list down the left side of the dialog, and each one is a page of its own:
+
+- **General** — the setup and service cards, the goal & to-do switch, slates and live
+  pages, and developer mode.
+- **Appearance** — every colour scheme as a card you press, and the type a palette
+  recommends (see below).
+- **Models** — the provider, the endpoint, the model id and the saved presets.
+- **Workspace** — the folder in force with **Change…** and **Forget**, the recent folders,
+  and how workspaces are managed.
+- **Desktop** — what the agent may see and drive on this machine, and the internal browser.
+- **Agents** — subagents and the external CLI agents beeCode can delegate to.
+- **Tools** — the whole catalogue, one switch per tool.
 - **Permissions** — the policy edited in place: desktop actions, shell commands, paths.
-- **MCP & skills** — every configured server, skill and plugin with what it contributed.
-- **Appearance** — the colour scheme, toggled quickly with the ◐ button in the topbar.
-  The button cycles System, Light and Dark and then every palette in the catalogue: the
-  fifteen shipped ones (Midnight, Ember, Sepia, Liquid Glass, Obsidian Terminal, Alabaster
-  Editorial, Nordic Slate, Synthwave Midnight, Matcha Botanical, Solarized Amber,
-  Neo-Brutalist Pop, Frost Glassmorphism, Monochrome Swiss, Deep Oceanic and Dawn), of
-  which Liquid Glass and Frost Glassmorphism also blur their surfaces, plus whatever sits
-  in \`~/.beecode/themes/\` — one JSON
-  file per theme, described in docs/theming.md.
-- **Typography** — a palette also names the faces it recommends (a \`fonts\` block
-  writing \`--display\`, \`--sans\` and \`--mono\`), so Synthwave sets its headings in
-  Space Grotesk and its body in DM Sans while Sepia reads as Newsreader with IBM Plex Mono.
-  The fourteen families come with the app, so the type is right offline too.
+- **Integrations** — every configured server, skill and plugin with what it contributed.
+- **Automation** — the scheduled runs.
+
+## Colour schemes
+
+**Appearance** shows the schemes as cards. The ◐ button in the topbar cycles the same list:
+System, Light and Dark, then every palette in the catalogue: the
+fifteen shipped ones (Midnight, Ember, Sepia, Liquid Glass, Obsidian Terminal, Alabaster
+Editorial, Nordic Slate, Synthwave Midnight, Matcha Botanical, Solarized Amber,
+Neo-Brutalist Pop, Frost Glassmorphism, Monochrome Swiss, Deep Oceanic and Dawn), of
+which Liquid Glass and Frost Glassmorphism also blur their surfaces, plus whatever sits
+in \`~/.beecode/themes/\` — one JSON file per theme, described in docs/theming.md. Either
+surface applies a scheme the moment it is pressed, and the window behind the dialog is the
+preview; the same picker is the last step of first-run setup, before the summary page.
+
+## Typography
+
+A palette also names the faces it recommends (a \`fonts\` block writing \`--display\`,
+\`--sans\` and \`--mono\`), so Synthwave sets its headings in
+Space Grotesk and its body in DM Sans while Sepia reads as Newsreader with IBM Plex Mono.
+The fourteen families come with the app, so the type is right offline too.
 
 ## Where the files are
 

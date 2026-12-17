@@ -21,10 +21,10 @@ import {
 const READY: OnboardingFacts = { workspaceRoot: 'C:\\work\\bee', modelReady: true };
 const NOTHING: OnboardingFacts = { workspaceRoot: '', modelReady: false };
 
-test('the steps run welcome → workspace → model → permissions → ready', () => {
+test('the steps run welcome → workspace → model → permissions → appearance → ready', () => {
   assert.deepEqual(
     ONBOARDING_STEPS.map((step) => step.id),
-    ['welcome', 'workspace', 'model', 'permissions', 'ready'],
+    ['welcome', 'workspace', 'model', 'permissions', 'appearance', 'ready'],
   );
 });
 
@@ -58,6 +58,8 @@ test('a step is only left once its decision exists', () => {
   // The pages that ask nothing cannot block: welcome explains, permissions has a default.
   assert.equal(blockingReason('welcome', NOTHING), undefined);
   assert.equal(blockingReason('permissions', NOTHING), undefined);
+  // Paint is never a gate: nothing about the app stops working on any colour scheme.
+  assert.equal(blockingReason('appearance', NOTHING), undefined);
   assert.equal(blockingReason('ready', NOTHING), undefined);
 });
 

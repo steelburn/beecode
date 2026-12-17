@@ -29,6 +29,25 @@ Three attributes describe the state of the document:
 | `data-theme-mode` | the *choice* as stored: a mode, or a palette id |
 | `data-fonts` | the font slots the palette set — `display sans` — absent when it set none |
 
+## Choosing a scheme
+
+Three surfaces offer the same choice, and none of them owns it:
+
+| Surface | What it is |
+| --- | --- |
+| The setup wizard | its **Appearance** page, "Pick a colour scheme" — the last decision before the summary, so a fresh profile is not left on whatever its desktop prefers |
+| Settings → Appearance | the same grid, with the palette labels, reachable at any time |
+| The ◐ button | the top bar, cycling the list without opening anything |
+
+All three paint `src/renderer/themeChoice.ts` and write through the single `themeControl` in
+`main.ts`, which calls the same `writeThemeChoice` / `paintTheme` pair, so a scheme chosen in
+the wizard, in Settings or by the button is indistinguishable afterwards. The grid lists the
+three modes plus the fifteen palettes; the wizard's summary page repeats the scheme it was
+given rather than asking again.
+
+Appearance never gates setup: `blockingReason()` in `src/shared/onboarding.ts` returns nothing
+for that step, so no paint choice can hold a profile back from finishing.
+
 ## The token contract
 
 A palette may override these 43 colour tokens and nothing else:

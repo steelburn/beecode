@@ -1198,6 +1198,83 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           document.getElementById('close-settings')?.click();
           return out;
         })(),
+        // The colour scheme is offered twice — here and on the wizard's appearance page — and
+        // both write the same choice, so pressing an option has to repaint the window and move
+        // the ◐ button in the top bar. The probe puts back the scheme it found.
+        appearance: await (async () => {
+          const nav = document.querySelector(
+            '#settings-nav .modal-nav-item[data-settings="appearance"]',
+          );
+          if (!nav) return { dialog: false };
+          nav.click();
+          const dialogOpen = await waitFor(
+            () => !document.getElementById('settings-modal')?.classList.contains('hidden'),
+          );
+          await waitFor(() => document.querySelectorAll('#settings-body .theme-option').length > 0);
+          // A press marks the grid in place instead of rebuilding the page, so the option
+          // nodes outlive it — that is what keeps the keyboard focus inside the group. The probe
+          // still re-reads them each time, so it cannot depend on how the grid repaints.
+          const options = () => Array.from(document.querySelectorAll('#settings-body .theme-option'));
+          const firstOption = options()[0];
+          const labelOf = (el) =>
+            (el.querySelector('.theme-option-label')?.textContent ?? '').trim();
+          const active = () => document.querySelector('#settings-body .theme-option.active');
+          const toggle = document.getElementById('theme-toggle');
+          const shown = () => toggle?.getAttribute('aria-label') ?? '';
+          const before = active();
+          const shownBefore = shown();
+          // The old scheme goes back by name rather than by node, so the check does not assume
+          // the element survived the press.
+          const choiceBefore = before ? labelOf(before) : '';
+          const other = options().find((o) => !o.classList.contains('active'));
+          other?.click();
+          const flipped = await waitFor(() => {
+            const now = active();
+            return shown() !== shownBefore && Boolean(now) && labelOf(now) !== choiceBefore;
+          });
+          options().find((o) => labelOf(o) === choiceBefore)?.click();
+          const restored = await waitFor(() => shown() === shownBefore);
+          const rows = options();
+          const out = {
+            dialog: dialogOpen,
+            navLabel: (nav.textContent ?? '').trim(),
+            options: rows.length,
+            labelled: rows.every((o) => labelOf(o).length > 0),
+            icons: rows.every(
+              (o) => (o.querySelector('.theme-option-icon')?.textContent ?? '').trim().length > 0,
+            ),
+            oneActive: document.querySelectorAll('#settings-body .theme-option.active').length === 1,
+            current: before ? labelOf(before) : '',
+            flipped,
+            restored,
+            // Same node before and after: a rebuilt grid hands back a new element, and the focus
+            // goes with the old one.
+            stable: rows.length > 0 && rows[0] === firstOption,
+          };
+          document.getElementById('close-settings')?.click();
+          return out;
+        })(),
+        // The workspace model is written once (src/shared/workspaceGuide.ts) and printed in two
+        // places; this is the Settings half — every entry listed, titled and described.
+        workspaceGuide: await (async () => {
+          const nav = document.querySelector('#settings-nav .modal-nav-item[data-settings="workspace"]');
+          if (!nav) return { dialog: false };
+          nav.click();
+          await waitFor(() => document.querySelectorAll('#settings-body .workspace-guide-item').length > 0);
+          const items = Array.from(document.querySelectorAll('#settings-body .workspace-guide-item'));
+          const text = (el, sel) =>
+            (el.querySelector(sel)?.textContent ?? '').trim();
+          const out = {
+            dialog: true,
+            navLabel: (nav.textContent ?? '').trim(),
+            cards: document.querySelectorAll('#settings-body .card').length,
+            rows: items.length,
+            titled: items.every((i) => text(i, '.workspace-guide-title').length > 0),
+            described: items.every((i) => text(i, '.workspace-guide-text').length > 0),
+          };
+          document.getElementById('close-settings')?.click();
+          return out;
+        })(),
         // Permissions is a settings section now: the side panel keeps only the session
         // surfaces, so the policy cards are reached through the dialog nav.
         permissions: await (async () => {

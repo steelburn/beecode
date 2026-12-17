@@ -97,7 +97,7 @@ import {
   themeChoiceLabel,
   writeThemeChoice,
 } from './theme';
-import type { ThemePalette } from '../shared/themePalette';
+import { themeChoices, type ThemePalette } from '../shared/themePalette';
 import type { FsChange, ModelCatalog } from '../shared/protocol';
 import { mountMainArea, releaseAutoLive, type MainArea } from './mainArea';
 import { agentRevealSplits, browserNeedsTab, initSplit, type MainAreaMode, type Split } from './split';
@@ -132,9 +132,11 @@ import {
   renderSubagents,
   renderTools,
   renderWallet,
+  type ConfigTab,
 } from './panels';
 import { renderPlan, renderWorkspaceGate, type WorkspaceActions } from './plan';
 import { openOnboardingWizard } from './onboardingWizard';
+import { renderAppearance, type ThemeControl } from './themeChoice';
 import { VERBOSITY_DEFAULT, clampVerbosity } from '../shared/verbosity';
 
 declare global {
@@ -279,9 +281,18 @@ window.addEventListener('unhandledrejection', (event) => rendererErrors.push(Str
  */
 type PanelTab = 'subagents' | 'activity' | 'explorer' | 'slates';
 
-/** Settings dialog sections: one per card group that used to be a panel tab of its own. */
+/**
+ * Settings dialog sections. The first group used to be a panel tab of its own; General then
+ * held every app-wide card in one scroll, so the groups that carry a decision of their own —
+ * the colour scheme, the models, the workspace, the desktop, the agents — got a nav item each.
+ */
 type SettingsSection =
   | 'general'
+  | 'appearance'
+  | 'models'
+  | 'workspace'
+  | 'desktop'
+  | 'agents'
   | 'tools'
   | 'permissions'
   | 'integrations'
@@ -556,6 +567,25 @@ function bindTheme(): void {
     if (readThemeChoice() === 'system') paintTheme();
   });
 }
+
+/**
+ * The colour-scheme control Settings → Appearance and the setup wizard both paint. It offers
+ * the list the ◐ button cycles and applies a scheme with the same write, so a scheme picked in
+ * the wizard, in Settings or by the button cannot be told apart afterwards.
+ */
+const themeControl: ThemeControl = {
+  options: () =>
+    themeChoices(themePalettes).map((choice) => ({
+      choice,
+      label: themeChoiceLabel(choice, themePalettes),
+      icon: themeChoiceIcon(choice, themePalettes),
+    })),
+  current: () => readThemeChoice(),
+  apply: (choice) => {
+    writeThemeChoice(choice);
+    paintTheme();
+  },
+};
 
 /* ------------------------------------------------------------------ boot */
 
@@ -3275,6 +3305,10 @@ function renderPanels(): void {
    */
   const renderSettingsSection = (): void => {
     const section = state.settings.section;
+    if (section === 'appearance') {
+      renderAppearance(host, themeControl);
+      return;
+    }
     if (section === 'tools' && state.config) {
       if (!state.memory) void loadMemory();
       renderTools(host, state.tools, state.config, async (disabled) => {
@@ -3339,7 +3373,9 @@ function renderPanels(): void {
       return;
     }
     if (state.config) {
-      renderSettings(host, state.config, callbacks, state.detectedAgents);
+      // Everything past the branches above is one of the split config pages; the cast is the
+      // remainder of the union, which is exactly ConfigTab.
+      renderSettings(host, state.config, callbacks, state.detectedAgents, section as ConfigTab);
       return;
     }
     clear(host);
@@ -3625,6 +3661,7 @@ function openSetupWizard(): { close(): void } {
     mode: () => state.current?.mode ?? rememberedMode(),
     verbosity: () => state.config?.agent?.verbosity ?? VERBOSITY_DEFAULT,
     portalOrigin: () => state.config?.portal?.origin?.trim() || 'https://enter.ne1.dev',
+    theme: themeControl,
     modelSummary: () => {
       const presets = state.config?.models ?? [];
       const preset = presets.find((entry) => entry.id === state.config?.defaultModelId);

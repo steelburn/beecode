@@ -1,11 +1,14 @@
 /**
- * First-run setup, as the user meets it: five pages, one decision each.
+ * First-run setup, as the user meets it: six pages, one decision each.
  *
  * Every page reads live app state instead of a snapshot taken when the dialog opened, so a
  * folder picked here, a key saved in Settings and a mode changed inside a session are the same
  * thing the next page shows. The dialog decides nothing itself — each choice goes through the
  * same call Settings and the composer use, which is also why nothing here needs its own
  * persistence: the main process only remembers that setup happened.
+ *
+ * The workspace page is the one page that also teaches: managing workspaces is not a setting
+ * you find once and remember, so it carries the guide the app shows in Settings → Workspace.
  */
 import { AGENT_MODES, MODE_LABELS } from '../shared/modes';
 import {
@@ -23,6 +26,8 @@ import {
 } from '../shared/onboarding';
 import type { AgentMode, ProviderId } from '../shared/protocol';
 import { clear, h } from './dom';
+import { themeChoiceGrid, themeChoiceLabel, type ThemeControl } from './themeChoice';
+import { workspaceGuideList } from './workspaceGuide';
 import { VERBOSITY_MAX, VERBOSITY_MIN, clampVerbosity, verbosityLabel } from '../shared/verbosity';
 
 /**
@@ -71,6 +76,11 @@ export interface OnboardingDeps {
   saveVerbosity(level: number): Promise<string | undefined>;
   /** Origin to prefill on the sign-in page: the portal host this app would talk to. */
   portalOrigin(): string;
+  /**
+   * The colour schemes the app can show and the one in force now — the same control Settings →
+   * Appearance paints and the ◐ button cycles, so the wizard cannot offer a scheme of its own.
+   */
+  theme: ThemeControl;
   /** One line naming the model in use now, for the last page. */
   modelSummary(): string;
   /** Folders the user worked in before, newest first. */
@@ -236,6 +246,13 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
       }
       wrap.append(list);
     }
+    // Managing workspaces is the question the picker raises and cannot answer: what happens to
+    // the session in front of you when the folder moves. Same rows as Settings → Workspace.
+    wrap.append(
+      h('span', { class: 'onboarding-field-label', text: 'Managing workspaces' }),
+      workspaceGuideList(),
+    );
+
     return wrap;
   };
 
@@ -490,6 +507,9 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
     return wrap;
   };
 
+  /** The scheme in force, named the way the topbar button names it. */
+  const schemeLabel = (): string => themeChoiceLabel(deps.theme);
+
   const readyPage = (): HTMLElement => {
     const facts = deps.facts();
     const rows: Array<[string, string]> = [
@@ -497,6 +517,7 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
       ['Model', deps.modelSummary()],
       ['Starts in', MODE_LABELS[draft.mode].label],
       ['Reply verbosity', verbosityLabel(draft.verbosity)],
+      ['Colour scheme', schemeLabel()],
     ];
     const wrap = h('div', { class: 'onboarding-stack' });
     const summary = h('dl', { class: 'onboarding-summary' });
@@ -513,6 +534,24 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
     return wrap;
   };
 
+  /**
+   * The last decision, and the only one that is not a gate: every scheme works, so the page can
+   * be left with the arrow keys alone. Picking one paints the app behind the dialog at once —
+   * the grid is repainted from the app's own state, not from a wizard-local copy.
+   */
+  const appearancePage = (): HTMLElement => {
+    const wrap = h('div', { class: 'onboarding-stack' });
+    wrap.append(
+      h('span', { class: 'onboarding-field-label', text: 'Colour scheme' }),
+      themeChoiceGrid(deps.theme),
+      h('p', {
+        class: 'onboarding-note',
+        text: 'Applied as you pick it, so the window behind this dialog is the preview. System follows the operating system; the ◐ button in the top bar cycles the same list later.',
+      }),
+    );
+    return wrap;
+  };
+
   const pageFor = (step: OnboardingStepId): HTMLElement => {
     switch (step) {
       case 'welcome':
@@ -523,6 +562,8 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
         return modelPage();
       case 'permissions':
         return permissionsPage();
+      case 'appearance':
+        return appearancePage();
       case 'ready':
         return readyPage();
     }

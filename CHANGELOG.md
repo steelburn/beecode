@@ -8,6 +8,36 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Added
+
+- **The first-run wizard ends by asking how the app should look.** Setup was four decisions and a
+  summary page, so the window a new user was handed stayed whatever scheme their desktop
+  preferred. The wizard now has an **Appearance** step: the same grid of schemes Settings offers,
+  applied on the press rather than on Save — the window behind the dialog is the preview — with
+  the summary page repeating the scheme back beside the folder, the model and the permissions.
+  The grid marks the scheme in place instead of rebuilding the page, so a press leaves the
+  keyboard focus in the group instead of dropping it to the document and jumping to the top.
+- **How workspaces work is explained where the folder is chosen.** The rules sat on no surface at
+  all: that the folder gates every file, search and shell tool, how to switch it, and that
+  forgetting one is not deleting it. They are now one list
+  (`src/shared/workspaceGuide.ts`) printed in two places — under the picker on the wizard's
+  workspace page, and in a *Managing workspaces* card in Settings → Workspace.
+
+### Changed
+
+- **Settings is a menu of sections instead of one long page.** Every feature had added its own
+  switches to the same scrolled form, so the endpoint, the working folder, the desktop cards and
+  the subagent switches were one column. The dialog now has a section per subject — General,
+  Appearance, Models, Workspace, Desktop, Agents, Tools, Permissions, Integrations, Automation —
+  and each page renders only the cards it owns. **Appearance** is new (the colour schemes used to
+  be reachable only through the ◐ button), **Models** takes the endpoint and the presets,
+  **Workspace** the folder and the recent list, **Desktop** the desktop-control and browser
+  cards, **Agents** subagents and the external CLI agents.
+- **The smoke run presses a colour scheme and reads the workspace guide.** Settings →
+  Appearance is gated on the real thing: the section must list at least two schemes, exactly one
+  marked current, and pressing another has to repaint the ◐ button and then put the original
+  scheme back; the workspace guide must list its rows with a title and a description each.
+
 ## [0.3.1] - 2026-12-16
 
 ### Added

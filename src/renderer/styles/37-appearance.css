@@ -1,0 +1,65 @@
+/* 37-appearance.css — layer: components
+   The colour-scheme picker (setup wizard → Appearance, Settings → Appearance) and the
+   workspace guide both of those surfaces print.
+*/
+
+/* --------------------------------------------------------------- schemes */
+/* A scheme is a card you press, not a menu you open: the window behind the surface repaints
+   the moment one is chosen, so the choice is judged by looking at the app, not at a swatch. */
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--space-8);
+  margin-top: var(--space-8);
+}
+
+.theme-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-6);
+  padding: var(--space-12) var(--space-8);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-8);
+  background: var(--bg-raised);
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--font-size-12);
+  cursor: pointer;
+}
+
+.theme-option:hover { background: var(--bg-hover); color: var(--text); }
+
+.theme-option.active {
+  border-color: var(--amber);
+  background: var(--bg-active);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.theme-option-icon { font-size: var(--font-size-17); line-height: 1; }
+.theme-option-label { text-align: center; }
+
+/* ------------------------------------------------------- workspace guide */
+/* One titled row per rule of the workspace model: the title is the action, the text is what
+   it does. Sits under the folder picker in the wizard and inside its own card in Settings. */
+.workspace-guide {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin: var(--space-10) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workspace-guide-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-left: var(--space-10);
+  border-left: 2px solid var(--line);
+}
+
+.workspace-guide-title { font-size: var(--font-size-12); font-weight: 600; color: var(--text); }
+
+.workspace-guide-text { font-size: var(--font-size-12); color: var(--text-dim); line-height: 1.5; }
