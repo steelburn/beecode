@@ -296,7 +296,7 @@ type SettingsSection =
   | 'tools'
   | 'permissions'
   | 'integrations'
-  | 'automation'
+  | 'scheduled'
   // Developer mode only for now: paintSettingsNav hides the nav item without it.
   | 'wallet';
 
@@ -1968,7 +1968,7 @@ function handleEvent(event: import('../shared/protocol').ServiceEvent): void {
 
     case 'scheduler.changed':
       state.schedules = event.payload.schedules;
-      if (state.settings.open && state.settings.section === 'automation') renderPanels();
+      if (state.settings.open && state.settings.section === 'scheduled') renderPanels();
       break;
 
     case 'subagent.update': {
@@ -3267,6 +3267,12 @@ function renderPanels(): void {
       const started = await api.invoke('scheduler.run', { id });
       return started.sessionId;
     },
+    openSession: (sessionId: string) => {
+      // A session lives in the chat view, not behind the settings modal.
+      setSettingsOpen(false);
+      return openSession(sessionId);
+    },
+    repaint: () => renderPanels(),
   };
 
   const host = state.settings.open ? els.settingsBody : els.panelBody;
@@ -3368,7 +3374,7 @@ function renderPanels(): void {
       renderWallet(host, state.wallet, callbacks);
       return;
     }
-    if (section === 'automation') {
+    if (section === 'scheduled') {
       renderScheduler(host, state.schedules, callbacks);
       return;
     }

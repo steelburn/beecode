@@ -303,8 +303,11 @@ Slates open as tabs beside the chat, exactly like a document the agent edited.
     keywords: ['schedule', 'cron', 'later', 'recurring', 'timer'],
     body: `
 The \`schedule\` tool lets the agent plan work for later instead of doing it now. Planned
-work is listed in the **Scheduler** panel, where each entry shows when it is due and can be
-removed again.
+work is listed under **Configuration → Scheduled runs**, where each entry shows when it is
+due, can be fired by hand and can be removed again — the same list the chat tool edits.
+
+A schedule only fires while beeCode is running: a slot missed while it was closed is skipped,
+not replayed as a backlog at the next start.
 
 ## Why schedule instead of asking twice
 

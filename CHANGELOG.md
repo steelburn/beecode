@@ -57,6 +57,19 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   the pointer as well. Selecting now moves the highlight in place, and a repaint reuses the
   card already in the pane, so the open topic and both scroll positions survive.
 
+- **The Scheduled runs page keeps what you typed, and refuses a schedule that can never
+  fire.** Every background fire repainted the page, and the form's draft lived in the render
+  closure: a schedule firing while you edited another one discarded the half-typed rule *and*
+  the id of the schedule being edited, so the next Save created a duplicate instead of updating
+  it. The draft now outlives the repaint; an emptied working-folder picker clears the folder
+  the schedule had before (it used to be unable to); Delete asks for a second click; Run now
+  reports next to its own row with a link to the session it started instead of in the form's
+  feedback line at the bottom of the page; and a one-off whose time has passed is refused at
+  save time with an example in the future, where before it was stored enabled, showed "next —",
+  could be resumed, and never ran. The rows also got their own stylesheet rules instead of
+  borrowing the approved-app entry, which left the buttons unstyled and a prompt a wall of
+  text, and the help topic no longer calls the page by a name the settings nav does not use.
+
 ## [0.3.1] - 2026-12-16
 
 ### Added

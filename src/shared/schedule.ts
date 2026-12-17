@@ -164,6 +164,39 @@ export function parseWhen(text: string, now: Date = new Date()): TimingRule {
   }
 }
 
+/**
+ * The inverse of {@link parseWhen}: the compact rule that editor shows for a stored schedule,
+ * so opening one and saving it again keeps its timing. A one-off is written in local
+ * wall-clock time — the form the hint advertises — instead of the UTC instant in the store.
+ */
+export function formatWhen(schedule: Schedule): string {
+  switch (schedule.kind) {
+    case 'once':
+      return `once:${schedule.at ? formatMoment(schedule.at) : ''}`;
+    case 'interval':
+      return `every:${schedule.everyMinutes ?? MIN_INTERVAL_MINUTES}m`;
+    case 'weekly':
+      return `weekly:${(schedule.days ?? []).map((day) => DAY_KEYS[day] ?? String(day)).join(',')}@${schedule.time ?? '09:00'}`;
+    case 'daily':
+    default:
+      return `daily:${schedule.time ?? '09:00'}`;
+  }
+}
+
+/** The badge a schedule kind wears in the list: a word, not the raw token. */
+export function describeKind(kind: ScheduleKind): string {
+  switch (kind) {
+    case 'once':
+      return 'One-off';
+    case 'interval':
+      return 'Repeating';
+    case 'daily':
+      return 'Daily';
+    case 'weekly':
+      return 'Weekly';
+  }
+}
+
 /** One-line description used by the panel and by the chat tool's list output. */
 export function describeSchedule(schedule: Schedule): string {
   switch (schedule.kind) {
@@ -296,12 +329,25 @@ export function applyScheduleInput(
     throw new Error('a weekly schedule needs days, e.g. weekly:mon,thu@17:30');
   }
   if (schedule.kind === 'once' && !schedule.at) {
-    throw new Error('a once schedule needs a time, e.g. once:2025-04-01 09:00');
+    const example = formatMoment(new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString());
+    throw new Error(`a once schedule needs a time, e.g. once:${example}`);
   }
   if (schedule.kind === 'daily' && !schedule.time) schedule.time = '09:00';
 
   schedule.updatedAt = stamp;
-  schedule.nextRunAt = schedule.enabled ? computeNextRun(schedule, now) : undefined;
+  const next = schedule.enabled ? computeNextRun(schedule, now) : undefined;
+  if (schedule.enabled && !next) {
+    // Whatever is left is a rule that can never fire again. Refusing it beats storing a
+    // schedule that looks alive in the list and quietly does nothing.
+    if (schedule.kind === 'once') {
+      const example = formatMoment(new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString());
+      throw new Error(
+        `that time has already passed (${formatMoment(schedule.at)}) — pick one in the future, e.g. once:${example}`,
+      );
+    }
+    throw new Error('this rule has no future run left — pick another timing');
+  }
+  schedule.nextRunAt = next;
   return schedule;
 }
 

@@ -84,6 +84,34 @@
 
 .actions-grid { display: flex; flex-wrap: wrap; gap: var(--space-6); }
 
+/* A row of buttons. Until now only the approval card drew this, so every other .actions row
+   (scheduled runs, skill editor) fell back to bare inline buttons with no gap. */
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); }
+
+.mono { font-family: var(--mono); }
+
+/* Scheduled runs. The rows used to borrow .app-rule, which styles an approved-app entry:
+   no .row rule there, and the name and badge ended up side by side with no layout. */
+.sched-list { display: flex; flex-direction: column; gap: var(--space-8); }
+
+.sched-rule { border: 1px solid var(--line-soft); border-radius: var(--radius-8); padding: var(--space-10); background: var(--bg-sunken); }
+
+.sched-rule .head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-8); margin-bottom: var(--space-4); }
+
+.sched-rule .name { font-weight: 600; font-size: var(--font-size-13); }
+
+.sched-rule .badge.spent { border-color: var(--line-soft); color: var(--text-faint); }
+
+/* A prompt is a paragraph, not a label: two lines are enough to recognise it. */
+.sched-rule .prompt {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  overflow: hidden; margin: var(--space-4) 0 0; font-size: var(--font-size-12); color: var(--text-faint);
+}
+
+.sched-rule .actions { margin-top: var(--space-8); }
+
+.sched-rule .hint { display: flex; align-items: center; gap: var(--space-8); margin: var(--space-4) 0 0; }
+
 .chip {
   display: inline-flex; position: relative; align-items: center; gap: var(--space-5); font-size: var(--font-size-12); padding: var(--space-3) var(--space-8);
   border-radius: 999px; border: 1px solid var(--line); color: var(--text-faint); cursor: pointer; user-select: none;
