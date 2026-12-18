@@ -52,6 +52,7 @@ import type { PluginDesktopBridge, PluginLlmBridge } from '../plugins/types';
 import { AuditLog } from './audit';
 import { streamChat } from './llm/client';
 import type { LlmMessage } from './llm/types';
+import { findExecutable } from './executables';
 import { SchedulerRunner } from './scheduler/runner';
 import { ScheduleStore } from './scheduler/store';
 import { BrowserController } from './browser/controller';
@@ -64,6 +65,7 @@ import { promoteFences } from './slatePromote';
 import { diffSlateText } from '../shared/slateDiff';
 import { installSkills } from './skills/install';
 import { SkillResolver, collectionGate, parseMcpSnippet, skillFileLabel } from './gallery';
+import { CuratedGalleryCatalog } from './galleryCurated';
 import {
   SnapshotGalleryCatalog,
   snapshotOrigin,
@@ -282,7 +284,8 @@ export class BeeCodeService {
 
     this.desktop = new DesktopController(this.policy, this.audit, {
       allowInput: this.config.desktop.allowInput,
-      driver: this.config.desktop.enabled ? this.config.desktop.driver : 'mock',
+      driver: this.deviceDriver(),
+      cuaDriver: { log: this.log },
       onAudit: (entry) => this.emit({ type: 'desktop.activity', payload: entry }),
     });
 
@@ -304,15 +307,18 @@ export class BeeCodeService {
     // ~20k entries: the snapshot is read from one origin and cached beside the config, so a
     // restart paints at once and a category costs one small request.
     const origin = snapshotOrigin(this.config.gallery?.origin, process.env);
-    this.gallery = new SnapshotGalleryCatalog({
-      origin,
-      cachePath: paths().galleryCatalog,
-      log: galleryLog,
-      // The card paints a bar from these; nothing else listens.
-      onProgress: (progress) => this.emit({ type: 'gallery.progress', payload: progress }),
-      // An install reads the entry's `SKILL.md` from GitHub: no other site is contacted.
-      resolver: new SkillResolver(galleryLog),
-    });
+    this.gallery = new CuratedGalleryCatalog(
+      new SnapshotGalleryCatalog({
+        origin,
+        cachePath: paths().galleryCatalog,
+        log: galleryLog,
+        // The card paints a bar from these; nothing else listens.
+        onProgress: (progress) => this.emit({ type: 'gallery.progress', payload: progress }),
+        // An install reads the entry's `SKILL.md` from GitHub: no other site is contacted.
+        resolver: new SkillResolver(galleryLog),
+      }),
+      galleryLog,
+    );
     this.log.info('gallery source', { origin });
     await this.mcp.start();
     await this.scanSkills(this.config.agent.workingDir);
@@ -658,6 +664,25 @@ export class BeeCodeService {
         };
       },
     };
+  }
+
+  /**
+   * Which desktop driver this process runs on.
+   *
+   * beeCode ships one driver of its own and it needs UI Automation, so off Windows the honest
+   * answer used to be `mock`. An installed `cua-driver` drives all three platforms, so it is
+   * picked when the config asks for it — or when the configured driver cannot run on this
+   * platform — and `mock` stays the last resort so the tool family still answers on a machine
+   * with neither.
+   */
+  private deviceDriver(): BeeCodeConfig['desktop']['driver'] {
+    if (!this.config.desktop.enabled) return 'mock';
+    const configured = this.config.desktop.driver;
+    if (configured === 'cua') return 'cua';
+    if (configured === 'windows' && process.platform !== 'win32') {
+      return findExecutable('cua-driver') ? 'cua' : 'mock';
+    }
+    return configured;
   }
 
   /** The window the user is looking at — used only when the caller named no target. */
@@ -1223,7 +1248,11 @@ export class BeeCodeService {
           query: typeof args.query === 'string' ? args.query : undefined,
           kind: args.kind === 'mcp' ? 'mcp' : args.kind === 'skill' ? 'skill' : undefined,
           source:
-            args.source === 'skills.sh' || args.source === 'agenticskills' ? args.source : undefined,
+            args.source === 'skills.sh' ||
+            args.source === 'agenticskills' ||
+            args.source === 'beecode'
+              ? args.source
+              : undefined,
           refresh: args.refresh === true,
           category: typeof args.category === 'string' ? args.category : undefined,
           offset: typeof args.offset === 'number' ? args.offset : undefined,
@@ -1650,6 +1679,7 @@ export class BeeCodeService {
     this.scheduleRunner?.stop();
     this.workspaceWatch?.dispose();
     this.workspaceWatch = undefined;
+    await this.desktop.driver.dispose?.();
     await this.mcp.stop();
     await this.audit.flush();
     this.log.info('service stopping');

@@ -38,6 +38,12 @@ export interface ToolDefinition {
   name: string;
   description: string;
   mutating: boolean;
+  /**
+   * The tool may never be auto-approved: not by `agent.autoApproveTools`, not by a remembered
+   * "allow for session". Set for external MCP desktop drivers, whose tools run outside
+   * beeCode's policy engine — see `McpManager.bind`.
+   */
+  neverAutoApprove?: boolean;
   group:
     | 'desktop'
     | 'browser'

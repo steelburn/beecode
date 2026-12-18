@@ -444,8 +444,11 @@ export interface AgentConfig {
 
 export interface DesktopConfig {
   enabled: boolean;
-  /** `windows` uses PowerShell + UI Automation; `mock` is for tests and CI. */
-  driver: 'windows' | 'mock';
+  /**
+   * `windows` uses PowerShell + UI Automation, `cua` hands the same calls to an external
+   * `cua-driver` MCP server (macOS, Windows and Linux), `mock` is for tests and CI.
+   */
+  driver: 'windows' | 'mock' | 'cua';
   /** Hard stop for every desktop tool when false. */
   allowInput: boolean;
 }
@@ -891,6 +894,13 @@ export interface McpServerConfig {
   headers?: Record<string, string>;
   /** Per-request timeout in milliseconds (default 30000). */
   timeoutMs: number;
+  /**
+   * opt-in. A server grades its own homework: `annotations.readOnlyHint` decides whether
+   * approval is skipped, and that is a fair trade for a server that reads tickets. It is not a
+   * fair trade for one that moves the mouse, so a server whose tools look like a desktop driver
+   * loses that shortcut unless the user writes this flag by hand (see `shared/mcpDesktop.ts`).
+   */
+  trustReadOnlyHint?: boolean;
 }
 
 /** A tool exposed by an MCP server, as registered in beeCode's tool registry. */
@@ -914,6 +924,10 @@ export interface McpServerStatus {
   version?: string;
   tools: McpToolInfo[];
   error?: string;
+  /** True when the tool list looks like a desktop driver — see `shared/mcpDesktop.ts`. */
+  desktop?: boolean;
+  /** The one-line reason for `desktop`, shown on the server card. */
+  notice?: string;
 }
 
 /** A SKILL.md playbook found on disk. */
@@ -1093,7 +1107,7 @@ export interface SkillInstallResult {
 export type GalleryKind = 'skill' | 'mcp';
 
 /** The catalog an entry was published from. Attribution only — the entry is served by the snapshot. */
-export type GallerySource = 'agenticskills' | 'skills.sh';
+export type GallerySource = 'agenticskills' | 'skills.sh' | 'beecode';
 
 /**
  * One catalog entry. Ids are `skill:<slug>` or `mcp:<slug>` for agenticskills.io, and

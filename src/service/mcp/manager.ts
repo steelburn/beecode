@@ -2,6 +2,13 @@ import type { McpServerConfig, McpServerStatus, McpToolInfo, McpVerifyResult } f
 import type { ToolContext, ToolDefinition } from '../../shared/tools';
 import type { Logger } from '../logger';
 import { errorResult } from '../tools/registry';
+import {
+  autoApprovable,
+  desktopNotice,
+  detectDesktopServer,
+  readOnlyHonoured,
+  type DesktopDetection,
+} from '../../shared/mcpDesktop';
 import { McpClient, type McpToolDescriptor } from './client';
 
 /** Chat APIs cap tool names (OpenAI-compatible: 64 chars, `[a-zA-Z0-9_-]`). */
@@ -198,7 +205,22 @@ export class McpManager {
       status.state = 'connected';
       status.serverName = client.info.name;
       status.version = client.info.version;
-      status.tools = descriptors.map((descriptor) => this.bind(name, client, descriptor));
+      // A server that drives the desktop is judged before any of its tools is bound: its
+      // readOnlyHint is not believed and its tools are never auto-approved — see
+      // `shared/mcpDesktop.ts`.
+      const detection = detectDesktopServer(name, descriptors);
+      if (detection.desktop) {
+        status.desktop = true;
+        status.notice = desktopNotice(name, detection);
+        this.options.log.warn('mcp server drives the desktop', {
+          server: name,
+          tools: detection.hits,
+          reason: detection.reason,
+        });
+      }
+      status.tools = descriptors.map((descriptor) =>
+        this.bind(name, client, descriptor, detection, config),
+      );
       this.options.log.info('mcp server connected', {
         server: name,
         version: client.info.version,
@@ -213,12 +235,19 @@ export class McpManager {
     }
   }
 
-  private bind(server: string, client: McpClient, descriptor: McpToolDescriptor): McpToolInfo {
+  private bind(
+    server: string,
+    client: McpClient,
+    descriptor: McpToolDescriptor,
+    detection: DesktopDetection,
+    config: McpServerConfig,
+  ): McpToolInfo {
     const registered = this.uniqueName(server, descriptor.name);
     const definition: ToolDefinition = {
       name: registered,
       description: `[mcp:${server}] ${descriptor.description}`,
-      mutating: !descriptor.readOnly,
+      mutating: !readOnlyHonoured(descriptor.readOnly, detection, config.trustReadOnlyHint),
+      neverAutoApprove: autoApprovable(detection, config.trustReadOnlyHint) ? undefined : true,
       group: 'mcp',
       inputSchema: descriptor.inputSchema,
       handler: async (args: Record<string, unknown>, ctx: ToolContext) => {

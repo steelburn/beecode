@@ -265,6 +265,50 @@ allowed.
 `,
   },
   {
+    id: 'computer-use',
+    title: 'Driving the desktop',
+    category: 'Working with beeCode',
+    summary: 'The desktop tools, the cua-driver option, and why a desktop MCP server is not trusted about itself.',
+    keywords: ['desktop', 'computer use', 'cua', 'cua-driver', 'deskdive', 'mcp', 'mouse', 'keyboard', 'screenshot', 'automation', 'driver'],
+    body: `
+beeCode can watch and drive real applications, not only the embedded browser. The
+\`desktop_*\` tools list windows, read a UI tree or a screenshot, click and type — each
+call gated by your policy and an approval.
+
+## Two ways to reach the machine
+
+- **beeCode's own driver.** On Windows it drives UI Automation. It cannot run anywhere
+  else, so on macOS and Linux that tool family could only pretend.
+- **An external cua-driver.** [trycua/cua](https://github.com/trycua/cua) ships a
+  driver for all three platforms that speaks MCP over stdio. Install it, then set
+  **Settings → Desktop → Driver** to \`cua\` and the \`desktop_*\` tools are handed to it:
+  same tool names, same policy, same approvals. Or add \`cua-driver mcp\` as an MCP
+  server — the gallery has an entry for it — and the agent gets that server's own
+  tools instead.
+
+[lymvista/DeskDive](https://github.com/lymvista/DeskDive) is the other desktop MCP
+server worth a look: \`deskdive mcp\` exposes \`desktop_observe\`, \`desktop_act\` and an
+overlay, with a pause when you touch the keyboard and a double-Esc kill switch.
+
+## Why beeCode does not take a desktop server at its word
+
+An MCP server grades its own homework: beeCode skips the approval prompt when a
+server marks a tool \`readOnlyHint\`. That is a fair trade for a server that reads
+tickets, and the wrong trade for one that moves the mouse. So a server that drives
+the desktop — judged by its tool names, not by its claims — is treated differently:
+
+- its \`readOnlyHint\` is ignored. Set \`trustReadOnlyHint: true\` on that server under
+  \`mcpServers\` to opt back in.
+- its tools are never auto-approved. \`agent.autoApproveTools\` does not reach them and
+  the approval prompt does not offer "always allow" for them, so every click is a
+  decision.
+- the server card on the Integrations panel says so in a line of its own.
+
+The same rule covers a driver installed from the gallery, a server you added to
+\`config.json\` by hand, and one the agent installed from chat.
+`,
+  },
+  {
     id: 'slates',
     title: 'Slates',
     category: 'Working with beeCode',

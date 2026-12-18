@@ -3,6 +3,7 @@ import { findExecutable } from '../executables';
 import type { AuditEntry, DesktopAction } from '../../shared/protocol';
 import type { AuditLog } from '../audit';
 import type { PolicyDecision, PolicyEngine } from '../policy';
+import { CuaDriver, type CuaDriverOptions } from './cuaDriver';
 import { MockDriver } from './mockDriver';
 import type {
   DesktopDriver,
@@ -43,7 +44,13 @@ type Target = { app?: string; handle?: string };
 
 export interface DesktopControllerOptions {
   allowInput: boolean;
-  driver: 'windows' | 'mock';
+  /**
+   * `cua` hands every call to an external `cua-driver` MCP server (macOS, Windows, Linux);
+   * `windows` is this repo's own PowerShell + UI Automation driver; `mock` is for tests and CI.
+   */
+  driver: 'windows' | 'mock' | 'cua';
+  /** Command line for the `cua` driver; `cua-driver mcp` when omitted. */
+  cuaDriver?: CuaDriverOptions;
   onAudit?: (entry: AuditEntry) => void;
 }
 
@@ -64,7 +71,11 @@ export class DesktopController {
     private readonly options: DesktopControllerOptions,
   ) {
     this.driver =
-      options.driver === 'mock' || process.platform !== 'win32' ? new MockDriver() : new WindowsDriver();
+      options.driver === 'cua'
+        ? new CuaDriver(options.cuaDriver)
+        : options.driver === 'mock' || process.platform !== 'win32'
+          ? new MockDriver()
+          : new WindowsDriver();
   }
 
   get driverName(): string {
@@ -160,6 +171,11 @@ export class DesktopController {
   async focus(target: Target): Promise<WindowInfo> {
     // `activate` verifies the window is really foreground and returns it once the
     // activation settled: that is the identity every later call must address.
+    if (this.driver.capabilities?.activate === false) {
+      throw new DesktopError(
+        `the "${this.driver.name}" driver cannot bring a window to the foreground — it delivers input without changing focus`,
+      );
+    }
     return this.windowAction('focus', target, (w) => this.driver.activate(w.handle));
   }
   async close(target: Target): Promise<WindowInfo> {

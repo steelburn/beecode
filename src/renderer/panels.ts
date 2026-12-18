@@ -1421,6 +1421,7 @@ export function renderIntegrations(
           })
         : null,
       status?.error ? h('p', { class: 'sub', text: `error: ${status.error}` }) : null,
+      status?.notice ? h('p', { class: 'sub warn', text: status.notice }) : null,
       ...(status?.tools ?? []).map((tool) =>
         h('p', {
           class: 'sub',
@@ -2502,6 +2503,7 @@ function renderConfigCards(
       settingsChoice<DesktopConfig['driver']>(
         [
           { value: 'windows', label: 'windows — UI Automation + CDP' },
+          { value: 'cua', label: 'cua — an external cua-driver, all platforms' },
           { value: 'mock', label: 'mock — tests and CI' },
         ],
         draft.desktop.driver,

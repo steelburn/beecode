@@ -8,6 +8,36 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Added
+
+- **Two curated gallery entries put a desktop driver one click away.** Searching the gallery
+  for "cua", "deskdive" or "desktop" now finds *Cua Driver* ([trycua/cua](https://github.com/trycua/cua))
+  and *DeskDive* ([lymvista/DeskDive](https://github.com/lymvista/DeskDive)): rows authored in
+  beeCode, tagged with the new `beecode` source and served in front of the snapshot, installable
+  through the same MCP wizard and `mcp.add` path as any other entry. They survive a page that
+  straddles the two lists, and the card still shows them — with the fetch error — when the
+  snapshot cannot be reached. The gallery's `source` filter can ask for `beecode` alone.
+- **A help topic for computer use.** *Driving the desktop* explains the three ways a desktop
+  gets driven (beeCode's own driver, an MCP server installed from the gallery, the
+  `desktop.driver: "cua"` adapter), what each is allowed to touch and where the approval gate
+  sits. It appears in the Help tab and in the Help MCP server like every other topic.
+- **`cua` as a desktop driver, backed by `cua-driver`.** `src/service/desktop/cuaDriver.ts`
+  implements `DesktopDriver` over `cua-driver mcp`, using the driver's published contract
+  (window listing, window state, tree, screenshot on disk, `click`/`type_text`/`press_key`/
+  `hotkey`) so the `desktop_*` tool family can act on macOS and Linux instead of quietly
+  running against the mock driver. It reports `capabilities.activate: false` — cua-driver
+  delivers input in the background, so `desktop_focus` is refused rather than reported as done
+  — and refuses `desktop_launch`/`desktop_close` where the driver has no equivalent. A
+  prototype: the Windows driver is still the default, and `deviceDriver()` falls back to today's
+  platform gate when neither is configured.
+- **An MCP server that looks like a desktop driver is no longer trusted to grade its own
+  homework.** `shared/mcpDesktop.ts` recognises a driver from its tool vocabulary (pointer,
+  keyboard, screen or window tools), a `desktop_*`-style family prefix, or a server named after
+  one — Cua Driver, DeskDive, pyautogui, xdotool and friends. For those servers the server's own
+  `readOnlyHint` is ignored, every tool needs approval, and neither `agent.autoApproveTools`
+  nor "always allow" can pin it open; the Integrations card says why. Setting
+  `"trustReadOnlyHint": true` on that one server restores the old behaviour.
+
 ### Fixed
 
 - **A flowchart’s dotted link keeps its label when it is written without spaces.** The model

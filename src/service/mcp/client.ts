@@ -23,6 +23,11 @@ export interface McpToolDescriptor {
 export interface McpCallResult {
   text: string;
   isError: boolean;
+  /**
+   * `structuredContent` as the server sent it. `text` is flattened for the model and loses
+   * this, so a caller that needs the contract payload (the cua-driver adapter) reads it here.
+   */
+  structured?: unknown;
 }
 
 interface McpToolPage {
@@ -144,7 +149,11 @@ export class McpClient {
       structuredContent?: unknown;
       isError?: boolean;
     }>('tools/call', { name, arguments: args ?? {} }, signal);
-    return { text: flattenContent(result), isError: result?.isError === true };
+    return {
+      text: flattenContent(result),
+      structured: result?.structuredContent,
+      isError: result?.isError === true,
+    };
   }
 
   async close(): Promise<void> {

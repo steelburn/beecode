@@ -470,10 +470,15 @@ this.emitFenceDelta(session, entry);
         };
 
     const config = this.deps.config();
+    // A tool flagged `neverAutoApprove` (an external MCP desktop driver) is asked about every
+    // time: neither `agent.autoApproveTools` nor a remembered "allow for session" may skip the
+    // prompt. Autonomous mode is the user's own blanket answer and stays as it is.
+    const pinned = tool.neverAutoApprove === true;
     const autoApproved =
       session.mode === 'autonomous' ||
-      session.autoApprovedTools.has(call.name) ||
-      config.agent.autoApproveTools.includes(call.name);
+      (!pinned &&
+        (session.autoApprovedTools.has(call.name) ||
+          config.agent.autoApproveTools.includes(call.name)));
 
     if (preview.requiresApproval && !autoApproved) {
       this.setStatus(session, 'awaiting-approval');
@@ -482,7 +487,7 @@ this.emitFenceDelta(session, entry);
         toolArgs: call.args,
         summary: preview.summary,
         reason: preview.reason,
-        options: ['allow', 'allow-session', 'deny'],
+        options: pinned ? ['allow', 'deny'] : ['allow', 'allow-session', 'deny'],
       });
       session.pendingApproval = undefined;
       if (decision === 'deny') {
@@ -492,7 +497,7 @@ this.emitFenceDelta(session, entry);
           failed: true,
         });
       }
-      if (decision === 'allow-session') session.autoApprovedTools.add(call.name);
+      if (decision === 'allow-session' && !pinned) session.autoApprovedTools.add(call.name);
     }
 
     this.setStatus(session, 'running-tool');

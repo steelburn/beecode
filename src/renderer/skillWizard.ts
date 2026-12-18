@@ -108,8 +108,12 @@ export function openSkillInstallWizard(deps: SkillWizardDeps, item: GalleryItem)
 
   // The label names the page this link opens, not where the data came from: the entry itself
   // was read from the published snapshot and nothing on this screen fetches the site.
-  const catalogLabel = (detail?: GalleryDetail): string =>
-    ((detail?.item ?? item).source === 'skills.sh' ? 'skills.sh' : 'agenticskills.io');
+  const catalogLabel = (detail?: GalleryDetail): string => {
+    const source = (detail?.item ?? item).source;
+    if (source === 'skills.sh') return 'skills.sh';
+    // A curated entry ships with beeCode itself: there is no page to open.
+    return source === 'beecode' ? 'beeCode' : 'agenticskills.io';
+  };
 
   const action = (text: string, primary: boolean, onClick: () => void): HTMLElement =>
     h('button', {

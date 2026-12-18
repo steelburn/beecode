@@ -150,6 +150,14 @@ export interface LaunchResult {
  */
 export interface DesktopDriver {
   readonly name: string;
+  /**
+   * What this driver can actually do. `activate: false` means it cannot bring a window to the
+   * foreground (cua-driver delivers input in the background instead) — the controller then
+   * refuses `focus` instead of reporting a change that never happened.
+   */
+  readonly capabilities?: { activate: boolean };
+  /** Release whatever the driver holds (a child process, a socket). Called on shutdown. */
+  dispose?(): Promise<void>;
   listWindows(): Promise<WindowInfo[]>;
   foregroundWindow(): Promise<WindowInfo | undefined>;
   /** Exact lookup by handle. Returns undefined when the handle is gone — never another window. */
