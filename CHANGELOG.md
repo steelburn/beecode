@@ -10,6 +10,18 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **Independent read-only tool calls of one turn run at the same time.** `AgentLoop` now
+  splits an assistant message's calls into ordered batches: consecutive read-only calls that
+  cannot prompt (`mutating: false`, no `preview`, not `ask_user`, not a `browser_`/`desktop_`
+  family tool) run concurrently in slices of six, while everything that writes, prompts or
+  drives the desktop keeps a batch of its own — so the transcript, the `role: 'tool'` messages
+  and the `tool.result` events still land in the order the model asked for. A `PARALLELISM`
+  section in the system prompt tells the model to emit independent reads together and to
+  prefer one `subagent_delegate` call with several `tasks[]` over several sequential ones.
+  To-do items gained `group` and `dependsOn`, so a plan can say which steps go together and
+  which have to wait. [docs/parallel-work.md](docs/parallel-work.md) covers the reasoning —
+  including the worktree isolation for writing subagents, which is designed but not built.
+
 - **Two curated gallery entries put a desktop driver one click away.** Searching the gallery
   for "cua", "deskdive" or "desktop" now finds *Cua Driver* ([trycua/cua](https://github.com/trycua/cua))
   and *DeskDive* ([lymvista/DeskDive](https://github.com/lymvista/DeskDive)): rows authored in

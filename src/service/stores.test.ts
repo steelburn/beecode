@@ -169,3 +169,33 @@ test('isNewObjective: a light reword is the same objective, unrelated work is a 
   assert.ok(goalSimilarity(goal, 'Audit the wallet permissions screen') < GOAL_SAME_OBJECTIVE_RATIO);
   assert.ok(goalSimilarity(goal, 'Ship the installer for Windows 0.3.1') >= GOAL_SAME_OBJECTIVE_RATIO);
 });
+
+test('todo items carry a group and dependencies resolved to ids', () => {
+  const { todos, session } = box();
+  const items = todos.write(session, [
+    { content: 'Read the loop', group: ' research ' },
+    { content: 'Read the prompt', group: 'research' },
+    { content: 'Rewrite the loop', dependsOn: ['1', 't2'] },
+  ]);
+
+  assert.equal(items[0].group, 'research', 'the group label is trimmed');
+  assert.equal(items[1].group, 'research');
+  assert.equal(items[2].group, undefined, 'no group means it runs on its own');
+  assert.deepEqual(items[2].dependsOn, ['t1', 't2'], 'positions resolve to ids, duplicates dropped');
+});
+
+test('a dependency that names nothing in the list is dropped, not stored', () => {
+  const { todos, session } = box();
+  const items = todos.write(session, [
+    { content: 'Only step', dependsOn: ['t9', 9, 'nonsense', ''] },
+  ]);
+
+  assert.equal(items[0].dependsOn, undefined);
+});
+
+test('an item cannot depend on itself', () => {
+  const { todos, session } = box();
+  const items = todos.write(session, [{ content: 'First', dependsOn: [1] }]);
+
+  assert.equal(items[0].dependsOn, undefined, 'a self-edge would deadlock the plan');
+});

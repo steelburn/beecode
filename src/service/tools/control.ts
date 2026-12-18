@@ -37,7 +37,7 @@ export function controlTools(deps: ControlToolDeps): ToolDefinition[] {
         {
           name: 'todo_write',
           description:
-            'Replace the task list for this session. Use it for multi-step desktop work so progress is visible to the user: exactly one item in_progress at a time. Omit an item you have finished dropping from the list.',
+            'Replace the task list for this session. Use it for multi-step desktop work so progress is visible to the user: exactly one item in_progress at a time. Omit an item you have finished dropping from the list. Items that can be worked on at the same time share a group; an item that has to wait names the others in dependsOn (an item id like t2, or its 1-based position in this list). Never put a dependency between two items of the same group.',
           mutating: false,
           group: 'control',
           inputSchema: {
@@ -53,6 +53,15 @@ export function controlTools(deps: ControlToolDeps): ToolDefinition[] {
                     activeForm: {
                       type: 'string',
                       description: 'Present-participle label shown while the item is in progress.',
+                    },
+                    group: {
+                      type: 'string',
+                      description: 'Items sharing a group may be worked on at the same time.',
+                    },
+                    dependsOn: {
+                      type: 'array',
+                      items: { type: ['string', 'number'] },
+                      description: 'Item ids (t2) or 1-based positions (2) that must finish first.',
                     },
                   },
                   required: ['content'],
@@ -70,6 +79,8 @@ export function controlTools(deps: ControlToolDeps): ToolDefinition[] {
                 content: String(i.content ?? ''),
                 status: (i.status as TodoStatus) ?? 'pending',
                 activeForm: typeof i.activeForm === 'string' ? i.activeForm : undefined,
+                group: i.group,
+                dependsOn: i.dependsOn,
               })),
             );
             return jsonResult({ items });

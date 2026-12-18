@@ -10,7 +10,7 @@ import type {
   BeeCodeConfig,
   SlateRef,
 } from '../../shared/protocol';
-import type { ToolContext } from '../../shared/tools';
+import type { ToolContext, ToolDefinition, ToolResult } from '../../shared/tools';
 import { streamChat } from '../llm/client';
 import { fenceTitle, openPromotableFence, promotableFences } from '../../shared/slateFence';
 import { buildSystemPrompt } from '../llm/prompts';
@@ -115,6 +115,66 @@ export interface AgentLoopDeps {
 }
 
 const MAX_TOOL_RESULT_CHARS = 24_000;
+
+/** How many independent read-only calls of one turn may run at the same time. */
+const PARALLEL_READ_LIMIT = 6;
+
+/**
+ * Tools that never share a batch with a sibling: they end the turn (`ask_user` waits for the
+ * user) or delegate work that owns its own concurrency.
+ */
+const SEQUENTIAL_TOOLS: ReadonlySet<string> = new Set(['ask_user', 'subagent_delegate']);
+
+/**
+ * Read-only tool families that still share mutable state — one desktop, one browser page — so
+ * their order inside the turn carries meaning even though each call is `mutating: false`.
+ */
+const SEQUENTIAL_FAMILIES: readonly string[] = ['browser_', 'desktop_'];
+
+/** Just the lookup the batching rule needs — a ToolRegistry satisfies it. */
+export interface ToolLookup {
+  get(name: string): ToolDefinition | undefined;
+}
+
+/**
+ * Whether one tool call may run beside its siblings from the same assistant turn.
+ *
+ * Read-only *and* unable to prompt: an approval prompt is single-slot session state
+ * (`session.pendingApproval`), so a call that might raise one has to keep a batch to itself —
+ * and a tool carrying a `preview` is exactly where "does this need the user?" is decided.
+ * Stateful read-only families (one desktop, one browser page) also stay sequential: run
+ * concurrently, their order inside the turn would mean nothing.
+ */
+export function isParallelSafeCall(lookup: ToolLookup, call: ToolCallRecord): boolean {
+  const tool = lookup.get(call.name);
+  if (!tool || tool.mutating || tool.neverAutoApprove || tool.preview) return false;
+  if (SEQUENTIAL_TOOLS.has(call.name)) return false;
+  return !SEQUENTIAL_FAMILIES.some((prefix) => call.name.startsWith(prefix));
+}
+
+/**
+ * Split one assistant turn's calls into ordered batches. Consecutive parallel-safe calls
+ * collapse into a single batch — they run together — and every other call gets a batch of
+ * its own, so the turn's order is preserved around anything that writes, prompts or drives
+ * the desktop.
+ */
+export function planToolBatches(lookup: ToolLookup, calls: ToolCallRecord[]): ToolCallRecord[][] {
+  const batches: ToolCallRecord[][] = [];
+  let open: ToolCallRecord[] | undefined;
+  for (const call of calls) {
+    if (isParallelSafeCall(lookup, call)) {
+      if (!open) {
+        open = [];
+        batches.push(open);
+      }
+      open.push(call);
+      continue;
+    }
+    open = undefined;
+    batches.push([call]);
+  }
+  return batches;
+}
 
 /** Ceiling for the "raise the step limit" button, so a runaway loop cannot be uncapped. */
 export const MAX_STEP_LIMIT = 400;
@@ -273,11 +333,25 @@ export class AgentLoop {
         let stopTurn = false;
         const executed = new Set<string>();
         const images: LlmImage[] = [];
-        for (const call of calls) {
+        for (const batch of planToolBatches(tools, calls)) {
           if (session.abort.signal.aborted) break;
-          executed.add(call.id);
-          // §4.4: the files this turn touches are what Block C matches note refs against.
-          if (typeof call.args.path === 'string') touched.add(call.args.path);
+          for (const call of batch) {
+            executed.add(call.id);
+            // §4.4: the files this turn touches are what Block C matches note refs against.
+            if (typeof call.args.path === 'string') touched.add(call.args.path);
+          }
+          // A batch longer than one holds read-only calls only (see planToolBatches): they
+          // run together, and their results are then recorded in call order — a provider
+          // rejects a history whose tool messages are missing or out of order.
+          if (batch.length > 1) {
+            const group = await this.runReadOnlyBatch(session, batch, tools);
+            if (group.images.length) images.push(...group.images);
+            for (let i = 0; i < batch.length; i += 1) {
+              if (this.finishTool(session, batch[i], group.results[i]).stopTurn) stopTurn = true;
+            }
+            continue;
+          }
+          const call = batch[0];
           try {
             const outcome = await this.executeTool(session, call, tools);
             if (outcome.images?.length) images.push(...outcome.images);
@@ -425,6 +499,61 @@ this.emitFenceDelta(session, entry);
     }
   }
 
+  /** The execution context handed to a tool — shared by the sequential and batched paths. */
+  private toolContext(session: SessionState): ToolContext {
+    return {
+      sessionId: session.id,
+      cwd: session.cwd,
+      mode: session.mode,
+      // An empty cwd stays empty: the registry refuses workspace-less file/shell calls
+      // instead of letting them resolve against the process directory.
+      workspaceRoots: session.cwd ? [session.cwd] : [],
+      signal: session.abort?.signal ?? new AbortController().signal,
+      parentSessionId: session.parentSessionId,
+      depth: session.depth,
+    };
+  }
+
+  /**
+   * Run a batch of independent read-only calls at the same time and return their results in
+   * call order. Bookkeeping is left to the caller, so the transcript entries, the
+   * `role: 'tool'` messages and the emitted `tool.result` events all land in the order the
+   * model asked for them.
+   */
+  private async runReadOnlyBatch(
+    session: SessionState,
+    calls: ToolCallRecord[],
+    tools: ToolRegistry,
+  ): Promise<{ results: ToolResult[]; images: LlmImage[] }> {
+    this.setStatus(session, 'running-tool');
+    const ctx = this.toolContext(session);
+    const results: ToolResult[] = [];
+    const images: LlmImage[] = [];
+    // Bounded slices: a model that emits twenty reads in one block must not open twenty
+    // file handles at once.
+    for (let i = 0; i < calls.length; i += PARALLEL_READ_LIMIT) {
+      const slice = calls.slice(i, i + PARALLEL_READ_LIMIT);
+      const settled = await Promise.all(
+        slice.map(async (call): Promise<ToolResult> => {
+          try {
+            return await tools.execute(call.name, call.args, ctx);
+          } catch (err) {
+            // A throwing sibling must not take the batch down with it: every call still
+            // needs an answer, or the next request 400s on the unanswered tool_call.
+            const message = err instanceof Error ? err.message : String(err);
+            return { content: JSON.stringify({ error: `tool failed: ${message}` }), failed: true };
+          }
+        }),
+      );
+      for (const result of settled) {
+        results.push(result);
+        const payload = result.meta?.images as LlmImage[] | undefined;
+        if (payload?.length) images.push(...payload);
+      }
+    }
+    return { results, images };
+  }
+
   /** Permission gate + execution + transcript bookkeeping for one tool call. */
   private async executeTool(
     session: SessionState,
@@ -449,17 +578,7 @@ this.emitFenceDelta(session, entry);
       });
     }
 
-    const ctx: ToolContext = {
-      sessionId: session.id,
-      cwd: session.cwd,
-      mode: session.mode,
-      // An empty cwd stays empty: the registry refuses workspace-less file/shell calls
-      // instead of letting them resolve against the process directory.
-      workspaceRoots: session.cwd ? [session.cwd] : [],
-      signal: session.abort?.signal ?? new AbortController().signal,
-      parentSessionId: session.parentSessionId,
-      depth: session.depth,
-    };
+    const ctx = this.toolContext(session);
 
     const preview = tool.preview
       ? await tool.preview(call.args, ctx)

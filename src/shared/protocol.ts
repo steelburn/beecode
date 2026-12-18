@@ -113,6 +113,16 @@ export interface TodoItem {
   status: TodoStatus;
   /** Present-participle label shown while the item is in progress. */
   activeForm?: string;
+  /**
+   * Items carrying the same label may be worked on at the same time — one parallel wave of
+   * the plan. Purely a plan annotation: the store never schedules anything.
+   */
+  group?: string;
+  /**
+   * Ids of the items that must be `completed` before this one starts. Ids are positional
+   * (`t1` is the first item), so a fresh `todo_write` may also name a position (`2`).
+   */
+  dependsOn?: string[];
 }
 
 /**

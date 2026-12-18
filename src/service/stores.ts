@@ -21,16 +21,62 @@ export type {
 
 const TODO_STATUSES: ReadonlySet<string> = new Set(['pending', 'in_progress', 'completed']);
 
-function normalizeTodo(item: { content: string; status?: TodoStatus; activeForm?: string }, idx: number): TodoItem {
+/** The shape `todo_write` accepts — the fields are loose because they come from the model. */
+export interface TodoInput {
+  content: string;
+  status?: TodoStatus;
+  activeForm?: string;
+  group?: unknown;
+  dependsOn?: unknown;
+}
+
+/**
+ * `dependsOn` takes an item id (`t2`) or its 1-based position (`2`): a fresh list has no ids
+ * yet, but the model does know the order it is writing. Anything else is ignored rather than
+ * failing the write.
+ */
+function normalizeDependsOn(raw: unknown): string[] {
+  const out: string[] = [];
+  for (const entry of Array.isArray(raw) ? raw : []) {
+    const text = typeof entry === 'number'
+      ? String(entry)
+      : typeof entry === 'string'
+        ? entry.trim()
+        : '';
+    if (!text) continue;
+    const id = /^t\d+$/i.test(text) ? text.toLowerCase() : /^\d+$/.test(text) ? `t${text}` : '';
+    if (id && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+/** Drop dependencies that name this item or an item the list no longer contains. */
+function pruneDependsOn(items: TodoItem[]): TodoItem[] {
+  const known = new Set(items.map((item) => item.id));
+  return items.map((item) => {
+    if (!item.dependsOn?.length) return item;
+    const { dependsOn, ...rest } = item;
+    const kept = dependsOn.filter((id) => id !== item.id && known.has(id));
+    return kept.length ? { ...rest, dependsOn: kept } : rest;
+  });
+}
+
+function normalizeTodo(item: TodoInput, idx: number): TodoItem {
   const status = TODO_STATUSES.has(item.status ?? '') ? (item.status as TodoStatus) : 'pending';
   const activeForm = typeof item.activeForm === 'string' && item.activeForm.trim()
     ? item.activeForm.trim().slice(0, 120)
     : undefined;
+  const group = typeof item.group === 'string' && item.group.trim()
+    ? item.group.trim().slice(0, 60)
+    : undefined;
+  const dependsOn = normalizeDependsOn(item.dependsOn);
   return {
     id: `t${idx + 1}`,
     content: String(item.content).slice(0, 500),
     status,
     ...(activeForm ? { activeForm } : {}),
+    ...(group ? { group } : {}),
+    ...(dependsOn.length ? { dependsOn } : {}),
   };
 }
 
@@ -59,20 +105,24 @@ export class TodoStore {
 
   write(
     sessionId: string,
-    items: Array<{ content: string; status?: TodoStatus; activeForm?: string }>,
+    items: TodoInput[],
   ): TodoItem[] {
-    const next = items
-      .filter((i) => i && typeof i.content === 'string' && i.content.trim())
-      .map((item, idx) => normalizeTodo(item, idx));
+    const next = pruneDependsOn(
+      items
+        .filter((i) => i && typeof i.content === 'string' && i.content.trim())
+        .map((item, idx) => normalizeTodo(item, idx)),
+    );
     this.commit(sessionId, next);
     return next;
   }
 
   /** Replace the list with already-normalized items (restore / RPC). */
   replace(sessionId: string, items: TodoItem[]): TodoItem[] {
-    const next = (Array.isArray(items) ? items : [])
-      .filter((i) => i && typeof i.content === 'string' && i.content.trim())
-      .map((item, idx) => normalizeTodo(item, idx));
+    const next = pruneDependsOn(
+      (Array.isArray(items) ? items : [])
+        .filter((i) => i && typeof i.content === 'string' && i.content.trim())
+        .map((item, idx) => normalizeTodo(item, idx)),
+    );
     this.commit(sessionId, next);
     return next;
   }
@@ -85,7 +135,7 @@ export class TodoStore {
   /** Rehydrate without notifying (used while loading a persisted session). */
   restore(sessionId: string, items: TodoItem[] | undefined): void {
     if (!Array.isArray(items) || !items.length) return;
-    this.bySession.set(sessionId, items.map((item, idx) => normalizeTodo(item, idx)));
+    this.bySession.set(sessionId, pruneDependsOn(items.map((item, idx) => normalizeTodo(item, idx))));
   }
 
   private commit(sessionId: string, todos: TodoItem[]): void {
