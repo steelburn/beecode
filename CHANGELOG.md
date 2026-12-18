@@ -8,6 +8,8 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-18
+
 ### Added
 
 - **The first-run wizard ends by asking how the app should look.** Setup was four decisions and a
