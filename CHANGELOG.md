@@ -8,6 +8,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Fixed
+
+- **A flowchart’s dotted link keeps its label when it is written without spaces.** The model
+  writes `C -.optional.-> P[...]` as readily as `C -. optional .-> P[...]`, and the arrow reader
+  took the `o` of `optional` for the circle head of a `-.o` link, then stalled on the leftover
+  `.->` and drew the “Diagram not rendered” card instead of the picture. The label of a dotted
+  link is now read with or without the surrounding spaces, while a bare `-.->` still parses as an
+  unlabelled dotted link.
+
 ## [0.3.2] - 2026-12-18
 
 ### Added

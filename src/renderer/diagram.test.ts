@@ -2,6 +2,28 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { flowchartSvg, parseDiagram, renderDiagram, sequenceSvg } from './diagram';
 
+test('parseDiagram reads a dotted link whose label has no spaces around it', () => {
+  const parsed = parseDiagram(
+    [
+      'flowchart LR',
+      '  subgraph core[Core]',
+      '    C[Rust core] -.optional.-> P[Python adapters<br/>Office COM]',
+      '    P -.->|"quoted"| C',
+      '  end',
+    ].join('\n'),
+  );
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok || parsed.kind !== 'flowchart') throw new Error('expected a flowchart');
+  assert.deepEqual(
+    parsed.flowchart.edges.map((edge) => [edge.from, edge.to, edge.label, edge.dashed]),
+    [
+      ['C', 'P', 'optional', true],
+      ['P', 'C', 'quoted', true],
+    ],
+  );
+  assert.equal(parsed.flowchart.nodes.find((n) => n.id === 'P')?.label, 'Python adapters\nOffice COM');
+});
+
 test('parseDiagram reads a flowchart with shapes, edge labels and chains', () => {
   const parsed = parseDiagram(
     ['flowchart TD', '  A[Start] --> B{Ok?}', '  B -->|yes| C(Finish)', '  B -. no .-> A'].join('\n'),

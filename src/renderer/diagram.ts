@@ -221,7 +221,9 @@ function parseFlowStatement(
     }
     const arrow = matchEdge(statement, pos);
     if (!arrow) {
-      throw new Error(`cannot read "${statement.slice(pos)}" — expected an arrow such as \`-->\``);
+      throw new Error(
+        `cannot read "${statement.slice(pos)}" — expected an arrow such as \`-->\`, \`-->|label|\` or \`-. label .->\``,
+      );
     }
     pos = skipSpaces(statement, arrow.end);
     let label = arrow.label;
@@ -265,18 +267,23 @@ function readNode(text: string, pos: number): { ref: NodeRef; end: number } | nu
   return { ref: { id: id[0], label: id[0], shape: 'rect', shaped: false }, end: after };
 }
 
-/** `A -- text --> B` carries its label inside the operator, `A -->|text| B` after it. */
+/** `A -- text --> B` and `A -.text.-> B` carry the label inside the operator, `A -->|text| B` after it. */
 function matchEdge(
   text: string,
   pos: number,
 ): { token: string; end: number; label: string; dashed: boolean } | null {
-  const inline = /^(<?)(--|==|-\.)\s+(.+?)\s+(?:--+>>?|==+>>?|\.-+>>?|--+>|==+>)/.exec(text.slice(pos));
+  // Mermaid also writes the dotted label without spaces (`C -.optional.-> P`), so the label may
+  // sit between the two halves of the operator; a bare `-.->` still falls through to `simple`.
+  const inline =
+    /^(<?)(--|==|-\.)(?:\s+(.+?)\s+|([^.\->|]+?)\s*)(?:--+>>?|==+>>?|\.-+>>?|--+>|==+>)/.exec(
+      text.slice(pos),
+    );
   const simple = /^(<?)(-{2,}|={2,}|-\.+-?)([>xo])?/.exec(text.slice(pos));
   if (inline && (!simple || inline[0].length > simple[0].length)) {
     return {
       token: inline[0],
       end: pos + inline[0].length,
-      label: cleanLabel(inline[3]),
+      label: cleanLabel(inline[3] ?? inline[4]),
       dashed: inline[2] === '-.',
     };
   }
