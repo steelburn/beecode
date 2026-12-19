@@ -58,12 +58,12 @@ export function shellTools(deps: ShellToolDeps): ToolDefinition[] {
             outcome: 'denied',
             detail: decision.reason,
           });
-          return errorResult(decision.reason, { denied: true });
+          return errorResult(decision.reason, { denied: true, command });
         }
 
         const cwd = resolve(ctx.cwd, str(args, 'cwd') ?? '.');
         const cwdCheck = policy.evaluateFile(cwd, false, ctx.workspaceRoots);
-        if (!cwdCheck.allowed) return errorResult(cwdCheck.reason, { denied: true });
+        if (!cwdCheck.allowed) return errorResult(cwdCheck.reason, { denied: true, command, cwd });
 
         const timeoutMs = Math.min(num(args, 'timeoutMs', 60_000), 300_000);
         const isWin = process.platform === 'win32';

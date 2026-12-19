@@ -653,6 +653,7 @@ this.emitFenceDelta(session, entry);
       text,
       toolCallId: call.id,
       toolName: call.name,
+      toolArgs: call.args,
       toolResult: text,
       failed: result.failed === true,
       ...(slateRefFrom(result.meta) ? { slate: slateRefFrom(result.meta) } : {}),
@@ -664,7 +665,18 @@ this.emitFenceDelta(session, entry);
       toolName: call.name,
       toolFailed: result.failed === true,
     });
-    this.deps.emit({ type: 'tool.result', payload: { sessionId: session.id, callId: call.id, name: call.name, result: text, failed: result.failed === true, meta: result.meta } });
+    this.deps.emit({
+      type: 'tool.result',
+      payload: {
+        sessionId: session.id,
+        callId: call.id,
+        name: call.name,
+        result: text,
+        failed: result.failed === true,
+        args: call.args,
+        meta: result.meta,
+      },
+    });
     // A slate tool result carries its identity in `meta.slate`: the transcript renders a
     // one-line card from it and the gallery refreshes on the event, so the document body
     // never has to travel through the chat.

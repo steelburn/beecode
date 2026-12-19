@@ -1927,6 +1927,7 @@ function handleEvent(event: import('../shared/protocol').ServiceEvent): void {
         at: new Date().toISOString(),
         toolCallId: event.payload.callId,
         toolName: event.payload.name,
+        toolArgs: event.payload.args,
         toolResult: event.payload.result,
         slate: slateRefOf(event.payload.meta),
         failed: event.payload.failed,
@@ -2738,6 +2739,12 @@ function buildToolCard(entry: TranscriptEntry): HTMLElement {
     h(
       'div',
       { class: 'tbody' },
+      ...(failed && entry.toolArgs
+        ? [
+            h('div', { class: 'label', text: 'call' }),
+            h('pre', { text: formatJsonForDisplay(JSON.stringify(entry.toolArgs), 2000) }),
+          ]
+        : []),
       h('div', { class: 'label', text: 'result' }),
       h('pre', { text: formatJsonForDisplay(result, 6000) }),
     ),

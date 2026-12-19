@@ -78,6 +78,9 @@ test('shell_run refuses a command outside the allow-list', async (t) => {
   const result = await h.tools.get('shell_run')!.handler({ command: 'whoami' }, h.ctx);
   assert.equal(result.failed, true);
   assert.match(result.content, /allowed prefix/);
+  // The transcript card renders only the result payload, so a refusal has to name the command
+  // it refused — `{ error, denied }` alone leaves the user guessing what was blocked.
+  assert.equal(JSON.parse(result.content).command, 'whoami');
 });
 
 test('a document a shell command produced is stamped and reported', async (t) => {

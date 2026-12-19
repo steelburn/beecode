@@ -72,6 +72,11 @@ export interface TranscriptEntry {
   /** Set on `role: 'tool'` entries. */
   toolCallId?: string;
   toolName?: string;
+  /**
+   * The arguments the call was made with. A failed card names its invocation from these:
+   * an error payload alone (`{ error, denied }`) never says what was refused.
+   */
+  toolArgs?: Record<string, unknown>;
   /** JSON-stringified tool result, already truncated for display. */
   toolResult?: string;
   /** Marks a tool entry that failed, so the UI can style it. */
@@ -1888,7 +1893,16 @@ export type ServiceEvent =
   | { type: 'tool.call'; payload: { sessionId: string; call: ToolCallRecord } }
   | {
       type: 'tool.result';
-      payload: { sessionId: string; callId: string; name: string; result: string; failed: boolean; meta?: Record<string, unknown> };
+      payload: {
+        sessionId: string;
+        callId: string;
+        name: string;
+        result: string;
+        failed: boolean;
+        /** Arguments the call was made with, so a failed card can show the invocation. */
+        args?: Record<string, unknown>;
+        meta?: Record<string, unknown>;
+      };
     }
   | { type: 'approval.request'; payload: ApprovalRequest }
   | { type: 'approval.resolved'; payload: { sessionId: string; approvalId: string; decision: string } }

@@ -8,6 +8,20 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Fixed
+
+- **A refused or failed tool call now shows the invocation that failed.** A `shell_run`
+  the policy blocks reached the transcript as `{ "error": "command does not start with an
+  allowed prefix (…)", "denied": true }` — the card said the command was not allowed and
+  nothing about *which* command, so the user could not tell what was blocked or why. The
+  refusal now carries the command (and the working directory, when the file policy refuses
+  it) itself, so the model learns which call was refused too. Fixing only that payload would
+  have left the next tool with the same blind spot, so the invocation travels with every
+  tool result: the `tool.result` event and the transcript entry carry the call's `args`
+  (`toolArgs` on the entry, persisted with the session), and a failed card renders them above
+  its result as a `call` block. Denials by the user and unknown-tool errors read the same
+  way now.
+
 ## [0.3.3] - 2026-12-19
 
 ### Added
