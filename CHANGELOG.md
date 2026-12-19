@@ -23,12 +23,14 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   point at it instead of paying for the same generation twice. The `media` tool group is
   not grantable to subagents, so a delegated child cannot spend money. Settings gains a
   **Media (experimental)** card on the Models page: one switch, then per-capability enable,
-  preset, and a model dropdown of the ids the provider documents with a text input beside it
-  that overrides the list for anything else (its empty choice names the model the preset
-  would use, so "preset default" says what it means) — and saving it is enough, because a
-  `config.set` that changes the feature flag, a capability or the preset list now rebuilds
-  the tool registries, so the
-  tools appear (and disappear) without a restart. A capability that is ticked but whose
+  preset, and a model dropdown filled from the endpoint's own model list (`models.list`,
+  narrowed to the kind of model the capability sends) with a text input beside it that
+  overrides the list for anything else (its empty choice names the model the preset would
+  use, so "preset default" says what it means), a line saying how many of the ids the
+  endpoint advertised the row got — or why none of them matched — and Refresh to ask
+  again. Saving it is enough, because a `config.set` that changes the feature flag, a
+  capability or the preset list now rebuilds the tool registries, so the tools appear (and
+  disappear) without a restart. A capability that is ticked but whose
   preset no longer resolves — or never had one — is inert in the service, so the row says
   so instead of letting the switch promise a tool the model never sees, and the dangling
   preset stays listed as `(missing)` so the dropdown shows what the warning names. See

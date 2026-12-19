@@ -52,7 +52,7 @@ import { clear, h } from './dom';
 import { renderWalletCard } from './walletPanel';
 import { workspaceGuideList } from './workspaceGuide';
 import { providerSignInRow } from './providerSignIn';
-import { modelPicker } from './modelField';
+import { modelPicker, type ModelProbe } from './modelField';
 
 export interface PanelCallbacks {
   savePolicy(next: PolicyDocument): Promise<void>;
@@ -186,36 +186,89 @@ const TOOL_GROUP_ORDER: Array<ToolInfo['group']> = [
 
 /**
  * The four experimental media capabilities, in the order Settings lists them
- * (docs/experimental-media.md): the capability id, its label, its tool and the models the
- * provider documents. `models` is what the Settings dropdown offers — a suggestion list,
- * not a whitelist; the text input beside it takes anything else.
+ * (docs/experimental-media.md): the capability id, its label, its tool and which of the
+ * ids an endpoint advertises belong to it. The dropdown offers the provider's own list
+ * (`models.list`) narrowed by `match` — a suggestion list, not a whitelist, so the text
+ * input beside it still takes anything else.
  */
 export const MEDIA_CAPABILITIES: ReadonlyArray<{
   id: MediaCapability;
   label: string;
   tool: string;
-  models: ReadonlyArray<string>;
+  match: RegExp;
 }> = [
   {
     id: 'asr',
     label: 'Speech to text',
     tool: 'media_transcribe',
-    models: ['whisper-1', 'gpt-4o-transcribe', 'gpt-4o-mini-transcribe'],
+    match: /whisper|transcrib|asr\b|speech[-_ ]?to[-_ ]?text|parakeet|voxtral|sensevoice/i,
   },
   {
     id: 'tts',
     label: 'Text to speech',
     tool: 'media_speak',
-    models: ['tts-1', 'tts-1-hd', 'gpt-4o-mini-tts'],
+    match: /\btts\b|[-_.]tts\b|text[-_ ]?to[-_ ]?speech|^speech|voice|kokoro|orpheus|bark|playai/i,
   },
   {
     id: 'image',
     label: 'Image generation',
     tool: 'media_image',
-    models: ['gpt-image-1', 'dall-e-3', 'dall-e-2'],
+    match: /dall[-_ ]?e|image|flux|stable[-_ ]?diffusion|sdxl|imagen|midjourney|ideogram|recraft/i,
   },
-  { id: 'video', label: 'Video generation', tool: 'media_video', models: ['sora-2', 'sora-2-pro'] },
+  {
+    id: 'video',
+    label: 'Video generation',
+    tool: 'media_video',
+    match: /video|\bsora\b|veo\b|kling|runway|luma|pika|hailuo|seedance|mochi|\bwan[-_.\d]/i,
+  },
 ];
+
+/**
+ * The ids an endpoint advertised that belong to a capability. `models.list` reports every
+ * model an endpoint serves — chat, embedding, speech — so the capability's own pattern is
+ * what turns that one list into the dropdown for a row. Order and spelling are the
+ * provider's; a repeated id appears once.
+ */
+export function mediaModelsFor(
+  capability: MediaCapability,
+  reported: ReadonlyArray<string>,
+): string[] {
+  const entry = MEDIA_CAPABILITIES.find((row) => row.id === capability);
+  if (!entry) return [];
+  const models: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of reported) {
+    if (typeof raw !== 'string') continue;
+    const id = raw.trim();
+    if (!id || seen.has(id) || !entry.match.test(id)) continue;
+    seen.add(id);
+    models.push(id);
+  }
+  return models;
+}
+
+/**
+ * One line saying where the dropdown's list came from: how many of the ids the endpoint
+ * advertised belong to this capability, or why none of them did. Without it an endpoint
+ * that serves no speech model looks like a control that simply failed to load.
+ */
+export function mediaModelsNote(
+  capability: MediaCapability,
+  reported: ReadonlyArray<string> | undefined,
+  warning?: string,
+): string {
+  if (warning) return warning;
+  if (!reported) return '';
+  const entry = MEDIA_CAPABILITIES.find((row) => row.id === capability);
+  if (!entry) return '';
+  const total = reported.length;
+  const matched = mediaModelsFor(capability, reported).length;
+  const kind = entry.label.toLowerCase();
+  const many = (count: number) => `${count} model${count === 1 ? '' : 's'}`;
+  if (matched) return `${matched} of the ${many(total)} this endpoint advertises`;
+  if (!total) return 'this endpoint advertised no models — type the model id in the box';
+  return `none of the ${many(total)} this endpoint advertises look like ${kind} — type the model id in the box`;
+}
 
 /** One row of the Settings → Media card, resolved from the config being edited. */
 export interface MediaSettingsRow {
@@ -248,7 +301,10 @@ export interface MediaSettingsRow {
  * registered, so there is nothing to configure. `live` mirrors the service's own gate
  * (feature on, capability on, preset still in `models`) so an inert row can say so.
  */
-export function mediaSettingsRows(config: BeeCodeConfig): MediaSettingsRow[] {
+export function mediaSettingsRows(
+  config: BeeCodeConfig,
+  reported: Readonly<Record<string, ReadonlyArray<string>>> = {},
+): MediaSettingsRow[] {
   if (!config.features.experimentalMedia) return [];
   const knownPresets = [
     { value: '', label: '— none —' },
@@ -263,10 +319,13 @@ export function mediaSettingsRows(config: BeeCodeConfig): MediaSettingsRow[] {
     const defaultModel = known.has(presetId)
       ? config.models.find((model) => model.id === presetId)?.model ?? ''
       : '';
+    // The endpoint's own list, narrowed to this capability: `reported` is what `models.list`
+    // said about each preset, so a row only offers ids the provider really advertises.
+    const models = mediaModelsFor(row.id, reported[presetId] ?? []);
     const model = capability?.model ?? '';
-    // A model the provider list does not know is a custom override, not a blank dropdown:
-    // the row would otherwise hide a value the service is really being asked for.
-    const modelChoice = !model ? '' : row.models.includes(model) ? model : 'custom';
+    // A model the endpoint does not list is a custom override, not a blank dropdown: the
+    // row would otherwise hide a value the service is really being asked for.
+    const modelChoice = !model ? '' : models.includes(model) ? model : 'custom';
     const modelCustom = modelChoice === 'custom' ? model : '';
     // A dangling id still has to be an option: without it the dropdown falls back to
     // "— none —" and the row would contradict the warning printed under it.
@@ -275,7 +334,10 @@ export function mediaSettingsRows(config: BeeCodeConfig): MediaSettingsRow[] {
         ? [...knownPresets, { value: presetId, label: `${presetId} (missing)` }]
         : knownPresets;
     return {
-      ...row,
+      id: row.id,
+      label: row.label,
+      tool: row.tool,
+      models,
       enabled,
       presetId,
       presetOptions,
@@ -314,41 +376,47 @@ export function applyMediaModel(
 }
 
 /**
- * The model control of one capability: a dropdown of the models the provider documents
- * plus a text input that overrides it (visible, so the pair never hides which one wins).
- * The config keeps a single field, so the two are merged by `applyMediaModel`.
+ * What `models.list` last said about a preset, kept across repaints so a save does not
+ * empty the dropdown it just filled. One answer covers every capability (the endpoint
+ * speaks for the whole preset), and only the Refresh button asks again.
+ */
+const mediaProbeCache = new Map<string, { models: string[]; warning?: string }>();
+
+/**
+ * The model control of one capability: a dropdown of the ids the capability's endpoint
+ * advertises (`models.list`, narrowed by the capability's own pattern) plus a text input
+ * that overrides it (visible, so the pair never hides which one wins). The config keeps a
+ * single field, so the two are merged by `applyMediaModel`.
  */
 function mediaModelField(
   row: MediaSettingsRow,
   capability: MediaCapabilityConfig,
+  preset: ModelPreset | undefined,
+  probe: ModelProbe | undefined,
   onChange: () => void,
 ): HTMLElement {
   let choice = row.modelChoice;
   let custom = row.modelCustom;
+  // Set as soon as the user touches either control: before that the pair is only the
+  // config rendered back, and a probe that lands afterwards may still re-read it.
+  let touched = false;
+  let generation = 0;
   const apply = (): void => {
     applyMediaModel(capability, { choice, custom });
     onChange();
   };
-  const select = settingsChoice(
-    [
-      {
-        value: '',
-        label: row.defaultModel ? `preset default (${row.defaultModel})` : 'preset default',
-      },
-      ...row.models.map((model) => ({ value: model, label: model })),
-      { value: 'custom', label: 'custom…' },
-    ],
-    row.modelChoice,
-    (next) => {
-      choice = next;
-      custom = next === 'custom' ? capability.model ?? '' : '';
-      input.value = custom;
-      apply();
-    },
-  );
+  const select = h('select', { class: 'settings-input' });
+  select.addEventListener('change', () => {
+    touched = true;
+    choice = select.value;
+    custom = choice === 'custom' ? capability.model ?? '' : '';
+    input.value = custom;
+    apply();
+  });
   const input = settingsText(
     row.modelCustom,
     (next) => {
+      touched = true;
       custom = next;
       choice = next ? 'custom' : '';
       select.value = choice;
@@ -356,7 +424,85 @@ function mediaModelField(
     },
     'custom — overrides the list',
   );
-  return h('div', { class: 'settings-row' }, select, input);
+  /**
+   * Rebuild the options from what the endpoint advertised. A configured value the endpoint
+   * turns out to list becomes a dropdown pick instead of an override — unless the user is
+   * typing one right now, which a probe landing mid-keystroke must not overwrite.
+   */
+  const fill = (models: ReadonlyArray<string>): void => {
+    clear(select);
+    const options: Array<{ value: string; label: string }> = [
+      {
+        value: '',
+        label: row.defaultModel ? `preset default (${row.defaultModel})` : 'preset default',
+      },
+      ...models.map((model) => ({ value: model, label: model })),
+      { value: 'custom', label: 'custom…' },
+    ];
+    for (const option of options) {
+      const el = h('option', { text: option.label });
+      el.value = option.value;
+      select.append(el);
+    }
+    const value = capability.model ?? '';
+    if (touched && choice === 'custom' && custom) {
+      // the user's own override — the box they are typing in is left alone
+    } else if (value && models.includes(value)) {
+      choice = value;
+      custom = '';
+    } else if (value) {
+      choice = 'custom';
+      custom = value;
+    } else if (choice !== 'custom') {
+      choice = '';
+      custom = '';
+    }
+    select.value = choice;
+    input.value = custom;
+  };
+  fill(row.models);
+
+  const status = h('span', { class: 'sub' });
+  const load = async (): Promise<void> => {
+    if (!probe || !preset) return;
+    const mine = (generation += 1);
+    status.textContent = 'asking the endpoint for its model list…';
+    const result = await probe({
+      presetId: preset.id,
+      provider: preset.provider,
+      baseUrl: preset.baseUrl,
+      apiKeyEnv: preset.apiKeyEnv,
+      login: preset.login,
+    });
+    if (mine !== generation) return;
+    const advertised = result.models ?? [];
+    mediaProbeCache.set(preset.id, { models: advertised, warning: result.warning });
+    fill(mediaModelsFor(row.id, advertised));
+    status.textContent = mediaModelsNote(row.id, advertised, result.warning);
+  };
+
+  const cached = preset ? mediaProbeCache.get(preset.id) : undefined;
+  status.textContent = mediaModelsNote(row.id, cached?.models, cached?.warning);
+  // One probe per preset: every switch and every save repaints this card, and asking the
+  // endpoint again on each of those would be a request per click.
+  if (preset && probe && !cached) void load();
+
+  return h(
+    'div',
+    null,
+    h('div', { class: 'settings-row' }, select, input),
+    h(
+      'div',
+      { class: 'settings-row' },
+      status,
+      h('button', {
+        class: 'btn small',
+        type: 'button',
+        text: 'Refresh',
+        on: { click: () => void load() },
+      }),
+    ),
+  );
 }
 
 const TOOL_GROUP_LABELS: Record<ToolInfo['group'], string> = {
@@ -3280,7 +3426,14 @@ export function renderSettings(
           setNote('unsaved changes');
         }),
       );
-      for (const row of mediaSettingsRows(draft)) {
+      // What the endpoint already reported per preset, so the first paint of a repaint
+      // does not flash "custom" for a model the provider does list.
+      const mediaReported: Record<string, ReadonlyArray<string>> = {};
+      for (const preset of draft.models) {
+        const cached = mediaProbeCache.get(preset.id);
+        if (cached) mediaReported[preset.id] = cached.models;
+      }
+      for (const row of mediaSettingsRows(draft, mediaReported)) {
         const capability = draft.media[row.id];
         mediaCard.append(
           toggle(`${row.label} — \`${row.tool}\``, row.enabled, (checked) => {
@@ -3306,10 +3459,14 @@ export function renderSettings(
           ),
           settingsField(
             `${row.label} model`,
-            mediaModelField(row, capability, () => setNote('unsaved changes')),
-            `What the provider is asked for — ${row.models.join(
-              ', ',
-            )}. Leave it on preset default to use the preset's own model.`,
+            mediaModelField(
+              row,
+              capability,
+              draft.models.find((model) => model.id === row.presetId),
+              cb.listModels,
+              () => setNote('unsaved changes'),
+            ),
+            "What the provider is asked for. The dropdown is the model list the selected preset's endpoint advertises; leave it on preset default to use the preset's own model.",
           ),
         );
         if (row.warning) mediaCard.append(h('p', { class: 'sub warn', text: row.warning }));

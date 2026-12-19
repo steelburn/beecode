@@ -7,6 +7,8 @@ import {
   adoptSettingsDraft,
   applyMediaModel,
   clearSettingsDraft,
+  mediaModelsFor,
+  mediaModelsNote,
   mediaSettingsRows,
   settingsDraftMoved,
   settingsNoteIsDirty,
@@ -168,23 +170,117 @@ test('the model field is a dropdown of the provider models with an override besi
     media: {
       ...base.media,
       asr: { ...base.media.asr, enabled: true, presetId: 'preset-a', model: 'whisper-1' },
-      tts: { ...base.media.tts, enabled: true, presetId: 'preset-a', model: 'my-own-tts' },
+      tts: { ...base.media.tts, enabled: true, presetId: 'preset-a', model: 'piper-en-us' },
+      image: { ...base.media.image, enabled: true, presetId: 'preset-a' },
     },
   };
-  const rows = mediaSettingsRows(config);
+  // what `models.list` answered for preset-a: one endpoint, every kind of model it serves
+  const reported = {
+    'preset-a': [
+      'gpt-4o-mini',
+      'text-embedding-3-small',
+      'whisper-1',
+      'gpt-4o-transcribe',
+      'tts-1',
+      'gpt-4o-mini-tts',
+      'dall-e-3',
+      'gpt-image-1',
+      'sora-2',
+    ],
+  };
+  const rows = mediaSettingsRows(config, reported);
   assert.deepEqual(
-    rows.map((row) => row.models[0]),
-    ['whisper-1', 'tts-1', 'gpt-image-1', 'sora-2'],
-    'every capability offers the models its provider documents',
+    rows.map((row) => row.models),
+    [
+      ['whisper-1', 'gpt-4o-transcribe'],
+      ['tts-1', 'gpt-4o-mini-tts'],
+      ['dall-e-3', 'gpt-image-1'],
+      [],
+    ],
+    'each row offers the ids the endpoint advertises for that kind of model — no chat models',
   );
   const [asr, tts, , video] = rows;
-  assert.equal(asr.modelChoice, 'whisper-1', 'a model the list knows selects in the dropdown');
+  assert.equal(asr.modelChoice, 'whisper-1', 'a model the endpoint reports selects in the dropdown');
   assert.equal(asr.modelCustom, '', 'and leaves the override input empty');
   assert.equal(asr.defaultModel, 'gpt-4o-mini', 'the row names the model the preset would use');
-  assert.equal(tts.modelChoice, 'custom', 'a model from outside the list is the override');
-  assert.equal(tts.modelCustom, 'my-own-tts', 'carried by the text input, not hidden in a blank select');
+  assert.equal(tts.modelChoice, 'custom', 'a model the endpoint does not report is the override');
+  assert.equal(tts.modelCustom, 'piper-en-us', 'carried by the text input, not hidden in a blank select');
   assert.equal(video.modelChoice, '', 'no model at all is the preset default');
   assert.equal(video.defaultModel, '', 'and an unset preset leaves nothing to name');
+  assert.deepEqual(
+    video.models,
+    [],
+    'a row with no preset has no endpoint to ask, so it offers no list',
+  );
+  assert.deepEqual(
+    rows[2].models,
+    ['dall-e-3', 'gpt-image-1'],
+    'a row whose preset the endpoint answered for does',
+  );
+
+  // Before the probe answers there is no list: the configured id must still be shown, as
+  // the override, rather than a dropdown that silently says "preset default".
+  const [asrOnly] = mediaSettingsRows(config);
+  assert.deepEqual(asrOnly.models, [], 'nothing advertised yet means no dropdown options');
+  assert.equal(asrOnly.modelChoice, 'custom', 'so a configured model is the override for now');
+  assert.equal(asrOnly.modelCustom, 'whisper-1', 'and it is visible in the box');
+});
+
+test('mediaModelsFor narrows one endpoint list to one capability', () => {
+  const advertised = [
+    'gpt-4o-mini',
+    'whisper-1',
+    'gpt-4o-transcribe',
+    'tts-1',
+    'gpt-4o-mini-tts',
+    'dall-e-3',
+    'gpt-image-1',
+    'sora-2',
+    'sora-2-pro',
+    'whisper-1',
+  ];
+  assert.deepEqual(
+    mediaModelsFor('asr', advertised),
+    ['whisper-1', 'gpt-4o-transcribe'],
+    'provider order kept, the repeated id appears once',
+  );
+  assert.deepEqual(mediaModelsFor('tts', advertised), ['tts-1', 'gpt-4o-mini-tts']);
+  assert.deepEqual(mediaModelsFor('image', advertised), ['dall-e-3', 'gpt-image-1']);
+  assert.deepEqual(mediaModelsFor('video', advertised), ['sora-2', 'sora-2-pro']);
+  assert.deepEqual(
+    mediaModelsFor('asr', ['gpt-4o-mini', 'text-embedding-3-small']),
+    [],
+    'a chat-only endpoint offers this capability nothing',
+  );
+  assert.deepEqual(mediaModelsFor('asr', []), [], 'an endpoint that lists nothing offers nothing');
+});
+
+test('mediaModelsNote says where the list came from, or why it is empty', () => {
+  assert.equal(
+    mediaModelsNote('asr', undefined),
+    '',
+    'nothing to say before the endpoint has answered',
+  );
+  assert.equal(
+    mediaModelsNote('asr', ['gpt-4o-mini', 'whisper-1']),
+    '1 of the 2 models this endpoint advertises',
+    'says how much of the endpoint list the dropdown got',
+  );
+  assert.match(
+    mediaModelsNote('asr', ['gpt-4o-mini', 'tts-1']),
+    /none of the 2 models this endpoint advertises look like speech to text/,
+    'a list without speech models says so instead of looking broken',
+  );
+  assert.match(
+    mediaModelsNote('image', []),
+    /advertised no models/,
+    'an endpoint that listed nothing says that',
+  );
+  assert.equal(
+    mediaModelsNote('asr', [], 'no endpoint answered'),
+    'no endpoint answered',
+    'a failed probe keeps the warning the service gave',
+  );
 });
 
 test('applyMediaModel: the override wins, an empty one falls back to the dropdown', () => {
