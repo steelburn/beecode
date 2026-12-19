@@ -8,6 +8,8 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-19
+
 ### Added
 
 - **A generated document belongs to the user, not to the library that wrote it.** A deck the
