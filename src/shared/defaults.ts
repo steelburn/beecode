@@ -1,3 +1,4 @@
+import { LOGIN_PROVIDER_IDS } from './protocol';
 import type {
   BeeCodeConfig,
   BrowserConfig,
@@ -5,6 +6,7 @@ import type {
   KnowledgeFolder,
   KnowledgeRemoteSource,
   LlmPortalConfig,
+  LoginProviderId,
   McpServerConfig,
   ModelPreset,
   PluginsConfig,
@@ -349,6 +351,13 @@ export function normalizeTools(
   return { disabled: [...new Set(names)].sort() };
 }
 
+/** Only a sign-in this build ships; anything else is dropped rather than kept as dead config. */
+function normalizeLoginProvider(raw: unknown): LoginProviderId | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const id = raw.trim().toLowerCase();
+  return (LOGIN_PROVIDER_IDS as readonly string[]).includes(id) ? (id as LoginProviderId) : undefined;
+}
+
 export function normalizeConfig(
   input: BeeCodeConfig,
   options: { strict?: boolean } = {},
@@ -374,6 +383,8 @@ export function normalizeConfig(
       model,
       baseUrl: baseUrl || undefined,
       apiKeyEnv,
+      // A sign-in name the build does not know would silently leave the preset keyless.
+      login: normalizeLoginProvider(raw.login),
     });
   }
   const fallback = defaultConfig();

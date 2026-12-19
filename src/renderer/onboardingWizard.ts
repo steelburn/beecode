@@ -24,10 +24,13 @@ import {
   type OnboardingFacts,
   type OnboardingStepId,
 } from '../shared/onboarding';
-import type { AgentMode, ProviderId } from '../shared/protocol';
+import type { AgentMode, LoginProviderId, ProviderId } from '../shared/protocol';
 import { clear, h } from './dom';
+import { modelPicker } from './modelField';
+import type { ModelProbe } from './modelField';
 import { themeChoiceGrid, themeChoiceLabel, type ThemeControl } from './themeChoice';
 import { workspaceGuideList } from './workspaceGuide';
+import { providerSignInRow, type SignInCallbacks } from './providerSignIn';
 import { VERBOSITY_MAX, VERBOSITY_MIN, clampVerbosity, verbosityLabel } from '../shared/verbosity';
 
 /**
@@ -37,7 +40,15 @@ import { VERBOSITY_MAX, VERBOSITY_MIN, clampVerbosity, verbosityLabel } from '..
  */
 export type OnboardingModelChoice =
   | { kind: 'signin'; origin: string; email: string; password: string }
-  | { kind: 'key'; provider: ProviderId; baseUrl: string; model: string; apiKey: string };
+  | {
+      kind: 'key';
+      provider: ProviderId;
+      baseUrl: string;
+      model: string;
+      apiKey: string;
+      /** Signed in instead of keyed: the token never enters the config, only the name does. */
+      login?: LoginProviderId;
+    };
 
 /** The form itself, kept across re-renders so switching tabs does not lose what was typed. */
 export interface ModelDraft {
@@ -50,6 +61,8 @@ export interface ModelDraft {
   baseUrl: string;
   model: string;
   apiKey: string;
+  /** The provider sign-in chosen on the "provider and key" tab, if any. */
+  login?: LoginProviderId;
 }
 
 /** An empty model page: the portal, at the host this app already knows. */
@@ -66,7 +79,9 @@ export function initialModelDraft(origin: string): ModelDraft {
   };
 }
 
-export interface OnboardingDeps {
+export interface OnboardingDeps extends SignInCallbacks {
+  /** Probe the endpoint for the models it reports, so the model field can list them. */
+  listModels?: ModelProbe;
   /** Workspace root and whether the selected model can answer — the two gates. */
   facts(): OnboardingFacts;
   mode(): AgentMode;
@@ -392,6 +407,39 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
       draft.error = undefined;
       render();
     });
+
+    // The model list needs a credential to probe with, and the sign-in row is what reports one,
+    // so the field is built first and re-probed when a sign-in completes. Nothing is stored
+    // under this key: the wizard has no preset id yet.
+    let signedIn = false;
+    const picker = modelPicker({
+      cacheKey: 'onboarding',
+      preset: model,
+      draftKey: () => model.apiKey,
+      listModels: deps.listModels,
+      canProbe: () => signedIn,
+      inputClass: 'wizard-input',
+      setNote: () => {},
+      // The wizard gates "Use this model" on the draft, so the page is rebuilt around the pick.
+      onPick: () => render(),
+    });
+
+    // Signing in replaces the key, so the control sits with the fields it takes over from and
+    // the key box disappears while a sign-in is the chosen credential.
+    const signInRow = providerSignInRow(draft.model, {
+      field: (label, child) => field(label, child),
+      callbacks: deps,
+      onState: (value) => {
+        if (value === signedIn) return;
+        signedIn = value;
+        if (value) picker.schedule();
+      },
+      // The wizard has no "unsaved changes" note: every keystroke is already in the draft and
+      // nothing here is written until "Use this model".
+      setNote: () => undefined,
+      // A finished sign-in changes whether the page may be left, so the footer decides again.
+      touched: () => render(),
+    });
     wrap.append(field('Provider', select, 'The family of endpoint, not a model — pick what you are pointing at.'));
 
     if (kind.needsBaseUrl) {
@@ -402,26 +450,26 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
       );
     }
     wrap.append(
-      textField(
+      field(
         'Model',
-        model.model,
-        kind.modelHint,
-        'text',
-        (next) => {
-          model.model = next;
-        },
-        'The id the provider expects, spelled the way it spells it.',
+        picker.el,
+        'Type the id the provider expects, spelled the way it spells it — or pick one it reported.',
       ),
-      textField(
-        'API key',
-        model.apiKey,
-        kind.needsBaseUrl ? 'Paste the key, if this endpoint needs one' : 'Paste your key',
-        'password',
-        (next) => {
-          model.apiKey = next;
-        },
-        'Stored in secrets.json, never in config.json.',
-      ),
+      ...(signInRow ? [signInRow] : []),
+      ...(model.login
+        ? []
+        : [
+            textField(
+              'API key',
+              model.apiKey,
+              kind.needsBaseUrl ? 'Paste the key, if this endpoint needs one' : 'Paste your key',
+              'password',
+              (next) => {
+                model.apiKey = next;
+              },
+              'Stored in secrets.json, never in config.json.',
+            ),
+          ]),
     );
 
     const problem = manualModelProblem({
@@ -429,6 +477,7 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
       baseUrl: model.baseUrl,
       model: model.model,
       apiKey: model.apiKey,
+      login: model.login,
     });
     const go = h('button', {
       class: 'btn primary small onboarding-action',
@@ -437,7 +486,14 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
     }) as HTMLButtonElement;
     go.disabled = draft.busy || problem !== undefined;
     go.addEventListener('click', () => {
-      submit({ kind: 'key', provider: kind.provider, baseUrl: model.baseUrl, model: model.model, apiKey: model.apiKey });
+      submit({
+        kind: 'key',
+        provider: kind.provider,
+        baseUrl: model.baseUrl,
+        model: model.model,
+        apiKey: model.apiKey,
+        login: model.login,
+      });
     });
     wrap.append(
       go,

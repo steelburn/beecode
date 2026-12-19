@@ -1,5 +1,6 @@
-import type { ModelPreset, ProviderId } from '../../shared/protocol';
-import { normalizeBaseUrl, resolveApiKey } from './types';
+import { LOGIN_PROVIDER_IDS } from '../../shared/protocol';
+import type { LoginProviderId, ModelPreset, ProviderId } from '../../shared/protocol';
+import { normalizeBaseUrl, refreshLoginCredential, resolveApiKey } from './types';
 
 export interface ModelListInput {
   /** Preset being edited, so a key already stored in secrets.json is used. */
@@ -7,6 +8,8 @@ export interface ModelListInput {
   provider?: string;
   baseUrl?: string;
   apiKeyEnv?: string;
+  /** Sign-in the preset runs on, so the probe uses the same token a request would. */
+  login?: string;
   /** Key typed into Settings but not saved yet — wins over the stored one. */
   apiKey?: string;
 }
@@ -36,17 +39,31 @@ export async function listModels(input: ModelListInput): Promise<ModelListResult
     model: '',
     baseUrl: input.baseUrl?.trim() || undefined,
     apiKeyEnv: input.apiKeyEnv?.trim() || undefined,
+    login: toLogin(input.login),
   };
+  // A sign-in token is read through the same resolver a chat request uses, so it has to be
+  // current first — Copilot's is minted from the GitHub one, and both can expire.
+  if (!input.apiKey?.trim()) await refreshLoginCredential(preset);
   const key = input.apiKey?.trim() || probeKey(preset);
   const headers: Record<string, string> = { accept: 'application/json' };
   if (key) {
     if (preset.provider === 'anthropic') {
-      headers['x-api-key'] = key;
+      // A subscription token is a bearer and needs the beta header; an API key is x-api-key.
+      if (preset.login === 'anthropic') {
+        headers.authorization = `Bearer ${key}`;
+        headers['anthropic-beta'] = 'oauth-2025-04-20';
+      } else {
+        headers['x-api-key'] = key;
+      }
       headers['anthropic-version'] = '2023-06-01';
     } else if (preset.provider === 'azure-openai') {
       headers['api-key'] = key;
     } else {
       headers.authorization = `Bearer ${key}`;
+      if (preset.login === 'github-copilot') {
+        headers['Copilot-Integration-Id'] = 'vscode-chat';
+        headers['Editor-Version'] = 'beeCode/1.0';
+      }
     }
   }
 
@@ -82,6 +99,12 @@ function toProvider(value: string | undefined): ProviderId {
     default:
       return 'openai-compatible';
   }
+}
+
+/** Narrow an untrusted RPC string to a sign-in this build ships, or drop it. */
+function toLogin(value: string | undefined): LoginProviderId | undefined {
+  const id = value?.trim().toLowerCase();
+  return (LOGIN_PROVIDER_IDS as readonly string[]).includes(id ?? '') ? (id as LoginProviderId) : undefined;
 }
 
 /** Key lookup that treats "no key configured" as an empty key instead of an error. */

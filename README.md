@@ -215,6 +215,13 @@ ways to provide one, highest precedence first:
 A key issued by an [LLM access portal](#the-llm-access-portal) is stored the same way as (1):
 under the preset id in `secrets.json`, written by the service, never read back into config.
 
+A preset can also run on a **provider sign-in** instead of a key: **Settings › Sign in**
+offers Claude (Pro or Max), OpenRouter and GitHub Copilot. The token is held by the service
+in `~/.beecode/llm-logins.json` (mode 0600) and the preset only records *which* sign-in it
+uses (`"login": "anthropic"`), so `config.json` stays shareable. Copilot signs in with a
+code typed on github.com/login/device; Claude and OpenRouter show a code on the callback
+page that you paste back.
+
 `apiKeyEnv` must be a variable *name*. A key pasted into that field is refused on save (and
 dropped when an older config is loaded), because it would both land in `config.json` and
 resolve to nothing. A missing key is reported before the request goes out —

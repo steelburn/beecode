@@ -25,6 +25,18 @@ test('normalizeConfig keeps valid presets and derives a stable id', () => {
   assert.equal(result.models[0].model, 'deepseek-v4-flash');
 });
 
+test('normalizeConfig keeps only a sign-in this build ships', () => {
+  const result = normalizeConfig(
+    configWith([
+      { id: 'a', label: 'A', provider: 'anthropic', model: 'claude-opus-4-1', login: ' Anthropic ' },
+      { id: 'b', label: 'B', provider: 'openai', model: 'gpt-4o', login: 'bedrock-signin' },
+    ]),
+  );
+  assert.equal(result.models[0].login, 'anthropic');
+  // An unknown name would leave the preset with no credential at all, so it is dropped.
+  assert.equal(result.models[1].login, undefined);
+});
+
 test('normalizeConfig drops presets with no model and de-duplicates ids', () => {
   const result = normalizeConfig(
     configWith([

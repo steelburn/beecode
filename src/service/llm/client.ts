@@ -1,6 +1,11 @@
 import type { LlmChunk, LlmMessage, LlmRequest, LlmToolSchema } from './types';
 import { repairToolHistory } from './history';
-import { LlmError, normalizeBaseUrl, resolveApiKey } from './types';
+import { LlmError, normalizeBaseUrl, refreshLoginCredential, resolveApiKey } from './types';
+
+/** Sent with every Anthropic request that authenticates with a subscription token. */
+const CLAUDE_CODE_PREAMBLE = "You are Claude Code, Anthropic's official CLI for Claude.";
+/** Copilot's endpoint wants the caller to name itself. */
+const COPILOT_EDITOR_VERSION = 'beeCode/1.0';
 
 /**
  * Streaming chat client for both wire formats beeCode supports:
@@ -11,6 +16,9 @@ import { LlmError, normalizeBaseUrl, resolveApiKey } from './types';
  * chunks so the agent loop never has to know which provider produced them.
  */
 export async function* streamChat(req: LlmRequest): AsyncGenerator<LlmChunk> {
+  // A signed-in preset carries an OAuth token, not a key: renew it here, once, before either
+  // wire format reads it. A preset on an API key passes straight through.
+  await refreshLoginCredential(req.preset);
   if (req.preset.provider === 'anthropic') {
     yield* streamAnthropic(req);
   } else {
@@ -44,6 +52,10 @@ async function* streamOpenAi(req: LlmRequest): AsyncGenerator<LlmChunk> {
         ...(key ? { authorization: `Bearer ${key}` } : {}),
         // Azure OpenAI accepts api-key instead of a bearer token.
         ...(req.preset.provider === 'azure-openai' && key ? { 'api-key': key } : {}),
+        // Copilot's endpoint refuses a token from a caller that does not say which editor it is.
+        ...(req.preset.login === 'github-copilot'
+          ? { 'Copilot-Integration-Id': 'vscode-chat', 'Editor-Version': COPILOT_EDITOR_VERSION }
+          : {}),
       },
     );
 
@@ -173,10 +185,14 @@ function toOpenAiTool(tool: LlmToolSchema) {
 async function* streamAnthropic(req: LlmRequest): AsyncGenerator<LlmChunk> {
   const base = normalizeBaseUrl(req.preset);
   const key = resolveApiKey(req.preset);
-  const system = req.messages
+  const rawSystem = req.messages
     .filter((m) => m.role === 'system')
     .map((m) => m.content)
     .join('\n\n');
+  // An OAuth token is only honoured on a request that looks like it came from Claude Code:
+  // the beta header below and this exact first line are both part of that contract.
+  const signedIn = req.preset.login === 'anthropic';
+  const system = signedIn && rawSystem ? `${CLAUDE_CODE_PREAMBLE}\n\n${rawSystem}` : rawSystem;
 
   const body = {
     model: req.preset.model,
@@ -197,7 +213,12 @@ async function* streamAnthropic(req: LlmRequest): AsyncGenerator<LlmChunk> {
   const res = await post(`${base}/messages`, body, req.signal, {
     'content-type': 'application/json',
     'anthropic-version': '2023-06-01',
-    ...(key ? { 'x-api-key': key } : {}),
+    // A subscription token authenticates as a bearer; an API key travels in x-api-key.
+    ...(key && signedIn
+      ? { authorization: `Bearer ${key}`, 'anthropic-beta': 'oauth-2025-04-20' }
+      : key
+        ? { 'x-api-key': key }
+        : {}),
   });
 
   let currentTool: { id: string; name: string; json: string } | undefined;

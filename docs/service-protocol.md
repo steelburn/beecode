@@ -71,6 +71,12 @@ curl -s -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:4870/events
 | `wallet.test` | `{ id }` | `WalletTestResult` — resolves the entry the way a mirror would and says what answered |
 | `sharepoint.signInStart` | `{ tenantId?, clientId? }` | `MicrosoftSignInPrompt` — start the assisted Microsoft 365 sign-in as the given app registration (falls back to the service default); the OAuth device code stays in the service |
 | `sharepoint.signInPoll` | `{ flowId }` | `SharePointSignInPoll` — `pending` / `slow_down` while the user signs in, `done` with the wallet entry it filed |
+| `login.list` | `{}` | `LoginProviderInfo[]` — every sign-in this build ships, with `signedIn`, `account` and the preset defaults it implies |
+| `login.start` | `{ provider }` | `LoginPrompt` — a `flowId` and the page to open; a device sign-in also carries `userCode`, a PKCE one `needsCode` |
+| `login.poll` | `{ flowId }` | `LoginPollResult` — `pending` while the browser step is open, `done` once a credential is stored |
+| `login.complete` | `{ flowId, code }` | `LoginPollResult` — finishes a PKCE sign-in with the code, or the whole callback URL, the user pasted |
+| `login.cancel` | `{ flowId }` | `{ cancelled: boolean }` |
+| `login.signOut` | `{ provider }` | `{ signedIn: boolean }` |
 | `audit.list` | `{ limit? }` | `AuditEntry[]` |
 | `agents.list` | `{}` | `AgentInfo[]` |
 | `subagent.list` | `{}` | `SubagentRunInfo[]` |
@@ -121,6 +127,32 @@ running does: `steer` (and `auto`, the default) folds it into that turn at the n
 and answers `steered: true`; `queue` waits and starts a turn of its own. A steer that arrives
 after the turn's last step is re-queued instead of dropped, and the folded message shows up in
 the transcript as a `user` entry tagged `steering: true`.
+
+### Provider sign-in — a subscription instead of an API key
+
+A model preset can name a provider sign-in instead of carrying a key. The name goes in the
+preset (`"login": "anthropic"`); the credential never does — it stays inside the service.
+
+Two shapes are in use. GitHub Copilot is an RFC 8628 device flow: `login.start` returns a
+code, the user types it on github.com/login/device, and `login.poll` collects the GitHub
+token — which the service exchanges for the short-lived Copilot session token the API
+actually takes, minting a new one whenever it comes due. Claude and OpenRouter are PKCE:
+`login.start` returns an authorize URL whose `code_challenge` matches the verifier that is
+later sent to the token endpoint, and the user pastes the code off the callback page into
+`login.complete`.
+
+Credentials live in `~/.beecode/llm-logins.json` (0600, one entry per sign-in; for Copilot
+the GitHub token is kept as the refresh token). No token crosses to the renderer and none
+lands in `config.json`, so signing out or switching accounts never edits a preset. Each
+flow uses the client id its provider publishes for its own CLI and behaves the way that
+client behaves: what a subscription allows is between the user and the provider.
+
+A sign-in is a credential like any other where the rest of the service is concerned:
+`resolveApiKey` returns its token, so a signed-in preset can list models without a key.
+`models.list` refreshes the login first — Copilot's session token is minted from the GitHub
+one and both expire — and then probes with the header that provider wants, so Settings → Models
+and the setup wizard can show the ids the endpoint reports next to the text input that accepts
+an id it does not.
 
 ### Forking a session
 

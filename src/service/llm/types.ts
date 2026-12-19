@@ -66,6 +66,31 @@ export function setSecretResolver(fn: ((preset: ModelPreset) => string | undefin
   secretResolver = fn;
 }
 
+let loginRefresher: ((preset: ModelPreset) => Promise<void>) | undefined;
+
+/**
+ * Installed by the service so a preset that runs on a sign-in (`preset.login`) has its token
+ * renewed before a request reads it. Kept apart from the secret resolver because renewing is
+ * async and only the service owns the network call behind it.
+ */
+export function setLoginRefresher(fn: ((preset: ModelPreset) => Promise<void>) | undefined): void {
+  loginRefresher = fn;
+}
+
+/**
+ * Renew a signed-in preset's token when it is due. A preset on an API key — or a process with
+ * no refresher installed, such as a test — passes straight through.
+ */
+export async function refreshLoginCredential(preset: ModelPreset): Promise<void> {
+  if (!preset.login || !loginRefresher) return;
+  try {
+    await loginRefresher(preset);
+  } catch (error) {
+    // The refresher's sentence names what to do; the provider's own 401 would not.
+    throw new LlmError(error instanceof Error ? error.message : String(error), 401);
+  }
+}
+
 /** True for a loopback endpoint, where running without a key is legitimate (Ollama, LM Studio). */
 function isLocalEndpoint(baseUrl: string | undefined): boolean {
   if (!baseUrl) return true;

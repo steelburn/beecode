@@ -152,3 +152,32 @@ test('every missing piece is named before a model can be saved', () => {
   );
   assert.equal(manualModelProblem({ provider: 'anthropic', baseUrl: '', model: 'm', apiKey: 'k' }), undefined);
 });
+
+test('a model on a sign-in needs no key, and the preset names the sign-in', () => {
+  // Signing in replaces the key: there is nothing to paste, and a key typed before signing in
+  // is not kept beside it — the token lives in the service.
+  assert.equal(
+    manualModelProblem({ provider: 'anthropic', baseUrl: '', model: 'claude-opus-4-1', apiKey: '', login: 'anthropic' }),
+    undefined,
+  );
+  const preset = manualModelPreset({
+    provider: 'anthropic',
+    baseUrl: '',
+    model: ' claude-opus-4-1 ',
+    apiKey: '  sk-ant-typed-then-signed-in  ',
+    login: 'anthropic',
+  });
+  assert.equal(preset.login, 'anthropic');
+  assert.equal(preset.apiKey, undefined);
+  assert.equal(preset.model, 'claude-opus-4-1');
+});
+
+test('a model without a sign-in still asks for a key and stores no sign-in', () => {
+  assert.match(
+    manualModelProblem({ provider: 'openai', baseUrl: '', model: 'gpt-4o', apiKey: '' }) ?? '',
+    /key/i,
+  );
+  const preset = manualModelPreset({ provider: 'openai', baseUrl: '', model: 'gpt-4o', apiKey: ' sk-live ' });
+  assert.equal(preset.login, undefined);
+  assert.equal(preset.apiKey, 'sk-live');
+});

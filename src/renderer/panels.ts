@@ -13,6 +13,10 @@ import type {
   GalleryKind,
   GalleryListResult,
   LlmPortalStatus,
+  LoginPollResult,
+  LoginPrompt,
+  LoginProviderId,
+  LoginProviderInfo,
   McpServerConfig,
   McpServerStatus,
   MemoryListing,
@@ -43,6 +47,8 @@ import type { DirectoryPickerOptions, InstalledApp } from '../shared/bridge';
 import { clear, h } from './dom';
 import { renderWalletCard } from './walletPanel';
 import { workspaceGuideList } from './workspaceGuide';
+import { providerSignInRow } from './providerSignIn';
+import { modelPicker } from './modelField';
 
 export interface PanelCallbacks {
   savePolicy(next: PolicyDocument): Promise<void>;
@@ -65,8 +71,18 @@ export interface PanelCallbacks {
     provider?: string;
     baseUrl?: string;
     apiKeyEnv?: string;
+    login?: string;
     apiKey?: string;
   }): Promise<{ models: string[]; warning?: string }>;
+  /** Provider sign-in: subscriptions instead of API keys (see service/providerLogin.ts). */
+  loginList?(): Promise<LoginProviderInfo[]>;
+  loginStart?(provider: LoginProviderId): Promise<LoginPrompt>;
+  loginPoll?(flowId: string): Promise<LoginPollResult>;
+  loginComplete?(flowId: string, code: string): Promise<LoginPollResult>;
+  loginSignOut?(provider: LoginProviderId): Promise<void>;
+  loginCancel?(flowId: string): Promise<void>;
+  /** Open a sign-in page in the user's own browser. */
+  openExternal?(url: string): void;
   pickDirectory?(options?: DirectoryPickerOptions): Promise<string | undefined>;
   /**
    * The workspaces a scheduled run can start in: the open root first, then the recent ones.
@@ -2109,92 +2125,6 @@ function renderAgentsCard(
 
 const PROVIDER_IDS: ProviderId[] = ['openai', 'anthropic', 'azure-openai', 'ollama', 'openai-compatible'];
 
-/** Model ids last reported per preset id, kept across repaints so a save does not empty the picker. */
-const modelLists = new Map<string, string[]>();
-
-/**
- * Model field for one preset: a text input backed by a <datalist> of the models the endpoint
- * reports, plus a Refresh button. The list is re-read whenever the Base URL or a key changes,
- * and a model the endpoint does not advertise can still be typed (self-hosted names, aliases).
- */
-function modelPicker(options: {
-  preset: { id: string; provider: string; model: string; baseUrl?: string; apiKeyEnv?: string; hasKey?: boolean };
-  draftKey(): string | undefined;
-  listModels?: PanelCallbacks['listModels'];
-  setNote(text: string): void;
-}): { el: HTMLElement; schedule(): void } {
-  const { preset, setNote } = options;
-  const listId = 'model-list-' + preset.id;
-  const list = h('datalist', { id: listId });
-  const input = h('input', {
-    class: 'settings-input',
-    type: 'text',
-    autocomplete: 'off',
-    placeholder: 'model id',
-    on: {
-      input: (event: Event) => {
-        preset.model = (event.target as HTMLInputElement).value.trim();
-        setNote('unsaved changes');
-      },
-    },
-  }) as HTMLInputElement;
-  input.value = preset.model;
-  // `list` is a readonly element property, so bind the datalist by attribute.
-  input.setAttribute('list', listId);
-  const status = h('span', { class: 'sub' });
-  let generation = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-
-  const fill = (models: string[]): void => {
-    clear(list);
-    for (const model of models) list.append(h('option', { value: model }));
-  };
-  fill(modelLists.get(preset.id) ?? []);
-
-  const load = async (): Promise<void> => {
-    if (!options.listModels) return;
-    const mine = (generation += 1);
-    status.textContent = 'loading models...';
-    try {
-      const result = await options.listModels({
-        presetId: preset.id,
-        provider: preset.provider,
-        baseUrl: preset.baseUrl,
-        apiKeyEnv: preset.apiKeyEnv,
-        apiKey: options.draftKey(),
-      });
-      if (mine !== generation) return; // a newer probe already started
-      modelLists.set(preset.id, result.models);
-      fill(result.models);
-      status.textContent = result.warning ?? result.models.length + ' models';
-    } catch (error) {
-      if (mine === generation) status.textContent = (error as Error).message;
-    }
-  };
-
-  /** Debounced re-probe: typing a base URL or a key fires one request, not one per keystroke. */
-  const schedule = (): void => {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(() => void load(), 700);
-  };
-
-  // A key that already resolves (stored, or from the env var) is worth probing straight away;
-  // without one the endpoint would only answer 401.
-  if (preset.hasKey) void load();
-
-  return {
-    el: h(
-      'div',
-      { class: 'settings-row' },
-      input,
-      list,
-      h('button', { class: 'btn small', type: 'button', text: 'Refresh', on: { click: () => void load() } }),
-      status,
-    ),
-    schedule,
-  };
-}
-
 function settingsInput(
   value: string,
   onChange: (next: string) => void,
@@ -2341,6 +2271,11 @@ const CONFIG_TAB_HEAD: Record<ConfigTab, { title: string; sub: string }> = {
     sub: 'How the loop behaves and who it may delegate to: the step cap, subagents, and the external CLI agents it can call.',
   },
 };
+
+/** The sentence out of a thrown value, for a status line that has no room for a stack. */
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 /**
  * Every config.json field the Permissions section does not own, editable here.
@@ -2763,10 +2698,16 @@ export function renderSettings(
           option.selected = id === preset.provider;
           provider.append(option);
         }
+        // The sign-in row reads the token store; until it reports a token there is nothing to
+        // probe with, so the picker asks it before spending a request.
+        let signedIn = false;
         const picker = modelPicker({
+          cacheKey: preset.id,
+          presetId: preset.id,
           preset,
           draftKey: () => keys[preset.id],
           listModels: cb.listModels,
+          canProbe: () => signedIn,
           setNote,
         });
         provider.addEventListener('change', () => {
@@ -2832,6 +2773,21 @@ export function renderSettings(
                   picker.schedule();
                 }, 'optional, e.g. OPENAI_API_KEY'),
               ),
+              providerSignInRow(preset, {
+                field: settingsField,
+                callbacks: cb,
+                setNote,
+                onState: (value) => {
+                  if (value === signedIn) return;
+                  signedIn = value;
+                  if (value) picker.schedule();
+                },
+                touched: (repaint) => {
+                  setNote('unsaved changes');
+                  picker.schedule();
+                  if (repaint) paint();
+                },
+              }),
               settingsField(
                 'API key',
                 h('input', {

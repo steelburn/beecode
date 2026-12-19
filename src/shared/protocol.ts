@@ -389,6 +389,50 @@ export interface AuditEntry {
 
 export type ProviderId = 'openai' | 'anthropic' | 'azure-openai' | 'ollama' | 'openai-compatible';
 
+/**
+ * Third-party sign-ins a preset may use instead of an API key. Each one is an OAuth flow the
+ * user finishes in their own browser; what comes back is a token the service keeps.
+ */
+export const LOGIN_PROVIDER_IDS = ['anthropic', 'openrouter', 'github-copilot'] as const;
+export type LoginProviderId = (typeof LOGIN_PROVIDER_IDS)[number];
+
+/** One sign-in as the Settings page lists it. */
+export interface LoginProviderInfo {
+  id: LoginProviderId;
+  label: string;
+  /** The provider a preset needs in order to use this sign-in. */
+  provider: ProviderId;
+  /** One line on what signing in gets the user. */
+  hint: string;
+  signedIn: boolean;
+  /** Account the sign-in ran as, when the provider tells us (an email or a GitHub login). */
+  account?: string;
+  /** Epoch ms the access token stops working; absent when it does not expire. */
+  expiresAt?: number;
+  /** Endpoint and model a preset using this sign-in should start from. */
+  defaults: { baseUrl?: string; model: string };
+}
+
+/** What the user has to do to finish a sign-in: open a page, and maybe type a code. */
+export interface LoginPrompt {
+  flowId: string;
+  provider: LoginProviderId;
+  /** The page where the sign-in happens. */
+  url: string;
+  /** Device flow: the short code to type on that page. */
+  userCode?: string;
+  /** PKCE flow: the page ends on a callback whose code has to be pasted back. */
+  needsCode?: boolean;
+}
+
+/** Progress of a sign-in. `pending` means the browser step is still open. */
+export interface LoginPollResult {
+  status: 'pending' | 'done' | 'failed';
+  error?: string;
+  provider?: LoginProviderId;
+  account?: string;
+}
+
 export interface ModelPreset {
   id: string;
   label: string;
@@ -404,6 +448,12 @@ export interface ModelPreset {
   apiKey?: string;
   /** Read-only, computed by the service: a key is stored or resolvable for this preset. */
   hasKey?: boolean;
+  /**
+   * Sign-in that supplies this preset's credential instead of an API key. The token lives in
+   * the service (`llm-logins.json`), so — like `apiKeyEnv` — only the name of the sign-in is
+   * ever part of the config.
+   */
+  login?: LoginProviderId;
 
   contextWindow?: number;
   supportsVision?: boolean;
@@ -1654,6 +1704,22 @@ export interface RpcRequests {
     params: { email?: string; origin?: string; password?: string };
     result: LlmPortalStatus;
   };
+  /**
+   * The provider sign-ins beeCode knows, with who is signed in to each. Read-only and
+   * token-free — a token never leaves the service.
+   */
+  'login.list': { params: Record<string, never>; result: LoginProviderInfo[] };
+  /** Open a sign-in: the browser page to visit, and the code to type when there is one. */
+  'login.start': { params: { provider: LoginProviderId }; result: LoginPrompt };
+  'login.poll': { params: { flowId: string }; result: LoginPollResult };
+  /**
+   * Finish a PKCE sign-in with the code the provider's callback redirected to. `code` is the
+   * whole callback URL or just the code, as the user copied it out of the address bar.
+   */
+  'login.complete': { params: { flowId: string; code: string }; result: LoginPollResult };
+  'login.cancel': { params: { flowId: string }; result: { cancelled: boolean } };
+  /** Forget a stored token. The next request that needs it fails like an unset API key. */
+  'login.signOut': { params: { provider: LoginProviderId }; result: { signedIn: boolean } };
   'config.get': { params: Record<string, never>; result: BeeCodeConfig };
   'config.set': { params: { config: BeeCodeConfig }; result: BeeCodeConfig };
   'audit.list': { params: { limit?: number }; result: AuditEntry[] };

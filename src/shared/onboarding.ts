@@ -7,7 +7,7 @@
  * The sequence lives here as plain data so the renderer can paint it and the main process can
  * persist "this already happened" without either one owning the other's copy.
  */
-import type { AgentMode, ModelPreset, ProviderId } from './protocol';
+import type { AgentMode, LoginProviderId, ModelPreset, ProviderId } from './protocol';
 
 export type OnboardingStepId = 'welcome' | 'workspace' | 'model' | 'permissions' | 'appearance' | 'ready';
 
@@ -137,6 +137,8 @@ export interface ManualModelInput {
   baseUrl: string;
   model: string;
   apiKey: string;
+  /** The provider sign-in this model runs on instead of a key (see service/providerLogin.ts). */
+  login?: LoginProviderId;
 }
 
 /**
@@ -155,7 +157,9 @@ export function manualModelProblem(input: ManualModelInput): string | undefined 
   if (!kind) return 'Pick the provider this model belongs to.';
   if (kind.needsBaseUrl && !input.baseUrl.trim()) return 'Enter the endpoint this provider answers on.';
   if (!input.model.trim()) return 'Enter the model id — the name the provider expects.';
-  if (!input.apiKey.trim() && !isLocalEndpoint(input.baseUrl)) return 'Paste the key this endpoint wants.';
+  if (!input.login && !input.apiKey.trim() && !isLocalEndpoint(input.baseUrl)) {
+    return 'Paste the key this endpoint wants.';
+  }
   return undefined;
 }
 
@@ -174,8 +178,11 @@ export function manualModelPreset(input: ManualModelInput): ModelPreset {
   };
   const baseUrl = input.baseUrl.trim().replace(/\/+$/, '');
   if (baseUrl) preset.baseUrl = baseUrl;
+  // A sign-in replaces the key rather than sitting next to it: the token lives in the service,
+  // and a key saved beside it would win or lose depending on which resolver ran first.
   const apiKey = input.apiKey.trim();
-  if (apiKey) preset.apiKey = apiKey;
+  if (input.login) preset.login = input.login;
+  else if (apiKey) preset.apiKey = apiKey;
   return preset;
 }
 

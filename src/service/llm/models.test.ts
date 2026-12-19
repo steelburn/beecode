@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { AddressInfo } from 'node:net';
 import test from 'node:test';
 import { listModels } from './models';
+import { setLoginRefresher, setSecretResolver } from './types';
 
 interface Probe {
   server: Server;
@@ -64,6 +65,31 @@ test('models.list: ollama falls back to the native tag list', async () => {
     assert.deepEqual(result.models, ['llama3', 'qwen3']);
     assert.equal(result.warning, undefined);
   } finally {
+    await close(target);
+  }
+});
+
+test('models.list: a signed-in preset probes with its token, renewed before it is read', async () => {
+  const target = await probe({ '/v1/models': { body: { data: [{ id: 'claude-sonnet-4-5' }] } } });
+  let renewed = 0;
+  setLoginRefresher(async () => {
+    renewed += 1;
+  });
+  setSecretResolver((preset) => (preset.login ? 'gho_test-token' : undefined));
+  try {
+    const result = await listModels({
+      provider: 'openai-compatible',
+      baseUrl: target.url,
+      login: 'github-copilot',
+    });
+    assert.deepEqual(result.models, ['claude-sonnet-4-5'], 'a sign-in needs no key to list models');
+    assert.equal(renewed, 1, 'the token is refreshed before the request reads it');
+    const seen = (target.server as Server & { seen?: IncomingMessage[] }).seen;
+    assert.equal(seen?.[0]?.headers.authorization, 'Bearer gho_test-token');
+    assert.equal(seen?.[0]?.headers['copilot-integration-id'], 'vscode-chat');
+  } finally {
+    setSecretResolver(undefined);
+    setLoginRefresher(undefined);
     await close(target);
   }
 });

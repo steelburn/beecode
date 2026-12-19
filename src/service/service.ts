@@ -45,12 +45,14 @@ import { assertSourceUrl, deriveSourceLabel, mirrorCacheKey, mirrorKnowledgeSour
 import type { MirrorAuth } from './knowledgeMirror';
 import { resolveRemoteAuth } from './remoteAuth';
 import { WalletStore } from './wallet';
+import { asLoginProvider, ProviderLogin } from './providerLogin';
 import { MicrosoftSignIn, type FetchLike } from './microsoftSignIn';
 import { BUILTIN_PLUGINS } from '../plugins/builtin';
 import { PluginHost } from '../plugins/host';
 import type { PluginDesktopBridge, PluginLlmBridge } from '../plugins/types';
 import { AuditLog } from './audit';
 import { streamChat } from './llm/client';
+import { setLoginRefresher, setSecretResolver } from './llm/types';
 import type { LlmMessage } from './llm/types';
 import { findExecutable } from './executables';
 import { SchedulerRunner } from './scheduler/runner';
@@ -206,8 +208,25 @@ export class BeeCodeService {
    */
   private readonly microsoftSignIn: MicrosoftSignIn;
 
+  /**
+   * Provider sign-in: the credentials a preset with `login` runs on. Like the Microsoft flow it
+   * owns pending sign-ins, so it outlives the request that started one.
+   */
+  private readonly providerLogin: ProviderLogin;
+
   private constructor(private readonly options: ServiceOptions) {
     this.microsoftSignIn = new MicrosoftSignIn({ fetch: options.fetch });
+    this.providerLogin = new ProviderLogin({ fetch: options.fetch });
+    // A sign-in token is consulted before secrets.json: a preset that names a sign-in has no key
+    // of its own, and one that was signed in after typing a key means the newer choice.
+    setSecretResolver((preset) => {
+      const token = preset.login ? this.providerLogin.token(preset.login) : undefined;
+      return token ?? this.secrets.get(preset.id);
+    });
+    // ...and renewed by the chat client before a request reads it, since the token expires.
+    setLoginRefresher(async (preset) => {
+      if (preset.login) await this.providerLogin.ensureFresh(preset.login);
+    });
   }
 
   static async create(options: ServiceOptions): Promise<BeeCodeService> {
@@ -1502,6 +1521,7 @@ export class BeeCodeService {
           provider: typeof args.provider === 'string' ? args.provider : undefined,
           baseUrl: typeof args.baseUrl === 'string' ? args.baseUrl : undefined,
           apiKeyEnv: typeof args.apiKeyEnv === 'string' ? args.apiKeyEnv : undefined,
+          login: typeof args.login === 'string' ? args.login : undefined,
           apiKey: typeof args.apiKey === 'string' ? args.apiKey : undefined,
         });
 
@@ -1541,6 +1561,30 @@ export class BeeCodeService {
           password: typeof args.password === 'string' ? args.password : undefined,
         });
       }
+
+      /* ----- provider sign-in: a subscription instead of an API key ----- */
+
+      case 'login.list':
+        return this.providerLogin.list();
+
+      case 'login.start':
+        return await this.providerLogin.start(asLoginProvider(this.requireString(args, 'provider')));
+
+      case 'login.poll':
+        return await this.providerLogin.poll(this.requireString(args, 'flowId'));
+
+      case 'login.complete':
+        return await this.providerLogin.complete(
+          this.requireString(args, 'flowId'),
+          typeof args.code === 'string' ? args.code : '',
+        );
+
+      case 'login.cancel':
+        return { cancelled: this.providerLogin.cancel(this.requireString(args, 'flowId')) };
+
+      case 'login.signOut':
+        this.providerLogin.signOut(asLoginProvider(this.requireString(args, 'provider')));
+        return { signedIn: false };
 
       case 'config.set': {
         const next = args.config as BeeCodeConfig;
@@ -1823,6 +1867,8 @@ export class BeeCodeService {
           provider: preset.provider,
           baseUrl: preset.baseUrl,
           apiKeyEnv: preset.apiKeyEnv,
+          // A signed-in preset lists its models with the subscription token, not a key.
+          login: preset.login,
         });
         const models = [...new Set(listed.models.map((model) => model.trim()).filter(Boolean))];
         return {

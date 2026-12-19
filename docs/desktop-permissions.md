@@ -238,6 +238,13 @@ only as safe as the account and the machine.
 The store is pruned when a preset is removed, but nothing expires a key: **if a key is ever
 pasted into the wrong field or shared, rotating it is the only revocation.**
 
+A model that runs on a provider **sign-in** rather than a key (Settings → Models, or
+`login.*` in `docs/service-protocol.md`) has a second credential file beside it:
+`~/.beecode/llm-logins.json`, the same `0600` mode and the same rule -- held by the
+service, never reported to the renderer, never copied into `config.json`. A preset only
+names which sign-in it uses (`login`). Those tokens are issued by the provider, so signing
+out is what revokes them there, and deleting the file signs every provider out at once.
+
 ## Words for everyone else
 
 The policy document is written for people who know what `deniedExe` or `workspaceOnly` means;

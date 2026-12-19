@@ -146,6 +146,14 @@ export const RENDERER_METHODS: RpcMethod[] = [
   'config.set',
   'models.list',
   'models.catalog',
+  // Provider sign-in: the renderer starts a flow, shows the page and the code, and polls it —
+  // what comes back is a credential and it stays in the service (service/providerLogin.ts).
+  'login.list',
+  'login.start',
+  'login.poll',
+  'login.complete',
+  'login.cancel',
+  'login.signOut',
   // The LLM access portal: read the key, endpoint and model list from a remote sign-in.
   'portal.status',
   'portal.sync',

@@ -10,6 +10,34 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **Sign in to a provider instead of pasting an API key.** Settings → Models and the setup
+  wizard now offer a **Sign in** option beside the key field for Claude (Pro or Max),
+  OpenRouter and GitHub Copilot. `src/service/providerLogin.ts` runs the two OAuth shapes
+  those services use — an RFC 8628 device code typed on github.com/login/device for Copilot,
+  and PKCE with a pasted callback for Claude and OpenRouter — and keeps what comes back in
+  `llm-logins.json` (`0600`), so a secret still never reaches `config.json` or the renderer:
+  a preset carries only the *name* of a sign-in (`ModelPreset.login`). A token is renewed
+  before a request reads it — Claude's OAuth refresh token, and for Copilot a new short-lived
+  session token minted from the stored GitHub token, since that is the only one the Copilot
+  endpoint accepts. Requests built on a subscription token send the headers those endpoints
+  expect (Anthropic's `anthropic-beta: oauth-2025-04-20` and the Claude Code preamble as the
+  first system line; Copilot's `Copilot-Integration-Id`), and the Settings model probe sends
+  them too, so testing a model tests the credential the chat will use. New RPCs `login.list`,
+  `login.start`, `login.poll`, `login.complete`, `login.cancel` and `login.signOut`; the flows
+  are covered by `src/service/providerLogin.test.ts`. Each flow uses the client id its
+  provider publishes for its own CLI and behaves the way that client behaves — what a
+  subscription allows is between the user and the provider.
+- **The model field is a text box *and* a dropdown of what the provider reports.** A new
+  shared renderer module (`src/renderer/modelField.ts`) keeps the typed input — an alias or a
+  self-hosted name the endpoint does not list can still be written by hand — and adds a
+  `<select>` beside it (`Pick a listed model (N)` / `No models listed`, disabled while empty).
+  Picking an option writes the id *into* the input instead of replacing it, so the two never
+  disagree. It lives in Settings → Models and on the setup wizard's model page alike, and the
+  probe now also runs **after a sign-in completes**: previously it needed a key, so a
+  signed-in preset listed nothing. Signing out stops it again, and `models.list` refreshes the
+  login credential before building headers, so a stale Copilot session token is re-minted
+  before the probe reads it. The wizard's list is per-session on purpose — there is no preset
+  id to cache it under yet.
 - **Independent read-only tool calls of one turn run at the same time.** `AgentLoop` now
   splits an assistant message's calls into ordered batches: consecutive read-only calls that
   cannot prompt (`mutating: false`, no `preview`, not `ask_user`, not a `browser_`/`desktop_`

@@ -28,6 +28,7 @@ import { manualModelPreset, manualModelProblem, modelReady } from '../shared/onb
 import type {
   AgentInfo,
   ApprovalRequest,
+  LoginProviderId,
   ArchivedGoal,
   AuditEntry,
   BeeCodeConfig,
@@ -3071,6 +3072,33 @@ function paintHelpToggle(): void {
   els.openHelp.setAttribute('aria-pressed', String(helpShown));
 }
 
+/**
+ * The provider sign-in callbacks, shared by Settings → Models and the setup wizard's model page.
+ *
+ * The service owns the flow and the token; the renderer starts it, opens the page it hands back
+ * and reports what the browser step produced. Both surfaces call these, so a sign-in started in
+ * the wizard is the same token Settings reads back.
+ */
+function loginCallbacks() {
+  return {
+    /**
+     * Settings → provider sign-in. The service owns the flow and the token; the renderer only
+     * opens the page the service hands back and reports what the browser step produced.
+     */
+    loginList: () => api.invoke('login.list', {}),
+    loginStart: (provider: LoginProviderId) => api.invoke('login.start', { provider }),
+    loginPoll: (flowId: string) => api.invoke('login.poll', { flowId }),
+    loginComplete: (flowId: string, code: string) => api.invoke('login.complete', { flowId, code }),
+    loginCancel: async (flowId: string) => {
+      await api.invoke('login.cancel', { flowId });
+    },
+    loginSignOut: async (provider: LoginProviderId) => {
+      await api.invoke('login.signOut', { provider });
+    },
+    openExternal: (url: string) => void api.openExternal(url),
+  };
+}
+
 function renderPanels(): void {
   const callbacks = {
     savePolicy,
@@ -3080,8 +3108,10 @@ function renderPanels(): void {
       provider?: string;
       baseUrl?: string;
       apiKeyEnv?: string;
+      login?: string;
       apiKey?: string;
     }) => api.invoke('models.list', input),
+    ...loginCallbacks(),
     /**
      * Settings → LLM portal: the service does the sign-in, the renderer only ships the
      * credentials and re-reads the config so the folded preset lands in the picker at once.
@@ -3660,6 +3690,8 @@ let setupOffered = false;
  */
 function openSetupWizard(): { close(): void } {
   return openOnboardingWizard({
+    ...loginCallbacks(),
+    listModels: (input) => api.invoke('models.list', input),
     facts: () => ({
       workspaceRoot: state.workspace?.root ?? '',
       modelReady: modelReady(state.config?.models ?? [], state.config?.defaultModelId),
