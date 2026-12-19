@@ -824,6 +824,16 @@ function renderAddApp(
   const chosen = h('p', { class: 'sub', text: 'Nothing chosen yet.' });
   const note = h('p', { class: 'sub', text: '' });
 
+  /** Directory part of an absolute path the picker handed over, '' for a bare name. */
+  const folderOf = (filePath: string): string => {
+    const cut = Math.max(filePath.lastIndexOf('\\'), filePath.lastIndexOf('/'));
+    if (cut <= 0) return '';
+    const dir = filePath.slice(0, cut);
+    return /^[a-zA-Z]:$/.test(dir) ? `${dir}\\` : dir;
+  };
+  /** Where the picker found the chosen program, so the rule can carry that folder. */
+  let pickedPath = '';
+
   /**
    * One place where a chosen program is written down: the picker, the browse dialog and
    * the advanced fields all end up here, so the "Add this app" button only has one shape
@@ -834,6 +844,7 @@ function renderAddApp(
     const exeName = file.trim().toLowerCase();
     if (!exeName) return;
     exe.value = exeName;
+    pickedPath = /[\\/]/.test(filePath) ? filePath : '';
     if (!name.value.trim() && displayName.trim()) name.value = displayName.trim();
     if (!id.value.trim()) id.value = exeName.replace(/\.exe$/, '').replace(/[^a-z0-9]+/g, '-');
     chosen.textContent = `${displayName.trim() || exeName} — ${exeName}`;
@@ -905,6 +916,13 @@ function renderAddApp(
           note.textContent = 'Choose an app first — from the list, or with Browse.';
           return;
         }
+        // The picker knew where the program lives and nothing else will: a deep install
+        // (Office under `Microsoft Office\root\Office16`) is on no PATH. Only a rule with
+        // one executable carries the folder — a second name typed by hand may live elsewhere.
+        const exeFolder =
+          exes.length === 1 && pickedPath.replace(/^.*[\\/]/, '').toLowerCase() === exes[0]
+            ? folderOf(pickedPath)
+            : '';
         let added = false;
         update((draft) => {
           const existing = draft.allowedApps.find((rule) =>
@@ -918,6 +936,7 @@ function renderAddApp(
             id: appId,
             name: name.value.trim() || appId,
             exe: exes,
+            ...(exeFolder ? { allowedPaths: [exeFolder] } : {}),
             // A new app starts read-only: it can be opened, looked at and screenshotted.
             actions: ['launch', 'focus', 'read', 'screenshot'],
           });

@@ -150,7 +150,11 @@ export class DesktopController {
     const exePath = this.resolveExecutable(rule.exe, rule.allowedPaths);
     if (!exePath) {
       this.record('launch', 'failed', { app: rule.id, detail: 'executable not found' });
-      throw new DesktopError(`could not find any of ${rule.exe.join(', ')} to launch "${rule.id}"`);
+      throw new DesktopError(
+        `could not find any of ${rule.exe.join(', ')} to launch "${rule.id}" — not on PATH and ` +
+          'not in the install folders (on Windows the registry "App Paths" entries are tried ' +
+          "too); add the folder that holds the program to the rule's allowed paths",
+      );
     }
     const decision = this.policy.evaluateLaunch(rule, exePath);
     if (!decision.allowed) {

@@ -7,6 +7,7 @@ import {
   findExecutable,
   hasExecutable,
   osInstallDirs,
+  parseAppPaths,
   resetExecutableCache,
   searchDirs,
   spawnSpec,
@@ -125,4 +126,37 @@ test('splitRegistryPath reads the persisted user PATH and expands %VARS%', () =>
   // Nothing to read is an empty list, never a throw.
   assert.deepEqual(splitRegistryPath(''), []);
   assert.deepEqual(splitRegistryPath('    Other    REG_SZ    x'), []);
+});
+
+test('parseAppPaths reads every App Paths key, whatever the default value is called', () => {
+  // Windows localizes the default value's name — `(Default)`, `(Standaard)` — so the parser
+  // must key on the parentheses rather than on the English word.
+  const output = [
+    'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\POWERPNT.EXE',
+    '    (Standaard)    REG_SZ    C:\\Program Files\\Microsoft Office\\root\\Office16\\POWERPNT.EXE',
+    '',
+    'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe',
+    '    (Default)    REG_SZ    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"',
+    '    Path    REG_SZ    C:\\Program Files\\Google\\Chrome\\Application',
+    '',
+  ].join('\r\n');
+  assert.deepEqual(parseAppPaths(output), [
+    ['powerpnt.exe', 'C:\\Program Files\\Microsoft Office\\root\\Office16\\POWERPNT.EXE'],
+    ['chrome.exe', 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'],
+  ]);
+});
+
+test('parseAppPaths falls back to the Path value when a key has no default value', () => {
+  const output = [
+    'HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\bee-tool.exe',
+    '    Path    REG_SZ    D:\\Tools\\bee',
+  ].join('\r\n');
+  assert.deepEqual(parseAppPaths(output), [['bee-tool.exe', 'D:\\Tools\\bee\\bee-tool.exe']]);
+});
+
+test('a rule that only names an exe resolves through the App Paths registration', () => {
+  if (process.platform !== 'win32') return;
+  const file = stub(join(tempDir(), 'Office16'), 'beecode-office-probe.exe');
+  const appPaths = new Map([['beecode-office-probe.exe', file]]);
+  assert.equal(findExecutable('beecode-office-probe', { appPaths })?.toLowerCase(), file.toLowerCase());
 });

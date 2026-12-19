@@ -22,12 +22,15 @@ const WIN_EXE_EXT_DEFAULT = ['.exe', '.cmd', '.bat', '.com'];
 let cachedSearchDirs: string[] | undefined;
 let cachedPathKey: string | undefined;
 let cachedPersistedPath: string[] | undefined;
+/** Programs Windows starts by bare file name, see `registeredAppPaths`. */
+let cachedAppPaths: Map<string, string> | undefined;
 
 /** Drop the memoized directory lists. Tests and long-lived processes call this. */
 export function resetExecutableCache(): void {
   cachedSearchDirs = undefined;
   cachedPathKey = undefined;
   cachedPersistedPath = undefined;
+  cachedAppPaths = undefined;
 }
 
 function unique(dirs: readonly string[]): string[] {
@@ -103,11 +106,7 @@ export function splitRegistryPath(output: string): string[] {
   if (!line) return [];
   const value = line.replace(/^.*?REG_(?:EXPAND_)?SZ\s+/i, '').trim();
   if (!value) return [];
-  const expanded = value.replace(/%([^%]+)%/g, (match, name: string) => {
-    const fromEnv = process.env[name] ?? process.env[name.toUpperCase()];
-    return fromEnv ?? match;
-  });
-  return expanded
+  return expandEnvVars(value)
     .split(delimiter)
     .map((dir) => dir.trim())
     .filter(Boolean);
@@ -117,6 +116,95 @@ export function splitRegistryPath(output: string): string[] {
 export function pathDirs(): string[] {
   const raw = process.env.PATH ?? process.env.Path ?? '';
   return unique(raw.split(delimiter));
+}
+
+/** The hives that hold `App Paths`, most specific first. */
+const APP_PATH_HIVES = [
+  'HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths',
+  'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths',
+  'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\App Paths',
+];
+
+/**
+ * Programs Windows itself can start by file name.
+ *
+ * `App Paths` is the registry's answer to "where is `powerpnt.exe`": an installer
+ * registers the full path there precisely because the program lives where no `PATH`
+ * mentions — Office sits in `%ProgramFiles%\Microsoft Office\root\Office16`, and a
+ * rule that only names the executable would otherwise never launch. One `reg query` per
+ * hive, memoized for the process, is what lets every bare name be found.
+ */
+export function registeredAppPaths(): Map<string, string> {
+  if (cachedAppPaths) return cachedAppPaths;
+  const registered = new Map<string, string>();
+  cachedAppPaths = registered;
+  if (process.platform !== 'win32') return registered;
+  for (const hive of APP_PATH_HIVES) {
+    for (const [exe, file] of parseAppPaths(regQueryKey(hive))) {
+      if (!registered.has(exe)) registered.set(exe, file);
+    }
+  }
+  return registered;
+}
+
+function regQueryKey(key: string): string {
+  try {
+    const result = spawnSync('reg', ['query', key, '/s'], {
+      encoding: 'utf8',
+      timeout: 5000,
+      windowsHide: true,
+    });
+    if (result.status !== 0 || !result.stdout) return '';
+    return result.stdout;
+  } catch {
+    // A policy-locked hive must not break a lookup.
+    return '';
+  }
+}
+
+/**
+ * `App Paths` entries out of `reg query <hive> /s` output, `%VARS%` expanded.
+ *
+ * Every block header names the executable (`…\App Paths\POWERPNT.EXE`) and its default
+ * value holds the full path. Windows localizes the default value's *name* — `(Default)`
+ * here, `(Standaard)` there — but never wraps it in anything else, so the parser keys on
+ * the parentheses instead of the English word.
+ */
+export function parseAppPaths(output: string): Array<[string, string]> {
+  const entries: Array<[string, string]> = [];
+  let exe = '';
+  let file = '';
+  let dir = '';
+  const flush = (): void => {
+    const resolved = file || (dir && exe ? join(dir, exe) : '');
+    if (exe && resolved) entries.push([exe.toLowerCase(), resolved]);
+    file = '';
+    dir = '';
+  };
+  for (const line of output.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    if (!/^\s/.test(line)) {
+      // A key header: the executable it registers is the last path segment.
+      flush();
+      exe = (line.split('\\').pop() ?? '').trim();
+      continue;
+    }
+    const value = line
+      .replace(/^.*?\bREG_(?:EXPAND_)?SZ\s+/i, '')
+      .trim()
+      .replace(/^"(.*)"$/, '$1');
+    if (/^\s+\([^)]*\)\s+REG_(?:EXPAND_)?SZ\b/i.test(line)) file = expandEnvVars(value);
+    else if (/^\s+Path\s+REG_(?:EXPAND_)?SZ\b/i.test(line)) dir = expandEnvVars(value);
+  }
+  flush();
+  return entries;
+}
+
+function expandEnvVars(value: string): string {
+  return value.replace(/%([^%]+)%/g, (match, name: string) => {
+    const fromEnv = process.env[name] ?? process.env[name.toUpperCase()];
+    return fromEnv ?? match;
+  });
 }
 
 /**
@@ -161,6 +249,16 @@ export function osInstallDirs(): string[] {
       join(home, 'AppData', 'Local', 'Microsoft', 'WinGet', 'Links'),
       join(home, 'AppData', 'Local', 'Microsoft', 'WindowsApps'),
     );
+
+    // Office installs itself deep (`Microsoft Office\root\Office16`) and puts nothing on
+    // PATH, so the versioned folder is discovered the way Python's folders are.
+    for (const base of [programFiles, programFilesX86]) {
+      for (const entry of safeReaddir(join(base, 'Microsoft Office', 'root'))) {
+        dirs.push(join(base, 'Microsoft Office', 'root', entry));
+      }
+      dirs.push(join(base, 'Microsoft Office', 'Office16'));
+      dirs.push(join(base, 'Microsoft Office', 'Office15'));
+    }
 
     // Installers name their versioned folders themselves (`Python312`, `Python311`, …), so
     // the folders are discovered rather than guessed.
@@ -263,6 +361,8 @@ function isExecutableFile(file: string): boolean {
 export interface FindExecutableOptions {
   /** Directories to search before `PATH` (a bundled runtime, a project `node_modules/.bin`). */
   extraDirs?: readonly string[];
+  /** Registry `App Paths` map; defaults to the machine's. Tests inject their own. */
+  appPaths?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -291,6 +391,14 @@ export function findExecutable(name: string, options: FindExecutableOptions = {}
       const file = join(dir, candidate);
       if (isExecutableFile(file)) return file;
     }
+  }
+
+  // Neither PATH nor the install roots: Windows itself may still know the name. Office
+  // registers `powerpnt.exe` in `App Paths` because nothing else would find it.
+  const registered = options.appPaths ?? registeredAppPaths();
+  for (const candidate of names) {
+    const hit = registered.get(candidate.toLowerCase());
+    if (hit && isExecutableFile(hit)) return hit;
   }
   return undefined;
 }

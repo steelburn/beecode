@@ -108,6 +108,14 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **An allowed app that installs off `PATH` is found again.** Picking PowerPoint in the
+  permission editor stored only `powerpnt.exe`, and `desktop_launch` answered "could not find
+  any of powerpnt.exe" — Office lives five levels down in `Microsoft Office\root\Office16` and
+  appears on no `PATH` and in none of the install roots. The resolver now consults the
+  registry's `App Paths` registration, which is where Windows itself looks a bare executable
+  name up, and the click-to-run Office folders; a rule added through the picker also records
+  the folder the program was found in as its allowed path, so the launcher starts from that
+  folder first and the error says where it looked.
 - **A flowchart’s dotted link keeps its label when it is written without spaces.** The model
   writes `C -.optional.-> P[...]` as readily as `C -. optional .-> P[...]`, and the arrow reader
   took the `o` of `optional` for the circle head of a `-.o` link, then stalled on the leftover
