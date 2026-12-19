@@ -84,7 +84,7 @@ import { readHelpOpen, readHelpReturn, writeHelpOpen, writeHelpReturn } from './
 import { docLiveHoldsLive, fileDocLiveTarget, slateDocLiveTarget } from './slateDocLive';
 import type { SlateLiveState } from '../shared/slateSandbox';
 import { initColumns } from './columns';
-import { clear, formatJsonForDisplay, h, renderMarkdown, svgIcon, type IconNode } from './dom';
+import { clear, formatJsonForDisplay, h, renderMarkdown, resetScroll, svgIcon, type IconNode } from './dom';
 import { mountBrowserDock, type BrowserDock, type DockMode } from './browserDock';
 import { STAGE_STRIP_ATTRIBUTE } from './nativeStage';
 import { renderExplorer, type ExplorerState, type KnowledgeSourceForm } from './explorer';
@@ -1046,7 +1046,11 @@ function bindUi(): void {
 
   for (const tab of document.querySelectorAll<HTMLButtonElement>('.panel-tabs .tab')) {
     tab.addEventListener('click', () => {
+      const previous = state.panel;
       state.panel = (tab.dataset.panel as PanelTab) ?? 'subagents';
+      // A tab is a page of its own: opening a different one starts at the top, while a
+      // repaint of the one on screen keeps the reader where they were (see clear()).
+      if (state.panel !== previous) resetScroll(els.panelBody);
       // The panel lists the session's slates, so it re-reads them on every visit.
       if (state.panel === 'slates') {
         const open = state.current?.id;
@@ -3587,6 +3591,9 @@ window.__whatsNewReleaseSample = async (): Promise<Record<string, unknown>> => {
  * session, so it is a single modal instead of three more tabs in the side panel.
  */
 function setSettingsOpen(open: boolean, section?: SettingsSection): void {
+  // Another section is another page and opens at the top; repainting the one on screen — a
+  // ticked checkbox, a save — keeps the reader's place (see clear()).
+  if (section && section !== state.settings.section) resetScroll(els.settingsBody);
   state.settings = { open, section: section ?? state.settings.section };
   els.settingsModal.classList.toggle('hidden', !open);
   els.openSettings.setAttribute('aria-pressed', String(open));

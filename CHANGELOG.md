@@ -38,6 +38,17 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **A repaint no longer throws the page back to the top.** Every render rebuilds its
+  surface with `clear()`, whose child removal collapses the scroll height and clamps the
+  container to 0 — so ticking a switch in the experimental media card, changing its preset
+  or any other control that repaints moved the reader from where they were to the top of
+  the page between one click and the next. `clear()` now reads the offsets of the node and
+  its scrollable ancestors first and puts them back on a microtask, once the caller has
+  synchronously built the replacement content; a container the render moved on purpose — a
+  transcript pinned to the bottom, a dialog reset to the top — is left where it is. Another
+  settings section or side-panel tab is a different page rather than a repaint, so
+  `resetScroll()` still opens it at the top.
+
 - **A refused or failed tool call now shows the invocation that failed.** A `shell_run`
   the policy blocks reached the transcript as `{ "error": "command does not start with an
   allowed prefix (…)", "denied": true }` — the card said the command was not allowed and

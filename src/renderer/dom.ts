@@ -42,8 +42,73 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
+/** The scroll containers a rebuilt node sits in: itself, then its ancestors. */
+function scrollChain(node: HTMLElement): HTMLElement[] {
+  const chain: HTMLElement[] = [];
+  for (let el: HTMLElement | null = node; el; el = el.parentElement) chain.push(el);
+  return chain;
+}
+
+/** Offsets taken by clear(), to be put back once its caller has built the new content. */
+const heldScroll = new Map<HTMLElement, { top: number; left: number }>();
+let scrollRestoreQueued = false;
+
+/** The part of a scroll container restoreHeldScroll needs — an HTMLElement satisfies it. */
+export interface ScrollBox {
+  scrollTop: number;
+  scrollLeft: number;
+  isConnected: boolean;
+}
+
+/**
+ * Put back the offsets a rebuild may keep: a container still in the document and still
+ * sitting at 0. One the render moved on purpose — a transcript pinned to the bottom, a
+ * dialog reset to the top — has a non-zero offset by now and is left alone.
+ */
+export function restoreHeldScroll(spots: ReadonlyArray<{ el: ScrollBox; top: number; left: number }>): void {
+  for (const { el, top, left } of spots) {
+    if (!el.isConnected || el.scrollTop !== 0 || el.scrollLeft !== 0) continue;
+    el.scrollTop = top;
+    el.scrollLeft = left;
+  }
+}
+
+function flushHeldScroll(): void {
+  scrollRestoreQueued = false;
+  const spots = [...heldScroll].map(([el, spot]) => ({ el, ...spot }));
+  heldScroll.clear();
+  restoreHeldScroll(spots);
+}
+
+/**
+ * Empty a node without losing the reader's place.
+ *
+ * Removing the children collapses the scroll height, which clamps every scroll container
+ * around them to 0 — so a repaint (a ticked checkbox, a saved setting, a re-read list) used
+ * to jump the page back to the top. The offsets are read first and put back on a microtask,
+ * once the caller has synchronously built the replacement content.
+ */
 export function clear(node: HTMLElement): void {
+  for (const el of scrollChain(node)) {
+    if (el.scrollTop !== 0 || el.scrollLeft !== 0) heldScroll.set(el, { top: el.scrollTop, left: el.scrollLeft });
+  }
   while (node.firstChild) node.removeChild(node.firstChild);
+  if (heldScroll.size > 0 && !scrollRestoreQueued) {
+    scrollRestoreQueued = true;
+    queueMicrotask(flushHeldScroll);
+  }
+}
+
+/**
+ * Open the next rebuild of a node at the top: another settings section or another
+ * side-panel tab is a different page, not a repaint of the one being read.
+ */
+export function resetScroll(node: HTMLElement): void {
+  for (const el of scrollChain(node)) {
+    heldScroll.delete(el);
+    el.scrollTop = 0;
+    el.scrollLeft = 0;
+  }
 }
 
 /** A node of an icon: the centre of a donut on the icon's 24x24 grid. */
