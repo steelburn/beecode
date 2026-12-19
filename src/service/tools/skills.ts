@@ -55,6 +55,7 @@ export function skillTools(deps: SkillToolDeps): ToolDefinition[] {
               name: skill.name,
               description: skill.description,
               source: skill.source,
+              ...(skill.missing?.length ? { missing: skill.missing } : {}),
             })),
             hint: skills.length
               ? 'Call skill with one of these names to load its instructions.'
@@ -70,8 +71,17 @@ export function skillTools(deps: SkillToolDeps): ToolDefinition[] {
         }
 
         const input = str(args, 'input');
+        // The instructions may point at scripts and manifests that never arrived. Say so
+        // here, before the model reads a step it cannot run.
+        const missing = record.info.missing ?? [];
+        const incomplete = missing.length
+          ? `WARNING — this skill package is incomplete: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not installed. ` +
+            `Do not run the steps that need ${missing.length === 1 ? 'it' : 'them'}, and tell the user the skill is missing ` +
+            `${missing.length === 1 ? 'that file' : 'those files'}.`
+          : '';
         const content = [
           `<skill name="${record.info.name}" source="${record.info.source}">`,
+          incomplete,
           record.body,
           '</skill>',
           input ? `\nTask input to apply this skill to:\n${input}` : '',
@@ -84,7 +94,14 @@ export function skillTools(deps: SkillToolDeps): ToolDefinition[] {
 
         return {
           content: content.trim(),
-          meta: { skill: record.info.name, path: record.info.path, source: record.info.source },
+          meta: {
+            skill: record.info.name,
+            path: record.info.path,
+            source: record.info.source,
+            ...(record.info.installedFrom ? { installedFrom: record.info.installedFrom } : {}),
+            ...(record.info.installedAt ? { installedAt: record.info.installedAt } : {}),
+            ...(missing.length ? { missing } : {}),
+          },
         };
       },
     },

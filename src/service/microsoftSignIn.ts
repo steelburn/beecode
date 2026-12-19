@@ -40,7 +40,7 @@ export const MS_SIGNIN_TENANT = 'organizations';
  * SharePoint mirror reads with.
  */
 export const MS_SIGNIN_SCOPE =
-  'offline_access https://graph.microsoft.com/Sites.Read.All https://graph.microsoft.com/Files.Read.All';
+  'openid profile offline_access https://graph.microsoft.com/Sites.Read.All https://graph.microsoft.com/Files.Read.All';
 
 const AUTHORITY = 'https://login.microsoftonline.com';
 const DEVICE_CODE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
@@ -53,6 +53,8 @@ export type MicrosoftSignInResult =
       token: string;
       refreshToken: string;
       expiresIn?: number;
+      /** The account that signed in, when the token named one. */
+      account?: { displayName?: string; username?: string };
       /** The tenant/client/scope the sign-in ran as, recorded on the wallet entry. */
       tenantId: string;
       clientId: string;
@@ -177,6 +179,7 @@ export class MicrosoftSignIn {
         tenantId: flow.tenantId,
         clientId: flow.clientId,
         scope: flow.scope,
+        ...accountFromTokens(str(json.id_token) || undefined, token),
       };
     }
     const code = str(json.error);
@@ -197,6 +200,41 @@ export class MicrosoftSignIn {
   forget(flowId?: string): void {
     if (flowId) this.#flows.delete(flowId);
     else this.#flows.clear();
+  }
+}
+
+/**
+ * Who signed in, read out of the tokens Microsoft just handed us.
+ *
+ * The tokens arrived over TLS from the authority, so the claims are read rather than
+ * verified: they name the author of the user's documents, and never gate access. The
+ * id_token carries `name` (the display name); a Graph access token only carries the UPN,
+ * which is still better than the OS login for a document byline.
+ */
+function accountFromTokens(
+  idToken: string | undefined,
+  accessToken: string | undefined,
+): { account?: { displayName?: string; username?: string } } {
+  for (const token of [idToken, accessToken]) {
+    const claims = jwtClaims(token);
+    if (!claims) continue;
+    const displayName = str(claims.name).trim() || undefined;
+    const username =
+      str(claims.preferred_username).trim() || str(claims.upn).trim() || str(claims.unique_name).trim() || undefined;
+    if (displayName || username) {
+      return { account: { ...(displayName ? { displayName } : {}), ...(username ? { username } : {}) } };
+    }
+  }
+  return {};
+}
+
+function jwtClaims(token: string | undefined): Record<string, unknown> | null {
+  const payload = token?.split('.')[1];
+  if (!payload) return null;
+  try {
+    return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as Record<string, unknown>;
+  } catch {
+    return null;
   }
 }
 

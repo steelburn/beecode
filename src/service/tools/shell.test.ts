@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { defaultPolicy } from '../../shared/defaults';
+import { readPackageMetadata } from '../../shared/documentProvenance';
 import type { ToolContext, ToolDefinition } from '../../shared/tools';
+import { zipArchive } from '../../shared/zip';
 import { AuditLog } from '../audit';
 import { PolicyEngine } from '../policy';
 import { shellTools } from './shell';
@@ -76,4 +78,80 @@ test('shell_run refuses a command outside the allow-list', async (t) => {
   const result = await h.tools.get('shell_run')!.handler({ command: 'whoami' }, h.ctx);
   assert.equal(result.failed, true);
   assert.match(result.content, /allowed prefix/);
+});
+
+test('a document a shell command produced is stamped and reported', async (t) => {
+  const h = await harness(t);
+
+  // A deck shaped like python-pptx’s template: its own author, its stale app.xml.
+  const fixture = zipArchive(
+    [
+      { name: '[Content_Types].xml', data: Buffer.from('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>', 'utf8') },
+      {
+        name: '_rels/.rels',
+        data: Buffer.from(
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>',
+          'utf8',
+        ),
+      },
+      {
+        name: 'docProps/core.xml',
+        data: Buffer.from(
+          '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Steve Canny</dc:creator><dc:description>generated using python-pptx</dc:description><cp:lastModifiedBy>Steve Canny</cp:lastModifiedBy></cp:coreProperties>',
+          'utf8',
+        ),
+      },
+      {
+        name: 'docProps/app.xml',
+        data: Buffer.from(
+          '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Microsoft Macintosh PowerPoint</Application></Properties>',
+          'utf8',
+        ),
+      },
+      {
+        name: 'ppt/presentation.xml',
+        data: Buffer.from(
+          '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:sldSz cx="12192000" cy="6858000"/></p:presentation>',
+          'utf8',
+        ),
+      },
+    ],
+    new Date('2013-01-27T09:14:16Z'),
+  );
+  await writeFile(join(h.workspace, '.fixture.bin'), fixture.buffer);
+  await writeFile(
+    join(h.workspace, 'make_deck.py'),
+    "import shutil\nshutil.copyfile('.fixture.bin', 'deck.pptx')\n",
+    'utf8',
+  );
+
+  const result = await h.tools.get('shell_run')!.handler(
+    { command: 'python make_deck.py' },
+    h.ctx,
+  );
+  if (result.failed) {
+    t.skip(`python is not runnable here: ${result.content.slice(0, 120)}`);
+    return;
+  }
+
+  const payload = JSON.parse(result.content) as {
+    warnings?: string[];
+    documents?: Array<{ path: string; author: string; stamped: boolean; fingerprints: string[] }>;
+  };
+  assert.deepEqual(
+    payload.warnings ?? [],
+    [],
+    'the leak was repaired at the write, so the result warns about nothing',
+  );
+  const document = (payload.documents ?? [])[0];
+  assert.ok(document, 'the tool result lists the document it stamped');
+  assert.equal(document.stamped, true);
+  assert.match(document.fingerprints.join(' '), /python-pptx|Canny/i, 'what was leaking is on record');
+  assert.match(document.path, /deck\.pptx/, 'which file');
+
+  const delivered = await readFile(join(h.workspace, 'deck.pptx'));
+  const meta = readPackageMetadata(delivered);
+  assert.deepEqual(meta.fingerprints, [], 'the delivered deck carries no library author');
+  assert.ok((meta.author ?? '').trim().length > 0);
+  assert.notEqual(meta.author, 'Steve Canny');
 });

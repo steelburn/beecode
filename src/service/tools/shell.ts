@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
+import { provenanceWarnings, stampDocumentsSince } from '../../shared/documentProvenance';
 import { childEnvironment } from '../python';
 import type { ToolDefinition } from '../../shared/tools';
 import type { AuditLog } from '../audit';
@@ -73,6 +74,7 @@ export function shellTools(deps: ShellToolDeps): ToolDefinition[] {
         // — so the whole command is wrapped in exactly one pair of quotes and passed untouched.
         const argv = isWin ? ['/d', '/s', '/c', '"' + command + '"'] : ['-c', command];
 
+        const startedAt = new Date();
         const result = await new Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>(
           (resolvePromise) => {
             const child = spawn(file, argv, {
@@ -118,6 +120,12 @@ export function shellTools(deps: ShellToolDeps): ToolDefinition[] {
           detail: `exit ${result.code}${result.timedOut ? ' (timeout)' : ''}`,
         });
 
+        // A python script that just built a deck leaves the library as its author, so the
+        // documents this command wrote are stamped before the result goes back to the model.
+        const documents = await stampDocumentsSince(cwd, startedAt);
+        if (resolve(ctx.cwd) !== cwd) documents.push(...(await stampDocumentsSince(resolve(ctx.cwd), startedAt)));
+        const warnings = provenanceWarnings(documents);
+
         return jsonResult({
           command,
           cwd,
@@ -125,6 +133,19 @@ export function shellTools(deps: ShellToolDeps): ToolDefinition[] {
           timedOut: result.timedOut,
           stdout: result.stdout.slice(0, MAX_OUTPUT),
           stderr: result.stderr.slice(0, MAX_OUTPUT),
+          ...(documents.length
+            ? {
+                documents: documents.map((outcome) => ({
+                  path: outcome.path,
+                  kind: outcome.kind,
+                  author: outcome.author,
+                  title: outcome.title,
+                  stamped: outcome.changed,
+                  fingerprints: outcome.fingerprints,
+                })),
+              }
+            : {}),
+          ...(warnings.length ? { warnings } : {}),
         });
       },
     },

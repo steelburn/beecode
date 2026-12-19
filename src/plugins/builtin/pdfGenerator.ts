@@ -4,6 +4,11 @@ import type { ToolDefinition } from '../../shared/tools';
 import type { PdfPageSize } from '../../shared/browser';
 import { bool, str } from '../args';
 import { htmlDocument, markdownDocument } from '../html';
+import {
+  leakedAuthorWarnings,
+  readDocumentMetadata,
+  stampDocumentFile,
+} from '../../shared/documentProvenance';
 import { failResult, okResult, PLUGIN_API_VERSION, type PluginApi, type PluginDefinition } from '../types';
 
 const PAGE_SIZES: PdfPageSize[] = ['A3', 'A4', 'A5', 'Letter', 'Legal', 'Tabloid'];
@@ -69,11 +74,21 @@ function pdfGenerateTool(api: PluginApi): ToolDefinition {
         const result = await api.host.call('pdf/render', {
           path,
           html: document,
+          title,
           pageSize: pageSize(str(args, 'pageSize')),
           landscape: options.landscape,
           background: true,
         });
         if (!result.ok) return failResult(result.error ?? `Could not write ${path}.`);
+        // printToPDF leaves the file naming its renderer and nobody as author. The host layer
+        // stamps every `pdf/render` output already; this tops it up if that could not run, and
+        // then reads the delivered file back — a leak must not be reported as success.
+        let warnings = await leakedAuthorWarnings([path]);
+        if (warnings.length) {
+          await stampDocumentFile(path, { title });
+          warnings = await leakedAuthorWarnings([path]);
+        }
+        const delivered = await readDocumentMetadata(path);
         // Opening is a convenience, not the deliverable — but a failure has to reach the result
         // instead of being swallowed, or a missing grant fails silently.
         let note = '';
@@ -86,9 +101,12 @@ function pdfGenerateTool(api: PluginApi): ToolDefinition {
           }
         }
         const kb = Math.round((result.bytes ?? 0) / 1024);
-        return okResult(`Wrote ${path} (${kb} KB, ${result.bytes ?? 0} bytes).${note}`, {
+        const warn = warnings.length ? `\n${warnings.map((w) => `Warning: ${w}`).join('\n')}` : '';
+        return okResult(`Wrote ${path} (${kb} KB, ${result.bytes ?? 0} bytes).${note}${warn}`, {
           path,
           bytes: result.bytes,
+          author: delivered?.author,
+          warnings,
           plugin: api.manifest.id,
         });
       } catch (error) {

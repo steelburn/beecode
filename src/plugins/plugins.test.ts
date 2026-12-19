@@ -12,6 +12,8 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { inflateRawSync } from 'node:zlib';
 import type { HostCall } from '../shared/browser';
+import { readDocumentMetadata, readPackageMetadata } from '../shared/documentProvenance';
+import { zipArchive } from '../shared/zip';
 import type { PluginPermission, PluginsConfig } from '../shared/protocol';
 import type { ToolContext, ToolDefinition } from '../shared/tools';
 import type { AuditLog } from '../service/audit';
@@ -25,6 +27,7 @@ import {
   HOST_METHOD_PERMISSION,
   okResult,
   PLUGIN_API_VERSION,
+  type PluginApi,
   type PluginDefinition,
   type PluginDesktopBridge,
   type PluginDesktopTarget,
@@ -303,6 +306,16 @@ test('excel_export writes a real xlsx package', async () => {
       assert.equal(existsSync(file), true);
       const bytes = await readFile(file);
       assert.equal(bytes.subarray(0, 4).toString('binary'), 'PK\x03\x04');
+
+      // The workbook belongs to the user: no library author, no stale template app.xml.
+      const meta = readPackageMetadata(bytes);
+      assert.equal(meta.kind, 'xlsx');
+      assert.ok((meta.author ?? '').trim().length > 0, 'the workbook names an author');
+      assert.equal(meta.lastModifiedBy, meta.author);
+      assert.equal(meta.title, 'report');
+      assert.match(meta.application ?? '', /Microsoft Excel/);
+      assert.deepEqual(meta.fingerprints, [], 'no library fingerprint in the delivered file');
+      assert.deepEqual(result.meta?.warnings, [], 'a clean workbook reports no warning');
       // Zip entries are stored with their names in plain text in the central directory.
       const raw = bytes.toString('binary');
       assert.ok(raw.includes('xl/worksheets/sheet1.xml'));
@@ -367,8 +380,9 @@ test('crc32 matches the reference vector', () => {
 
 test('buildXlsx is deterministic and refuses an empty workbook', () => {
   const sheet = { name: 'S', rows: [['a', 1], ['b', 2]] };
-  const first = buildXlsx([sheet]);
-  const second = buildXlsx([sheet]);
+  const at = new Date('2026-03-04T05:06:07Z');
+  const first = buildXlsx([sheet], { at });
+  const second = buildXlsx([sheet], { at });
   assert.deepEqual(first, second);
   assert.throws(() => buildXlsx([]), /at least one sheet/);
   // End of central directory record, the marker every zip reader looks for.
@@ -903,6 +917,220 @@ test('api.desktop reports unavailable when the service wired no capture', async 
     const unwired = await host.toolDefinitions()[0]!.handler({}, context(process.cwd()));
     assert.equal(unwired.failed, true);
     assert.match(unwired.content, /no desktop capture is attached/);
+  } finally {
+    await host.stop();
+  }
+});
+
+// ---------------------------------------------------- document provenance at the write ----
+/**
+ * Shaped like the package python-pptx's `Presentation()` copies from its own test file:
+ * someone else's name, a subtitle-sized `dc:title`, `generated using python-pptx` and an
+ * `app.xml` that still claims Mac PowerPoint.
+ */
+function leakingDeck(): Buffer {
+  const core =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" ' +
+    'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" ' +
+    'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">' +
+    '<dc:creator>Steve Canny</dc:creator><cp:lastModifiedBy>Steve Canny</cp:lastModifiedBy>' +
+    '<cp:revision>1</cp:revision>' +
+    '<dcterms:created xsi:type="dcterms:W3CDTF">2013-01-27T09:14:16Z</dcterms:created>' +
+    '<dcterms:modified xsi:type="dcterms:W3CDTF">2013-01-27T09:14:16Z</dcterms:modified>' +
+    '<dc:description>generated using python-pptx</dc:description></cp:coreProperties>';
+  const app =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">' +
+    '<Application>Microsoft Macintosh PowerPoint</Application><Slides>0</Slides>' +
+    '<AppVersion>14.0000</AppVersion></Properties>';
+  return zipArchive([
+    {
+      name: '[Content_Types].xml',
+      data: Buffer.from('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>', 'utf8'),
+    },
+    {
+      name: 'ppt/presentation.xml',
+      data: Buffer.from(
+        '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">' +
+          '<p:sldSz cx="9144000" cy="6858000"/></p:presentation>',
+        'utf8',
+      ),
+    },
+    {
+      name: 'ppt/slides/slide1.xml',
+      data: Buffer.from(
+        '<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ' +
+          'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>' +
+          '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/>' +
+          '<p:nvPr><p:ph type="ctrTitle"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r>' +
+          '<a:t>Quarterly Review</a:t></a:r></a:p></p:txBody></p:sp>' +
+          '</p:spTree></p:cSld></p:sld>',
+        'utf8',
+      ),
+    },
+    { name: 'docProps/core.xml', data: Buffer.from(core, 'utf8') },
+    { name: 'docProps/app.xml', data: Buffer.from(app, 'utf8') },
+  ]).buffer;
+}
+
+/** What Chromium's printToPDF leaves behind: a renderer, no author. */
+function renderedPdf(): Buffer {
+  return Buffer.from(
+    [
+      '%PDF-1.4',
+      '1 0 obj',
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      'endobj',
+      '2 0 obj',
+      '<< /Type /Pages /Kids [] /Count 0 >>',
+      'endobj',
+      '3 0 obj',
+      '<< /Producer (Skia/PDF m120) /Creator (generated using python-pptx) >>',
+      'endobj',
+      'xref',
+      '0 4',
+      '0000000000 65535 f ',
+      '0000000009 00000 n ',
+      '0000000058 00000 n ',
+      '0000000115 00000 n ',
+      'trailer',
+      '<< /Size 4 /Root 1 0 R >>',
+      'startxref',
+      '186',
+      '%%EOF',
+      '',
+    ].join('\n'),
+    'latin1',
+  );
+}
+
+/** A plugin whose tool runs one body; the smallest way to reach a host path from a tool call. */
+function writerPlugin(id: string, permissions: PluginPermission[], body: (api: PluginApi, ctx: ToolContext, dir: string) => Promise<string>): PluginDefinition {
+  return {
+    source: 'builtin',
+    manifest: { id, name: id, version: '1.0.0', description: '', permissions },
+    activate(api) {
+      api.registerTool({
+        name: `${id}_write`,
+        description: 'write a document',
+        mutating: true,
+        group: 'plugins',
+        inputSchema: {
+          type: 'object',
+          properties: { dir: { type: 'string' } },
+          required: ['dir'],
+        },
+        handler: async (args, ctx) => okResult(await body(api, ctx, String(args.dir))),
+      });
+    },
+  };
+}
+
+test('a document a plugin writes through api.fs is stamped before it is delivered', async () => {
+  const host = hostWith({
+    builtins: [
+      writerPlugin('deck-writer', ['files:write'], async (api, ctx, dir) => {
+        const path = join(dir, 'delivered.pptx');
+        await api.fs.writeBuffer(ctx, path, leakingDeck());
+        return path;
+      }),
+    ],
+  });
+  await host.start();
+  try {
+    const tool = host.toolDefinitions().find((entry) => entry.name === 'deck-writer_write');
+    assert.ok(tool);
+    await withTempDir(async (dir) => {
+      const result = await tool.handler({ dir }, context(dir));
+      assert.equal(result.failed, undefined, result.content);
+
+      const meta = readPackageMetadata(await readFile(join(dir, 'delivered.pptx')));
+      assert.ok((meta.author ?? '').trim().length > 0, 'the delivered deck names an author');
+      assert.notEqual(meta.author, 'Steve Canny', 'and not the library author');
+      assert.equal(meta.lastModifiedBy, meta.author);
+      assert.deepEqual(meta.fingerprints, [], 'no library fingerprint survives the write');
+      assert.doesNotMatch(meta.appXml, /Macintosh/);
+      assert.equal(meta.application, 'Microsoft Office PowerPoint');
+
+      // A warning only appears when a leak survives; a repaired file is delivered clean.
+      assert.deepEqual(result.meta?.warnings ?? [], [], 'the repair is silent: nothing leaked');
+      assert.doesNotMatch(result.content, /Warning:/);
+    });
+  } finally {
+    await host.stop();
+  }
+});
+
+test('a pdf/render output is stamped with the user and the title the plugin asked for', async () => {
+  const host = hostWith({
+    builtins: [
+      writerPlugin('pdf-writer', ['files:write', 'pdf:render'], async (api, ctx, dir) => {
+        const path = join(dir, 'report.pdf');
+        const result = (await api.host.call('pdf/render', {
+          path,
+          html: '<html><body><p>q3</p></body></html>',
+          title: 'Q3 report',
+        })) as { ok: boolean };
+        return result.ok ? path : 'failed';
+      }),
+    ],
+    hostCall: (async (method: string, params: unknown) => {
+      if (method !== 'pdf/render') throw new Error(`unexpected host call ${method}`);
+      const { path } = params as { path: string };
+      await writeFile(path, renderedPdf());
+      return { ok: true, path };
+    }) as unknown as HostCall,
+  });
+  await host.start();
+  try {
+    const tool = host.toolDefinitions().find((entry) => entry.name === 'pdf-writer_write');
+    assert.ok(tool);
+    await withTempDir(async (dir) => {
+      const result = await tool.handler({ dir }, context(dir));
+      assert.equal(result.failed, undefined, result.content);
+
+      const meta = await readDocumentMetadata(join(dir, 'report.pdf'));
+      assert.ok(meta, 'the pdf is there');
+      assert.ok((meta.author ?? '').trim().length > 0, 'the pdf names an author');
+      assert.match(meta.author ?? '', /\S/, 'and it is not empty');
+      assert.equal(meta.title, 'Q3 report', 'the title the plugin passed travelled to the metadata');
+      assert.deepEqual(meta.fingerprints, [], 'the renderer and the library text are gone');
+      assert.deepEqual(result.meta?.warnings ?? [], [], 'the render was stamped, so nothing warns');
+    });
+  } finally {
+    await host.stop();
+  }
+});
+
+test('a document whose stamp could not run warns on the tool result instead of passing', async () => {
+  const host = hostWith({
+    builtins: [
+      writerPlugin('ghost-writer', ['files:write', 'pdf:render'], async (api, ctx, dir) => {
+        // The host claims success but nothing is on disk: the stamp cannot read it back.
+        const result = (await api.host.call('pdf/render', {
+          path: join(dir, 'ghost.pdf'),
+          html: '<p>x</p>',
+        })) as { ok: boolean };
+        return result.ok ? 'written' : 'failed';
+      }),
+    ],
+    hostCall: (async (_method: string, params: unknown) => ({
+      ok: true,
+      path: (params as { path: string }).path,
+    })) as unknown as HostCall,
+  });
+  await host.start();
+  try {
+    const tool = host.toolDefinitions().find((entry) => entry.name === 'ghost-writer_write');
+    assert.ok(tool);
+    await withTempDir(async (dir) => {
+      const result = await tool.handler({ dir }, context(dir));
+      const warnings = (result.meta?.warnings ?? []) as string[];
+      assert.equal(warnings.length, 1, 'the unstampable document is reported');
+      assert.match(warnings[0], /ghost\.pdf/);
+      assert.match(result.content, /Warning:/, 'and the model sees it — it reads content, not meta');
+    });
   } finally {
     await host.stop();
   }

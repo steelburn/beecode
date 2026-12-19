@@ -66,6 +66,7 @@ import { SlateStore, type SlateLocation, type SlateMeta } from './slates';
 import { promoteFences } from './slatePromote';
 import { diffSlateText } from '../shared/slateDiff';
 import { installSkills } from './skills/install';
+import { rememberSignedInAccount } from '../shared/documentAuthor';
 import { SkillResolver, collectionGate, parseMcpSnippet, skillFileLabel } from './gallery';
 import { CuratedGalleryCatalog } from './galleryCurated';
 import {
@@ -1322,6 +1323,7 @@ export class BeeCodeService {
             };
           }
           const installed: string[] = [];
+          const warnings: string[] = [];
           for (const [index, url] of urls.entries()) {
             this.emit({
               type: 'gallery.progress',
@@ -1338,6 +1340,7 @@ export class BeeCodeService {
             try {
               const result = await installSkills({ url });
               installed.push(...result.installed);
+              warnings.push(...result.warnings);
             } catch (error) {
               const reason = error instanceof Error ? error.message : String(error);
               this.log.warn('gallery skill install failed', { id: detail.item.id, url, error: reason });
@@ -1362,9 +1365,11 @@ export class BeeCodeService {
             files: urls.length,
             installed,
           });
+          for (const warning of warnings) this.log.warn('gallery skill incomplete', { id: detail.item.id, warning });
           return {
             kind: 'skill' as const,
             installed,
+            ...(warnings.length ? { warnings } : {}),
             skills: await this.scanSkills(this.skillsCwd(args)),
           };
         }
@@ -1416,7 +1421,11 @@ export class BeeCodeService {
           base64: typeof args.base64 === 'string' ? args.base64 : undefined,
         });
         // Re-read the roots so the returned list already contains the new skills.
-        return { skills: await this.skills.load(this.skillScanOptions(cwd)), installed: result.installed };
+        return {
+          skills: await this.skills.load(this.skillScanOptions(cwd)),
+          installed: result.installed,
+          ...(result.warnings.length ? { warnings: result.warnings } : {}),
+        };
       }
 
       case 'skill.read': {
@@ -2357,6 +2366,8 @@ export class BeeCodeService {
   private async pollSharePointSignIn(flowId: string): Promise<SharePointSignInPoll> {
     const result = await this.microsoftSignIn.poll(flowId);
     if (result.status !== 'done') return result;
+    // The signed-in account becomes the byline of every document beeCode generates.
+    if (result.account) rememberSignedInAccount(result.account);
     const entry = this.wallet.save({
       label: 'Microsoft 365',
       kind: 'sharepoint',

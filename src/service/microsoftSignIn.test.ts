@@ -224,3 +224,62 @@ test('an empty app registration id still falls back to the built-in client', asy
   assert.equal(prompt.clientId, MS_SIGNIN_CLIENT_ID);
   assert.match(calls[0]?.body ?? '', new RegExp('client_id=' + MS_SIGNIN_CLIENT_ID));
 });
+
+/** An unsigned JWT: only the claims matter to the reader. */
+function jwt(claims: Record<string, unknown>): string {
+  const encode = (value: unknown): string =>
+    Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+  return `${encode({ alg: 'none', typ: 'JWT' })}.${encode(claims)}.`;
+}
+
+test('a finished sign-in hands back the account that becomes the document author', async () => {
+  const { fetch } = fakeFetch([
+    { body: DEVICE_CODE },
+    {
+      body: {
+        access_token: 'graph-token',
+        refresh_token: 'refresh-token',
+        expires_in: 3600,
+        id_token: jwt({ name: 'Rita Jansen', preferred_username: 'rita@example.com' }),
+      },
+    },
+  ]);
+  const signIn = new MicrosoftSignIn({ fetch });
+  const prompt = await signIn.start();
+  const result = await signIn.poll(prompt.flowId);
+
+  assert.equal(result.status, 'done');
+  if (result.status !== 'done') return;
+  assert.deepEqual(result.account, {
+    displayName: 'Rita Jansen',
+    username: 'rita@example.com',
+  });
+});
+
+test('a sign-in without a display name falls back to the address', async () => {
+  const { fetch } = fakeFetch([
+    { body: DEVICE_CODE },
+    {
+      body: {
+        access_token: 'graph-token',
+        refresh_token: 'refresh-token',
+        expires_in: 3600,
+        id_token: jwt({ upn: 'rita@example.com' }),
+      },
+    },
+  ]);
+  const signIn = new MicrosoftSignIn({ fetch });
+  const prompt = await signIn.start();
+  const result = await signIn.poll(prompt.flowId);
+
+  assert.equal(result.status, 'done');
+  if (result.status !== 'done') return;
+  assert.equal(result.account?.username, 'rita@example.com');
+  assert.equal(result.account?.displayName, undefined);
+});
+
+test('the sign-in scope asks for the profile, which is where the display name comes from', () => {
+  assert.ok(MS_SIGNIN_SCOPE.includes('openid'));
+  assert.ok(MS_SIGNIN_SCOPE.includes('profile'));
+  assert.ok(MS_SIGNIN_SCOPE.includes('offline_access'));
+});

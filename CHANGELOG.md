@@ -10,6 +10,51 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **A generated document belongs to the user, not to the library that wrote it.** A deck the
+  agent built with python-pptx went out naming python-pptx’s own author (Steve Canny, created
+  2013-01-27) in `docProps/core.xml`, with a stale Mac PowerPoint `app.xml` beside it, and
+  `excel_export` emitted no document properties at all. `src/shared/documentProvenance.ts`
+  now stamps every `.pptx` / `.docx` / `.xlsx` at write time — `dc:creator` and
+  `cp:lastModifiedBy` set to the user, `dc:title` taken from the document’s own first slide
+  title (the title placeholder, not the subtitle under it) / first heading / sheet name when
+  absent, `dcterms:created` and `dcterms:modified` set to
+  now, `cp:revision` 1, a library-fingerprinted `dc:description` dropped, and `docProps/app.xml`
+  rebuilt with the right `Application`, `PresentationFormat`, `Slides` and `Notes` — while
+  copying every other part of the package through byte-for-byte. PDFs get the same treatment
+  through an appended incremental update (`/Author`, `/Title`, dates), so the pages are never
+  re-serialised. The stamp runs after any shell or Python call that produced a document
+  (`shell_run`), after `excel_export` and after `pdf_generate`, and needs neither the network
+  nor an installed Office. `src/shared/documentAuthor.ts` decides the name: the signed-in
+  Microsoft account’s display name (which the sign-in flow now also captures — it asks for the
+  `openid profile` scope), else `documentAuthor` in `config.json`, else the OS account, with
+  `beeCode` only as an explicit fallback for `pdf_generate`.
+
+- **The stamp sits at the plugin host, so no writer can slip past it.** Stamping by hand at
+  three call sites still left a plugin that writes a document through `api.fs.writeBuffer` — or
+  renders one through `api.host.call('pdf/render', …)` — outside the net. Both now stamp as the
+  bytes land (`src/plugins/host.ts`), `pdf/render` takes an optional `title` so the heading
+  reaches `/Title` in the same pass, and the stamp became idempotent: a file that already names
+  the user, carries its own title and a refreshed `app.xml` is left untouched, so calling it
+  from every layer costs nothing. Failures and surviving leaks are collected per tool call in an
+  `AsyncLocalStorage` sink and merged onto that call's result, so two concurrent calls of the
+  same tool cannot cross-report each other's warnings.
+
+- **A leaked author is reported, not shipped quietly.** `findProvenanceFingerprints` knows the
+  markers a library template leaves behind — `python-pptx`, `python-docx`, `openpyxl`,
+  `generated using`, `Steve Canny`, the 2013-01-27 template date, `Microsoft Macintosh
+  PowerPoint`. A repaired leak is not a warning: `shell_run` lists every document it stamped
+  in `documents[]` with the fingerprints that were on it, and a `warnings` entry naming the
+  file appears only when the leak survived — the stamp was skipped because the file was locked
+  or unreadable, or something wrote the file after us. `excel_export` and `pdf_generate` read
+  their own output back for the same check, and a document written outside a tool call is
+  caught by the sweep.
+- **A skill installs as a package, or says what is missing.** `src/service/skills/package.ts`
+  reads the `scripts/…`, `assets/…` and `references/…` paths and the manifests a `SKILL.md`
+  refers to and compares them with what the archive carried. A markdown-only skill whose
+  instructions need scripts still installs, but warns at install time and again in the `skill`
+  tool’s reply, so the model is not handed a step it cannot run. Each install also writes
+  `.beecode-skill.json` beside the `SKILL.md` recording the source URL and install date, and
+  `SkillInfo` exposes `missing`, `installedFrom` and `installedAt`.
 - **Sign in to a provider instead of pasting an API key.** Settings → Models and the setup
   wizard now offer a **Sign in** option beside the key field for Claude (Pro or Max),
   OpenRouter and GitHub Copilot. `src/service/providerLogin.ts` runs the two OAuth shapes

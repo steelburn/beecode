@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { zipArchive } from '../shared/zip';
+import { installSkills } from './skills/install';
 import { SkillStore } from './skills/store';
 import { skillTools } from './tools/skills';
 
@@ -514,6 +516,109 @@ test('a skill file over the size ceiling is skipped, not truncated', async () =>
       const skills = await new SkillStore().load({ cwd, maxBytes: 64 });
 
       assert.deepEqual(skills, []);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+test('a skill whose instructions need scripts installs with a loud warning and a provenance record', async () => {
+  await withHome(async (home) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'beecode-skills-cwd-'));
+    try {
+      const markdown = [
+        '---',
+        'name: pptx',
+        'description: Build and QA PowerPoint decks.',
+        '---',
+        '',
+        '# Decks',
+        '',
+        'Render a thumbnail with `python scripts/thumbnail.py deck.pptx`, then',
+        'validate with `python scripts/office/validate.py deck.pptx`.',
+        'The theme lives in `assets/theme.css`; install with `pip install -r requirements.txt`.',
+      ].join('\n');
+
+      const source = 'https://gallery.example/skills/pptx.zip';
+      const archive = zipArchive([{ name: 'pptx/SKILL.md', data: Buffer.from(markdown, 'utf8') }]);
+      const outcome = await installSkills(
+        { fileName: 'pptx.zip', base64: archive.buffer.toString('base64') },
+        source,
+      );
+
+      assert.deepEqual(outcome.installed, ['pptx']);
+      assert.equal(outcome.warnings.length, 1, 'one loud line for the incomplete package');
+      const warning = outcome.warnings[0];
+      assert.match(warning, /pptx/);
+      assert.match(warning, /scripts\/thumbnail\.py/);
+      assert.match(warning, /scripts\/office\/validate\.py/);
+      assert.match(warning, /assets\/theme\.css/);
+      assert.match(warning, /requirements\.txt/);
+
+      const recorded = JSON.parse(
+        await readFile(join(home, 'skills', 'pptx', '.beecode-skill.json'), 'utf8'),
+      ) as { source?: string; installedAt?: string; missing?: string[] };
+      assert.equal(recorded.source, source, 'where the instructions came from');
+      assert.ok(recorded.installedAt, 'when they were installed');
+      assert.ok(recorded.missing?.includes('scripts/thumbnail.py'), 'what the package lacks');
+
+      // Loading the skill tells the model about the gap, instead of letting it follow
+      // instructions whose files are absent.
+      const store = new SkillStore();
+      const loaded = (await store.load({ cwd })).find((skill) => skill.name === 'pptx');
+      assert.ok(loaded);
+      assert.ok(loaded.missing?.includes('scripts/thumbnail.py'));
+      assert.equal(loaded.installedFrom, source);
+
+      const [tool] = skillTools({ store, scan: (dir) => store.ensure({ cwd: dir }) });
+      const ctx = {
+        sessionId: 'session-1',
+        cwd,
+        mode: 'ask' as const,
+        workspaceRoots: [cwd],
+        signal: new AbortController().signal,
+        depth: 0,
+      };
+      const answer = await tool.handler({ name: 'pptx' }, ctx);
+      assert.match(answer.content, /WARNING/i, 'the gap is in front of the instructions');
+      assert.match(answer.content, /scripts\/thumbnail\.py/);
+      assert.match(answer.content, /Render a thumbnail/);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+test('a skill installed with its scripts carries no warning', async () => {
+  await withHome(async (home) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'beecode-skills-cwd-'));
+    try {
+      const markdown = [
+        '---',
+        'name: deck',
+        'description: Complete package.',
+        '---',
+        '',
+        'Run `python scripts/thumbnail.py deck.pptx`.',
+      ].join('\n');
+      const archive = zipArchive([
+        { name: 'deck/SKILL.md', data: Buffer.from(markdown, 'utf8') },
+        { name: 'deck/scripts/thumbnail.py', data: Buffer.from('print(1)\n', 'utf8') },
+      ]);
+      const outcome = await installSkills(
+        { fileName: 'deck.zip', base64: archive.buffer.toString('base64') },
+        'https://gallery.example/skills/deck.zip',
+      );
+
+      assert.deepEqual(outcome.installed, ['deck']);
+      assert.deepEqual(outcome.warnings, []);
+      const recorded = JSON.parse(
+        await readFile(join(home, 'skills', 'deck', '.beecode-skill.json'), 'utf8'),
+      ) as { missing?: string[] };
+      assert.deepEqual(recorded.missing ?? [], []);
+      // The script travelled with the skill, not just its description.
+      const script = await readFile(join(home, 'skills', 'deck', 'scripts', 'thumbnail.py'), 'utf8');
+      assert.match(script, /print\(1\)/);
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }

@@ -3,6 +3,7 @@ import { cp, copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { SkillInfo } from '../../shared/protocol';
 import { paths } from '../../shared/tools';
+import { missingSkillFiles, skillPackageReport, type SkillProvenance } from './package';
 import { readScalar, type NoteValue } from '../notestore/parse';
 import { fingerprintRoots, scanMarkdown } from '../notestore/scan';
 
@@ -334,12 +335,23 @@ async function scanRoot(root: SkillRoot, maxBytes: number): Promise<SkillRecord[
       ? fromFront(file.front, file.body, file.name)
       : parseSkill(file.text, file.name);
 
+    // A skill folder carries its own `scripts/`; a flat `.md` carries nothing. Either way
+    // the package is checked, so an incomplete install is visible wherever a skill is.
+    const folder = dirname(join(root.dir, file.path));
+    const report =
+      folder === root.dir
+        ? { missing: missingSkillFiles(file.text, []), provenance: {} as SkillProvenance }
+        : await skillPackageReport(folder);
+
     records.push({
       info: {
         name: parsed.name,
         description: parsed.description,
         source: root.source,
         path: join(root.dir, file.path),
+        ...(report.missing.length ? { missing: report.missing } : {}),
+        ...(report.provenance.source ? { installedFrom: report.provenance.source } : {}),
+        ...(report.provenance.installedAt ? { installedAt: report.provenance.installedAt } : {}),
       },
       body: parsed.body,
     });

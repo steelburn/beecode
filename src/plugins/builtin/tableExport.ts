@@ -1,5 +1,6 @@
-import { isAbsolute, resolve } from 'node:path';
+import { basename, isAbsolute, resolve } from 'node:path';
 import type { ToolDefinition } from '../../shared/tools';
+import { leakedAuthorWarnings } from '../../shared/documentProvenance';
 import { bool, str } from '../args';
 import { buildXlsx, columnName, type XlsxCell, type XlsxColumn } from '../xlsx';
 import { failResult, okResult, PLUGIN_API_VERSION, type PluginApi, type PluginDefinition } from '../types';
@@ -179,20 +180,33 @@ function exportTableTool(api: PluginApi): ToolDefinition {
           });
         }
 
-        const bytes = buildXlsx([
-          {
-            name: str(args, 'sheet') ?? 'Sheet1',
-            rows: matrix,
-            columns: columnOptions(args),
-            headerRow: header,
-          },
-        ]);
+        const title = basename(path).replace(/\.(xlsx|xlsm)$/i, '');
+        const bytes = buildXlsx(
+          [
+            {
+              name: str(args, 'sheet') ?? 'Sheet1',
+              rows: matrix,
+              columns: columnOptions(args),
+              headerRow: header,
+            },
+          ],
+          { title },
+        );
         await api.fs.writeBuffer(ctx, path, bytes);
         const range = `${columnName(columns - 1)}${matrix.length}`;
-        return okResult(
-          `Wrote ${path} (${matrix.length} rows × ${columns} columns, range A1:${range}, ${Math.max(1, Math.round(bytes.length / 1024))} KB).`,
-          { path, rows: matrix.length, columns, bytes: bytes.length, format: 'xlsx', plugin: api.manifest.id },
-        );
+        const summary = `Wrote ${path} (${matrix.length} rows × ${columns} columns, range A1:${range}, ${Math.max(1, Math.round(bytes.length / 1024))} KB).`;
+        // Read the metadata back: a workbook that still names a library must not be reported
+        // as delivered, whatever path wrote it.
+        const warnings = await leakedAuthorWarnings([path]);
+        return okResult(warnings.length ? `${summary}\n${warnings.map((w) => `Warning: ${w}`).join('\n')}` : summary, {
+          path,
+          rows: matrix.length,
+          columns,
+          bytes: bytes.length,
+          format: 'xlsx',
+          plugin: api.manifest.id,
+          warnings,
+        });
       } catch (error) {
         return failResult(`Could not write ${path}: ${(error as Error).message}`);
       }

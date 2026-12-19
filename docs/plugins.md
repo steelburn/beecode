@@ -137,12 +137,25 @@ Copy-Item -Recurse resources\sample-plugin "$env:USERPROFILE\.beecode\plugins\md
 | `api.fs.resolve(ctx, path)` | Absolute path, resolved against the session cwd. |
 | `api.fs.assertWrite(ctx, path)` | Runs the write policy **without** writing: call it before you create a directory or hand a path to a host method, so a denied path touches nothing. |
 | `api.fs.readText` / `readBuffer` | Read a file — needs `files:read`. |
-| `api.fs.writeText` / `writeBuffer` | Write a file — needs `files:write`. |
+| `api.fs.writeText` / `writeBuffer` | Write a file — needs `files:write`. A `.pptx` / `.docx` / `.xlsx` / `.pdf` written here is stamped with the user as author as it lands, and a leaked library author comes back as a warning on the tool result. |
 | `api.host.call(method, params)` | Call an Electron host method — each method needs its own permission. |
 | `api.log.info` / `warn` / `error` | Messages prefixed with the plugin id. |
 
 `ctx` is the tool context handed to every handler (`cwd`, `mode`, `workspaceRoots`,
 `signal`, session ids). Pass it to `api.fs` and `api.host` — never build your own.
+
+### Document provenance
+
+A plugin that writes a `.pptx`, `.docx`, `.xlsx` or `.pdf` does not have to think about
+metadata: `api.fs.writeBuffer` and `api.host.call('pdf/render', …)` stamp the file as it lands
+— `dc:creator` and `cp:lastModifiedBy` become the signed-in user (Microsoft account display
+name, else the configured `documentAuthor`, else the OS account name), `dc:title` is taken
+from the document's own first heading when absent, and `app.xml` is refreshed instead of
+shipping the library's stale copy. The stamp is idempotent, so writing a file twice costs one
+rewrite. If a known vendor fingerprint (`python-pptx`, `python-docx`, `openpyxl`,
+`Steve Canny`, `Microsoft Macintosh PowerPoint`) survives the write, the tool result carries a
+warning naming the file — the model is told, instead of a clean `{ "ok": true }` being handed
+back.
 
 ### Tool names
 
@@ -237,7 +250,7 @@ nothing is reported as a budget problem, not as a blank screenshot.
 | Method | Params | Result |
 | --- | --- | --- |
 | `pdf/open` | `{ path, page?, title? }` | `{ ok, path, title?, error? }` — shows the PDF in the viewer window. |
-| `pdf/render` | `{ path, html, pageSize?, landscape?, background?, marginsMm? }` | `{ ok, path, bytes?, error? }` — writes the PDF; `path` must be absolute. |
+| `pdf/render` | `{ path, html, pageSize?, landscape?, background?, marginsMm?, title? }` | `{ ok, path, bytes?, error? }` — writes the PDF, stamped with the user as author; `title` becomes the PDF title and `path` must be absolute. |
 
 ## Lifecycle and failure handling
 

@@ -1,4 +1,4 @@
-import { deflateRawSync } from 'node:zlib';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 
 /**
  * A minimal ZIP writer, so a slate can be packaged into an archive the user can unzip,
@@ -165,4 +165,62 @@ export function zipArchive(files: readonly ZipFile[], at: Date = new Date()): Zi
   chunks.push(eocd(entries.length, offset - directoryStart, directoryStart));
 
   return { buffer: Buffer.concat(chunks), entries };
+}
+
+/** One entry read back out of an archive. */
+export interface ZipReadEntry extends ZipFile {
+  method: ZipMethod;
+}
+
+/**
+ * Read a ZIP back into its entries, in archive order.
+ *
+ * Only the subset `zipArchive` writes is understood — stored and deflated entries, no
+ * encryption, no ZIP64 — which is what a generated Office package holds. The point of
+ * having a reader next to the writer is that a document's metadata can be rewritten
+ * without unpacking the package onto disk and without touching the parts we did not
+ * change: those come back byte for byte.
+ */
+export function readZipArchive(buffer: Buffer): ZipReadEntry[] {
+  const eocd = findEocd(buffer);
+  if (eocd < 0) throw new Error('not a zip archive: no end-of-central-directory record');
+  const count = buffer.readUInt16LE(eocd + 10);
+  const dirOffset = buffer.readUInt32LE(eocd + 16);
+  const entries: ZipReadEntry[] = [];
+  let at = dirOffset;
+  for (let i = 0; i < count; i++) {
+    if (at + 46 > buffer.length || buffer.readUInt32LE(at) !== SIG_CENTRAL) {
+      throw new Error('corrupt zip central directory');
+    }
+    const method = buffer.readUInt16LE(at + 10) as ZipMethod;
+    const compressed = buffer.readUInt32LE(at + 20);
+    const nameLen = buffer.readUInt16LE(at + 28);
+    const extraLen = buffer.readUInt16LE(at + 30);
+    const commentLen = buffer.readUInt16LE(at + 32);
+    const localOffset = buffer.readUInt32LE(at + 42);
+    const name = buffer.toString('utf8', at + 46, at + 46 + nameLen);
+    at += 46 + nameLen + extraLen + commentLen;
+    if (localOffset + 30 > buffer.length || buffer.readUInt32LE(localOffset) !== SIG_LOCAL) {
+      throw new Error(`corrupt zip local header for ${name}`);
+    }
+    const localName = buffer.readUInt16LE(localOffset + 26);
+    const localExtra = buffer.readUInt16LE(localOffset + 28);
+    const start = localOffset + 30 + localName + localExtra;
+    const raw = buffer.subarray(start, start + compressed);
+    if (raw.length !== compressed) throw new Error(`truncated zip entry ${name}`);
+    if (method === 0) entries.push({ name, data: Buffer.from(raw), method });
+    else if (method === 8) entries.push({ name, data: inflateRawSync(raw), method });
+    else throw new Error(`unsupported zip compression method ${method} (${name})`);
+  }
+  return entries;
+}
+
+/** Offset of the end-of-central-directory record, which ends the archive. */
+function findEocd(buffer: Buffer): number {
+  if (buffer.length < 22) return -1;
+  const last = Math.max(0, buffer.length - 0xffff - 22);
+  for (let at = buffer.length - 22; at >= last; at--) {
+    if (buffer.readUInt32LE(at) === SIG_EOCD) return at;
+  }
+  return -1;
 }

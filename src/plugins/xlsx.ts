@@ -1,4 +1,5 @@
 import { deflateRawSync } from 'node:zlib';
+import { stampOfficePackage, type StampOptions } from '../shared/documentProvenance';
 
 /**
  * A minimal, dependency-free `.xlsx` writer.
@@ -6,6 +7,9 @@ import { deflateRawSync } from 'node:zlib';
  * An xlsx file is an OPC zip of a handful of XML parts. Spreadsheets are only ever
  * written here (never read), so there is no shared-string table: every string cell is an
  * inline string, which keeps the package to five parts and makes the writer stateless.
+ *
+ * Metadata is stamped through `stampOfficePackage`, the same helper every other writer
+ * and every post-write pass uses, so an `.xlsx` from here names the user and not a library.
  */
 
 export type XlsxCell = string | number | boolean | null | undefined;
@@ -221,8 +225,14 @@ export function zip(entries: ZipEntry[]): Buffer {
 
 /* ------------------------------------------------------------------- build */
 
-/** Builds the bytes of an `.xlsx` workbook. */
-export function buildXlsx(sheets: XlsxSheet[]): Buffer {
+/**
+ * Builds the bytes of an `.xlsx` workbook.
+ *
+ * The package carries `docProps/core.xml` naming the user as its author and a fresh
+ * `docProps/app.xml` — a workbook with no provenance is a workbook that says it was written
+ * by nobody. `meta.at` pins the timestamp, so a build stays byte-reproducible in a test.
+ */
+export function buildXlsx(sheets: XlsxSheet[], meta: StampOptions = {}): Buffer {
   if (!sheets.length) throw new Error('a workbook needs at least one sheet');
   const used = new Set<string>();
   const named = sheets.map((sheet, index) => {
@@ -277,5 +287,5 @@ export function buildXlsx(sheets: XlsxSheet[]): Buffer {
     entries.push({ name: `xl/worksheets/sheet${i + 1}.xml`, data: Buffer.from(sheetXml(sheet, i), 'utf8') });
   });
 
-  return zip(entries);
+  return stampOfficePackage(zip(entries), meta).buffer;
 }

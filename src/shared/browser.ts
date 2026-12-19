@@ -332,6 +332,8 @@ export interface PdfRenderParams {
   path: string;
   /** Complete HTML document to print. */
   html: string;
+  /** Document title written into the PDF metadata (the plugin reads it off the page). */
+  title?: string;
   pageSize?: PdfPageSize;
   landscape?: boolean;
   /** Print background colours and images. Default true — reports shade table headers. */

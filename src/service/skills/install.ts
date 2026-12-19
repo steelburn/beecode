@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { SkillInstallInput } from '../../shared/protocol';
 import { beeCodeHome } from '../../shared/tools';
 import { downloadSkill } from './download';
+import { missingFilesWarning, missingSkillFiles, writeSkillProvenance } from './package';
 import { slug } from './store';
 import { readZip } from './zip';
 
@@ -40,7 +41,19 @@ function safePath(base: string, rel: string): string {
   return target;
 }
 
-async function writeSkill(root: string, name: string, files: InstallFile[]): Promise<string> {
+/** What an install produced: the folders it wrote and anything its package is missing. */
+export interface SkillInstallOutcome {
+  installed: string[];
+  /** One line per incomplete package — loud, because its instructions will fail. */
+  warnings: string[];
+}
+
+async function writeSkill(
+  root: string,
+  name: string,
+  files: InstallFile[],
+  source?: string,
+): Promise<{ folder: string; warnings: string[] }> {
   const folder = slug(name);
   const dir = join(root, folder);
   for (const file of files) {
@@ -48,7 +61,17 @@ async function writeSkill(root: string, name: string, files: InstallFile[]): Pro
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, file.data);
   }
-  return folder;
+  // A markdown-only skill whose instructions run `scripts/…` installs here and then fails
+  // on first use. Record what is missing, and say so in the install result.
+  const markdown = files.find((file) => /(^|\/)skill\.md$/i.test(file.path));
+  const instructions = markdown ? (typeof markdown.data === 'string' ? markdown.data : markdown.data.toString('utf8')) : '';
+  const missing = instructions ? missingSkillFiles(instructions, files.map((file) => file.path)) : [];
+  await writeSkillProvenance(dir, {
+    ...(source ? { source } : {}),
+    installedAt: new Date().toISOString(),
+    ...(missing.length ? { missing } : {}),
+  });
+  return { folder, warnings: missing.length ? [missingFilesWarning(folder, missing)] : [] };
 }
 
 /** Archive paths are attacker-controlled: normalize and drop anything suspicious. */
@@ -68,9 +91,14 @@ function cleanName(name: string): string | undefined {
  * Reads are read-only elsewhere, so this is the only write path into the skills roots and
  * it stays inside the user-level folder the loader already scans.
  */
-export async function installSkills(input: SkillInstallInput): Promise<{ installed: string[] }> {
+export async function installSkills(input: SkillInstallInput, source?: string): Promise<SkillInstallOutcome> {
   const root = join(beeCodeHome(), 'skills');
   const installed: string[] = [];
+  const warnings: string[] = [];
+  const record = (written: { folder: string; warnings: string[] }): void => {
+    installed.push(written.folder);
+    warnings.push(...written.warnings);
+  };
 
   // A URL install is downloaded first and then handed to the same code a dropped file
   // takes, so naming, validation and the /skills/<slug>/ layout cannot drift apart.
@@ -80,14 +108,15 @@ export async function installSkills(input: SkillInstallInput): Promise<{ install
       artifact.zip
         ? { fileName: artifact.fileName, base64: artifact.data.toString('base64') }
         : { fileName: artifact.fileName, text: artifact.data.toString('utf8') },
+      input.url.trim(),
     );
   }
 
   if (typeof input.text === 'string' && input.text.trim()) {
     if (Buffer.byteLength(input.text) > MAX_INSTALL_BYTES) throw new Error('that skill file is too large');
     const name = skillNameFromMarkdown(input.text, input.fileName ?? '');
-    installed.push(await writeSkill(root, name, [{ path: 'SKILL.md', data: input.text }]));
-    return { installed };
+    record(await writeSkill(root, name, [{ path: 'SKILL.md', data: input.text }], source ?? input.fileName));
+    return { installed, warnings };
   }
 
   if (!input.base64) throw new Error('drop a SKILL.md file or a .zip archive');
@@ -127,9 +156,9 @@ export async function installSkills(input: SkillInstallInput): Promise<{ install
       const files = bucket.map((file) => ({ path: file.name.slice(prefix.length), data: file.data }));
       const fallback = dir ? dir.split('/').pop() ?? '' : input.fileName ?? '';
       const name = skillNameFromMarkdown(markdown ? markdown.data.toString('utf8') : '', fallback);
-      installed.push(await writeSkill(root, name, files));
+      record(await writeSkill(root, name, files, source ?? input.fileName));
     }
-    return { installed };
+    return { installed, warnings };
   }
 
   // No SKILL.md anywhere: a loose markdown file at the archive root is still a skill.
@@ -138,7 +167,7 @@ export async function installSkills(input: SkillInstallInput): Promise<{ install
   for (const entry of loose) {
     const text = entry.data.toString('utf8');
     const name = skillNameFromMarkdown(text, entry.name);
-    installed.push(await writeSkill(root, name, [{ path: 'SKILL.md', data: entry.data }]));
+    record(await writeSkill(root, name, [{ path: 'SKILL.md', data: entry.data }], source ?? input.fileName));
   }
-  return { installed };
+  return { installed, warnings };
 }

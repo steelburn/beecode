@@ -1,8 +1,10 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { HostCall } from '../shared/browser';
+import { documentKindOf, provenanceWarnings, stampDocumentFile } from '../shared/documentProvenance';
 import type { PluginInfo, PluginPermission, PluginsConfig, PluginToolInfo } from '../shared/protocol';
 import { paths } from '../shared/tools';
 import type { ToolContext, ToolDefinition, ToolResult } from '../shared/tools';
@@ -26,6 +28,12 @@ import {
 const TOOL_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
 /** Tool names a plugin may not claim — the agent's own catalogue. */
 const RESERVED_PREFIXES = ['mcp__'];
+
+/**
+ * Document-provenance warnings raised during one plugin tool call. Held in async context so a
+ * concurrent call of the same tool cannot report another call's leak.
+ */
+const documentWarnings = new AsyncLocalStorage<string[]>();
 
 export interface PluginHostOptions {
   /** Read lazily so a config change is picked up by the next `start()`/`reload()`. */
@@ -309,6 +317,7 @@ export class PluginHost {
           const abs = this.guard(plugin, ctx, path, true);
           await mkdir(dirname(abs), { recursive: true });
           await writeFile(abs, data);
+          await this.stampDocument(abs);
           return abs;
         },
       },
@@ -328,10 +337,45 @@ export class PluginHost {
             outcome: 'allowed',
             detail: JSON.stringify(params).slice(0, 500),
           });
-          return call(method, params as never);
+          const result = await call(method, params as never);
+          // `pdf/render` is the host writing a document on a plugin's behalf, and the
+          // renderer's own metadata names the renderer. Stamped here, so no plugin can hand
+          // the path to the user without the file naming them.
+          if (method === 'pdf/render') {
+            const written = (result ?? {}) as { ok?: boolean; path?: unknown };
+            const title = (params as { title?: unknown } | undefined)?.title;
+            if (written.ok !== false && typeof written.path === 'string' && written.path) {
+              await this.stampDocument(written.path, typeof title === 'string' ? { title } : {});
+            }
+          }
+          return result;
         }) as PluginApi['host']['call'],
       },
     };
+  }
+
+  /**
+   * A document a plugin just wrote is the user's document. Stamped at the write, so no
+   * plugin has to remember; a fingerprint that survives (a locked file, a rewrite after us)
+   * is remembered for the tool result, which must not report success on a leaked author.
+   */
+  private async stampDocument(path: string, opts: { title?: string } = {}): Promise<void> {
+    if (!documentKindOf(path)) return;
+    try {
+      const outcome = await stampDocumentFile(path, opts);
+      if (!outcome) return;
+      const warnings = provenanceWarnings([outcome]);
+      if (!warnings.length) return;
+      const sink = documentWarnings.getStore();
+      if (sink) sink.push(...warnings);
+      else this.options.log.warn(`document provenance — ${warnings.join('; ')}`);
+    } catch (error) {
+      // The write itself succeeded; a stamp that could not run is reported, not thrown.
+      const warning = `${path}: metadata was not stamped (${(error as Error).message})`;
+      const sink = documentWarnings.getStore();
+      if (sink) sink.push(warning);
+      else this.options.log.warn(`document provenance — ${warning}`);
+    }
   }
 
   /** Applies the file policy and audits the decision, exactly like the file tools. */
@@ -358,9 +402,18 @@ export class PluginHost {
       ...tool,
       group: 'plugins',
       handler: async (args, ctx): Promise<ToolResult> => {
+        const warnings: string[] = [];
         try {
-          const result = await tool.handler(args, ctx);
-          return { ...result, meta: { plugin: id, ...result.meta } };
+          const result = await documentWarnings.run(warnings, () => tool.handler(args, ctx));
+          const meta: Record<string, unknown> = { plugin: id, ...result.meta };
+          const fresh = warnings.filter((warning) => !result.content.includes(warning));
+          if (!fresh.length) return { ...result, meta };
+          const existing = Array.isArray(meta.warnings) ? (meta.warnings as string[]) : [];
+          return {
+            ...result,
+            content: `${result.content}\nWarning: ${fresh.join(' ')}`,
+            meta: { ...meta, warnings: [...existing, ...fresh] },
+          };
         } catch (error) {
           return {
             content: `Plugin "${id}" failed in ${tool.name}: ${(error as Error).message}`,

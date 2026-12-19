@@ -133,6 +133,27 @@ section, and the tool reports that nothing is installed.
 { "skills": { "enabled": true, "dirs": ["docs/playbooks"], "maxBytes": 65536 } }
 ```
 
+### A skill is a package, not a paragraph
+
+A gallery skill whose instructions say "run `scripts/thumbnail.py`" is useless if only the
+`SKILL.md` arrived: the model reads the step, tries the script and finds nothing. The
+installer treats a skill as a package and says so when it is incomplete.
+
+- `src/service/skills/package.ts` reads every `scripts/…`, `assets/…` and `references/…` path a
+  `SKILL.md` points at, plus the package manifests it names (`requirements.txt`, `package.json`,
+  …), and compares them with what the archive actually carried.
+- Missing files are reported twice: in the install result (`SkillInstallOutcome.warnings`) and
+  again when the model loads the skill — the `skill` tool opens its reply with
+  `WARNING — this skill package is incomplete: …` so the model does not follow a step it cannot
+  run. `SkillInfo.missing` carries the same list through `skill.list` and `skill.reload`.
+- Every install writes `.beecode-skill.json` beside the `SKILL.md`: `source` (the URL it came
+  from, or the name of the dropped file), `installedAt` and `missing`. The provenance of the
+  instructions is then visible on disk; it is not a `.md` file, so it is never scanned as a
+  skill. `SkillInfo.installedFrom` / `installedAt` surface it to the UI.
+
+A markdown-only skill with no package dependencies still installs silently — the warning is
+about files the instructions need, not about the shape of the folder.
+
 ## In the app
 
 ![The MCP & skills section of the settings dialog](images/settings-mcp-skills.png)
@@ -237,6 +258,7 @@ renderer errors), alongside the markdown/chart check.
 | `src/service/mcp/client.ts` | JSON-RPC client: stdio framing, streamable HTTP, SSE parsing |
 | `src/service/mcp/manager.ts` | connection lifecycle, statuses, tool → `ToolDefinition` projection |
 | `src/service/skills/store.ts` | root discovery, front-matter parsing, prompt rendering |
+| `src/service/skills/package.ts` | referenced-file check, the missing-scripts warning and the `.beecode-skill.json` provenance sidecar |
 | `src/service/tools/skills.ts` | the `skill` tool |
 | `src/shared/defaults.ts` | `normalizeMcpServers`, `normalizeSkills`, default config |
 | `src/shared/protocol.ts` | config + RPC types |

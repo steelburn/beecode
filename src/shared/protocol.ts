@@ -997,6 +997,12 @@ export interface SkillInfo {
   /** `user` = ~/.beecode/skills, `project` = the workspace or a configured dir. */
   source: 'user' | 'project';
   path: string;
+  /** Files its instructions point at that are not installed — an incomplete package. */
+  missing?: string[];
+  /** Where the instructions came from: the install URL, or the dropped file name. */
+  installedFrom?: string;
+  /** ISO instant the skill was installed. */
+  installedAt?: string;
 }
 
 /** What a plugin may reach outside its own state; declared in its manifest. */
@@ -1159,6 +1165,8 @@ export interface SkillInstallResult {
   skills: SkillInfo[];
   /** Folder names written under `<home>/skills`. */
   installed: string[];
+  /** Loud notes from the install: a package whose referenced files are missing. */
+  warnings?: string[];
 }
 
 /* ------------------------------------------------------------------ gallery */
@@ -1282,7 +1290,7 @@ export interface GalleryDetail {
  * written and the caller has to ask again with `confirm: true` before anything lands.
  */
 export type GalleryInstallResult =
-  | { kind: 'skill'; installed: string[]; skills: SkillInfo[] }
+  | { kind: 'skill'; installed: string[]; warnings?: string[]; skills: SkillInfo[] }
   | {
       kind: 'mcp';
       server: string;
