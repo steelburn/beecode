@@ -15,7 +15,8 @@ work".
 
 ```
 desktop_* tool  →  DesktopController  →  DesktopDriver  →  WindowsDriver  →  runPowerShell
-                   (policy + audit)      (Windows | mock)   (scripts)         (child process)
+                   (policy + audit)      (Windows |          (scripts)         (child process)
+                                          cua-driver | mock)
 ```
 
 | File | Responsibility |
@@ -23,14 +24,36 @@ desktop_* tool  →  DesktopController  →  DesktopDriver  →  WindowsDriver  
 | `src/service/tools/desktop.ts` | The 13 tool definitions the model calls, arg parsing, result shaping |
 | `src/service/desktop/controller.ts` | Target resolution, policy decision, audit, driver call |
 | `src/service/desktop/windowsDriver.ts` | Every Windows-specific script (windows, UIA, pointer, keys, screenshots, launch) |
+| `src/service/desktop/cuaDriver.ts` | The same interface over an external `cua-driver` MCP server, so one driver serves all three platforms |
 | `src/service/desktop/powershell.ts` | The shared P/Invoke prelude and `runPowerShell` |
 | `src/service/desktop/mockDriver.ts` | Deterministic driver used off Windows and in tests |
 | `src/service/desktop/types.ts` | `DesktopDriver`, `WindowInfo`, `UiNode`, `ElementSelector`, `clampSize` |
 
-The controller picks the implementation once: `options.driver === 'mock' || process.platform
-!== 'win32' ? new MockDriver() : new WindowsDriver()`. Nothing above the interface knows
-which one is in use, which is what lets the service run on a developer machine that is not
-Windows.
+The service picks the implementation once (`Service.deviceDriver()`) and nothing above the
+interface knows which one is in use — that is what lets it run on a machine that is not
+Windows:
+
+| `desktop.driver` | On Windows | Off Windows |
+| --- | --- | --- |
+| `windows` (default) | `WindowsDriver` | `CuaDriver` if `cua-driver` is on `PATH`, else `MockDriver` |
+| `cua` | `CuaDriver` | `CuaDriver` |
+| `mock` | `MockDriver` | `MockDriver` |
+
+## The cua-driver adapter
+
+[trycua/cua](https://github.com/trycua/cua) ships `cua-driver`, an MCP server that moves the
+pointer, types, reads the screen and takes screenshots on macOS, Linux and Windows.
+`src/service/desktop/cuaDriver.ts` spawns it over stdio and maps its tools onto the same
+`DesktopDriver` interface, so the tools, the controller, the desktop policy and the audit
+record are unchanged: a `desktop_invoke` still goes through the same approval, and the driver
+still never decides whether an action is allowed.
+
+Two consequences are worth knowing. The adapter is a *foreign* process on the user's
+machine, so it is only used when it is installed and asked for — it is never downloaded. And
+because it is a real MCP server, the same `cua-driver` can also be wired into the
+**MCP & skills** section as a server; that path is not the desktop driver, so its tools
+(`mcp__cua-driver__*`) sit outside the `desktop_*` policy and are pinned against
+auto-approval — see [computer-use-review.md](computer-use-review.md).
 
 ## One process per action
 

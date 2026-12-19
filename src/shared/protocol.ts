@@ -1797,7 +1797,7 @@ export interface RpcRequests {
     result: SlatePackage;
   };
   /**
-   * The Memory section of the Skills & memory panel: what the agent has been told to
+   * The Memory card on the Settings → Tools page: what the agent has been told to
    * remember, read-only. Metadata only — the body stays in the note file.
    */
   'memory.list': { params: { cwd?: string }; result: MemoryListing };

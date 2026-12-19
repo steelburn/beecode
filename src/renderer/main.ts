@@ -2892,7 +2892,7 @@ function applyTerminal(next: TerminalState): void {
 }
 
 /**
- * The gallery card's wiring. Settings → Integrations and the main-area Gallery tab mount the same
+ * The gallery card's wiring. Settings → MCP & skills and the main-area Gallery tab mount the same
  * card, so its callbacks live here rather than inside `renderPanels`.
  */
 const galleryCallbacks: GalleryCardCallbacks = {

@@ -314,21 +314,21 @@ Details and configuration: [mcp-and-skills.md](./mcp-and-skills.md).
 ## Configuration, first-run setup and developer mode
 
 `~/.beecode/config.json` is the one place user preferences live. Two surfaces write it: the
-**First Run Wizard** (`src/renderer/onboardingWizard.ts`) and the **Configuration** panel
+**First Run Wizard** (`src/renderer/onboardingWizard.ts`) and the **Settings** dialog
 (`src/renderer/panels.ts`). Both edit a draft and both go through `normalizeConfig` on the
 way in, so a config written by an older version cannot leave a field missing or out of range.
 
 * **Reply verbosity** — `agent.verbosity` on a five-point scale (1 terse … 5 verbose, default
   3). `src/shared/verbosity.ts` owns the scale, its labels and its prompt wording, so the
-  wizard slider, the Configuration slider and the system prompt cannot drift apart. The
+  wizard slider, the Settings → Agents slider and the system prompt cannot drift apart. The
   choice reaches the model as a single `ANSWER STYLE:` line in `buildSystemPrompt` — without
   that line the slider would be a setting that changes nothing.
 * **Developer mode** — `features.developerMode` (default off). The main window keeps
   `devTools` enabled and `beecode:devtools-open` (`src/main/ipc.ts`) toggles detached
   DevTools on the focused window, because a sandboxed renderer with no way to open the
-  Console leaves nothing to debug with. The Configuration card reveals the **Open DevTools**
-  button, and the switch also arms `Ctrl+Shift+I`; with it off the shortcut does nothing, so
-  the tools stay shut for a user who never asked for them.
+  Console leaves nothing to debug with. The **General** section's developer card reveals the
+  **Open DevTools (Console)** button, and the switch also arms `Ctrl+Shift+I`; with it off
+  the shortcut does nothing, so the tools stay shut for a user who never asked for them.
 
 ## Storage
 

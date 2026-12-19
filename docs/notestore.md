@@ -11,10 +11,10 @@ What has landed, and what has not:
 | the store: two scopes, index, read/write/remove, quarantine (§2, §4, §5) | done — `notestore/store.ts` |
 | `describe()` — the two budgeted blocks with the `… N more` and skipped lines (§4.3) | done |
 | legacy JSON migration, one-way, never overwrites (§12) | done — `migrateLegacy` |
-| `memory.list` / `memory.reveal` RPC + the read-only Memory panel table (§8) | done |
+| `memory.list` / `memory.reveal` RPC + the read-only Memory table in Settings → Tools (§8) | done |
 | `memory_list` / `memory_search` / `memory_write` / `memory_read` / `memory_delete` tools (§7, phase 1) | done — `tools/control.ts` over `NoteStore.search()`; the legacy map is reachable only behind `memory.legacy` |
 | `maxNotes` cap per scope (§5.4) and `indexBudget` (§4.3) | done — the cap is counted from disk before the write; the budget sizes both prompt blocks |
-| dangling `[[key]]` refs shown in the Memory panel (§8) | done — `MemoryListing.dangling` |
+| dangling `[[key]]` refs shown in the Memory table (§8) | done — `MemoryListing.dangling` |
 | `supersedes` back-write and `memory_link` (§3.3, §6, phase 2) | done — `superseded_by` is in the contract, written into the replaced note and hidden from the prompt blocks; `memory_link` appends one `[[key]]` ref |
 | ref attachment (`describe({ active })` → Block C) and the `index.md` file (§4.4, §4.2) | done — `refAttachesTo`, `writeIndex`; `autoAttach` / `writeIndexFile` / `commit` are read |
 | skills on the shared scanner (§12 phase 3a) | done — `SkillStore` reads through `notestore/scan.ts` |
@@ -406,8 +406,8 @@ and `memory_link` become `mutating: true` **with** a `preview` returning
 takes the default approval card. `mutating` is not an audit switch — every write handler
 must call `audit.record` itself, as `files.ts:28` does.
 
-RPC (`shared/protocol.ts`), for the renderer panel that today is labelled "Skills & memory"
-(`renderer/panels.ts:107`) but lists no memory at all: `memory.list`, `memory.search`,
+RPC (`shared/protocol.ts`), for the Memory card on the **Tools** page of Settings
+(`renderer/panels.ts`): `memory.list`, `memory.search`,
 `memory.read`, `memory.write`, `memory.delete`, `memory.reveal` (shell-open the notes
 folder), `memory.reindex`. Writes are refused in a read-only session, mirroring the
 knowledge-folder guard at `service.ts:1410`.
@@ -458,7 +458,7 @@ and is recorded as such, so a second run is a no-op rather than a re-import.
   only way out of the store; there is no automatic upload.
 - **Subagents** may read memory but not write it: their `memory_write` is staged under
   `<notes root>/proposals/<session>/<key>.md` and is not a note — the store, the prompt and
-  every read tool skip it. The Memory section of the Skills & memory panel is the review card:
+  every read tool skip it. The Memory card on the Tools page is the review card:
   each row is the proposed key, category, scope and summary with **Keep** (`memory.acceptProposal`
   — written through the normal write path) and **Discard** (`memory.discardProposal`). This
   prevents a delegated run from changing what the parent agent believes next session.

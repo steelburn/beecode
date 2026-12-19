@@ -236,7 +236,8 @@ MCP server from its tool vocabulary (`click`, `type_text`, `screenshot`, window 
 questions the rest of the code asks: is its `readOnlyHint` honoured, may it be auto-approved,
 what does the panel say. `McpManager` flags such a server; `ToolDefinition.neverAutoApprove`
 closes both the `agent.autoApproveTools` path and the "always allow" prompt option;
-`trustReadOnlyHint: true` on that server is the opt-out; the Integrations card carries the notice.
+`trustReadOnlyHint: true` on that server is the opt-out; the server card under **MCP & skills**
+carries the notice.
 
 **Gallery and help.** `src/service/galleryCurated.ts` serves two locally authored entries
 (`mcp:cua-driver`, `mcp:deskdive`) with `source: 'beecode'` in front of the snapshot, with paging

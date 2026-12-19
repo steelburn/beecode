@@ -54,11 +54,14 @@ beeCode ships **no model presets**: the first run opens a setup wizard that eith
 you in to the LLM portal or asks for a provider and its key. Nothing is configured for you,
 and nothing can answer until that step is done.
 
-The last two pages of that wizard look like this — what it may do, and what it recorded:
+The last three pages of that wizard look like this — what it may do, how the app should
+look, and what it recorded:
 
 ![The permissions page: four modes with Ask first preselected](docs/images/setup-permissions.png)
 
-![The ready page: the workspace, model and starting mode setup recorded](docs/images/setup-ready.png)
+![The appearance page: the colour schemes as a grid, each applied the moment it is pressed](docs/images/setup-appearance.png)
+
+![The ready page: the workspace, model, starting mode, reply verbosity and colour scheme setup recorded](docs/images/setup-ready.png)
 
 Prefer to configure it yourself? A key in the environment works too — keys are read from the
 service's environment and never written to disk:
@@ -67,7 +70,7 @@ service's environment and never written to disk:
 set ANTHROPIC_API_KEY=sk-...      # or OPENAI_API_KEY
 ```
 
-Local models need no key: **Settings → Model → provider `Ollama (this machine)`**, or any
+Local models need no key: **Settings → Models → provider `Ollama (this machine)`**, or any
 `openai-compatible` endpoint in `~/.beecode/config.json`.
 
 ## Help
@@ -110,10 +113,12 @@ shape.
 **Settings** — the gear in the topbar, or `Ctrl+,` — is where the endpoint, the model and
 the working directory are chosen, no file editing required. It is one dialog with a section
 per subject down its left side: **General**, **Appearance**, **Models**, **Workspace**,
-**Desktop**, **Agents**, **Tools**, **Permissions**, **Integrations** and **Automation** —
+**Desktop**, **Agents**, **Tools**, **Permissions**, **MCP & skills** and **Scheduled runs** —
 plus **Safe Wallet**, which appears only while Developer mode is on.
 
-![The settings dialog, General section: a card per model with its API key field, and the working directory](docs/images/settings-dialog.png)
+![The settings dialog on its General section: run setup again, the background service, and developer mode](docs/images/settings-dialog.png)
+
+![The Models section: a card per model, with the provider sign-in row and its API key field](docs/images/settings-models.png)
 
 | Control | Effect |
 | --- | --- |
@@ -570,7 +575,7 @@ src/
     llm/         provider-agnostic streaming client + system prompts
     session/     agent loop, session manager, approval handshake
     tools/       tool catalogue (desktop, files, shell, control, subagents)
-    desktop/     driver interface, Windows PowerShell/UIA driver, mock driver, controller
+    desktop/     driver interface, Windows PowerShell/UIA driver, cua-driver adapter, mock driver, controller
     subagents/   runner + CLI adapters
     transports/  stdio JSON-RPC and loopback HTTP/SSE
   plugins/   plugin contract, host (discovery + permissions) and bundled starters
@@ -588,16 +593,18 @@ src/
 | `npm run check` | typecheck + test + build + smoke |
 | `npm run dist` | NSIS installer in `release/` via electron-builder |
 | `npm run python:fetch` | vendors the bundled Python runtime into `resources/python` (also runs before `npm run dist` / `npm run package`) |
-| `npm run docs:screenshots` | boots the app, drives the internal browser, opens the settings dialog and the terminal drawer, and regenerates `docs/images/*.png` |
+| `npm run docs:screenshots` | boots the app, drives the internal browser, opens the settings dialog, the terminal drawer and the setup wizard's last pages, and regenerates `docs/images/*.png` |
 | `npm run verify:driver` | drives the real Windows driver against Calculator — UI Automation, coordinate clicks, resize |
 | `npm run verify:llm` | round-trips the `.env.llm` endpoint through the agent loop |
 | `npm run verify:installer` | boots the service out of the packaged `app.asar` and checks the shipped tools, driver and Settings panel |
 
 ## Status and limits
 
-* The desktop driver is **Windows-only** (User32 + UI Automation through PowerShell). On
-  other platforms the service falls back to the mock driver, so the app still runs and is
-  testable; a native macOS/Linux driver can implement the same `DesktopDriver` interface.
+* beeCode's own desktop driver is **Windows-only** (User32 + UI Automation through
+  PowerShell). An installed [`cua-driver`](https://github.com/trycua/cua) covers the other
+  platforms — set **Settings → Desktop → Driver** to `cua` and the same `desktop_*` tools go
+  through it, under the same policy and approvals. With neither driver the service falls back
+  to the mock one, so the app still runs and is testable.
 * UI Automation is not available for every app (Electron/Chromium apps expose a reduced
   tree) — use `desktop_screenshot` with a vision model in that case.
 * The 50 most recently used sessions stay live in memory; each transcript is also persisted

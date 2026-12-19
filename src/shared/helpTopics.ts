@@ -302,7 +302,7 @@ the desktop — judged by its tool names, not by its claims — is treated diffe
 - its tools are never auto-approved. \`agent.autoApproveTools\` does not reach them and
   the approval prompt does not offer "always allow" for them, so every click is a
   decision.
-- the server card on the Integrations panel says so in a line of its own.
+- the server card on the MCP & skills panel says so in a line of its own.
 
 The same rule covers a driver installed from the gallery, a server you added to
 \`config.json\` by hand, and one the agent installed from chat.
@@ -347,7 +347,7 @@ Slates open as tabs beside the chat, exactly like a document the agent edited.
     keywords: ['schedule', 'cron', 'later', 'recurring', 'timer'],
     body: `
 The \`schedule\` tool lets the agent plan work for later instead of doing it now. Planned
-work is listed under **Configuration → Scheduled runs**, where each entry shows when it is
+work is listed under **Settings → Scheduled runs**, where each entry shows when it is
 due, can be fired by hand and can be removed again — the same list the chat tool edits.
 
 A schedule only fires while beeCode is running: a slot missed while it was closed is skipped,
@@ -657,8 +657,11 @@ The sections are a list down the left side of the dialog, and each one is a page
 - **Agents** — subagents and the external CLI agents beeCode can delegate to.
 - **Tools** — the whole catalogue, one switch per tool.
 - **Permissions** — the policy edited in place: desktop actions, shell commands, paths.
-- **Integrations** — every configured server, skill and plugin with what it contributed.
-- **Automation** — the scheduled runs.
+- **MCP & skills** — every configured server, skill and plugin with what it contributed.
+- **Scheduled runs** — the prompts that run on a timer, with the folder each one works in.
+- **Safe Wallet** (only while developer mode is on) — the app's named credentials: an HTTP
+  login, an API key, an SSH key or a SharePoint token, which an authenticated knowledge
+  source names instead of carrying its own secret.
 
 ## Colour schemes
 

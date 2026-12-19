@@ -15,11 +15,21 @@
  *
  * And the surfaces that no longer live in the side panel (captured with the dock
  * closed, so they are the app alone):
- *   - `settings-dialog.png`  General open in the settings dialog.
+ *   - `settings-dialog.png`  General open in the settings dialog: run setup again, the
+ *     background service and developer mode.
+ *   - `settings-models.png`  the same dialog on Models: a card per preset, with the provider
+ *     sign-in row where the provider offers one.
  *   - `settings-mcp-skills.png`  the same dialog on its MCP & skills section.
  *   - `terminal-drawer.png`  the terminal drawer with a real command in the scrollback.
  *   - `knowledge-sources.png`  the knowledge section of the Files panel: an attached folder
  *     next to a mirrored remote source, with the "add remote" form open on a WebDAV source.
+ *
+ * And the first-run wizard's last pages, opened the way a user opens them — Settings →
+ * "Run setup again". Every page reads live state, so they record this profile's own workspace,
+ * model, mode and colour scheme instead of a fixture:
+ *   - `setup-permissions.png`  how much the agent may do without asking.
+ *   - `setup-appearance.png`  the colour schemes as a grid, each applied when it is pressed.
+ *   - `setup-ready.png`  every decision repeated back before the wizard closes.
  *
  * `capture-report.json` records the dimensions and pixel statistics of every image, which is
  * how CI — and a blind agent — can tell a real capture from a blank one.
@@ -534,7 +544,36 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
     }
     await shoot('settings-dialog.png');
 
-    // The same dialog on its second section — docs/mcp-and-skills.md points at it.
+    // Models next: the section that holds the model cards and the provider sign-in row.
+    await opts.window.webContents
+      .executeJavaScript(
+        `(() => { document.querySelector('#settings-nav [data-settings="models"]')?.click(); return true; })()`,
+      )
+      .catch(() => undefined);
+    const modelsSection = await poll(
+      `(() => {
+        const nav = document.querySelector('#settings-nav [data-settings="models"]');
+        if (!nav || !nav.classList.contains('active')) return 0;
+        return document.querySelectorAll('#settings-body .card').length;
+      })()`,
+      (n) => n > 0,
+    );
+    if (!modelsSection) errors.push('settings dialog never switched to Models');
+    surfaces['settings.modelCards'] = Number(
+      await opts.window.webContents
+        .executeJavaScript(`document.querySelectorAll('#settings-body .card').length`)
+        .catch(() => 0),
+    );
+    surfaces['settings.signInControls'] = Number(
+      await opts.window.webContents
+        .executeJavaScript(
+          `[...document.querySelectorAll('#settings-body button')].filter((b) => (b.textContent || '').trim() === 'Sign in').length`,
+        )
+        .catch(() => 0),
+    );
+    await shoot('settings-models.png');
+
+    // The same dialog on its MCP & skills section — docs/mcp-and-skills.md points at it.
     await opts.window.webContents
       .executeJavaScript(
         `(() => { document.querySelector('#settings-nav [data-settings="integrations"]')?.click(); return true; })()`,
@@ -892,15 +931,30 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
     await shoot('setup-permissions.png');
 
     // Continue keeps the mode the page already shows, so the capture changes nothing, and lands
-    // on the page that repeats the three decisions back.
+    // on the Appearance page — the same grid Settings → Appearance paints.
     if (await clickNext()) await delay(400);
-    if (!(await currentStep()).startsWith('5.')) errors.push('the wizard did not reach the ready page');
+    if (!(await currentStep()).startsWith('5.')) errors.push('the wizard did not reach the appearance page');
+    surfaces['wizard.appearance.schemes'] = await wizardEval(
+      `document.querySelectorAll('.modal-backdrop .theme-grid .theme-option').length`,
+      0,
+    );
+    if (surfaces['wizard.appearance.schemes'] < 10) {
+      errors.push(
+        `the appearance page showed ${surfaces['wizard.appearance.schemes']} schemes, expected the catalogue`,
+      );
+    }
+    await shoot('setup-appearance.png');
+
+    // Pressing the scheme already in force keeps the profile's own colour scheme, so the capture
+    // changes nothing, and lands on the page that repeats every decision back.
+    if (await clickNext()) await delay(400);
+    if (!(await currentStep()).startsWith('6.')) errors.push('the wizard did not reach the ready page');
     surfaces['wizard.ready.rows'] = await wizardEval(
       `document.querySelectorAll('.modal-backdrop .onboarding-summary dt').length`,
       0,
     );
-    if (surfaces['wizard.ready.rows'] < 3) {
-      errors.push('the ready page did not repeat all three decisions');
+    if (surfaces['wizard.ready.rows'] < 5) {
+      errors.push('the ready page did not repeat all five decisions');
     }
     await shoot('setup-ready.png');
 
@@ -933,8 +987,10 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
   // so the README would show one picture under two names.
   const shaOf = (name: string): string => report.images.find((img) => img.file === name)?.sha ?? '';
   for (const [first, second] of [
-    ['settings-dialog.png', 'settings-mcp-skills.png'],
-    ['setup-permissions.png', 'setup-ready.png'],
+    ['settings-dialog.png', 'settings-models.png'],
+    ['settings-models.png', 'settings-mcp-skills.png'],
+    ['setup-permissions.png', 'setup-appearance.png'],
+    ['setup-appearance.png', 'setup-ready.png'],
   ]) {
     if (shaOf(first) && shaOf(first) === shaOf(second)) {
       report.errors.push(`${second} is byte-identical to ${first}: the capture froze before it changed`);

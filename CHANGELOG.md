@@ -75,8 +75,36 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   keyboard, screen or window tools), a `desktop_*`-style family prefix, or a server named after
   one — Cua Driver, DeskDive, pyautogui, xdotool and friends. For those servers the server's own
   `readOnlyHint` is ignored, every tool needs approval, and neither `agent.autoApproveTools`
-  nor "always allow" can pin it open; the Integrations card says why. Setting
-  `"trustReadOnlyHint": true` on that one server restores the old behaviour.
+  nor "always allow" can pin it open; the server's card in Settings → MCP & skills says why.
+  Setting `"trustReadOnlyHint": true` on that one server restores the old behaviour.
+
+### Changed
+
+- **The docs and their screenshots show the app the six-step wizard and the split settings nav
+  actually ship.** `src/main/docsCapture.ts` still walked the old five-step wizard and the
+  single-page settings dialog, so the README illustrated setup pages that no longer exist and a
+  `settings-dialog.png` whose section was no longer the model list. The capture now goes through
+  all six wizard steps, asserts that the appearance grid rendered its 18 schemes and that the
+  ready page repeats five decisions, and clicks into the split settings nav — which adds
+  `settings-models.png` (captured with `settings.modelCards` and the provider sign-in row) beside
+  `settings-dialog.png` and `settings-mcp-skills.png`, with uniqueness pairs so the three
+  sections can no longer come out byte-identical. `npm run docs:screenshots` regenerated all
+  twelve images from a real run (`ok: true`, no errors, `captureVia: debugger`). The README's
+  wizard walk-through and section names were rewritten against the code — **MCP & skills**,
+  **Scheduled runs**, and **Safe Wallet** under developer mode — and its desktop-driver
+  paragraph now names the `cua-driver` adapter and the mock fallback instead of claiming the
+  driver is Windows-only. docs/windows-driver.md gained *The cua-driver adapter* (same
+  interface, policy and audit; never downloaded by beeCode; why an MCP-wired `cua-driver` is
+  pinned against auto-approval) and a `desktop.driver × platform` selection table.
+  docs/computer-use-review.md, docs/mcp-and-skills.md, docs/architecture.md and
+  docs/notestore.md lost their pre-split wording ("Configuration panel", "Integrations card",
+  "Skills & memory panel"), naming the Settings dialog and its sections and the memory card on
+  the Tools page instead — the same names the in-app help topics use.
+- **The memory notes are documented where they are shown.** docs/notestore.md still described
+  the `memory.list` / `memory.reveal` RPC as an unimplemented gap for a panel that "lists no
+  memory at all", and cited `renderer/panels.ts:107` for it; the read-only table and the
+  dangling-`[[key]]` list have shipped, they live on the **Tools** page, and the line number no
+  longer points at anything.
 
 ### Fixed
 
