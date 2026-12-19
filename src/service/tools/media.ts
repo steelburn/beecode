@@ -1,0 +1,381 @@
+/**
+ * The experimental media tools: `media_transcribe`, `media_speak`, `media_image` and
+ * `media_video` (docs/experimental-media.md).
+ *
+ * A tool exists only while two switches agree: `features.experimentalMedia` (Settings →
+ * Media) and the capability's own `media.<cap>.enabled`, and the capability must name a
+ * preset that is still in `models`. With the feature off nothing is registered, so the model
+ * is never offered a call that could only fail — and the catalogue stays exactly as it was.
+ *
+ * Each tool writes its output as a real file and returns the path, the same contract
+ * `desktop_screenshot save` uses: the bytes outlive the turn, the user can open them and a
+ * later call can point at a path instead of paying for the same generation twice.
+ */
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, extname, join, resolve } from 'node:path';
+import type { MediaCapability, MediaConfig, ModelPreset } from '../../shared/protocol';
+import { paths, type ToolContext, type ToolDefinition } from '../../shared/tools';
+import { MediaClient, MediaError } from '../media/client';
+import type { PolicyEngine } from '../policy';
+import { errorResult, jsonResult, str } from './registry';
+
+export interface MediaToolDeps {
+  config: MediaConfig;
+  presets: readonly ModelPreset[];
+  /** The engine asked before a caller-chosen path is written. Omitted only by tests. */
+  policy?: PolicyEngine;
+  /** Injectable for tests: the provider calls and the video poll clock. */
+  fetch?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
+  /** Injectable clock so generated file names are stable in tests. */
+  now?: () => Date;
+}
+
+/** Input containers the transcription endpoint accepts, by extension. */
+const AUDIO_MIMES: Record<string, string> = {
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  m4a: 'audio/mp4',
+  mp4: 'audio/mp4',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  opus: 'audio/opus',
+  flac: 'audio/flac',
+  webm: 'audio/webm',
+  aac: 'audio/aac',
+};
+
+function pad(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/** `2026-05-12-153000` — sorts chronologically and is legal on Windows (no colons). */
+function stamp(now: Date): string {
+  return (
+    `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}` +
+    `-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+  );
+}
+
+function slug(text: string | undefined, fallback: string): string {
+  const cleaned = (text ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  return cleaned || fallback;
+}
+
+/** A trimmed string argument, `''` when absent. */
+function arg(args: Record<string, unknown>, key: string): string {
+  return (str(args, key) ?? '').trim();
+}
+
+/** Where generated media lands: the configured folder, else beeCode's own `media/`. */
+function mediaDir(deps: MediaToolDeps, ctx: ToolContext): string {
+  const configured = deps.config.outputDir?.trim();
+  return configured ? resolve(ctx.cwd, configured) : paths().media;
+}
+
+/**
+ * Absolute path for one generated file. A `save` that names a file (`art.png`) is used as
+ * given; anything else (`out`, `out/`) is the folder the generated name is dropped into.
+ */
+function mediaPath(
+  deps: MediaToolDeps,
+  ctx: ToolContext,
+  args: Record<string, unknown>,
+  capability: MediaCapability,
+  extension: string,
+  label: string,
+): { path: string; chosen: boolean } {
+  const name =
+    `${stamp((deps.now ?? (() => new Date()))())}-${capability}-` + `${slug(label, 'output')}.${extension}`;
+  const requested = arg(args, 'save');
+  if (!requested) return { path: join(mediaDir(deps, ctx), name), chosen: false };
+  const abs = resolve(ctx.cwd, requested);
+  const folder = requested.endsWith('/') || requested.endsWith('\\') || extname(abs) === '';
+  return { path: folder ? join(abs, name) : abs, chosen: true };
+}
+
+/**
+ * Ask the file policy about a target. A file beeCode names itself is not the user's
+ * business; a path the model picked is, and is judged like any other write.
+ */
+function verdict(
+  deps: MediaToolDeps,
+  ctx: ToolContext,
+  path: string,
+  chosen: boolean,
+): { allowed: boolean; reason: string } {
+  if (!chosen || !deps.policy) return { allowed: true, reason: '' };
+  const decision = deps.policy.evaluateFile(path, true, [...ctx.workspaceRoots, mediaDir(deps, ctx)]);
+  return { allowed: decision.allowed, reason: decision.reason };
+}
+
+function message(error: unknown): string {
+  return error instanceof MediaError ? error.message : `${(error as Error).message ?? String(error)}`;
+}
+
+/**
+ * Every media tool spends credit at the provider, so the approval card stands unless the
+ * session runs unattended (autonomous mode) — the same rule the desktop tools follow.
+ */
+function mediaPreview(ctx: ToolContext, summary: string, detail: string): {
+  requiresApproval: boolean;
+  summary: string;
+  reason: string;
+} {
+  return {
+    requiresApproval: ctx.mode !== 'autonomous',
+    summary,
+    reason: ctx.mode === 'autonomous' ? 'autonomous mode' : `${detail} — billed by the media provider`,
+  };
+}
+
+/** `media_transcribe` — speech to text, one audio file in, the transcript out. */
+function transcribeTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
+  return {
+    name: 'media_transcribe',
+    description:
+      'Transcribe an audio or video file to text (experimental speech-to-text). Give `path` to a ' +
+      'file the session can read, e.g. a recording the user dropped into the workspace. Returns ' +
+      'the transcript; nothing is written to disk. Needs a preset whose model is a transcription ' +
+      'model (whisper-1, gpt-4o-transcribe).',
+    mutating: false,
+    group: 'media',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Audio or video file to transcribe (workspace-relative or absolute).' },
+        language: {
+          type: 'string',
+          description: 'Optional ISO-639-1 language code of the audio (e.g. "en"), to skip detection.',
+        },
+      },
+      required: ['path'],
+    },
+    summarize: (args) => `transcribe ${arg(args, 'path')}`,
+    preview: (args, ctx) =>
+      mediaPreview(ctx, `Transcribe ${arg(args, 'path')}`, 'the audio is uploaded to the configured preset'),
+    handler: async (args, ctx) => {
+      const requested = arg(args, 'path');
+      if (!requested) return errorResult('media_transcribe needs a `path` to an audio or video file');
+      const abs = resolve(ctx.cwd, requested);
+      if (deps.policy) {
+        const decision = deps.policy.evaluateFile(abs, false, [...ctx.workspaceRoots, mediaDir(deps, ctx)]);
+        if (!decision.allowed) return errorResult(`policy refused to read ${abs}: ${decision.reason}`);
+      }
+      try {
+        const data = await readFile(abs);
+        const extension = extname(abs).slice(1).toLowerCase();
+        const language = arg(args, 'language');
+        const result = await client.transcribe(
+          {
+            data: new Uint8Array(data),
+            filename: abs.split(/[\\/]/).pop() ?? 'audio',
+            mime: AUDIO_MIMES[extension] ?? 'application/octet-stream',
+            ...(language ? { language } : {}),
+          },
+          ctx.signal,
+        );
+        return jsonResult({
+          text: result.text,
+          characters: result.text.length,
+          model: result.model,
+          file: abs,
+        });
+      } catch (error) {
+        return errorResult(message(error));
+      }
+    },
+  };
+}
+
+/** `media_speak` — text to speech, written to an audio file. */
+function speakTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
+  return {
+    name: 'media_speak',
+    description:
+      'Speak text out loud by generating an audio file (experimental text-to-speech) and saving ' +
+      'it in the session. Returns the file path. The voice comes from `voice` here or ' +
+      'media.tts.voice in Settings; the model (tts-1, gpt-4o-mini-tts) must be a speech model.',
+    mutating: true,
+    group: 'media',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'What to say.' },
+        voice: { type: 'string', description: 'Voice name, overriding the configured one (e.g. "alloy", "nova").' },
+        format: {
+          type: 'string',
+          enum: ['mp3', 'wav', 'opus', 'aac', 'flac'],
+          description: 'Audio container; mp3 unless given.',
+        },
+        save: {
+          type: 'string',
+          description: 'File or folder to write to. Defaults to beeCode’s own media folder.',
+        },
+      },
+      required: ['text'],
+    },
+    summarize: (args) => `speak ${arg(args, 'text').slice(0, 60)}`,
+    preview: (args, ctx) =>
+      mediaPreview(ctx, `Speak ${arg(args, 'text').length} characters`, 'one audio file is generated'),
+    handler: async (args, ctx) => {
+      const text = arg(args, 'text');
+      if (!text) return errorResult('media_speak needs `text` to speak');
+      const format = arg(args, 'format').toLowerCase() || 'mp3';
+      const target = mediaPath(deps, ctx, args, 'tts', format, text);
+      const gate = verdict(deps, ctx, target.path, target.chosen);
+      if (!gate.allowed) return errorResult(`policy refused to write ${target.path}: ${gate.reason}`);
+      try {
+        const voice = arg(args, 'voice');
+        const result = await client.speak({ text, ...(voice ? { voice } : {}), format }, ctx.signal);
+        await mkdir(dirname(target.path), { recursive: true });
+        await writeFile(target.path, result.data);
+        return jsonResult({
+          file: target.path,
+          bytes: result.data.byteLength,
+          voice: result.voice,
+          model: result.model,
+        });
+      } catch (error) {
+        return errorResult(message(error));
+      }
+    },
+  };
+}
+
+/** `media_image` — one image from a prompt, written to a PNG. */
+function imageTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
+  return {
+    name: 'media_image',
+    description:
+      'Generate an image from a text prompt (experimental image generation) and save it as a ' +
+      'file. Returns the file path. The model (gpt-image-1, dall-e-3) must be an image model; ' +
+      'each call is billed by the provider, so write the prompt carefully the first time.',
+    mutating: true,
+    group: 'media',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', description: 'What the image should show.' },
+        size: { type: 'string', description: 'Provider size string, e.g. "1024x1024".' },
+        save: { type: 'string', description: 'File or folder to write to. Defaults to the media folder.' },
+      },
+      required: ['prompt'],
+    },
+    summarize: (args) => `image ${arg(args, 'prompt').slice(0, 60)}`,
+    preview: (args, ctx) =>
+      mediaPreview(ctx, `Generate image: ${arg(args, 'prompt').slice(0, 80)}`, 'one image file is generated'),
+    handler: async (args, ctx) => {
+      const prompt = arg(args, 'prompt');
+      if (!prompt) return errorResult('media_image needs a `prompt`');
+      const target = mediaPath(deps, ctx, args, 'image', 'png', prompt);
+      const gate = verdict(deps, ctx, target.path, target.chosen);
+      if (!gate.allowed) return errorResult(`policy refused to write ${target.path}: ${gate.reason}`);
+      try {
+        const size = arg(args, 'size');
+        const result = await client.image({ prompt, ...(size ? { size } : {}) }, ctx.signal);
+        // The provider may answer JPEG or WebP: keep the extension honest about the bytes.
+        const path =
+          result.extension === 'png' ? target.path : target.path.replace(/\.png$/, `.${result.extension}`);
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, result.data);
+        return jsonResult({
+          file: path,
+          bytes: result.data.byteLength,
+          model: result.model,
+          ...(result.revisedPrompt ? { revisedPrompt: result.revisedPrompt } : {}),
+        });
+      } catch (error) {
+        return errorResult(message(error));
+      }
+    },
+  };
+}
+
+/** `media_video` — one clip from a prompt, written to an MP4 after the render finishes. */
+function videoTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
+  return {
+    name: 'media_video',
+    description:
+      'Generate a short video clip from a text prompt (experimental video generation) and save ' +
+      'it as a file. Returns the file path. Rendering takes minutes, so the call waits for the ' +
+      'render (up to media.videoTimeoutSeconds) and is billed by the provider.',
+    mutating: true,
+    group: 'media',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', description: 'What the clip should show.' },
+        seconds: {
+          type: 'number',
+          description: 'Clip length in seconds (the provider clamps to what its model allows).',
+        },
+        size: { type: 'string', description: 'Provider size string, e.g. "1280x720".' },
+        save: { type: 'string', description: 'File or folder to write to. Defaults to the media folder.' },
+      },
+      required: ['prompt'],
+    },
+    summarize: (args) => `video ${arg(args, 'prompt').slice(0, 60)}`,
+    preview: (args, ctx) =>
+      mediaPreview(
+        ctx,
+        `Generate video: ${arg(args, 'prompt').slice(0, 80)}`,
+        'one video file is generated after the render finishes',
+      ),
+    handler: async (args, ctx) => {
+      const prompt = arg(args, 'prompt');
+      if (!prompt) return errorResult('media_video needs a `prompt`');
+      const target = mediaPath(deps, ctx, args, 'video', 'mp4', prompt);
+      const gate = verdict(deps, ctx, target.path, target.chosen);
+      if (!gate.allowed) return errorResult(`policy refused to write ${target.path}: ${gate.reason}`);
+      try {
+        const size = arg(args, 'size');
+        const seconds = typeof args.seconds === 'number' ? args.seconds : undefined;
+        const result = await client.video(
+          {
+            prompt,
+            ...(seconds === undefined ? {} : { seconds }),
+            ...(size ? { size } : {}),
+          },
+          ctx.signal,
+        );
+        const path =
+          result.extension === 'mp4' ? target.path : target.path.replace(/\.mp4$/, `.${result.extension}`);
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, result.data);
+        return jsonResult({
+          file: path,
+          bytes: result.data.byteLength,
+          model: result.model,
+          renderId: result.id,
+          waitedSeconds: result.waitedSeconds,
+        });
+      } catch (error) {
+        return errorResult(message(error));
+      }
+    },
+  };
+}
+
+/**
+ * The media tools the current config can actually run. Registration itself is the gate: a
+ * capability that is off, or names a preset that no longer exists, contributes no tool at all.
+ */
+export function mediaTools(deps: MediaToolDeps): ToolDefinition[] {
+  const client = new MediaClient({
+    config: deps.config,
+    presets: deps.presets,
+    fetch: deps.fetch,
+    sleep: deps.sleep,
+  });
+  const tools: ToolDefinition[] = [];
+  if (client.enabled('asr')) tools.push(transcribeTool(client, deps));
+  if (client.enabled('tts')) tools.push(speakTool(client, deps));
+  if (client.enabled('image')) tools.push(imageTool(client, deps));
+  if (client.enabled('video')) tools.push(videoTool(client, deps));
+  return tools;
+}

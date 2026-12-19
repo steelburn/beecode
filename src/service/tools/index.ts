@@ -17,6 +17,7 @@ import { controlTools } from './control';
 import { desktopTools } from './desktop';
 import { fileTools } from './files';
 import { ToolRegistry } from './registry';
+import { mediaTools, type MediaToolDeps } from './media';
 import { schedulerTools, type SchedulerToolDeps } from './scheduler';
 import { shellTools } from './shell';
 import { mcpAddTool, type McpAddDeps } from './mcpAdd';
@@ -65,6 +66,11 @@ export interface ToolDeps {
   mcpAdd?: McpAddDeps;
   /** Scheduler store + runner behind the `schedule` tool; absent when scheduling is off. */
   scheduler?: SchedulerToolDeps;
+  /**
+   * Experimental media pipeline (docs/experimental-media.md); absent while
+   * `features.experimentalMedia` is off, so none of the media tools exist at all.
+   */
+  media?: MediaToolDeps;
   /** MCP servers; when present their tools join the catalogue. */
   mcp?: McpManager;
   /**
@@ -145,6 +151,7 @@ export function buildToolRegistry(
     ...(deps.mcpAdd ? [mcpAddTool(deps.mcpAdd)] : []),
     ...slateTools({ store: deps.slates, policy: deps.policy }),
     ...(deps.scheduler ? schedulerTools(deps.scheduler) : []),
+    ...(deps.media ? mediaTools(deps.media) : []),
     ...agentTools({ subagents: deps.subagents, allowDelegation: options.allowDelegation }),
     ...(deps.mcp ? deps.mcp.toolDefinitions() : []),
   );

@@ -6,6 +6,7 @@ import {
   normalizeConfig,
   normalizeFeatures,
   normalizeMcpServers,
+  normalizeMedia,
   normalizeTools,
   normalizeWorkspace,
 } from '../shared/defaults';
@@ -57,6 +58,7 @@ import { streamChat } from './llm/client';
 import { setLoginRefresher, setSecretResolver } from './llm/types';
 import type { LlmMessage } from './llm/types';
 import { findExecutable } from './executables';
+import type { MediaToolDeps } from './tools/media';
 import { SchedulerRunner } from './scheduler/runner';
 import { ScheduleStore } from './scheduler/store';
 import { BrowserController } from './browser/controller';
@@ -143,6 +145,14 @@ function describeKnowledgeOrigin(folder: KnowledgeFolder): string {
   if (!folder.source) return '';
   const synced = folder.syncedAt ? `, mirrored ${folder.syncedAt}` : '';
   return ` [read-only mirror of ${folder.source.kind} ${folder.source.url}${synced}]`;
+}
+
+/**
+ * Everything in the config that decides whether a media tool is registered: the feature flag,
+ * each capability, and the preset list its presetId has to resolve in.
+ */
+function mediaRegistryKey(config: BeeCodeConfig): string {
+  return JSON.stringify([config.features.experimentalMedia, config.media, (config.models ?? []).map((preset) => preset.id)]);
 }
 
 export class BeeCodeService {
@@ -398,6 +408,7 @@ export class BeeCodeService {
         runner: this.scheduleRunner,
         notify: (schedules) => this.emit({ type: 'scheduler.changed', payload: { schedules } }),
       },
+      media: this.mediaToolDeps(),
     };
     this.rebuildRegistries();
 
@@ -624,6 +635,9 @@ export class BeeCodeService {
       },
       mcpServers: normalizeMcpServers({ ...base.mcpServers, ...(loaded.mcpServers ?? {}) }),
       skills: { ...base.skills, ...(loaded.skills ?? {}) },
+      // The experimental media pipeline: normalized like every other section, so a hand-edited
+      // config.json cannot turn a capability on with a value the tools would not understand.
+      media: normalizeMedia(loaded.media ?? base.media, base.media),
       memory: {
         ...base.memory,
         ...(loaded.memory ?? {}),
@@ -1620,6 +1634,9 @@ export class BeeCodeService {
         const previousPlugins = JSON.stringify(this.config.plugins ?? {});
         const previousGoalTodo = this.config.features.goalTodo;
         const previousTools = JSON.stringify(this.config.tools);
+        // The experimental media tools exist only while the feature flag, a capability and its
+        // preset agree, so a save that flips any of those has to rebuild too.
+        const previousMedia = mediaRegistryKey(this.config);
         const previousPortal = JSON.stringify(this.config.portal);
         // The workspace is changed through `workspace.set` (it validates the folder) and
         // has its own RPC; a config save must never silently drop the root.
@@ -1654,7 +1671,8 @@ export class BeeCodeService {
         // not there. rebuildRegistries() re-reads both switches from config.
         if (
           previousGoalTodo !== this.config.features.goalTodo ||
-          previousTools !== JSON.stringify(this.config.tools)
+          previousTools !== JSON.stringify(this.config.tools) ||
+          previousMedia !== mediaRegistryKey(this.config)
         ) {
           this.rebuildRegistries();
         }
@@ -1745,12 +1763,25 @@ export class BeeCodeService {
   }
 
   /**
+   * What the experimental media tools need, or undefined while the feature is off — in which
+   * case none of them exist. Read from the live config on every rebuild, so turning the
+   * feature or a capability on takes effect without a restart.
+   */
+  private mediaToolDeps(): MediaToolDeps | undefined {
+    if (!this.config.features.experimentalMedia) return undefined;
+    return { config: this.config.media, presets: this.config.models, policy: this.policy };
+  }
+
+  /**
    * Rebuilds the main and subagent catalogues (needed after an MCP or plugin reload).
-   * The two config-driven switches are re-read here: every config write ends in a rebuild,
+   * The config-driven switches are re-read here: every config write ends in a rebuild,
    * so this is the one place that has to keep the deps in step with `config`.
    */
   private rebuildRegistries(): void {
     this.deps.goalTodoEnabled = this.config.features.goalTodo;
+    // The media tools are registered only while the feature is on, so a rebuild is how
+    // enabling the feature (or a capability's preset) takes effect mid-session.
+    this.deps.media = this.mediaToolDeps();
     this.deps.disabledTools = this.config.tools.disabled;
     this.registry = buildToolRegistry(this.deps, { allowDelegation: true });
     this.subagentRegistry = buildToolRegistry(this.deps, { allowDelegation: false, readOnly: true });

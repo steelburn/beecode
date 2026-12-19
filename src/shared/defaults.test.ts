@@ -225,3 +225,47 @@ test('normalizeConfig defaults developer mode off and preserves it when set', ()
   const on = { ...defaultConfig(), features: { ...defaultConfig().features, developerMode: true } };
   assert.equal(normalizeConfig(on).features.developerMode, true);
 });
+test('normalizeConfig keeps the experimental media pipeline off by default', () => {
+  const base = defaultConfig();
+  assert.equal(base.features.experimentalMedia, false, 'an experimental feature is opt-in');
+  assert.equal(base.media.asr.enabled, false);
+  assert.equal(base.media.tts.enabled, false);
+  assert.equal(base.media.image.enabled, false);
+  assert.equal(base.media.video.enabled, false);
+  assert.equal(base.media.outputDir, '');
+  assert.equal(base.media.videoPollSeconds, 5);
+  assert.equal(base.media.videoTimeoutSeconds, 600);
+
+  const raw = configWith([{ id: 'first', label: 'First', provider: 'openai', model: 'gpt-4o' }]);
+  delete (raw as { media?: unknown }).media;
+  delete (raw.features as { experimentalMedia?: boolean }).experimentalMedia;
+  const normalized = normalizeConfig(raw);
+  assert.equal(normalized.features.experimentalMedia, false);
+  assert.equal(normalized.media.asr.enabled, false);
+});
+
+test('normalizeConfig trims media settings and drops the ones that are not set', () => {
+  const raw = {
+    ...defaultConfig(),
+    features: { ...defaultConfig().features, experimentalMedia: true },
+    media: {
+      asr: { enabled: true, presetId: '  first  ', model: ' whisper-1 ' },
+      tts: { enabled: 'yes' },
+      image: {},
+      video: { enabled: true, presetId: '', model: '', voice: '  ' },
+      outputDir: '  generated  ',
+      videoPollSeconds: 0,
+      videoTimeoutSeconds: 999999,
+    },
+  };
+  const media = normalizeConfig(raw as unknown as BeeCodeConfig).media;
+  assert.equal(normalizeConfig(raw as unknown as BeeCodeConfig).features.experimentalMedia, true);
+  assert.deepEqual(media.asr, { enabled: true, presetId: 'first', model: 'whisper-1' });
+  assert.deepEqual(media.tts, { enabled: false }, 'a non-boolean switch leaves the capability off');
+  assert.deepEqual(media.image, { enabled: false });
+  assert.deepEqual(media.video, { enabled: true }, 'blank strings are dropped, not stored empty');
+  assert.equal(media.outputDir, 'generated');
+  assert.equal(media.videoPollSeconds, 1, 'a poll interval of zero would spin');
+  assert.equal(media.videoTimeoutSeconds, 3600, 'the wait is capped at an hour');
+});
+

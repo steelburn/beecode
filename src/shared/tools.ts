@@ -51,6 +51,7 @@ export interface ToolDefinition {
     | 'shell'
     | 'agents'
     | 'control'
+    | 'media'
     | 'mcp'
     | 'skills'
     | 'slate'
@@ -94,5 +95,7 @@ export function paths() {
     galleryCatalog: join(home, 'gallery-catalog.json'),
     /** Where `desktop_screenshot` and `browser_screenshot` keep their PNGs. */
     screenshots: join(home, 'screenshots'),
+    /** Where the experimental media tools keep generated audio, images and video. */
+    media: join(home, 'media'),
   };
 }

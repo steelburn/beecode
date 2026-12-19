@@ -8,6 +8,26 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Added
+
+- **An experimental media pipeline: speech to text, text to speech, image and video
+  generation — off by default, and invisible until it is turned on.** Four capabilities
+  (`media.asr`, `media.tts`, `media.image`, `media.video`) sit behind one master switch,
+  `features.experimentalMedia`, and each needs a model preset for its endpoint and key: the
+  same preset the chat loop already uses, so no media credential is stored anywhere new.
+  The tools `media_transcribe`, `media_speak`, `media_image` and `media_video` are
+  **registered** rather than merely refused while the feature is off, so the catalogue the
+  model sees is unchanged for a user who never asked for them. Generated files are written
+  as real files (in `<home>/media`, or `media.outputDir`) and returned by path, the same
+  contract `desktop_screenshot save` uses, so a clip outlives the turn and a later call can
+  point at it instead of paying for the same generation twice. The `media` tool group is
+  not grantable to subagents, so a delegated child cannot spend money. Settings gains a
+  **Media (experimental)** card on the Models page: one switch, then per-capability enable,
+  preset and model — and saving it is enough, because a `config.set` that changes the
+  feature flag, a capability or the preset list now rebuilds the tool registries, so the
+  tools appear (and disappear) without a restart. See
+  [docs/experimental-media.md](./docs/experimental-media.md).
+
 ### Fixed
 
 - **A refused or failed tool call now shows the invocation that failed.** A `shell_run`

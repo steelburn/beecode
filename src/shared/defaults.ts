@@ -8,6 +8,8 @@ import type {
   LlmPortalConfig,
   LoginProviderId,
   McpServerConfig,
+  MediaCapabilityConfig,
+  MediaConfig,
   ModelPreset,
   PluginsConfig,
   PolicyDocument,
@@ -39,9 +41,27 @@ export function defaultConfig(): BeeCodeConfig {
     // the directory the app happens to be installed in. Until the user picks a
     // folder the renderer shows the workspace setup step.
     workspace: { root: '', recent: [], restoreSession: true, knowledge: [] },
-    features: { goalTodo: true, slateLiveByDefault: true, developerMode: false },
+    features: {
+      goalTodo: true,
+      slateLiveByDefault: true,
+      developerMode: false,
+      // The one feature switch that defaults OFF: it is experimental, and turning it on is
+      // how the user opts into a pipeline that spends money on external media endpoints.
+      experimentalMedia: false,
+    },
     tools: { disabled: [] },
     portal: { ...DEFAULT_LLM_PORTAL },
+    // Experimental media pipeline: four capabilities, all off, so the tools are not
+    // registered until the user enables the feature and picks a preset (docs/experimental-media.md).
+    media: {
+      asr: { enabled: false },
+      tts: { enabled: false },
+      image: { enabled: false },
+      video: { enabled: false },
+      outputDir: '',
+      videoPollSeconds: 5,
+      videoTimeoutSeconds: 600,
+    },
     // No presets ship: until the setup wizard records a model, `models` is empty and
     // `defaultModelId` is ''. Both are normal first-run values, not an error.
     models: [],
@@ -316,6 +336,44 @@ export function normalizeWorkspace(
   };
 }
 
+/**
+ * One media capability. An unknown payload keeps the fallback (off) and never turns a
+ * capability on by accident; `presetId`/`model`/`voice` stay empty when absent.
+ */
+export function normalizeMediaCapability(
+  input: Partial<MediaCapabilityConfig> | undefined,
+  fallback: MediaCapabilityConfig,
+): MediaCapabilityConfig {
+  const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
+  const capability: MediaCapabilityConfig = {
+    enabled: typeof input?.enabled === 'boolean' ? input.enabled : fallback.enabled,
+  };
+  const presetId = text(input?.presetId);
+  const model = text(input?.model);
+  const voice = text(input?.voice);
+  if (presetId) capability.presetId = presetId;
+  if (model) capability.model = model;
+  if (voice) capability.voice = voice;
+  return capability;
+}
+
+/** The experimental media pipeline: every capability off unless the config says otherwise. */
+export function normalizeMedia(input: Partial<MediaConfig> | undefined, fallback: MediaConfig): MediaConfig {
+  const seconds = (value: unknown, base: number, min: number, max: number): number =>
+    typeof value === 'number' && Number.isFinite(value)
+      ? Math.min(max, Math.max(min, Math.round(value)))
+      : base;
+  return {
+    asr: normalizeMediaCapability(input?.asr, fallback.asr),
+    tts: normalizeMediaCapability(input?.tts, fallback.tts),
+    image: normalizeMediaCapability(input?.image, fallback.image),
+    video: normalizeMediaCapability(input?.video, fallback.video),
+    outputDir: typeof input?.outputDir === 'string' ? input.outputDir.trim() : '',
+    videoPollSeconds: seconds(input?.videoPollSeconds, fallback.videoPollSeconds, 1, 120),
+    videoTimeoutSeconds: seconds(input?.videoTimeoutSeconds, fallback.videoTimeoutSeconds, 5, 3600),
+  };
+}
+
 /** Feature switches default to ON: an unknown payload must not silently drop a tool. */
 export function normalizeFeatures(
   input: Partial<FeaturesConfig> | undefined,
@@ -328,6 +386,8 @@ export function normalizeFeatures(
         ? input.slateLiveByDefault
         : fallback.slateLiveByDefault,
     developerMode: typeof input?.developerMode === 'boolean' ? input.developerMode : fallback.developerMode,
+    experimentalMedia:
+      typeof input?.experimentalMedia === 'boolean' ? input.experimentalMedia : fallback.experimentalMedia,
   };
 }
 
@@ -395,6 +455,7 @@ export function normalizeConfig(
     features: normalizeFeatures(input.features, fallback.features),
     tools: normalizeTools(input.tools, fallback.tools),
     portal: normalizePortal(input.portal, fallback.portal),
+    media: normalizeMedia(input.media, fallback.media),
     models,
     // '' when nothing is configured yet: the chat and the setup wizard both read that as
     // "no model", which is a normal first-run state rather than an error.

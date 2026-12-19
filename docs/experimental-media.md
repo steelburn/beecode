@@ -1,0 +1,117 @@
+# Experimental media: speech, images and video
+
+beeCode can transcribe audio, speak text, and generate images and video — four capabilities
+that each call a paid, external endpoint. They are **experimental**, so they ship off, and
+they stay invisible until two switches agree.
+
+| Capability | `media.*` key | Tool | Provider endpoint |
+| --- | --- | --- | --- |
+| Speech to text | `asr` | `media_transcribe` | `POST /audio/transcriptions` |
+| Text to speech | `tts` | `media_speak` | `POST /audio/speech` |
+| Image generation | `image` | `media_image` | `POST /images/generations` |
+| Video generation | `video` | `media_video` | `POST /videos`, then poll and download |
+
+The protocol assumed is the OpenAI-compatible one — the same one every model preset whose
+`baseUrl` ends in `/v1` speaks. Nothing here is provider-locked: a preset pointed at an
+OpenAI-compatible gateway works the same way.
+
+## Turning it on
+
+Three things must be true before a tool exists:
+
+1. **`features.experimentalMedia`** — Settings → Models → **Media (experimental)** → *Enable
+   experimental media*. Off by default, unlike every other feature switch, because this is
+   the one that spends money.
+2. **`media.<capability>.enabled`** — the capability's own tick box.
+3. **`media.<capability>.presetId`** — an id that is present in `models`. The **preset**
+   supplies both the endpoint and the credential, so no media key is stored anywhere new; a
+   capability whose preset was deleted registers nothing until it is pointed at a live one.
+
+`media.<capability>.model` is the model id sent to the provider (empty falls back to the
+preset's chat model, which is rarely right for media — say `whisper-1`, `tts-1`,
+`gpt-image-1`, `sora-2`). `media.tts.voice` sets the default voice.
+
+Because registration itself is the gate, the model never sees a media tool it cannot run:
+with the feature off the catalogue is byte-for-byte what it was before.
+
+Saving the Settings card takes effect immediately: a `config.set` that changes the feature
+flag, a capability or the preset list rebuilds the tool registry, so the tools appear — and
+disappear — without a restart. The card draws one row per capability while the master switch
+is on (`mediaSettingsRows` in `src/renderer/panels.ts`), and marks a row `live` only when
+the service would really register it: switched on, and its preset still in `models`. A
+capability whose preset was deleted stays switched on in the card but registers no tool.
+
+## Configuration reference
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `features.experimentalMedia` | `false` | Master switch. False means no media tool exists at all. |
+| `media.asr` | `{ enabled: false }` | Speech to text — `media_transcribe`. |
+| `media.tts` | `{ enabled: false }` | Text to speech — `media_speak`. |
+| `media.image` | `{ enabled: false }` | Image generation — `media_image`. |
+| `media.video` | `{ enabled: false }` | Video generation — `media_video`. |
+| `media.<cap>.presetId` | — | Preset id in `models` that supplies the endpoint and key. |
+| `media.<cap>.model` | preset's chat model | Model id sent to the provider. |
+| `media.tts.voice` | `alloy` | Voice name for `media_speak`. |
+| `media.outputDir` | `''` | Where generated files go. Empty keeps `<home>/media`. |
+| `media.videoPollSeconds` | `5` | Seconds between video render polls (1–120). |
+| `media.videoTimeoutSeconds` | `600` | Longest wait for a video render (5–3600). |
+
+A minimal `config.json` snippet:
+
+```json
+{
+  "features": { "experimentalMedia": true },
+  "media": {
+    "asr": { "enabled": true, "presetId": "openai", "model": "whisper-1" },
+    "tts": { "enabled": true, "presetId": "openai", "model": "tts-1", "voice": "nova" },
+    "image": { "enabled": true, "presetId": "openai", "model": "gpt-image-1" },
+    "video": { "enabled": false },
+    "outputDir": "",
+    "videoPollSeconds": 5,
+    "videoTimeoutSeconds": 600
+  }
+}
+```
+
+## What the tools do
+
+* **`media_transcribe`** — `path` to an audio or video file the session can read. Returns the
+  transcript as text; writes nothing. The file is checked against the file policy first.
+* **`media_speak`** — `text` (plus optional `voice`, `format`, `save`). Writes the audio and
+  returns its path.
+* **`media_image`** — `prompt` (plus optional `size`, `save`). Writes the image and returns its
+  path, with the provider's `revisedPrompt` when it rewrote ours.
+* **`media_video`** — `prompt` (plus optional `seconds`, `size`, `save`). Starts the render,
+  polls until it completes, writes the clip and returns its path, the render id and how long
+  it waited.
+
+Every tool is a `media` group member and `mutating` except `media_transcribe`, so the usual
+approval rules apply: the card says what will be sent and that the call is billed by the
+provider, and only `autonomous` mode skips it. A path the model chose is judged by the file
+policy like any other write; the file beeCode names itself (in `<home>/media` or the
+configured `outputDir`) needs no permission, exactly like `screenshots/`.
+
+Generated files are named `<timestamp>-<capability>-<slug>.<ext>`, so they sort
+chronologically and stay legal on Windows.
+
+## Deliberate limits
+
+* **Not for subagents.** The `media` group is absent from `SUBAGENT_CAPABILITIES`, so a
+  delegated child session cannot spend money.
+* **No streaming.** Audio and video arrive as complete files; there is no live microphone or
+  speaker path, and nothing here records the user.
+* **No retries.** A failed provider call returns the provider's own message; the agent can
+  decide whether to try again.
+* **One image per call.** `n` is fixed at 1: batching hides the cost.
+
+## Where it lives
+
+| Concern | File |
+| --- | --- |
+| Config types and the feature switch | `src/shared/protocol.ts` |
+| Defaults and normalization | `src/shared/defaults.ts` |
+| Provider calls (transport only) | `src/service/media/client.ts` |
+| The four tools and the registration gate | `src/service/tools/media.ts` |
+| Wiring and the `experimentalMedia` gate | `src/service/service.ts` (`mediaToolDeps`) |
+| Settings card | `src/renderer/panels.ts` (`Media (experimental)`) |

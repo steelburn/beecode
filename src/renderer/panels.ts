@@ -41,7 +41,7 @@ import type {
 } from '../shared/protocol';
 import { MODE_LABELS } from '../shared/modes';
 import { VERBOSITY_MAX, VERBOSITY_MIN, clampVerbosity, verbosityLabel } from '../shared/verbosity';
-import { DESKTOP_ACTIONS } from '../shared/protocol';
+import { DESKTOP_ACTIONS, type MediaCapability } from '../shared/protocol';
 import { describeKind, describeSchedule, formatMoment, formatWhen } from '../shared/schedule';
 import type { DirectoryPickerOptions, InstalledApp } from '../shared/bridge';
 import { clear, h } from './dom';
@@ -175,9 +175,69 @@ const TOOL_GROUP_ORDER: Array<ToolInfo['group']> = [
   'skills',
   'slate',
   'scheduler',
+  'media',
   'mcp',
   'plugins',
 ];
+
+/**
+ * The four experimental media capabilities, in the order Settings lists them
+ * (docs/experimental-media.md): the capability id, its label, its tool and the model family
+ * the provider expects — the hint is what the user would otherwise have to look up.
+ */
+export const MEDIA_CAPABILITIES: ReadonlyArray<{
+  id: MediaCapability;
+  label: string;
+  tool: string;
+  hint: string;
+}> = [
+  { id: 'asr', label: 'Speech to text', tool: 'media_transcribe', hint: 'whisper-1, gpt-4o-transcribe' },
+  { id: 'tts', label: 'Text to speech', tool: 'media_speak', hint: 'tts-1, gpt-4o-mini-tts' },
+  { id: 'image', label: 'Image generation', tool: 'media_image', hint: 'gpt-image-1, dall-e-3' },
+  { id: 'video', label: 'Video generation', tool: 'media_video', hint: 'sora-2' },
+];
+
+/** One row of the Settings → Media card, resolved from the config being edited. */
+export interface MediaSettingsRow {
+  id: MediaCapability;
+  label: string;
+  tool: string;
+  hint: string;
+  /** The capability's own switch. */
+  enabled: boolean;
+  /** Preset currently selected, `''` when unset. */
+  presetId: string;
+  /** Preset dropdown choices: "— none —" plus every model the config knows. */
+  presetOptions: Array<{ value: string; label: string }>;
+  /** True only when the service would really register the tool for this config. */
+  live: boolean;
+}
+
+/**
+ * The Settings → Models "Media (experimental)" card as data (docs/experimental-media.md).
+ * With the master switch off the card draws no capability rows at all: nothing would be
+ * registered, so there is nothing to configure. `live` mirrors the service's own gate
+ * (feature on, capability on, preset still in `models`) so an inert row can say so.
+ */
+export function mediaSettingsRows(config: BeeCodeConfig): MediaSettingsRow[] {
+  if (!config.features.experimentalMedia) return [];
+  const presetOptions = [
+    { value: '', label: '— none —' },
+    ...(config.models ?? []).map((model) => ({ value: model.id, label: model.label || model.id })),
+  ];
+  const known = new Set((config.models ?? []).map((model) => model.id));
+  return MEDIA_CAPABILITIES.map((row) => {
+    const capability = config.media[row.id];
+    const presetId = capability?.presetId ?? '';
+    return {
+      ...row,
+      enabled: capability?.enabled === true,
+      presetId,
+      presetOptions,
+      live: capability?.enabled === true && !!presetId && known.has(presetId),
+    };
+  });
+}
 
 const TOOL_GROUP_LABELS: Record<ToolInfo['group'], string> = {
   control: 'Session & planning',
@@ -189,6 +249,7 @@ const TOOL_GROUP_LABELS: Record<ToolInfo['group'], string> = {
   skills: 'Skills & memory',
   slate: 'Slates',
   scheduler: 'Scheduled runs',
+  media: 'Media (experimental)',
   mcp: 'MCP servers',
   plugins: 'Plugins',
 };
@@ -2625,6 +2686,15 @@ export function renderSettings(
     service: { ...config.service },
     desktop: { ...config.desktop },
     browser: { ...config.browser },
+    media: {
+      asr: { ...config.media.asr },
+      tts: { ...config.media.tts },
+      image: { ...config.media.image },
+      video: { ...config.media.video },
+      outputDir: config.media.outputDir,
+      videoPollSeconds: config.media.videoPollSeconds,
+      videoTimeoutSeconds: config.media.videoTimeoutSeconds,
+    },
     models: config.models.map((model) => ({ ...model })),
   };
   /** Painted per paint(): the header note and the one in the save bar at the bottom. */
@@ -3003,6 +3073,79 @@ export function renderSettings(
           ),
         ),
       );
+
+      /* ----- experimental media (docs/experimental-media.md) ----- */
+      const mediaCard = h(
+        'div',
+        { class: 'card' },
+        h('h4', { text: 'Media (experimental)' }),
+        h('p', {
+          class: 'sub',
+          text:
+            'Speech to text, text to speech, image and video generation for the agent. A ' +
+            'capability runs only while this feature is on, the capability is ticked and its ' +
+            'preset still exists — while it is off the tools are not registered at all, so the ' +
+            'model never sees them. Every call is billed by the preset’s provider.',
+        }),
+        toggle('Enable experimental media', draft.features.experimentalMedia, (checked) => {
+          draft.features.experimentalMedia = checked;
+          paint();
+          setNote('unsaved changes');
+        }),
+      );
+      for (const row of mediaSettingsRows(draft)) {
+        const capability = draft.media[row.id];
+        mediaCard.append(
+          toggle(`${row.label} — \`${row.tool}\``, row.enabled, (checked) => {
+            capability.enabled = checked;
+            setNote('unsaved changes');
+          }),
+          settingsField(
+            `${row.label} preset`,
+            settingsChoice(
+              row.presetOptions,
+              row.presetId,
+              (next) => {
+                if (next) capability.presetId = next;
+                else delete capability.presetId;
+                setNote('unsaved changes');
+              },
+            ),
+            'The preset supplies the endpoint and the key; a capability with no preset registers no tool.',
+          ),
+          settingsField(
+            `${row.label} model`,
+            settingsText(
+              capability.model ?? '',
+              (next) => {
+                if (next) capability.model = next;
+                else delete capability.model;
+                setNote('unsaved changes');
+              },
+              'preset default',
+            ),
+            `What the provider is asked for — ${row.hint}.`,
+          ),
+        );
+        if (row.id === 'tts') {
+          mediaCard.append(
+            settingsField(
+              'Voice',
+              settingsText(
+                capability.voice ?? '',
+                (next) => {
+                  if (next) capability.voice = next;
+                  else delete capability.voice;
+                  setNote('unsaved changes');
+                },
+                'alloy',
+              ),
+              'The voice name sent to the speech endpoint; empty lets the provider use alloy.',
+            ),
+          );
+        }
+      }
+      host.append(mediaCard);
     }
 
     if (tab === 'workspace') {

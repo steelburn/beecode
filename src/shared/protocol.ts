@@ -218,6 +218,7 @@ export interface ToolInfo {
     | 'shell'
     | 'agents'
     | 'control'
+    | 'media'
     | 'mcp'
     | 'skills'
     | 'slate'
@@ -761,6 +762,12 @@ export interface FeaturesConfig {
   slateLiveByDefault: boolean;
   /** Developer mode: reveals the Console and other browser developer tools. */
   developerMode: boolean;
+  /**
+   * Experimental media pipeline: speech-to-text, text-to-speech, image and video generation
+   * (docs/experimental-media.md). Off by default, and it overrides `media`: while it is
+   * false the media tools are never registered, so the model cannot see them.
+   */
+  experimentalMedia: boolean;
 }
 
 /**
@@ -946,6 +953,43 @@ export interface LlmPortalStatus {
   error?: string;
 }
 
+/** The four experimental media capabilities (docs/experimental-media.md). */
+export type MediaCapability = 'asr' | 'tts' | 'image' | 'video';
+
+/** One capability's settings. */
+export interface MediaCapabilityConfig {
+  /** The capability runs only while this and `features.experimentalMedia` are both true. */
+  enabled: boolean;
+  /** Preset in `models` that supplies the endpoint and the credential — never a key here. */
+  presetId?: string;
+  /** Model id for this capability, when the preset's chat model cannot do the job. */
+  model?: string;
+  /** Text to speech only: the voice name handed to the provider. */
+  voice?: string;
+}
+
+/**
+ * Experimental media pipeline (docs/experimental-media.md). Every capability starts off and
+ * needs a preset before it does anything: with no preset the tool stays out of the catalogue,
+ * so the model is not offered a call that could only fail.
+ */
+export interface MediaConfig {
+  /** Speech to text — the `media_transcribe` tool. */
+  asr: MediaCapabilityConfig;
+  /** Text to speech — the `media_speak` tool. */
+  tts: MediaCapabilityConfig;
+  /** Image generation — the `media_image` tool. */
+  image: MediaCapabilityConfig;
+  /** Video generation — the `media_video` tool. */
+  video: MediaCapabilityConfig;
+  /** Where generated files are written; empty keeps the per-user default (`<home>/media`). */
+  outputDir: string;
+  /** Video only: seconds between status polls. */
+  videoPollSeconds: number;
+  /** Video only: seconds to wait for a render before giving up. */
+  videoTimeoutSeconds: number;
+}
+
 export interface BeeCodeConfig {
   version: number;
   models: ModelPreset[];
@@ -961,6 +1005,8 @@ export interface BeeCodeConfig {
   /** Durable agent memory (docs/notestore.md). */
   memory: MemoryConfig;
   plugins: PluginsConfig;
+  /** Experimental media pipeline — ASR, TTS, image and video (docs/experimental-media.md). */
+  media: MediaConfig;
   workspace: WorkspaceConfig;
   features: FeaturesConfig;
   /** Tools the user switched off (Settings → Tools). */

@@ -490,6 +490,54 @@ test('background service answers JSON-RPC over loopback HTTP', async () => {
     const restored = (await rpc('tools.list')).result as Array<{ enabled: boolean }>;
     assert.ok(restored.every((tool) => tool.enabled), 'clearing the list turns every tool back on');
 
+    // Experimental media (docs/experimental-media.md) is opt-in through config, and the tool
+    // catalogue is where that gate shows: with features.experimentalMedia off no media tool
+    // exists at all, with it on only the capability that is switched on *and* whose preset
+    // still resolves. Rebuilding on config.set is what makes the round trip work.
+    const mediaBase = (await rpc('config.get')).result as {
+      models: Array<Record<string, unknown>>;
+      features: Record<string, unknown>;
+    };
+    const mediaBefore = (await rpc('tools.list')).result as Array<{ name: string }>;
+    assert.ok(
+      !mediaBefore.some((tool) => tool.name.startsWith('media_')),
+      'no media tool is offered while the feature is off',
+    );
+    const mediaPreset = {
+      id: 'media-preset',
+      label: 'Media preset',
+      provider: 'openai',
+      model: 'gpt-4o-mini',
+    };
+    const mediaOn = {
+      ...mediaBase,
+      models: [...mediaBase.models, mediaPreset],
+      features: { ...mediaBase.features, experimentalMedia: true },
+      media: {
+        asr: { enabled: true, presetId: mediaPreset.id },
+        tts: { enabled: true, presetId: 'ghost-preset' },
+        image: { enabled: false },
+        video: { enabled: false },
+      },
+    };
+    const mediaSave = await rpc('config.set', { config: mediaOn });
+    assert.equal(mediaSave.error, undefined, mediaSave.error?.message);
+    const withMedia = (await rpc('tools.list')).result as Array<{ name: string; group: string }>;
+    assert.deepEqual(
+      withMedia.filter((tool) => tool.name.startsWith('media_')).map((tool) => `${tool.group}:${tool.name}`),
+      ['media:media_transcribe'],
+      'speech to text is on and its preset resolves; a dangling preset registers nothing',
+    );
+    const mediaOff = await rpc('config.set', {
+      config: { ...mediaOn, features: { ...mediaOn.features, experimentalMedia: false } },
+    });
+    assert.equal(mediaOff.error, undefined, mediaOff.error?.message);
+    const afterMediaOff = (await rpc('tools.list')).result as Array<{ name: string }>;
+    assert.ok(
+      !afterMediaOff.some((tool) => tool.name.startsWith('media_')),
+      'turning the feature back off removes the tool again',
+    );
+
     const created = (await rpc('session.create', { title: 'e2e' })).result as { id: string; mode: string };
     assert.ok(created.id.startsWith('s_'));
     assert.equal(created.mode, 'ask');

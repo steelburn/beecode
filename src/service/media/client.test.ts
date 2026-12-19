@@ -1,0 +1,314 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { defaultConfig } from '../../shared/defaults';
+import type { MediaCapabilityConfig, MediaConfig, ModelPreset } from '../../shared/protocol';
+import { MediaClient, MediaError } from './client';
+
+const KEY_ENV = 'BEECODE_MEDIA_TEST_KEY';
+
+function preset(overrides: Partial<ModelPreset> = {}): ModelPreset {
+  return {
+    id: 'media',
+    label: 'Media preset',
+    provider: 'openai',
+    model: 'gpt-4o',
+    baseUrl: 'https://api.example.com/v1',
+    apiKeyEnv: KEY_ENV,
+    ...overrides,
+  };
+}
+
+/** A capability that is on and points at the given preset id. */
+function capability(overrides: Partial<MediaCapabilityConfig> = {}): MediaCapabilityConfig {
+  return { enabled: true, presetId: 'media', model: 'whisper-1', ...overrides };
+}
+
+function mediaConfig(overrides: Partial<MediaConfig> = {}): MediaConfig {
+  return {
+    ...defaultConfig().media,
+    asr: capability(),
+    tts: capability({ model: 'tts-1', voice: 'nova' }),
+    image: capability({ model: 'gpt-image-1' }),
+    video: capability({ model: 'sora-2' }),
+    videoPollSeconds: 1,
+    ...overrides,
+  };
+}
+
+/** Records every request and answers from a queue of responses. */
+function recorder(responses: Array<() => Response>) {
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), init: init ?? {} });
+    const next = responses.shift();
+    if (!next) throw new Error(`unexpected request ${String(input)}`);
+    return next();
+  }) as typeof fetch;
+  return { calls, fetchImpl };
+}
+
+function json(body: unknown, status = 200): () => Response {
+  return () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+}
+
+function binary(bytes: Uint8Array, mime: string): () => Response {
+  // ArrayBuffer rather than the view: `Response` takes a body, not a typed array view.
+  return () => new Response(new Uint8Array(bytes).buffer as ArrayBuffer, { status: 200, headers: { 'content-type': mime } });
+}
+
+function withKey(): () => void {
+  const previous = process.env[KEY_ENV];
+  process.env[KEY_ENV] = 'sk-test-key';
+  return () => {
+    if (previous === undefined) delete process.env[KEY_ENV];
+    else process.env[KEY_ENV] = previous;
+  };
+}
+
+test('media client: a capability needs its switch, a preset id and a live preset', () => {
+  const restore = withKey();
+  try {
+    const client = new MediaClient({
+      config: mediaConfig({
+        asr: { enabled: true, presetId: 'media' },
+        tts: { enabled: false, presetId: 'media' },
+        image: { enabled: true, presetId: 'gone' },
+        video: { enabled: true },
+      }),
+      presets: [preset()],
+    });
+    assert.deepEqual(client.enabledCapabilities(), ['asr'], 'only the usable capability is offered');
+    assert.equal(client.enabled('asr'), true);
+    assert.equal(client.enabled('tts'), false);
+    assert.equal(client.enabled('image'), false, 'a preset that no longer exists registers nothing');
+    assert.equal(client.enabled('video'), false, 'a capability without a preset registers nothing');
+
+    // The resolved model falls back to the preset's chat model when the capability names none.
+    assert.equal(client.resolve('asr').model, 'gpt-4o');
+    assert.equal(client.resolve('asr').baseUrl, 'https://api.example.com/v1');
+  } finally {
+    restore();
+  }
+});
+
+test('media client: every refusal names what to set', () => {
+  const restore = withKey();
+  try {
+    const off = new MediaClient({ config: mediaConfig({ asr: { enabled: false } }), presets: [preset()] });
+    assert.throws(() => off.resolve('asr'), /switched off/);
+    const noPreset = new MediaClient({ config: mediaConfig({ asr: { enabled: true } }), presets: [preset()] });
+    assert.throws(() => noPreset.resolve('asr'), /no preset/);
+    const stale = new MediaClient({
+      config: mediaConfig({ asr: { enabled: true, presetId: 'other' } }),
+      presets: [preset()],
+    });
+    assert.throws(() => stale.resolve('asr'), /no longer exists/);
+    const keyless = new MediaClient({
+      config: mediaConfig({ asr: capability({ presetId: 'media' }) }),
+      presets: [preset({ apiKeyEnv: 'BEECODE_MEDIA_ABSENT_KEY' })],
+    });
+    assert.throws(() => keyless.resolve('asr'), /no usable key/);
+  } finally {
+    restore();
+  }
+});
+
+test('media client: speech to text posts multipart audio to /audio/transcriptions', async () => {
+  const restore = withKey();
+  try {
+    const { calls, fetchImpl } = recorder([json({ text: 'hello there' })]);
+    const client = new MediaClient({ config: mediaConfig(), presets: [preset()], fetch: fetchImpl });
+    const result = await client.transcribe({
+      data: new Uint8Array([1, 2, 3]),
+      filename: 'note.mp3',
+      mime: 'audio/mpeg',
+      language: 'en',
+    });
+    assert.deepEqual(result, { text: 'hello there', model: 'whisper-1' });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, 'https://api.example.com/v1/audio/transcriptions');
+    const headers = calls[0].init.headers as Headers;
+    assert.equal(headers.get('Authorization'), 'Bearer sk-test-key');
+    const form = calls[0].init.body as FormData;
+    assert.equal(form.get('model'), 'whisper-1');
+    assert.equal(form.get('language'), 'en');
+    assert.equal(form.get('response_format'), 'json');
+    assert.ok(form.get('file'), 'the audio is uploaded as a file part');
+  } finally {
+    restore();
+  }
+});
+
+test('media client: a plain-text transcription answer is still a transcript', async () => {
+  const restore = withKey();
+  try {
+    const { fetchImpl } = recorder([() => new Response('just words', { status: 200 })]);
+    const client = new MediaClient({ config: mediaConfig(), presets: [preset()], fetch: fetchImpl });
+    const result = await client.transcribe({
+      data: new Uint8Array([1]),
+      filename: 'a.wav',
+      mime: 'audio/wav',
+    });
+    assert.equal(result.text, 'just words');
+  } finally {
+    restore();
+  }
+});
+
+test('media client: text to speech returns the bytes and the container they are in', async () => {
+  const restore = withKey();
+  try {
+    const audio = new Uint8Array([9, 9, 9]);
+    const { calls, fetchImpl } = recorder([binary(audio, 'audio/mpeg')]);
+    const client = new MediaClient({ config: mediaConfig(), presets: [preset()], fetch: fetchImpl });
+    const result = await client.speak({ text: 'good morning' });
+    assert.equal(result.extension, 'mp3');
+    assert.equal(result.mime, 'audio/mpeg');
+    assert.equal(result.voice, 'nova', 'the capability voice is the default');
+    assert.equal(result.data.byteLength, 3);
+    const body = JSON.parse(String(calls[0].init.body)) as Record<string, unknown>;
+    assert.deepEqual(body, {
+      model: 'tts-1',
+      input: 'good morning',
+      voice: 'nova',
+      response_format: 'mp3',
+    });
+
+    const wav = new MediaClient({
+      config: mediaConfig(),
+      presets: [preset()],
+      fetch: recorder([binary(audio, 'audio/wav')]).fetchImpl,
+    });
+    const spelled = await wav.speak({ text: 'hi', voice: 'alloy', format: 'wav' });
+    assert.equal(spelled.extension, 'wav');
+    assert.equal(spelled.voice, 'alloy', 'the argument wins over the configured voice');
+  } finally {
+    restore();
+  }
+});
+
+test('media client: an image is decoded from b64_json, and a url is fetched without the key', async () => {
+  const restore = withKey();
+  try {
+    const png = Buffer.from('89504e47', 'hex');
+    const { calls, fetchImpl } = recorder([
+      json({ data: [{ b64_json: png.toString('base64'), revised_prompt: 'a red cube' }] }),
+    ]);
+    const client = new MediaClient({ config: mediaConfig(), presets: [preset()], fetch: fetchImpl });
+    const inline = await client.image({ prompt: 'a cube', size: '1024x1024' });
+    assert.equal(inline.extension, 'png');
+    assert.equal(inline.revisedPrompt, 'a red cube');
+    assert.equal(inline.data.byteLength, 4);
+    const body = JSON.parse(String(calls[0].init.body)) as Record<string, unknown>;
+    assert.deepEqual(body, { model: 'gpt-image-1', prompt: 'a cube', n: 1, size: '1024x1024' });
+
+    const hosted = new MediaClient({
+      config: mediaConfig(),
+      presets: [preset()],
+      fetch: recorder([
+        json({ data: [{ url: 'https://cdn.example.com/out.jpg' }] }),
+        binary(new Uint8Array([1, 2]), 'image/jpeg'),
+      ]).fetchImpl,
+    });
+    const remote = await hosted.image({ prompt: 'a cube' });
+    assert.equal(remote.extension, 'jpg');
+    assert.equal(remote.mime, 'image/jpeg');
+  } finally {
+    restore();
+  }
+});
+
+test('media client: the image download carries no Authorization header', async () => {
+  const restore = withKey();
+  try {
+    const calls: Array<{ url: string; headers: Headers }> = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), headers: new Headers(init?.headers) });
+      if (String(input).startsWith('https://cdn.'))
+        return new Response(new Uint8Array([1]), { status: 200, headers: { 'content-type': 'image/png' } });
+      return new Response(JSON.stringify({ data: [{ url: 'https://cdn.example.com/a.png' }] }), { status: 200 });
+    }) as typeof fetch;
+    const client = new MediaClient({ config: mediaConfig(), presets: [preset()], fetch: fetchImpl });
+    await client.image({ prompt: 'x' });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].headers.get('Authorization'), 'Bearer sk-test-key');
+    assert.equal(calls[1].headers.get('Authorization'), null, 'a pre-signed CDN url must not see the key');
+  } finally {
+    restore();
+  }
+});
+
+test('media client: video polls until the render completes, then downloads the clip', async () => {
+  const restore = withKey();
+  try {
+    const polls: number[] = [];
+    const { calls, fetchImpl } = recorder([
+      json({ id: 'vid-1', status: 'queued' }),
+      json({ id: 'vid-1', status: 'in_progress' }),
+      json({ id: 'vid-1', status: 'completed' }),
+      binary(new Uint8Array([0, 1, 2, 3]), 'video/mp4'),
+    ]);
+    const client = new MediaClient({
+      config: mediaConfig(),
+      presets: [preset()],
+      fetch: fetchImpl,
+      sleep: async (ms) => {
+        polls.push(ms);
+      },
+    });
+    const result = await client.video({ prompt: 'a cat surfing', seconds: 4 });
+    assert.equal(result.id, 'vid-1');
+    assert.equal(result.extension, 'mp4');
+    assert.equal(result.data.byteLength, 4);
+    assert.deepEqual(polls, [1000, 1000], 'one poll interval per pending status');
+    assert.deepEqual(
+      calls.map((call) => `${call.init.method ?? 'GET'} ${call.url}`),
+      [
+        'POST https://api.example.com/v1/videos',
+        'GET https://api.example.com/v1/videos/vid-1',
+        'GET https://api.example.com/v1/videos/vid-1',
+        'GET https://api.example.com/v1/videos/vid-1/content',
+      ],
+    );
+    const body = JSON.parse(String(calls[0].init.body)) as Record<string, unknown>;
+    assert.deepEqual(body, { model: 'sora-2', prompt: 'a cat surfing', seconds: 4 });
+  } finally {
+    restore();
+  }
+});
+
+test('media client: a failed video render ends the wait with the provider’s own words', async () => {
+  const restore = withKey();
+  try {
+    const { fetchImpl } = recorder([json({ id: 'vid-2', status: 'queued' }), json({ id: 'vid-2', status: 'failed' })]);
+    const client = new MediaClient({
+      config: mediaConfig(),
+      presets: [preset()],
+      fetch: fetchImpl,
+      sleep: async () => {},
+    });
+    await assert.rejects(() => client.video({ prompt: 'x' }), /vid-2 failed/);
+  } finally {
+    restore();
+  }
+});
+
+test('media client: a provider error keeps its status and body, and never the key', async () => {
+  const restore = withKey();
+  try {
+    const { fetchImpl } = recorder([
+      () => new Response(JSON.stringify({ error: { message: 'invalid model' } }), { status: 400, statusText: 'Bad Request' }),
+    ]);
+    const client = new MediaClient({ config: mediaConfig(), presets: [preset()], fetch: fetchImpl });
+    const error = await client.image({ prompt: 'x' }).then(
+      () => undefined,
+      (thrown: unknown) => thrown,
+    );
+    assert.ok(error instanceof MediaError);
+    assert.match((error as Error).message, /image request to \/images\/generations failed: 400 Bad Request/);
+    assert.match((error as Error).message, /invalid model/);
+    assert.equal((error as Error).message.includes('sk-test-key'), false);
+  } finally {
+    restore();
+  }
+});
