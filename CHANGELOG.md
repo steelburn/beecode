@@ -123,6 +123,27 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   nor "always allow" can pin it open; the server's card in Settings → MCP & skills says why.
   Setting `"trustReadOnlyHint": true` on that one server restores the old behaviour.
 
+- **A flow that keeps repeating can be reviewed and turned into a skill.** `skill_review` is the
+  curation half of the skills feature: hand it the `name` of an installed skill or the `content`
+  of a draft SKILL.md (front matter optional) and it answers with coded findings — name shape, an
+  empty, thin or too-long description, a description that only restates the name, a body that is
+  thin or bloated, a playbook with no ordered steps, package files that are missing, and any
+  backticked `snake_case` token that is not a tool in the live catalogue (`unknown-tool`) — plus
+  the playbook text, so the model judges the skill instead of only counting characters.
+  `src/service/skills/review.ts` holds the deterministic half. The tool is read-only and a nested
+  agent may call it, but only a parent session can create or promote a skill. The new prompt block
+  **REPEATED FLOWS BECOME SKILLS** says when to reach for it: draft, review, ask the user, then
+  `skill_create` — rather than re-deriving the same steps every session.
+- **A subagent can be granted the internal browser — and only what it was granted.** The
+  supervisor decides: `subagent_delegate` takes a `capabilities` array drawn from
+  `SUBAGENT_CAPABILITIES` (`browser` today). A nested catalogue is the subagent allowlist widened
+  by the whole tool group of each granted capability, and a name the parent invented is refused
+  with `{ grantable: [...] }` instead of being silently dropped, so an ungrantable group can never
+  be unlocked by a string. The grant is recorded on the run, named in the approval preview, and
+  spelled out to the child under **CAPABILITIES GRANTED BY YOUR PARENT** — with the note to use
+  it rather than report back that it could not look something up. Without a grant the child keeps
+  its read-only toolset; desktop, shell, file writes and MCP stay out of reach either way.
+
 ### Changed
 
 - **The docs and their screenshots show the app the six-step wizard and the split settings nav
