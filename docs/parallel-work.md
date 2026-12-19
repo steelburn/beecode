@@ -121,10 +121,12 @@ position-to-id resolution, a dependency naming something outside the list, and a
 This is the step that turns "faster research" into "faster delivery", and it is the one that
 needs new machinery.
 
-**The gap.** Today "parallel" means parallel *research*. The internal subagent runs read-only
-(`SUBAGENT_TOOL_ALLOWLIST`, `src/service/tools/index.ts:82` — no `fs_write`, no `edit_file`, no
-shell), and external CLI agents run in the parent session's `cwd`. Two external agents editing
-one working tree race, and two `git` commands in one repository contend on `index.lock`.
+**The gap.** Today "parallel" means parallel *research*. The internal subagent runs from
+`SUBAGENT_TOOL_ALLOWLIST` (`src/service/tools/index.ts` — no `fs_write`, no `edit_file`, no
+shell), widened only by the capabilities its parent granted (`SUBAGENT_CAPABILITIES`; `browser`
+today adds the internal browser's tool group and nothing else), and external CLI agents run in
+the parent session's `cwd`. Two external agents editing one working tree race, and two `git`
+commands in one repository contend on `index.lock`.
 Note that beeCode has no worktree support of its own today, so this step starts from zero —
 the commit / push / pull-request worktree tooling in the ADO Code harness is a different
 codebase and is not reachable from here.

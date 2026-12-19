@@ -243,6 +243,7 @@ A loopback Base URL (Ollama, LM Studio) may still run keyless.
 | Work with files | `fs_list`, `fs_read`, `fs_write`, `fs_search`, `fs_mkdir`, `fs_delete`, `fs_move`, `fs_redact_image` |
 | Run allow-listed commands | `shell_run` |
 | Browse the web (sandboxed, AI cursor) | `browser_open`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_key`, `browser_scroll`, `browser_wait`, `browser_tabs`, `browser_screenshot`, `browser_user_agent`, `browser_close` |
+| Capture a playbook | `skill`, `skill_review`, `skill_create`, `skill_promote` |
 | Delegate | `subagent_delegate`, `agents_list`, `subagent_list`, `subagent_cancel` |
 | Remember | `todo_write` / `todo_read`, `memory_write` / `memory_read`, `ask_user` |
 
@@ -544,7 +545,9 @@ generation. Delete a parent and its forks become threads of their own.
 `subagent_delegate` hands a self-contained task to:
 
 * **internal** — a nested beeCode session with a read-only toolset (files + windows +
-  screenshots), useful for parallel research or verification.
+  screenshots), useful for parallel research or verification. The parent can widen that
+  toolset for one run with `capabilities` — `browser` hands over the sandboxed internal
+  browser — and nothing beyond the grant becomes reachable.
 * **CLI agents** — `codex`, `claude`, `gemini`, `aider`… spawned in the workspace when the
   binary is on `PATH`. Each is a config entry, not a class.
 

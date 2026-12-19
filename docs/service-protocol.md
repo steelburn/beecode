@@ -102,11 +102,13 @@ the switched-off ones — the same list **Settings → Tools** writes:
 A switched-off tool stays in `tools.list` (the panel has to be able to show it as off), but it
 is filtered out of the schemas sent to the LLM, and an `execute` for it never reaches the
 handler — the result is `{ "error": "tool \"shell_run\" is switched off …", "disabled": true }`.
-Read-only subagents inherit the switches, and the unknown-tool error lists only the enabled
-names. This is the availability axis, not the approval axis: `agent.autoApproveTools` and the
-policy decide whether a call needs a click, never whether the tool exists. A name that matches
-no registered tool is kept rather than dropped — it may be a plugin or MCP tool that is merely
-not installed right now.
+Internal subagents inherit the switches, and their catalogue is the read-only allowlist widened
+by whatever their parent granted (`SUBAGENT_CAPABILITIES` — `browser` today), so a child never
+sees a tool the parent could not hand over. `subagent.list` entries carry the grant, and the
+unknown-tool error lists only the enabled names. This is the availability axis, not the approval
+axis: `agent.autoApproveTools` and the policy decide whether a call needs a click, never whether
+the tool exists. A name that matches no registered tool is kept rather than dropped — it may be a
+plugin or MCP tool that is merely not installed right now.
 
 `decision` is `allow`, `allow-session` (auto-approve this tool for the rest of the
 session) or `deny`. Errors use standard JSON-RPC codes: `-32700` parse, `-32600` invalid
