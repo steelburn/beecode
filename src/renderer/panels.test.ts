@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { AgentInfo } from '../shared/protocol';
+import type { AgentInfo, MediaCapabilityConfig } from '../shared/protocol';
 import { defaultConfig } from '../shared/defaults';
 import { galleryCollectionPrompt } from './galleryPanel';
 import {
   adoptSettingsDraft,
+  applyMediaModel,
   clearSettingsDraft,
   mediaSettingsRows,
   settingsDraftMoved,
@@ -156,6 +157,47 @@ test('reading the Media card rows leaves the config untouched', () => {
   assert.equal(rows[0].live, false);
   assert.equal(rows[0].warning, undefined, 'an unticked row is inert on purpose, so it is quiet');
   assert.equal(config.media.asr.enabled, false, 'the card never edits the config it was handed');
+});
+
+test('the model field is a dropdown of the provider models with an override beside it', () => {
+  const base = defaultConfig();
+  const config = {
+    ...base,
+    features: { ...base.features, experimentalMedia: true },
+    models: [{ id: 'preset-a', label: 'Preset A', provider: 'openai' as const, model: 'gpt-4o-mini' }],
+    media: {
+      ...base.media,
+      asr: { ...base.media.asr, enabled: true, presetId: 'preset-a', model: 'whisper-1' },
+      tts: { ...base.media.tts, enabled: true, presetId: 'preset-a', model: 'my-own-tts' },
+    },
+  };
+  const rows = mediaSettingsRows(config);
+  assert.deepEqual(
+    rows.map((row) => row.models[0]),
+    ['whisper-1', 'tts-1', 'gpt-image-1', 'sora-2'],
+    'every capability offers the models its provider documents',
+  );
+  const [asr, tts, , video] = rows;
+  assert.equal(asr.modelChoice, 'whisper-1', 'a model the list knows selects in the dropdown');
+  assert.equal(asr.modelCustom, '', 'and leaves the override input empty');
+  assert.equal(asr.defaultModel, 'gpt-4o-mini', 'the row names the model the preset would use');
+  assert.equal(tts.modelChoice, 'custom', 'a model from outside the list is the override');
+  assert.equal(tts.modelCustom, 'my-own-tts', 'carried by the text input, not hidden in a blank select');
+  assert.equal(video.modelChoice, '', 'no model at all is the preset default');
+  assert.equal(video.defaultModel, '', 'and an unset preset leaves nothing to name');
+});
+
+test('applyMediaModel: the override wins, an empty one falls back to the dropdown', () => {
+  const capability: MediaCapabilityConfig = { enabled: true };
+  applyMediaModel(capability, { choice: 'whisper-1', custom: '  whisper-large-v3  ' });
+  assert.equal(capability.model, 'whisper-large-v3', 'a typed override beats the dropdown');
+  applyMediaModel(capability, { choice: 'tts-1-hd', custom: '' });
+  assert.equal(capability.model, 'tts-1-hd', 'clearing the override falls back to the selection');
+  applyMediaModel(capability, { choice: 'custom', custom: '   ' });
+  assert.equal(capability.model, undefined, 'an empty override on custom is the preset default');
+  assert.equal('model' in capability, false, 'preset default leaves the field out, not blank');
+  applyMediaModel(capability, { choice: '', custom: 'gpt-image-1' });
+  assert.equal(capability.model, 'gpt-image-1', 'typing an override needs no dropdown pick first');
 });
 
 /**

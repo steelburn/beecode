@@ -29,7 +29,9 @@ Three things must be true before a tool exists:
 
 `media.<capability>.model` is the model id sent to the provider (empty falls back to the
 preset's chat model, which is rarely right for media — say `whisper-1`, `tts-1`,
-`gpt-image-1`, `sora-2`). `media.tts.voice` sets the default voice.
+`gpt-image-1`, `sora-2`). Settings offers that list as a dropdown, whose empty choice
+names the model the preset would use; the text input beside it takes anything else and
+wins over the dropdown while it is non-empty. `media.tts.voice` sets the default voice.
 
 Because registration itself is the gate, the model never sees a media tool it cannot run:
 with the feature off the catalogue is byte-for-byte what it was before.

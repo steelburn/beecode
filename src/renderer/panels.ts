@@ -41,7 +41,11 @@ import type {
 } from '../shared/protocol';
 import { MODE_LABELS } from '../shared/modes';
 import { VERBOSITY_MAX, VERBOSITY_MIN, clampVerbosity, verbosityLabel } from '../shared/verbosity';
-import { DESKTOP_ACTIONS, type MediaCapability } from '../shared/protocol';
+import {
+  DESKTOP_ACTIONS,
+  type MediaCapability,
+  type MediaCapabilityConfig,
+} from '../shared/protocol';
 import { describeKind, describeSchedule, formatMoment, formatWhen } from '../shared/schedule';
 import type { DirectoryPickerOptions, InstalledApp } from '../shared/bridge';
 import { clear, h } from './dom';
@@ -182,19 +186,35 @@ const TOOL_GROUP_ORDER: Array<ToolInfo['group']> = [
 
 /**
  * The four experimental media capabilities, in the order Settings lists them
- * (docs/experimental-media.md): the capability id, its label, its tool and the model family
- * the provider expects — the hint is what the user would otherwise have to look up.
+ * (docs/experimental-media.md): the capability id, its label, its tool and the models the
+ * provider documents. `models` is what the Settings dropdown offers — a suggestion list,
+ * not a whitelist; the text input beside it takes anything else.
  */
 export const MEDIA_CAPABILITIES: ReadonlyArray<{
   id: MediaCapability;
   label: string;
   tool: string;
-  hint: string;
+  models: ReadonlyArray<string>;
 }> = [
-  { id: 'asr', label: 'Speech to text', tool: 'media_transcribe', hint: 'whisper-1, gpt-4o-transcribe' },
-  { id: 'tts', label: 'Text to speech', tool: 'media_speak', hint: 'tts-1, gpt-4o-mini-tts' },
-  { id: 'image', label: 'Image generation', tool: 'media_image', hint: 'gpt-image-1, dall-e-3' },
-  { id: 'video', label: 'Video generation', tool: 'media_video', hint: 'sora-2' },
+  {
+    id: 'asr',
+    label: 'Speech to text',
+    tool: 'media_transcribe',
+    models: ['whisper-1', 'gpt-4o-transcribe', 'gpt-4o-mini-transcribe'],
+  },
+  {
+    id: 'tts',
+    label: 'Text to speech',
+    tool: 'media_speak',
+    models: ['tts-1', 'tts-1-hd', 'gpt-4o-mini-tts'],
+  },
+  {
+    id: 'image',
+    label: 'Image generation',
+    tool: 'media_image',
+    models: ['gpt-image-1', 'dall-e-3', 'dall-e-2'],
+  },
+  { id: 'video', label: 'Video generation', tool: 'media_video', models: ['sora-2', 'sora-2-pro'] },
 ];
 
 /** One row of the Settings → Media card, resolved from the config being edited. */
@@ -202,7 +222,14 @@ export interface MediaSettingsRow {
   id: MediaCapability;
   label: string;
   tool: string;
-  hint: string;
+  /** The models the dropdown offers — the provider's list, not a whitelist. */
+  models: ReadonlyArray<string>;
+  /** The model the selected preset uses while this capability overrides nothing. */
+  defaultModel: string;
+  /** Dropdown value: a suggested model, `''` for the preset default, `'custom'` otherwise. */
+  modelChoice: string;
+  /** The override input's text — the model only while the dropdown sits on `custom`. */
+  modelCustom: string;
   /** The capability's own switch. */
   enabled: boolean;
   /** Preset currently selected, `''` when unset. */
@@ -233,6 +260,14 @@ export function mediaSettingsRows(config: BeeCodeConfig): MediaSettingsRow[] {
     const presetId = capability?.presetId ?? '';
     const enabled = capability?.enabled === true;
     const live = enabled && !!presetId && known.has(presetId);
+    const defaultModel = known.has(presetId)
+      ? config.models.find((model) => model.id === presetId)?.model ?? ''
+      : '';
+    const model = capability?.model ?? '';
+    // A model the provider list does not know is a custom override, not a blank dropdown:
+    // the row would otherwise hide a value the service is really being asked for.
+    const modelChoice = !model ? '' : row.models.includes(model) ? model : 'custom';
+    const modelCustom = modelChoice === 'custom' ? model : '';
     // A dangling id still has to be an option: without it the dropdown falls back to
     // "— none —" and the row would contradict the warning printed under it.
     const presetOptions =
@@ -244,6 +279,9 @@ export function mediaSettingsRows(config: BeeCodeConfig): MediaSettingsRow[] {
       enabled,
       presetId,
       presetOptions,
+      defaultModel,
+      modelChoice,
+      modelCustom,
       live,
       // A ticked capability with no resolvable preset registers no tool at all, so the
       // switch on its own would promise a tool the model never sees. Say which half is
@@ -257,6 +295,68 @@ export function mediaSettingsRows(config: BeeCodeConfig): MediaSettingsRow[] {
         : {}),
     };
   });
+}
+
+/**
+ * Merge the Media card's two model controls into the one field the config keeps
+ * (`media.<capability>.model`): a typed override wins, an empty one falls back to the
+ * dropdown, and "preset default" leaves the field unset so the preset's model is used.
+ */
+export function applyMediaModel(
+  capability: MediaCapabilityConfig,
+  input: { choice: string; custom: string },
+): void {
+  const custom = input.custom.trim();
+  const choice = input.choice === 'custom' ? '' : input.choice.trim();
+  const model = custom || choice;
+  if (model) capability.model = model;
+  else delete capability.model;
+}
+
+/**
+ * The model control of one capability: a dropdown of the models the provider documents
+ * plus a text input that overrides it (visible, so the pair never hides which one wins).
+ * The config keeps a single field, so the two are merged by `applyMediaModel`.
+ */
+function mediaModelField(
+  row: MediaSettingsRow,
+  capability: MediaCapabilityConfig,
+  onChange: () => void,
+): HTMLElement {
+  let choice = row.modelChoice;
+  let custom = row.modelCustom;
+  const apply = (): void => {
+    applyMediaModel(capability, { choice, custom });
+    onChange();
+  };
+  const select = settingsChoice(
+    [
+      {
+        value: '',
+        label: row.defaultModel ? `preset default (${row.defaultModel})` : 'preset default',
+      },
+      ...row.models.map((model) => ({ value: model, label: model })),
+      { value: 'custom', label: 'custom…' },
+    ],
+    row.modelChoice,
+    (next) => {
+      choice = next;
+      custom = next === 'custom' ? capability.model ?? '' : '';
+      input.value = custom;
+      apply();
+    },
+  );
+  const input = settingsText(
+    row.modelCustom,
+    (next) => {
+      custom = next;
+      choice = next ? 'custom' : '';
+      select.value = choice;
+      apply();
+    },
+    'custom — overrides the list',
+  );
+  return h('div', { class: 'settings-row' }, select, input);
 }
 
 const TOOL_GROUP_LABELS: Record<ToolInfo['group'], string> = {
@@ -3185,6 +3285,8 @@ export function renderSettings(
         mediaCard.append(
           toggle(`${row.label} — \`${row.tool}\``, row.enabled, (checked) => {
             capability.enabled = checked;
+            // repaint so the row's own warning appears or clears with the switch
+            paint();
             setNote('unsaved changes');
           }),
           settingsField(
@@ -3195,6 +3297,8 @@ export function renderSettings(
               (next) => {
                 if (next) capability.presetId = next;
                 else delete capability.presetId;
+                // the row's "preset default (<model>)" label follows the preset it names
+                paint();
                 setNote('unsaved changes');
               },
             ),
@@ -3202,16 +3306,10 @@ export function renderSettings(
           ),
           settingsField(
             `${row.label} model`,
-            settingsText(
-              capability.model ?? '',
-              (next) => {
-                if (next) capability.model = next;
-                else delete capability.model;
-                setNote('unsaved changes');
-              },
-              'preset default',
-            ),
-            `What the provider is asked for — ${row.hint}.`,
+            mediaModelField(row, capability, () => setNote('unsaved changes')),
+            `What the provider is asked for — ${row.models.join(
+              ', ',
+            )}. Leave it on preset default to use the preset's own model.`,
           ),
         );
         if (row.warning) mediaCard.append(h('p', { class: 'sub warn', text: row.warning }));
