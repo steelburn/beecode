@@ -45,6 +45,20 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   its result as a `call` block. Denials by the user and unknown-tool errors read the same
   way now.
 
+- **An edit made in Settings while a save was in flight is no longer lost.** Saving
+  repaints the dialog from the config the service just persisted (`saveConfig` ->
+  `renderPanels`), which rebuilt the draft inside the render closure: a toggle clicked
+  during that window was written into a draft that was about to be thrown away, and the
+  closure that opened the dialog then painted its own draft back over the new DOM. The
+  result was a page showing `saved ✓` with the toggle on while `config.json` still had it
+  off, and the tick gone on the next visit. The draft now lives outside the render
+  (`adoptSettingsDraft`, like the permissions draft before it): a dirty draft is reused by
+  every repaint, a clean one is rebuilt from the config so outside changes still land, and
+  closing the dialog drops it. The save also snapshots what it sends, so a save that did
+  not carry a later edit says `saved ✓ — newer edits are not saved yet` instead of
+  claiming everything is saved. Switching Settings pages no longer throws an unsaved draft
+  away either — the pages are views of one draft.
+
 ## [0.3.3] - 2026-12-19
 
 ### Added

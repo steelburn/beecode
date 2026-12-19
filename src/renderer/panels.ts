@@ -2686,14 +2686,28 @@ function renderConfigCards(
  */
 let portalStatusCache: LlmPortalStatus | undefined;
 
-export function renderSettings(
-  host: HTMLElement,
-  config: BeeCodeConfig,
-  cb: PanelCallbacks,
-  agents: AgentInfo[] = [],
-  tab: ConfigTab = 'general',
-): void {
-  const draft: BeeCodeConfig = {
+/**
+ * The Settings draft outlives the DOM that built it. A save repaints the dialog from the
+ * persisted config the moment `config.set` resolves, and that repaint used to build a
+ * fresh draft — so an edit made while the save was still in flight vanished when it
+ * landed. Worse, the closure that opened the dialog then painted its own draft back over
+ * the new DOM, which is why the page showed "saved ✓" with the edit ticked while
+ * config.json did not have it.
+ *
+ * Held here, like `pendingPolicy`, so every repaint reuses one draft; `dirty` decides
+ * whether the persisted config is allowed to replace it.
+ */
+export interface SettingsDraftState {
+  draft: BeeCodeConfig;
+  /** True while the draft holds edits the config on disk does not have. */
+  dirty: boolean;
+}
+
+let pendingSettings: SettingsDraftState | undefined;
+
+/** A fresh, editable copy of the persisted config — where a Settings draft starts. */
+function cloneSettingsDraft(config: BeeCodeConfig): BeeCodeConfig {
+  return {
     ...config,
     agent: { ...config.agent },
     workspace: { ...config.workspace, root: config.workspace?.root ?? '', recent: [...(config.workspace?.recent ?? [])] },
@@ -2717,10 +2731,55 @@ export function renderSettings(
     },
     models: config.models.map((model) => ({ ...model })),
   };
+}
+
+/**
+ * Which draft the next render paints: the unsaved one the user is still typing into, or a
+ * clean copy of `config`. A clean draft is always rebuilt — that is how an outside change
+ * reaches the page — while a dirty one is kept, which is what lets an edit survive the
+ * repaint a save triggers, and a look at another Settings page. The page is only a view of
+ * the draft, so the object is updated in place and every closure keeps sharing it.
+ */
+export function adoptSettingsDraft(
+  pending: SettingsDraftState | undefined,
+  config: BeeCodeConfig,
+): SettingsDraftState {
+  if (pending && pending.dirty) return pending;
+  return { draft: cloneSettingsDraft(config), dirty: false };
+}
+
+/** The note an edit sets — the only signal that the draft is ahead of the config. */
+export function settingsNoteIsDirty(text: string): boolean {
+  return /unsaved/i.test(text);
+}
+
+/** After a save resolves: did the draft change while the payload was in flight? */
+export function settingsDraftMoved(sent: string, draft: BeeCodeConfig): boolean {
+  return JSON.stringify(draft) !== sent;
+}
+
+/** Forget the draft — the dialog was closed, so its unsaved edits go with it. */
+export function clearSettingsDraft(): void {
+  pendingSettings = undefined;
+}
+
+export function renderSettings(
+  host: HTMLElement,
+  config: BeeCodeConfig,
+  cb: PanelCallbacks,
+  agents: AgentInfo[] = [],
+  tab: ConfigTab = 'general',
+): void {
+  const held = adoptSettingsDraft(pendingSettings, config);
+  pendingSettings = held;
+  const draft: BeeCodeConfig = held.draft;
   /** Painted per paint(): the header note and the one in the save bar at the bottom. */
   let notes: HTMLElement[] = [];
 
   const setNote = (text: string): void => {
+    // An 'unsaved …' note is the only mark that this draft is ahead of the config, so it
+    // is also what lets the draft survive the repaint a save triggers.
+    if (settingsNoteIsDirty(text)) held.dirty = true;
     // A repaint replaces the notes; adopt whatever the live DOM holds.
     if (notes.length === 0 || !notes.every((el) => el.isConnected)) {
       notes = [...host.querySelectorAll<HTMLElement>('.settings-note')];
@@ -2731,6 +2790,10 @@ export function renderSettings(
   const save = async (): Promise<void> => {
     if (!cb.saveConfig) return;
     setNote('saving…');
+    // What is on its way right now: an edit made while the save is in flight is not in
+    // it, so the note must not claim everything is saved.
+    const sent = JSON.stringify(draft);
+    const sentKeys: Record<string, string> = { ...keys };
     try {
       await cb.saveConfig({
         ...draft,
@@ -2740,9 +2803,13 @@ export function renderSettings(
           return typed ? { ...preset, apiKey: typed } : { ...preset };
         }),
       });
-      for (const id of Object.keys(keys)) delete keys[id];
+      // Only the keys that actually travelled are cleared — one typed during the flight
+      // is still an unsaved edit.
+      for (const id of Object.keys(sentKeys)) if (keys[id] === sentKeys[id]) delete keys[id];
+      const moved = settingsDraftMoved(sent, draft) || Object.keys(keys).length > 0;
+      held.dirty = moved;
       paint();
-      setNote('saved ✓');
+      setNote(moved ? 'saved ✓ — newer edits are not saved yet' : 'saved ✓');
     } catch (error) {
       setNote(`save failed: ${(error as Error).message}`);
     }
@@ -3331,6 +3398,8 @@ export function renderSettings(
   };
 
   paint();
+  // A draft carried over from another Settings page is still ahead of the config.
+  if (held.dirty) setNote('unsaved changes');
 }
 /* ---------------------------------------------------------------- scheduler */
 

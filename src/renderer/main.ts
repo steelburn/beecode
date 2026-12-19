@@ -123,6 +123,7 @@ import type { TerminalState } from '../shared/terminal';
 import { renderTerminal } from './terminal';
 import type { FileView } from './preview';
 import {
+  clearSettingsDraft,
   renderActivity,
   renderIntegrations,
   renderPermissions,
@@ -3590,6 +3591,8 @@ function setSettingsOpen(open: boolean, section?: SettingsSection): void {
   els.settingsModal.classList.toggle('hidden', !open);
   els.openSettings.setAttribute('aria-pressed', String(open));
   paintSettingsNav();
+  // Closing the dialog is the Cancel button: the unsaved draft goes with it.
+  if (!open) clearSettingsDraft();
   // Repaint whichever surface is on screen: opening paints the dialog, closing paints the tab
   // strip again, because an edit made in the dialog can change what a tab shows.
   renderPanels();

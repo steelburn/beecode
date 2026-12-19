@@ -3,7 +3,14 @@ import { test } from 'node:test';
 import type { AgentInfo } from '../shared/protocol';
 import { defaultConfig } from '../shared/defaults';
 import { galleryCollectionPrompt } from './galleryPanel';
-import { mediaSettingsRows, usableAgents } from './panels';
+import {
+  adoptSettingsDraft,
+  clearSettingsDraft,
+  mediaSettingsRows,
+  settingsDraftMoved,
+  settingsNoteIsDirty,
+  usableAgents,
+} from './panels';
 
 /**
  * The Subagents tab lists what the loop can delegate to *right now*: an agent has to be
@@ -149,4 +156,88 @@ test('reading the Media card rows leaves the config untouched', () => {
   assert.equal(rows[0].live, false);
   assert.equal(rows[0].warning, undefined, 'an unticked row is inert on purpose, so it is quiet');
   assert.equal(config.media.asr.enabled, false, 'the card never edits the config it was handed');
+});
+
+/**
+ * Saving repaints Settings from the persisted config (`saveConfig` -> `renderPanels`) and
+ * the dialog used to build a fresh draft there, so an edit made while the save was in
+ * flight was thrown away the moment it landed — and the closure that opened the dialog
+ * then painted its own draft back over the new DOM, showing "saved ✓" over a config.json
+ * that disagreed. The draft therefore lives outside the render: these are its rules.
+ */
+test('an unsaved Settings draft is kept across the repaint a save triggers', () => {
+  const config = defaultConfig();
+  const opened = adoptSettingsDraft(undefined, config);
+  assert.equal(opened.dirty, false, "a fresh draft has nothing to lose");
+
+  // the user ticks a capability while `config.set` is on its way
+  opened.draft.media.asr.enabled = true;
+  assert.equal(settingsNoteIsDirty('unsaved changes'), true, "an edit note marks it dirty");
+  opened.dirty = true;
+
+  // the save resolves with the payload as it was sent — the tick is not in it
+  const repainted = adoptSettingsDraft(opened, config);
+  assert.equal(repainted.draft.media.asr.enabled, true, "the edit survives the repaint");
+  assert.equal(repainted.dirty, true, "and the page still knows it is unsaved");
+  assert.equal(repainted, opened, "one draft object, so both closures paint the same thing");
+});
+
+test('a clean draft is rebuilt from the config, so an outside change reaches the page', () => {
+  const config = defaultConfig();
+  const opened = adoptSettingsDraft(undefined, config);
+  const saved = {
+    ...config,
+    features: { ...config.features, experimentalMedia: true },
+  };
+  const repainted = adoptSettingsDraft(opened, saved);
+  assert.notEqual(repainted.draft, opened.draft, "a clean draft is not cached");
+  assert.equal(repainted.draft.features.experimentalMedia, true, "the newer config wins");
+  assert.equal(repainted.dirty, false);
+});
+
+test('the Settings draft is a copy, and closing the dialog drops it', () => {
+  const config = defaultConfig();
+  const held = adoptSettingsDraft(undefined, config);
+  held.draft.media.asr.enabled = true;
+  held.draft.models.push({ id: "x", label: "X", provider: "openai", model: "m" });
+  assert.equal(config.media.asr.enabled, false, "the config handed in is never edited");
+  assert.deepEqual(config.models, [], "not even through a nested array");
+
+  clearSettingsDraft();
+  const reopened = adoptSettingsDraft(undefined, config);
+  assert.equal(reopened.draft.media.asr.enabled, false, "Cancel takes the edits with it");
+});
+
+test('a save in flight says what it did not carry', () => {
+  const config = defaultConfig();
+  const { draft } = adoptSettingsDraft(undefined, config);
+  const sent = JSON.stringify(draft);
+  assert.equal(settingsDraftMoved(sent, draft), false, "nothing moved: saved ✓ is the truth");
+
+  draft.media.asr.enabled = true;
+  assert.equal(
+    settingsDraftMoved(sent, draft),
+    true,
+    "an edit made during the flight is not in the payload, so the note must not claim it is",
+  );
+});
+
+test('only an edit note marks the draft dirty', () => {
+  for (const text of [
+    "unsaved changes",
+    "unsaved changes — press Save",
+    "portal signed in — unsaved changes",
+  ]) {
+    assert.equal(settingsNoteIsDirty(text), true, text);
+  }
+  for (const text of [
+    "saving…",
+    "saved ✓",
+    "saved ✓ — newer edits are not saved yet",
+    "save failed: boom",
+    "workspace saved ✓",
+    "",
+  ]) {
+    assert.equal(settingsNoteIsDirty(text), false, text);
+  }
 });
