@@ -105,10 +105,35 @@ test('the Media (experimental) card draws its rows from the config', () => {
     'the dropdown offers every model, falling back to the id when a preset has no label',
   );
   assert.equal(rows[0].live, true, 'switched on and its preset resolves');
+  assert.equal(rows[0].warning, undefined, 'a live row has nothing to warn about');
   assert.equal(rows[1].live, false, 'a preset that is no longer in models registers no tool');
   assert.equal(rows[1].presetId, 'gone-preset', 'the dangling id is still shown, not silently blanked');
+  assert.ok(
+    rows[1].presetOptions.some((o) => o.value === 'gone-preset' && /missing/.test(o.label)),
+    'and it is an option, so the dropdown can show what the warning names',
+  );
+  assert.ok(
+    rows[0].presetOptions.every((o) => o.value !== 'gone-preset'),
+    'a live row is not offered another row’s dangling preset',
+  );
+  assert.match(
+    rows[1].warning ?? '',
+    /"gone-preset" is no longer in Models/,
+    'an inert row names the preset it lost — the switch alone would promise a tool',
+  );
   assert.equal(rows[2].live, false, 'the capability is switched off');
+  assert.equal(rows[2].warning, undefined, 'nothing to warn about while the switch is off');
   assert.equal(rows[3].presetId, '', 'an unset preset is the empty choice');
+
+  const noPreset = mediaSettingsRows({
+    ...config,
+    media: { ...config.media, video: { ...config.media.video, enabled: true } },
+  });
+  assert.match(
+    noPreset[3].warning ?? '',
+    /No preset selected/,
+    'ticked with no preset is the other way a row goes inert',
+  );
 });
 
 test('reading the Media card rows leaves the config untouched', () => {
@@ -122,5 +147,6 @@ test('reading the Media card rows leaves the config untouched', () => {
   };
   const rows = mediaSettingsRows(config);
   assert.equal(rows[0].live, false);
+  assert.equal(rows[0].warning, undefined, 'an unticked row is inert on purpose, so it is quiet');
   assert.equal(config.media.asr.enabled, false, 'the card never edits the config it was handed');
 });

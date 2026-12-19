@@ -25,7 +25,10 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   **Media (experimental)** card on the Models page: one switch, then per-capability enable,
   preset and model — and saving it is enough, because a `config.set` that changes the
   feature flag, a capability or the preset list now rebuilds the tool registries, so the
-  tools appear (and disappear) without a restart. See
+  tools appear (and disappear) without a restart. A capability that is ticked but whose
+  preset no longer resolves — or never had one — is inert in the service, so the row says
+  so instead of letting the switch promise a tool the model never sees, and the dangling
+  preset stays listed as `(missing)` so the dropdown shows what the warning names. See
   [docs/experimental-media.md](./docs/experimental-media.md).
 
 ### Fixed

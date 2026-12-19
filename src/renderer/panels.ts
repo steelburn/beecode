@@ -211,6 +211,8 @@ export interface MediaSettingsRow {
   presetOptions: Array<{ value: string; label: string }>;
   /** True only when the service would really register the tool for this config. */
   live: boolean;
+  /** Set when the capability is ticked but the service still registers nothing. */
+  warning?: string;
 }
 
 /**
@@ -221,7 +223,7 @@ export interface MediaSettingsRow {
  */
 export function mediaSettingsRows(config: BeeCodeConfig): MediaSettingsRow[] {
   if (!config.features.experimentalMedia) return [];
-  const presetOptions = [
+  const knownPresets = [
     { value: '', label: '— none —' },
     ...(config.models ?? []).map((model) => ({ value: model.id, label: model.label || model.id })),
   ];
@@ -229,12 +231,30 @@ export function mediaSettingsRows(config: BeeCodeConfig): MediaSettingsRow[] {
   return MEDIA_CAPABILITIES.map((row) => {
     const capability = config.media[row.id];
     const presetId = capability?.presetId ?? '';
+    const enabled = capability?.enabled === true;
+    const live = enabled && !!presetId && known.has(presetId);
+    // A dangling id still has to be an option: without it the dropdown falls back to
+    // "— none —" and the row would contradict the warning printed under it.
+    const presetOptions =
+      presetId && !known.has(presetId)
+        ? [...knownPresets, { value: presetId, label: `${presetId} (missing)` }]
+        : knownPresets;
     return {
       ...row,
-      enabled: capability?.enabled === true,
+      enabled,
       presetId,
       presetOptions,
-      live: capability?.enabled === true && !!presetId && known.has(presetId),
+      live,
+      // A ticked capability with no resolvable preset registers no tool at all, so the
+      // switch on its own would promise a tool the model never sees. Say which half is
+      // missing, in the same words the service would act on.
+      ...(enabled && !live
+        ? {
+            warning: !presetId
+              ? 'No preset selected — this tool is not registered until one is.'
+              : `The preset "${presetId}" is no longer in Models — this tool is not registered.`,
+          }
+        : {}),
     };
   });
 }
@@ -3127,6 +3147,8 @@ export function renderSettings(
             `What the provider is asked for — ${row.hint}.`,
           ),
         );
+        if (row.warning) mediaCard.append(h('p', { class: 'sub warn', text: row.warning }));
+
         if (row.id === 'tts') {
           mediaCard.append(
             settingsField(
