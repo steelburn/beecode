@@ -9,6 +9,7 @@ import type {
   ToolCallRecord,
   BeeCodeConfig,
   SlateRef,
+  SubagentCapability,
 } from '../../shared/protocol';
 import type { ToolContext, ToolDefinition, ToolResult } from '../../shared/tools';
 import { streamChat } from '../llm/client';
@@ -78,6 +79,11 @@ export interface SessionState {
   usage: { inputTokens: number; outputTokens: number };
   parentSessionId?: string;
   depth: number;
+  /**
+   * Tool groups the parent granted this nested session (see SUBAGENT_CAPABILITIES). Empty on
+   * a top-level session, where the full registry applies instead.
+   */
+  capabilities?: SubagentCapability[];
   /** Session this one was forked from; unlike a subagent child, a fork is a session of its own. */
   forkOf?: string;
   /** Tool names auto-approved for the rest of this session ("allow for session"). */
@@ -286,6 +292,7 @@ export class AgentLoop {
           mcp: this.deps.describeMcp(),
           knowledge: await this.deps.describeKnowledge(),
           isSubagent: session.depth > 0,
+          capabilities: session.capabilities ?? [],
         });
 
         const messages: LlmMessage[] = [{ role: 'system', content: system }, ...session.messages];

@@ -154,6 +154,34 @@ installer treats a skill as a package and says so when it is incomplete.
 A markdown-only skill with no package dependencies still installs silently — the warning is
 about files the instructions need, not about the shape of the folder.
 
+### Reviewing a skill
+
+`skill_review` takes either `name` (an installed skill) or `content` (a draft `SKILL.md`,
+front matter optional) and returns two things: deterministic findings, and the playbook text
+itself so the judgement stays with the model. The findings are the checks a reviewer should
+never have to remember:
+
+| Code | Level | What it means |
+| --- | --- | --- |
+| `name` | error | the name is not a lowercase slug (letters, digits, hyphens) — it becomes a folder on disk |
+| `description-empty` / `description-thin` / `description-long` | error / warn / warn | the description is the only thing a session sees before loading, and it carries no signal |
+| `description-repeats-name` | warn | the description is just the name in other words |
+| `body-empty` / `body-thin` / `body-long` | error / warn / warn | the playbook says nothing, too little, or so much that it crowds the prompt |
+| `body-no-steps` | hint | no ordered steps — a playbook is a procedure |
+| `missing-file` | error | the skill references a package file that is not shipped |
+| `unknown-tool` | warn | a backticked `snake_case` token is not in the live tool catalogue |
+
+The review is read-only on purpose: it never writes, promotes or "fixes" a skill. Correcting
+is a separate, visible step (`skill_create` / `skill_promote`).
+
+### Turning a flow into a skill
+
+When a task turns out to be a sequence of steps the session has already walked, the prompt
+tells the agent to offer to capture it: draft the playbook, `skill_review` the draft, put the
+result in front of the user, and call `skill_create` only once they agree. A nested subagent
+may run `skill_review` — it is in `SUBAGENT_TOOL_ALLOWLIST` — but cannot create or promote a
+skill, so capture stays with the session the user is talking to.
+
 ## In the app
 
 ![The MCP & skills section of the settings dialog](images/settings-mcp-skills.png)
@@ -259,7 +287,8 @@ renderer errors), alongside the markdown/chart check.
 | `src/service/mcp/manager.ts` | connection lifecycle, statuses, tool → `ToolDefinition` projection |
 | `src/service/skills/store.ts` | root discovery, front-matter parsing, prompt rendering |
 | `src/service/skills/package.ts` | referenced-file check, the missing-scripts warning and the `.beecode-skill.json` provenance sidecar |
-| `src/service/tools/skills.ts` | the `skill` tool |
+| `src/service/skills/review.ts` | `reviewSkill` — the deterministic half of a review: findings plus the playbook text |
+| `src/service/tools/skills.ts` | the `skill` and `skill_review` tools |
 | `src/shared/defaults.ts` | `normalizeMcpServers`, `normalizeSkills`, default config |
 | `src/shared/protocol.ts` | config + RPC types |
 | `src/shared/bridge.ts` | `RENDERER_METHODS` — the renderer may call the RPC methods above |

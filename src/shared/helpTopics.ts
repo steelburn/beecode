@@ -225,8 +225,8 @@ Tools are how the agent acts. These ship with the app; MCP servers add more.
 | Slates | \`create_slate\`, \`update_slate\`, \`promote_slate\`, \`package_slate\`, \`refresh_slate\`, \`slate_submissions\` | Build and publish the documents beeCode writes |
 | Knowledge | \`memory_read\`, \`memory_write\`, \`memory_search\`, \`memory_list\`, \`memory_delete\`, \`memory_link\` | Keep and find what is worth remembering |
 | Progress | \`todo_read\`, \`todo_write\`, \`goal_read\`, \`goal_write\`, \`ask_user\` | Track the plan and ask you a direct question |
-| Skills | \`skill\`, \`skill_create\`, \`skill_promote\` | Load, write and promote a playbook |
-| Subagents | \`subagent_delegate\`, \`subagent_list\`, \`subagent_cancel\`, \`agents_list\` | Hand work to another agent CLI |
+| Skills | \`skill\`, \`skill_review\`, \`skill_create\`, \`skill_promote\` | Load, review, write and promote a playbook |
+| Subagents | \`subagent_delegate\`, \`subagent_list\`, \`subagent_cancel\`, \`agents_list\` | Hand work to another agent CLI or to an internal subagent |
 | Scheduling | \`schedule\` | Plan work to run later |
 | MCP | \`mcp_add\` | Add an MCP server from a snippet |
 
@@ -453,6 +453,7 @@ directory in the workspace (the project's).
 ## Working with them
 
 - \`skill\` — load a skill by name and follow it.
+- \`skill_review\` — check a skill or a draft, and get the playbook text back.
 - \`skill_create\` — write a new one.
 - \`skill_promote\` — move a project skill into your own collection.
 
@@ -464,6 +465,16 @@ skills** lists what is installed with its source.
 A tool **does** something; a skill **tells the agent how** to do something with the tools
 it already has. If you find yourself repeating the same instructions in the chat, that is
 a skill.
+
+## Turning a flow into a skill
+
+When the same sequence of steps comes up a second time, the agent will offer to write it
+down: draft the playbook, run \`skill_review\` on the draft, show you the result, and only
+then call \`skill_create\`. \`skill_review\` is the deterministic half — a description that
+says nothing, a body with no ordered steps, a package file the skill promises but does not
+ship, a backticked tool name that is not in the live catalogue — and it hands the playbook
+text back, so the judgement stays with the model and with you. Nothing is written until
+you agree.
 `,
   },
   {
@@ -482,6 +493,24 @@ beeCode can delegate it to an installed external agent CLI instead of doing it i
 - \`subagent_list\` — what is running and what it produced.
 - \`subagent_cancel\` — stop one.
 - \`agents_list\` — which agent CLIs are installed and usable.
+
+## Internal subagents
+
+Beside the external agent CLIs there is an **internal** subagent: a second beeCode session
+on the same service, under the same policy. It starts read-only — it can read files, search
+and load skills, and nothing more.
+
+The parent decides what else it may have, per run, through the \`capabilities\` argument:
+
+| Capability | What it adds |
+| --- | --- |
+| \`browser\` | The internal browser: open a page, read it, click, type |
+
+A grant is scoped to that one run and recorded on it, so \`subagent_list\` shows what a child
+was allowed to do. Anything not granted stays out of its catalogue: the desktop, shell,
+write, MCP and delegating groups are unreachable unless the capability carrying them is
+requested. Ask for a name that cannot be granted and the call is refused with the list of
+grantable names, instead of quietly handing over nothing.
 
 ## How a run comes back
 

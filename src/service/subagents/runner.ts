@@ -1,4 +1,9 @@
-import type { AgentInfo, SubagentConfig, SubagentRunInfo } from '../../shared/protocol';
+import type {
+  AgentInfo,
+  SubagentCapability,
+  SubagentConfig,
+  SubagentRunInfo,
+} from '../../shared/protocol';
 import type { AuditLog } from '../audit';
 import type { Logger } from '../logger';
 import {
@@ -15,6 +20,8 @@ export interface SubagentRequest {
   task: string;
   cwd: string;
   depth: number;
+  /** Tool groups the parent handed the internal child (see SUBAGENT_CAPABILITIES). */
+  capabilities?: SubagentCapability[];
   signal?: AbortSignal;
 }
 
@@ -29,7 +36,14 @@ export interface SubagentResult {
 /** Injected by the service so the runner never imports the agent loop (no cycle). */
 export type InternalRunner = (
   task: string,
-  ctx: { parentSessionId: string; cwd: string; depth: number; signal?: AbortSignal },
+  ctx: {
+    parentSessionId: string;
+    cwd: string;
+    depth: number;
+    /** Empty/absent means the read-only baseline only. */
+    capabilities?: SubagentCapability[];
+    signal?: AbortSignal;
+  },
 ) => Promise<{ output: string; sessionId: string }>;
 
 export interface SubagentRunnerDeps {
@@ -212,6 +226,7 @@ export class SubagentRunner {
       status: 'queued',
       startedAt: new Date().toISOString(),
       output: '',
+      ...(req.capabilities?.length ? { capabilities: req.capabilities } : {}),
     };
     this.runs.set(runId, run);
     this.publish(run);
@@ -278,6 +293,7 @@ export class SubagentRunner {
         parentSessionId: req.parentSessionId,
         cwd: req.cwd,
         depth: req.depth + 1,
+        capabilities: req.capabilities,
         signal,
       });
       run.output = res.output.slice(0, MAX_OUTPUT_CHARS);

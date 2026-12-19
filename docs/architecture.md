@@ -141,7 +141,12 @@ and audits each spawn.
 
 * `internal` → `SessionManager.runNested` creates a child session (`depth + 1`, read-only
   tool subset from `SUBAGENT_TOOL_ALLOWLIST`) and returns its final assistant message.
-  The child session stays visible in the UI.
+  The child session stays visible in the UI. The parent can widen that subset for the run:
+  `subagent_delegate`'s `capabilities` array — validated against `SUBAGENT_CAPABILITIES`,
+  never trusted as a free-form tool list — adds the whole group each capability carries
+  (`browser` → the `browser_*` tools) and nothing else. `buildToolRegistry` resolves the
+  catalogue from the grant, the service caches one nested registry per capability set,
+  and `SubagentRunInfo.capabilities` records what was granted.
 * CLI agents → `CliAgentAdapter` spawns `command + configured args + prompt` in the
   workspace, caps output, honours abort, 15-minute default timeout.
 

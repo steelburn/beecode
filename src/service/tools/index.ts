@@ -1,4 +1,4 @@
-import type { SkillInfo } from '../../shared/protocol';
+import { SUBAGENT_CAPABILITIES, type SkillInfo, type SubagentCapability } from '../../shared/protocol';
 import type { ToolDefinition } from '../../shared/tools';
 import type { AuditLog } from '../audit';
 import type { DesktopController } from '../desktop/controller';
@@ -98,10 +98,29 @@ export const SUBAGENT_TOOL_ALLOWLIST = new Set([
   // Not a write for a subagent: its memory_write is staged as a proposal for the user.
   'memory_write',
   'skill',
+  'skill_review',
 ]);
 
-export function buildToolRegistry(deps: ToolDeps, options: { allowDelegation: boolean; readOnly?: boolean }): ToolRegistry {
-  const registry = new ToolRegistry().register(
+/**
+ * A capability is a tool group (see SUBAGENT_CAPABILITIES). Naming the two together keeps a
+ * capability from ever unlocking a group the protocol would have dropped on normalisation.
+ */
+const GRANTABLE_GROUPS: ReadonlySet<string> = new Set<string>(SUBAGENT_CAPABILITIES);
+
+export function buildToolRegistry(
+  deps: ToolDeps,
+  options: {
+    allowDelegation: boolean;
+    /** Nested session: cut the catalogue down to SUBAGENT_TOOL_ALLOWLIST plus capabilities. */
+    readOnly?: boolean;
+    /** Tool groups the parent granted a nested session (see SUBAGENT_CAPABILITIES). */
+    capabilities?: readonly SubagentCapability[];
+  },
+): ToolRegistry {
+  // Read lazily from inside the handlers, long after this assignment, so `skill_review` can
+  // ask the live catalogue which tool names a playbook is allowed to mention.
+  let registry: ToolRegistry;
+  registry = new ToolRegistry().register(
     ...desktopTools({ controller: deps.controller, policy: deps.policy }),
     ...browserTools({ controller: deps.browser, policy: deps.policy }),
     ...fileTools({ policy: deps.policy, audit: deps.audit }),
@@ -121,6 +140,7 @@ export function buildToolRegistry(deps: ToolDeps, options: { allowDelegation: bo
       scan: deps.scanSkills,
       promote: deps.promoteSkill,
       create: deps.createSkill,
+      knownTools: () => registry.names(),
     }),
     ...(deps.mcpAdd ? [mcpAddTool(deps.mcpAdd)] : []),
     ...slateTools({ store: deps.slates, policy: deps.policy }),
@@ -137,7 +157,14 @@ export function buildToolRegistry(deps: ToolDeps, options: { allowDelegation: bo
 
   registry.setDisabled(deps.disabledTools);
   if (!options.readOnly) return registry;
-  return registry.subset((tool) => SUBAGENT_TOOL_ALLOWLIST.has(tool.name));
+  const granted = new Set<string>(options.capabilities ?? []);
+  return registry.subset(
+    (tool) =>
+      SUBAGENT_TOOL_ALLOWLIST.has(tool.name) ||
+      // A granted capability widens the read-only baseline by its whole tool group. Every
+      // call still runs through the same policy engine and approval gate as the parent's.
+      (GRANTABLE_GROUPS.has(tool.group) && granted.has(tool.group)),
+  );
 }
 
 export { ToolRegistry } from './registry';

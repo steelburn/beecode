@@ -8,6 +8,7 @@ import type {
   SessionSnapshot,
   SessionSummary,
   PromptDelivery,
+  SubagentCapability,
 } from '../../shared/protocol';
 import type { PromptImage } from '../../shared/promptImages';
 import type { Logger } from '../logger';
@@ -165,6 +166,8 @@ export class SessionManager {
     model?: string;
     parentSessionId?: string;
     depth?: number;
+    /** Tool groups the parent granted a nested session (see SUBAGENT_CAPABILITIES). */
+    capabilities?: SubagentCapability[];
     /** Session this one branches from; fork() sets it and copies the transcript across. */
     forkOf?: string;
   } = {}): SessionState {
@@ -178,6 +181,7 @@ export class SessionManager {
       workspace: opts.workspace ?? (this.deps.defaultCwd() || cwd),
       mode: opts.mode ?? config.agent.defaultMode,
       model: opts.model ?? config.defaultModelId,
+      capabilities: opts.capabilities,
       status: 'idle',
       createdAt: now,
       updatedAt: now,
@@ -462,7 +466,10 @@ export class SessionManager {
    * Runs a nested session for an internal subagent and returns its final answer.
    * The child session is kept (read-only tools, depth+1) so the UI can inspect it.
    */
-  async runNested(task: string, opts: { parentSessionId: string; cwd: string; depth: number }): Promise<{ output: string; sessionId: string }> {
+  async runNested(
+    task: string,
+    opts: { parentSessionId: string; cwd: string; depth: number; capabilities?: SubagentCapability[] },
+  ): Promise<{ output: string; sessionId: string }> {
     const parent = this.sessions.get(opts.parentSessionId);
     const child = this.create({
       title: `↳ ${task.slice(0, 48)}`,
@@ -471,6 +478,7 @@ export class SessionManager {
       model: parent?.model,
       parentSessionId: opts.parentSessionId,
       depth: opts.depth,
+      capabilities: opts.capabilities,
     });
     await this.deps.loop.run(child, task);
     const finalText = [...child.entries]

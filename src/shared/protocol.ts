@@ -224,6 +224,46 @@ export interface ToolInfo {
 
 /* ------------------------------------------------------------------ subagents */
 
+/**
+ * Tool groups a parent agent may hand to the internal subagent it spawns. One capability is
+ * exactly one tool group, on purpose: the parent says in the same vocabulary it knows how
+ * much rope the child gets, and a group missing from this list can never be granted. The
+ * desktop driver, the shell, file writes, MCP servers and the skill/slate writers stay with
+ * the parent session, where the user can approve them.
+ */
+export const SUBAGENT_CAPABILITIES = ['browser'] as const;
+
+export type SubagentCapability = (typeof SUBAGENT_CAPABILITIES)[number];
+
+/** One line per capability: what the child may do with it (prompt + help topic). */
+export const SUBAGENT_CAPABILITY_NOTES: Record<SubagentCapability, string> = {
+  browser:
+    'the internal sandboxed browser (browser_open, browser_snapshot, browser_click, browser_type, browser_screenshot, ...). It is the agent\'s own browser, not the user\'s, so looking something up never steals their focus or their cookies.',
+};
+
+/**
+ * Keep what a subagent may actually be granted: unknown names and duplicates are dropped, so
+ * a stale or over-eager request degrades to "no capability" instead of a tool the parent
+ * never handed over. `rejected` names what was asked for and ignored, so the tool can say so.
+ */
+export function normalizeSubagentCapabilities(value: unknown): {
+  capabilities: SubagentCapability[];
+  rejected: string[];
+} {
+  const asked = Array.isArray(value) ? value : value === undefined ? [] : [value];
+  const capabilities: SubagentCapability[] = [];
+  const rejected: string[] = [];
+  for (const raw of asked) {
+    const name = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    if (!name || rejected.includes(name)) continue;
+    if (capabilities.includes(name as SubagentCapability)) continue;
+    const known = SUBAGENT_CAPABILITIES.find((capability) => capability === name);
+    if (known) capabilities.push(known);
+    else rejected.push(name);
+  }
+  return { capabilities, rejected };
+}
+
 export type SubagentStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 
 export interface SubagentRunInfo {
@@ -237,6 +277,8 @@ export interface SubagentRunInfo {
   endedAt?: string;
   /** Tail of the subagent's output stream for the monitor panel. */
   output: string;
+  /** Capabilities the parent granted this run; absent for a plain read-only child. */
+  capabilities?: SubagentCapability[];
   exitCode?: number | null;
   error?: string;
 }

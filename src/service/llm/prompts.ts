@@ -1,4 +1,9 @@
-import type { AgentMode, AgentInfo } from '../../shared/protocol';
+import {
+  SUBAGENT_CAPABILITY_NOTES,
+  type AgentMode,
+  type AgentInfo,
+  type SubagentCapability,
+} from '../../shared/protocol';
 import { verbosityDirective } from '../../shared/verbosity';
 
 export interface PromptContext {
@@ -21,6 +26,8 @@ export interface PromptContext {
   /** Rendered read-only knowledge folder list (empty when none is attached). */
   knowledge?: string;
   isSubagent?: boolean;
+  /** Capabilities the parent granted a nested session (see SUBAGENT_CAPABILITIES). */
+  capabilities?: SubagentCapability[];
 }
 
 const MODE_RULES: Record<AgentMode, string> = {
@@ -169,6 +176,24 @@ export function buildSystemPrompt(ctx: PromptContext): string {
   if (ctx.skills) {
     lines.push('', ctx.skills);
   }
+  if (!ctx.isSubagent) {
+    // Authoring a skill is the parent's move: a subagent can read and review one, but
+    // `skill_create` writes into the user's library and is not in its toolset.
+    lines.push(
+      '',
+      'REPEATED FLOWS BECOME SKILLS',
+      'When a turn settles a flow worth repeating — the same ordered steps, checks or traps a',
+      'second time — offer to save it as a skill instead of deriving it again next session:',
+      '1. Draft it the way a future session needs it: a slug name, one sentence on WHEN to',
+      '   reach for it, and the steps as instructions — not a transcript of what happened.',
+      '2. `skill_review` the draft and fix what it reports (including a draft a subagent',
+      '   wrote back to you).',
+      '3. Ask the user before writing: a skill lands in their library and rides in every',
+      '   future prompt, so it is their call. Show the draft, do not just describe it.',
+      '4. `skill_create` only after a yes. Reviewing an installed skill is the same tool with',
+      '   a `name` — use it when the user asks whether a skill still holds up.',
+    );
+  }
   if (ctx.mcp) {
     lines.push('', ctx.mcp);
   }
@@ -180,6 +205,23 @@ export function buildSystemPrompt(ctx: PromptContext): string {
       'Your final message is the entire result the parent will see: make it a complete, ',
       'self-contained answer with the facts, file paths and outcomes it needs.',
     );
+    const granted = ctx.capabilities ?? [];
+    if (granted.length) {
+      lines.push(
+        '',
+        `CAPABILITIES GRANTED BY YOUR PARENT: ${granted.join(', ')}`,
+        ...granted.map((capability) => `- ${capability}: ${SUBAGENT_CAPABILITY_NOTES[capability]}`),
+        'Use them when the task needs them instead of reporting back that you could not look',
+        'something up. Everything outside this list stays out of reach — plan around it and',
+        'say what you would have done with it.',
+      );
+    } else {
+      lines.push(
+        '',
+        'You have no capability beyond your read-only toolset: report what you could not reach',
+        'rather than working around it.',
+      );
+    }
   }
 
   return lines.join('\n');

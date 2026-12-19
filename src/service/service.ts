@@ -11,12 +11,14 @@ import {
 } from '../shared/defaults';
 import { installSecrets, SecretsStore } from './secrets';
 import { normalizePromptImages } from '../shared/promptImages';
+import { normalizeSubagentCapabilities } from '../shared/protocol';
 import type {
   BeeCodeConfig,
   LlmPortalStatus,
   Schedule,
   ScheduleInput,
   SkillInfo,
+  SubagentCapability,
   PolicyDocument,
   RpcMethod,
   ServiceEvent,
@@ -177,6 +179,8 @@ export class BeeCodeService {
   private scheduleRunner!: SchedulerRunner;
   private deps!: ToolDeps;
   private subagentRegistry!: ToolRegistry;
+  /** One nested catalogue per granted capability set: the parent decides each child's rope. */
+  private nestedRegistries = new Map<string, ToolRegistry>();
   private listeners = new Set<(event: ServiceEvent) => void>();
   private startedAt = new Date().toISOString();
   private stopping = false;
@@ -398,7 +402,8 @@ export class BeeCodeService {
     this.rebuildRegistries();
 
     const loop = new AgentLoop({
-      tools: (session) => (session.depth > 0 ? this.subagentRegistry : this.registry),
+      tools: (session) =>
+        session.depth > 0 ? this.nestedRegistry(session.capabilities ?? []) : this.registry,
       config: () => this.config,
       emit: (event) => this.emit(event),
       promoteSlates: (session, text) => this.promoteSlateFences(session, text),
@@ -437,6 +442,7 @@ export class BeeCodeService {
         parentSessionId: ctx.parentSessionId,
         cwd: ctx.cwd,
         depth: ctx.depth,
+        capabilities: ctx.capabilities,
       }),
     );
 
@@ -1748,6 +1754,29 @@ export class BeeCodeService {
     this.deps.disabledTools = this.config.tools.disabled;
     this.registry = buildToolRegistry(this.deps, { allowDelegation: true });
     this.subagentRegistry = buildToolRegistry(this.deps, { allowDelegation: false, readOnly: true });
+    // Every capability-scoped child catalogue is cut from this one, so a rebuild (MCP or
+    // plugin reload, a tool switch) has to throw the per-capability copies away.
+    this.nestedRegistries.clear();
+  }
+
+  /**
+   * The catalogue a nested session runs with. The parent decides what the child may do: no
+   * capability is the plain read-only child, `browser` adds the internal browser's tools.
+   * Cached per capability set, since a rebuild swaps the whole catalogue underneath.
+   */
+  private nestedRegistry(capabilities: readonly SubagentCapability[]): ToolRegistry {
+    const wanted = normalizeSubagentCapabilities(capabilities).capabilities;
+    if (!wanted.length) return this.subagentRegistry;
+    const key = wanted.join(',');
+    const cached = this.nestedRegistries.get(key);
+    if (cached) return cached;
+    const registry = buildToolRegistry(this.deps, {
+      allowDelegation: false,
+      readOnly: true,
+      capabilities: wanted,
+    });
+    this.nestedRegistries.set(key, registry);
+    return registry;
   }
 
   /* -------------------------------------------------------------- explorer */

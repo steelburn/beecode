@@ -1,5 +1,7 @@
 import type { SkillInfo } from '../../shared/protocol';
 import type { ToolDefinition } from '../../shared/tools';
+import { parseNote, readScalar } from '../notestore/parse';
+import { reviewSkill } from '../skills/review';
 import type { SkillCreateInput, SkillStore } from '../skills/store';
 import { errorResult, jsonResult, str } from './registry';
 
@@ -18,6 +20,8 @@ interface SkillToolDeps {
     input: SkillCreateInput,
     cwd: string,
   ) => Promise<{ name: string; path: string; overwritten: boolean; skills: SkillInfo[] }>;
+  /** Names the live catalogue offers; absent skips the playbook's tool-reference check. */
+  knownTools?: () => string[];
 }
 
 export function skillTools(deps: SkillToolDeps): ToolDefinition[] {
@@ -106,6 +110,82 @@ export function skillTools(deps: SkillToolDeps): ToolDefinition[] {
       },
     },
   ];
+
+  // Reviewing is read-only on purpose: it is how a session decides whether a playbook (or a
+  // draft a subagent just wrote) is worth creating, promoting or suggesting at all.
+  tools.push({
+    name: 'skill_review',
+    description:
+      'Review a skill and report what to fix. Pass `name` for an installed skill, or `content` ' +
+      'for a draft SKILL.md (front matter optional). Returns the playbook text plus mechanical ' +
+      'findings: name shape, description quality, body depth, backticked tools this catalogue ' +
+      'does not offer, and files the package is missing. The judgement is yours — read the ' +
+      'instructions and tell the user what you would change. Read-only.',
+    mutating: false,
+    group: 'skills',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Installed skill to review, as listed by `skill`.' },
+        content: {
+          type: 'string',
+          description: 'A draft SKILL.md to review instead of an installed skill.',
+        },
+      },
+      additionalProperties: false,
+    },
+    handler: async (args, ctx) => {
+      const name = str(args, 'name');
+      const content = str(args, 'content');
+      if (!name && !content) {
+        return errorResult('pass name (an installed skill) or content (a draft SKILL.md)');
+      }
+
+      let target: { name: string; description: string; body: string; missing?: string[] };
+      let draft = false;
+      if (content) {
+        draft = true;
+        try {
+          const parsed = parseNote(content);
+          target = {
+            name: readScalar(parsed.data, 'name') ?? name ?? '',
+            description: readScalar(parsed.data, 'description') ?? '',
+            body: parsed.body,
+          };
+        } catch (error) {
+          return errorResult(
+            `the draft could not be read: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      } else {
+        await deps.scan(ctx.cwd);
+        const record = deps.store.get(name as string);
+        if (!record) {
+          return errorResult(`no skill named "${name}"`, {
+            skills: deps.store.list().map((skill) => skill.name),
+          });
+        }
+        target = {
+          name: record.info.name,
+          description: record.info.description,
+          body: record.body,
+          ...(record.info.missing?.length ? { missing: record.info.missing } : {}),
+        };
+      }
+
+      const findings = reviewSkill({ ...target, knownTools: deps.knownTools?.() });
+      return jsonResult({
+        name: target.name,
+        description: target.description,
+        source: draft ? 'draft' : 'installed',
+        findings,
+        instructions: target.body,
+        hint: findings.some((finding) => finding.severity === 'error')
+          ? 'Fix the errors first, then review the draft again.'
+          : 'No hard failure — now judge the playbook itself: is this the shortest path that works, does it say when NOT to use the skill, and are the steps in the order the flow really runs?',
+      });
+    },
+  });
 
   // Promoting writes outside the workspace, so it is its own mutating tool: the agent
   // gets an approval card and the read-only `skill` tool stays read-only.

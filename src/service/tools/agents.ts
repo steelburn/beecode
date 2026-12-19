@@ -1,3 +1,9 @@
+import {
+  normalizeSubagentCapabilities,
+  SUBAGENT_CAPABILITIES,
+  SUBAGENT_CAPABILITY_NOTES,
+} from '../../shared/protocol';
+import type { SubagentCapability } from '../../shared/protocol';
 import type { ToolDefinition } from '../../shared/tools';
 import type { SubagentRunner } from '../subagents/runner';
 import { errorResult, jsonResult, requireStr, str } from './registry';
@@ -8,6 +14,11 @@ interface AgentToolDeps {
   allowDelegation: boolean;
 }
 
+/** One line per grantable capability, built from the protocol so description and constant cannot drift. */
+const CAPABILITY_NOTES = SUBAGENT_CAPABILITIES.map(
+  (capability) => `"${capability}" — ${SUBAGENT_CAPABILITY_NOTES[capability]}`,
+).join(' ');
+
 export function agentTools(deps: AgentToolDeps): ToolDefinition[] {
   const { subagents } = deps;
 
@@ -15,7 +26,10 @@ export function agentTools(deps: AgentToolDeps): ToolDefinition[] {
     {
       name: 'subagent_delegate',
       description:
-        'Delegate self-contained work to a subagent. "internal" runs a nested beeCode session with read-only desktop/file access; other ids are external coding-agent CLIs working in the workspace. The subagent does NOT see this conversation — the task must be a complete, standalone instruction. Pass `tasks` to fan out several parallel runs.',
+        'Delegate self-contained work to a subagent. "internal" runs a nested beeCode session with read-only desktop/file access; other ids are external coding-agent CLIs working in the workspace. The subagent does NOT see this conversation — the task must be a complete, standalone instruction. Pass `tasks` to fan out several parallel runs. ' +
+        'An internal child gets nothing beyond its read-only baseline unless you grant it, which is your decision as the parent and lasts for this run only: ' +
+        CAPABILITY_NOTES +
+        ' Name the grant in the task itself ("you may use the internal browser") so the child actually uses it.',
       mutating: true,
       group: 'agents',
       inputSchema: {
@@ -31,6 +45,12 @@ export function agentTools(deps: AgentToolDeps): ToolDefinition[] {
             items: { type: 'string' },
             description: 'Alternative to `task`: several independent instructions run in parallel.',
           },
+          capabilities: {
+            type: 'array',
+            items: { type: 'string', enum: [...SUBAGENT_CAPABILITIES] },
+            description:
+              'Tool groups to grant the internal child for this run only. Omit for the read-only baseline; "browser" hands it the internal sandboxed browser so it can look things up itself instead of reporting back that it could not.',
+          },
         },
         required: ['agent'],
         additionalProperties: false,
@@ -39,9 +59,10 @@ export function agentTools(deps: AgentToolDeps): ToolDefinition[] {
         const tasks = Array.isArray(args.tasks) ? (args.tasks as unknown[]) : [];
         const count = tasks.length || 1;
         const first = tasks[0] ? String(tasks[0]) : String(args.task ?? '');
+        const grants = normalizeSubagentCapabilities(args.capabilities).capabilities;
         return {
           requiresApproval: ctx.mode !== 'autonomous',
-          summary: `Delegate ${count > 1 ? `${count} tasks` : 'a task'} to "${String(args.agent ?? '')}": ${first.slice(0, 100)}`,
+          summary: `Delegate ${count > 1 ? `${count} tasks` : 'a task'} to "${String(args.agent ?? '')}"${grants.length ? ` (grants: ${grants.join(', ')})` : ''}: ${first.slice(0, 100)}`,
           reason: 'subagents consume tokens and act on your behalf',
         };
       },
@@ -60,7 +81,21 @@ export function agentTools(deps: AgentToolDeps): ToolDefinition[] {
           return errorResult(`agent "${agent}" is not available`, { available: known });
         }
 
-        const base = { parentSessionId: ctx.sessionId, cwd: ctx.cwd, depth: ctx.depth, signal: ctx.signal };
+        // The child's rope is decided here, by the parent. An unknown name is refused rather
+        // than quietly dropped, so the model learns what it may actually hand over.
+        const { capabilities, rejected } = normalizeSubagentCapabilities(args.capabilities);
+        if (rejected.length) {
+          return errorResult(`unknown capabilities: ${rejected.join(', ')}`, {
+            grantable: [...SUBAGENT_CAPABILITIES],
+          });
+        }
+        const base = {
+          parentSessionId: ctx.sessionId,
+          cwd: ctx.cwd,
+          depth: ctx.depth,
+          capabilities,
+          signal: ctx.signal,
+        };
         if (list.length === 1) {
           const res = await subagents.delegate({ ...base, agent, task: list[0]! });
           return jsonResult({
