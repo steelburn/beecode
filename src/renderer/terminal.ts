@@ -1,5 +1,5 @@
 import type { TerminalLine, TerminalState } from '../shared/terminal';
-import { clear, h } from './dom';
+import { clear, h, releaseScroll } from './dom';
 
 /**
  * The terminal panel: scrollback, a command line, cancel and clear.
@@ -171,7 +171,11 @@ function update(state: TerminalState): void {
     el.scroll.append(lineNode(state.lines[i]!));
   }
   drawnCount = state.lines.length;
-  if (rebuild || pinned) el.scroll.scrollTop = el.scroll.scrollHeight;
+  if (rebuild || pinned) {
+    el.scroll.scrollTop = el.scroll.scrollHeight;
+    // Following the output is the terminal's own choice: clear() must not undo it.
+    releaseScroll(el.scroll);
+  }
 }
 
 /**

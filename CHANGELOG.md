@@ -44,10 +44,19 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   or any other control that repaints moved the reader from where they were to the top of
   the page between one click and the next. `clear()` now reads the offsets of the node and
   its scrollable ancestors first and puts them back on a microtask, once the caller has
-  synchronously built the replacement content; a container the render moved on purpose — a
-  transcript pinned to the bottom, a dialog reset to the top — is left where it is. Another
-  settings section or side-panel tab is a different page rather than a repaint, so
-  `resetScroll()` still opens it at the top.
+  synchronously built the replacement content; a render that positions a container itself —
+  a transcript pinned to the bottom, a terminal following its output — says so with
+  `releaseScroll()`. Another settings section or side-panel tab is a different page rather
+  than a repaint, so `resetScroll()` still opens it at the top.
+
+- **The offset is put back over the browser's own nudge, not only when it reads 0.**
+  `restoreHeldScroll()` skipped any container whose `scrollTop` was no longer 0, on the
+  assumption that only the render could have moved it. The browser's scroll anchoring moves
+  it too, while the replacement content lays out, so the guard read that nudge as intent
+  and left the reader off by the height of the row that changed — 40px on a capability
+  switch, more where a row grew or lost its warning. The restore is now authoritative:
+  every connected container whose offset differs from the one `clear()` read gets that
+  offset back, and the renders that place their own scroll opt out with `releaseScroll()`.
 
 - **A refused or failed tool call now shows the invocation that failed.** A `shell_run`
   the policy blocks reached the transcript as `{ "error": "command does not start with an

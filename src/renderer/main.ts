@@ -84,7 +84,16 @@ import { readHelpOpen, readHelpReturn, writeHelpOpen, writeHelpReturn } from './
 import { docLiveHoldsLive, fileDocLiveTarget, slateDocLiveTarget } from './slateDocLive';
 import type { SlateLiveState } from '../shared/slateSandbox';
 import { initColumns } from './columns';
-import { clear, formatJsonForDisplay, h, renderMarkdown, resetScroll, svgIcon, type IconNode } from './dom';
+import {
+  clear,
+  formatJsonForDisplay,
+  h,
+  releaseScroll,
+  renderMarkdown,
+  resetScroll,
+  svgIcon,
+  type IconNode,
+} from './dom';
 import { mountBrowserDock, type BrowserDock, type DockMode } from './browserDock';
 import { STAGE_STRIP_ATTRIBUTE } from './nativeStage';
 import { renderExplorer, type ExplorerState, type KnowledgeSourceForm } from './explorer';
@@ -272,6 +281,7 @@ window.__renderDocsSample = () => {
     }
   }
   els.transcript.scrollTop = 0;
+  releaseScroll(els.transcript);
 };
 window.addEventListener('error', (event) => rendererErrors.push(String(event.message)));
 window.addEventListener('unhandledrejection', (event) => rendererErrors.push(String((event as PromiseRejectionEvent).reason)));
@@ -2504,6 +2514,9 @@ function renderTranscript(scroll = true): void {
   rebuildingTranscript = false;
   if (scroll && followingTail) scrollToBottom();
   else if (keepOffset) els.transcript.scrollTo({ top: keepOffset, behavior: 'instant' });
+  // The transcript just placed itself (tail or kept offset): clear() must not put its own
+  // reading back over that.
+  releaseScroll(els.transcript);
   renderTailPill();
 }
 

@@ -61,16 +61,29 @@ export interface ScrollBox {
 }
 
 /**
- * Put back the offsets a rebuild may keep: a container still in the document and still
- * sitting at 0. One the render moved on purpose — a transcript pinned to the bottom, a
- * dialog reset to the top — has a non-zero offset by now and is left alone.
+ * Put back the offsets a rebuild may keep: every container still in the document whose
+ * offset differs from the one clear() read. Not "only while it reads 0": the browser's own
+ * scroll anchoring shifts a container while the replacement content lays out, and that
+ * shift must not win over the reader's place — a toggle moved the settings page by the
+ * height of the row that changed. A render that positions a container itself says so with
+ * releaseScroll().
  */
 export function restoreHeldScroll(spots: ReadonlyArray<{ el: ScrollBox; top: number; left: number }>): void {
   for (const { el, top, left } of spots) {
-    if (!el.isConnected || el.scrollTop !== 0 || el.scrollLeft !== 0) continue;
+    if (!el.isConnected) continue;
+    if (el.scrollTop === top && el.scrollLeft === left) continue;
     el.scrollTop = top;
     el.scrollLeft = left;
   }
+}
+
+/**
+ * The render positioned this container itself — a transcript pinned to the tail, a terminal
+ * following its output — so forget the offset clear() took instead of putting it back over
+ * the render's own choice. Only this node: an ancestor's offset is still the reader's.
+ */
+export function releaseScroll(node: HTMLElement): void {
+  heldScroll.delete(node);
 }
 
 function flushHeldScroll(): void {

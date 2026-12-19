@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clear, resetScroll, restoreHeldScroll, type ScrollBox } from './dom';
+import { clear, releaseScroll, resetScroll, restoreHeldScroll, type ScrollBox } from './dom';
 
 /**
  * A scroll container with one child — as much of the DOM surface clear() touches. Taking
@@ -49,10 +49,22 @@ test('clear() keeps the offset the first clear took when a repaint runs twice', 
   assert.equal(box.scrollTop, 240);
 });
 
-test('clear() leaves a container alone when the render moved it', async () => {
+test('clear() puts the offset back over a nudge the browser made while it rebuilt', async () => {
+  // Scroll anchoring shifts the container while the new content lays out. That shift used
+  // to look like "the render moved it", which left the reader a few dozen pixels off after
+  // every toggle.
+  const box = scrollBox(900);
+  clear(asNode(box));
+  box.scrollTop = 860;
+  await settle();
+  assert.equal(box.scrollTop, 900);
+});
+
+test('releaseScroll() lets a render that positions itself keep its own offset', async () => {
   const box = scrollBox(240);
   clear(asNode(box));
   box.scrollTop = 900; // the transcript pinned itself to the bottom
+  releaseScroll(asNode(box));
   await settle();
   assert.equal(box.scrollTop, 900);
 });
