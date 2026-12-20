@@ -295,6 +295,7 @@ async function bootstrap(): Promise<void> {
     getWindow: () => mainWindow,
     workspace,
     workspaceRoot: () => browserWorkspace || workspace,
+    browseRoots,
     notify: showRunNotification,
     terminal,
     updates,
@@ -330,6 +331,7 @@ async function bootstrap(): Promise<void> {
     getWindow: () => mainWindow,
     workspace,
     workspaceRoot: () => browserWorkspace || workspace,
+    browseRoots,
     notify: showRunNotification,
     browserCommand: (command) => browserHost?.command(command),
     terminal,
@@ -406,6 +408,23 @@ const VIEWABLE_TYPES: Record<string, string> = {
 };
 
 let viewerRootCache: { at: number; roots: string[] } | undefined;
+let browseRootCache: { at: number; roots: string[] } | undefined;
+
+/**
+ * Folders the renderer may still read and reveal when they are not the app workspace: the
+ * folder each session was created in. The Files tab follows the session, and that folder can
+ * be any folder the user picked as its working directory — so the host asks the service,
+ * which owns the session store, rather than trusting a path the renderer sends.
+ */
+async function browseRoots(): Promise<string[]> {
+  if (browseRootCache && Date.now() - browseRootCache.at < 1000) return browseRootCache.roots;
+  const listed = await supervisor.request('workspace.browseRoots', {}).catch(() => undefined);
+  const roots = (listed?.roots ?? [])
+    .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
+    .filter((entry) => entry.length > 0);
+  browseRootCache = { at: Date.now(), roots };
+  return roots;
+}
 
 /**
  * Roots the viewers may read from: the workspace plus every read-only knowledge folder.
@@ -421,7 +440,9 @@ async function viewerRoots(): Promise<string[]> {
   // the library lists both, so the players must be able to play both (docs/media-playback.md).
   const output = (config?.media?.outputDir ?? '').trim();
   const media = [paths().media, output ? resolve(root || process.cwd(), output) : ''];
-  const roots = [root, ...knowledge, ...media]
+  // Plus every folder a session browses: the Files tab follows the session, which may sit
+  // outside the app workspace (see browseRoots).
+  const roots = [root, ...knowledge, ...media, ...(await browseRoots())]
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
   viewerRootCache = { at: Date.now(), roots };

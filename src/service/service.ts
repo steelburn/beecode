@@ -892,6 +892,11 @@ export class BeeCodeService {
       case 'workspace.state':
         return this.workspaceState();
 
+      case 'workspace.browseRoots':
+        // The host is told every folder the renderer may read or reveal: the Files tab follows
+        // the session, whose folder need not be the app workspace.
+        return { roots: this.browseRoots() };
+
       case 'fs.list':
         // The Files tab follows the session, so a session named here widens the explorer to
         // the workspace that session belongs to (see resolveExplorerPath).
@@ -1986,6 +1991,23 @@ export class BeeCodeService {
 
   /* -------------------------------------------------------------- explorer */
 
+  /**
+   * Every folder the renderer may browse, read or reveal: the configured workspace, the
+   * knowledge folders, and the folder each session was created in. The Files tab follows the
+   * session, and a session's folder is only the app workspace by coincidence — its working
+   * directory can be any folder the user picked — so the host cannot derive them itself.
+   */
+  private browseRoots(): string[] {
+    const sessions = this.sessions
+      .list()
+      .map((session) => (session.workspace || session.cwd || '').trim());
+    const roots = [...this.workspaceRoots(), ...this.knowledgeRoots(), ...sessions]
+      .map((root) => root.trim())
+      .filter((root) => root.length > 0)
+      .map((root) => resolve(root));
+    return [...new Set(roots)];
+  }
+
   /** True when `target` is one of the configured roots or lives below one of them. */
   private isInsideRoots(target: string, sessionRoot?: string): boolean {
     return [
@@ -2037,7 +2059,9 @@ export class BeeCodeService {
     const up = dirname(dir);
     return {
       path: dir,
-      parent: up !== dir && this.isInsideRoots(up) ? up : undefined,
+      // The folder a session browses need not be the app workspace, so the walk up stops at
+      // the session's own root — which isInsideRoots only sees when it is told about it.
+      parent: up !== dir && this.isInsideRoots(up, sessionRoot) ? up : undefined,
       entries,
       truncated: dirents.length > FS_LIST_LIMIT,
     };
@@ -2087,7 +2111,8 @@ export class BeeCodeService {
       path,
       name: basename(path),
       size: info.size,
-      truncated: info.size > FS_PREVIEW_BYTES,
+      // A binary file is shown by its own viewer, not as text, so nothing is clipped from it.
+      truncated: !binary && info.size > FS_PREVIEW_BYTES,
       binary,
       text: binary ? '' : buffer.toString('utf8'),
     };

@@ -34,6 +34,12 @@ export interface IpcDeps {
   /** The workspace folder this run started with; `workspaceRoot` is the live one. */
   workspace: string;
   /**
+   * Folders the renderer may reveal beyond the workspace root: the folder each session was
+   * created in. The Files tab follows the session, and that folder is not always the app
+   * workspace, so the host asks the service rather than trusting a renderer path.
+   */
+  browseRoots: () => Promise<string[]>;
+  /**
    * The workspace root right now. The user can pick or move the folder after launch, and every
    * path check has to follow it — otherwise reveal and copy refuse paths that are plainly inside.
    */
@@ -441,8 +447,10 @@ export function pipeServiceEvents(deps: Omit<IpcDeps, 'slateLive' | 'onboarding'
     const wanted = typeof target === 'string' && target.trim() ? target : workspace;
     const path = resolve(wanted);
     // The roots come from the host: the live workspace plus beeCode's own memory folder,
-    // which is where user-scope notes live (outside every workspace by design).
-    const roots = revealRoots(workspace);
+    // which is where user-scope notes live (outside every workspace by design), and the
+    // folders the sessions browse (a session's folder can be another folder entirely).
+    const sessionRoots = await deps.browseRoots().catch(() => [] as string[]);
+    const roots = [...revealRoots(workspace), ...sessionRoots];
     if (!mayReveal(path, roots)) {
       throw new Error('that path is outside the workspace');
     }

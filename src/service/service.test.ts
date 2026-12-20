@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import type { FsFile, FsListing, McpListResult, McpRemoveResult, PluginInstallResult, SkillAuthorResult, SkillInstallResult, SkillListResult, SkillReadResult, WorkspaceState } from '../shared/protocol';
@@ -727,6 +727,65 @@ test('a pinned agent working directory survives a workspace switch', async () =>
     // ...and the skills that count are the pinned folder's, not the new root's.
     const listed = (await service.handle('skill.list', {})) as SkillListResult;
     assert.deepEqual(listed.skills.map((skill) => skill.name), ['pinned-skill']);
+  } finally {
+    await service.shutdown();
+    if (previousHome === undefined) delete process.env.BEECODE_HOME;
+    else process.env.BEECODE_HOME = previousHome;
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('a session folder outside the live workspace can be walked up and is browsable', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'beecode-scoped-home-'));
+  // The folder the session is created in, and the workspace the app moves to afterwards.
+  const sessionRoot = join(home, 'voice-samples');
+  const movedTo = join(home, 'elsewhere');
+  for (const dir of [join(sessionRoot, 'fixed'), movedTo]) await mkdir(dir, { recursive: true });
+
+  const previousHome = process.env.BEECODE_HOME;
+  process.env.BEECODE_HOME = home;
+  const { BeeCodeService } = await import('./service');
+  const service = await BeeCodeService.create({
+    transport: 'http',
+    version: 'test',
+    workspace: sessionRoot,
+  });
+  try {
+    const session = (await service.handle('session.create', { title: 'scoped' })) as {
+      id: string;
+      workspace: string;
+    };
+    assert.equal(session.workspace, sessionRoot, 'a session belongs to the folder it was created in');
+
+    // Switching the workspace leaves the session where it was, so the Files tab — which follows
+    // the session — now lists a folder the live workspace does not cover.
+    await service.handle('workspace.set', { path: movedTo });
+
+    const top = (await service.handle('fs.list', {
+      sessionId: session.id,
+      path: '.',
+    })) as FsListing;
+    assert.equal(top.path, sessionRoot);
+    assert.equal(top.parent, undefined, 'the session folder is the top of its own tree');
+
+    // A folder below it can still be walked back up, or the panel is a one-way trip downwards.
+    const deep = (await service.handle('fs.list', {
+      sessionId: session.id,
+      path: join(sessionRoot, 'fixed'),
+    })) as FsListing;
+    assert.equal(deep.parent, sessionRoot);
+
+    // ...but the walk stops at the root the session belongs to.
+    await assert.rejects(
+      () => service.handle('fs.list', { sessionId: session.id, path: '..' }),
+      /outside the workspace/,
+    );
+
+    // The host asks the service for the same folders before it serves a file to a viewer or
+    // opens Explorer: without them the session folder can neither play media nor be revealed.
+    const browsable = (await service.handle('workspace.browseRoots', {})) as { roots: string[] };
+    assert.ok(browsable.roots.includes(resolve(sessionRoot)), 'browseRoots names the session folder');
+    assert.ok(browsable.roots.includes(resolve(movedTo)), 'browseRoots names the live workspace');
   } finally {
     await service.shutdown();
     if (previousHome === undefined) delete process.env.BEECODE_HOME;

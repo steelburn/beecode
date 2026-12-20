@@ -127,6 +127,18 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **The Files tab can walk back up out of a session folder, play its media, and hand it to
+  Explorer.** A session created in a folder outside the workspace made that folder a
+  one-way trip: every trust list in the app knew only the workspace root, so `fs.list`
+  reported no browsable parent, the `app://beecode/file` route refused the audio and video
+  it was asked to serve (and the player blamed the format), and "Open" failed with "that
+  path is outside the workspace". The service now counts a session's own folder as a root
+  when it decides the parent walk, and a new `workspace.browseRoots` RPC names every folder
+  the renderer may browse — the workspace, the knowledge folders and each session's folder —
+  which the file route and `beecode:reveal-path` both use. A media error now reports a
+  decode failure separately from a file the host could not serve, and a binary file no
+  longer reports its preview as clipped.
+
 - **The transcript keeps following a streaming answer while the composer grows.** The
   scroll listener read any offset short of the tail as the reader having scrolled up into the
   history, so when the composer took an extra line — its hint line appearing as the voice

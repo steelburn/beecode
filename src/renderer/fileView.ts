@@ -277,13 +277,7 @@ function mediaView(file: FsFile, kind: 'audio' | 'video'): HTMLElement {
     }
   });
   element.addEventListener('error', () => {
-    clear(wrap);
-    wrap.append(
-      notice(
-        `The ${kind} could not be played here — the format may not be one this build decodes. ` +
-          'Open it in your own player instead.',
-      ),
-    );
+    explainMediaError(wrap, kind, element.error?.code);
   });
   wrap.append(
     player,
@@ -295,6 +289,27 @@ function mediaView(file: FsFile, kind: 'audio' | 'video'): HTMLElement {
     ),
   );
   return wrap;
+}
+
+/**
+ * A player fires the same error event for a format it cannot decode and for a file the host
+ * refused to serve, and the renderer cannot ask the route which it was (the page's CSP
+ * allows no `connect-src`). The element's own error code still separates the one case that
+ * is unambiguous: a decode error means the bytes arrived and were the wrong kind.
+ */
+function explainMediaError(
+  wrap: HTMLElement,
+  kind: 'audio' | 'video',
+  code: number | undefined,
+): void {
+  const message =
+    code === 3
+      ? `The ${kind} was read but could not be decoded — the file may be damaged or only ` +
+        'partly written.'
+      : `The ${kind} could not be played here — the format may not be one this build decodes, ` +
+        'or the file could not be read. Open it in your own player instead.';
+  clear(wrap);
+  wrap.append(notice(message));
 }
 
 /** `m:ss`, or `h:mm:ss` once a clip runs past an hour. */

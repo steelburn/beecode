@@ -1781,6 +1781,12 @@ export interface RpcRequests {
   'workspace.state': { params: Record<string, never>; result: WorkspaceState };
   'workspace.set': { params: { path: string }; result: WorkspaceState };
   'workspace.forget': { params: { path: string }; result: WorkspaceState };
+  /**
+   * The folders the renderer's viewers and "Open in Explorer" may touch. The Files tab
+   * follows the session it belongs to, and a session's folder is not always the app
+   * workspace, so the host asks the service instead of trusting a renderer path.
+   */
+  'workspace.browseRoots': { params: Record<string, never>; result: { roots: string[] } };
   'knowledge.add': { params: { path: string; label?: string }; result: WorkspaceState };
   'knowledge.addSource': {
     params: {
