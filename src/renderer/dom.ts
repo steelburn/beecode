@@ -1,6 +1,13 @@
 import { renderChart } from './chart';
 import { renderDiagram } from './diagram';
-import { inlineImage, isRasterLanguage, renderRasterFrame, renderSvgFrame } from './media';
+import {
+  inlineImage,
+  isRasterLanguage,
+  mediaLanguage,
+  renderMediaFrame,
+  renderRasterFrame,
+  renderSvgFrame,
+} from './media';
 
 type Props = Record<string, unknown> & {
   class?: string;
@@ -240,6 +247,8 @@ export function renderMarkdown(text: string): string {
       } else if (isRasterLanguage(lang)) {
         // A picture: base64 or a data: URL, captioned with the size read from its header.
         out.push(renderRasterFrame(source, lang));
+      } else if (mediaLanguage(lang)) {
+        out.push(renderMediaFrame(source, lang));
       } else if (lang === 'chart' || lang === 'chartjs' || lang === 'plot' || lang === 'graph') {
         // Includes bare ```graph, which is a chart spec unless its first line is a Mermaid header.
         out.push(renderChart(source));

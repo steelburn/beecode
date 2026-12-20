@@ -9,11 +9,19 @@ files:
   # The vendored Python runtime cannot be executed from inside the asar, so it is kept out
   # of the archive and copied next to it by extraResources below.
   - "!resources/python/**"
+  # Same for the bundled media toolchain (whisper.cpp): an executable has to sit on a real
+  # path, not inside app.asar. The `first-run` components (piper, ffmpeg) are never here —
+  # their licences keep them out of the installer (docs/media-playback.md).
+  - "!resources/media/**"
   - "!resources/.cache/**"
   - package.json
 extraResources:
   - from: resources/python
     to: python
+    filter:
+      - "**/*"
+  - from: resources/media
+    to: media
     filter:
       - "**/*"
 extraMetadata:

@@ -12,6 +12,7 @@ import {
   type GalleryCardCallbacks,
   type GalleryListQuery,
 } from './galleryPanel';
+import { mediaToolchainProgress } from './mediaToolchainPanel';
 import { renderHelpCard } from './helpPanel';
 import {
   closeWhatsNew,
@@ -112,6 +113,7 @@ import {
 import { mountBrowserDock, type BrowserDock, type DockMode } from './browserDock';
 import { STAGE_STRIP_ATTRIBUTE } from './nativeStage';
 import { renderExplorer, type ExplorerState, type KnowledgeSourceForm } from './explorer';
+import { renderMediaLibrary, type MediaLibraryCallbacks } from './mediaLibrary';
 import { changeTouchesFolder, sameListing } from './fsChange';
 import { labelForValue, modelGroups, modelValue, parseModelValue, type ModelGroup } from './modelOptions';
 import {
@@ -123,7 +125,7 @@ import {
   writeThemeChoice,
 } from './theme';
 import { themeChoices, type ThemePalette } from '../shared/themePalette';
-import type { FsChange, ModelCatalog } from '../shared/protocol';
+import type { FsChange, MediaLibraryEntry, MediaLibraryState, ModelCatalog } from '../shared/protocol';
 import { mountMainArea, releaseAutoLive, type MainArea } from './mainArea';
 import { agentRevealSplits, browserNeedsTab, initSplit, type MainAreaMode, type Split } from './split';
 import {
@@ -307,7 +309,7 @@ window.addEventListener('unhandledrejection', (event) => rendererErrors.push(Str
  * it did, and the workspace files it can reach. Everything app-wide — models, integrations,
  * scheduled runs — lives in the settings dialog, and the shell in the bottom drawer.
  */
-type PanelTab = 'subagents' | 'activity' | 'explorer' | 'slates';
+type PanelTab = 'subagents' | 'activity' | 'explorer' | 'slates' | 'media';
 
 /**
  * Settings dialog sections. The first group used to be a panel tab of its own; General then
@@ -397,6 +399,8 @@ interface State {
   slateLive: SlateLiveState;
   /** Slates of the current session, as the SLATE_TAB gallery lists them. */
   slates: SlateSummary[];
+  /** The Media tab: what the service found in the media folders and the workspace. */
+  media: MediaLibraryState;
   /** The session `slates` was read for, so the first read of a session creates nothing. */
   slatesFor?: string;
   /** A slate created moments ago, painted as new wherever it is listed. */
@@ -452,6 +456,7 @@ const state: State = {
   explorer: {},
   docs: emptyDocTabs(),
   slates: [],
+  media: { entries: [], truncated: false, roots: [] },
   liveSlates: {},
   fileLiveOrigins: {},
   panel: 'subagents',
@@ -1110,6 +1115,9 @@ function bindUi(): void {
       // are snapshots, so a second click was the only way to ask for a fresh one and it
       // did nothing before this.
       if (state.panel === 'explorer') void openExplorer(state.explorer.path);
+      // The agent writes clips while the app runs, so a listing read at boot is stale the
+      // first time anyone looks at it: every visit re-scans.
+      if (state.panel === 'media') void openMediaLibrary();
     });
   }
 
@@ -2235,6 +2243,11 @@ function handleEvent(event: import('../shared/protocol').ServiceEvent): void {
     case 'gallery.progress':
       // The card that asked for the download paints the bar; nobody else listens.
       galleryProgress(event.payload);
+      break;
+
+    case 'media.toolchain.progress':
+      // Same idea: the Settings card that started the first-run install paints the bar.
+      mediaToolchainProgress(event.payload);
       break;
     case 'session.snapshot':
       void api.invoke('session.list', {}).then((sessions) => {
@@ -3529,6 +3542,13 @@ function renderPanels(): void {
      * credentials and re-reads the config so the folded preset lands in the picker at once.
      */
     portalStatus: () => api.invoke('portal.status', {}),
+    /**
+     * Settings → Media toolchain: the first-run dependency installer. Nothing is fetched
+     * until one of these is called from a click (docs/media-playback.md).
+     */
+    mediaToolchain: () => api.invoke('media.toolchain', {}).then((state) => state.components),
+    mediaToolchainInstall: (id: string) => api.invoke('media.toolchain.install', { id }),
+    mediaToolchainRemove: (id: string) => api.invoke('media.toolchain.remove', { id }),
     portalSync: async (input: { email?: string; origin?: string; password?: string }) => {
       const status = await api.invoke('portal.sync', input);
       state.config = await api.invoke('config.get', {});
@@ -3866,6 +3886,7 @@ function renderPanels(): void {
     // `callbacks` alone left Open, Remove and Promote silent no-ops.
     renderSlates(host, state.slates, state.slateError, { ...callbacks, ...explorerCallbacks });
   }
+  else if (state.panel === 'media') renderMediaLibrary(host, state.media, mediaCallbacks);
   else renderActivity(host, state.audit, callbacks);
   applySlatePulse();
 }
@@ -4567,6 +4588,52 @@ async function refreshExplorerAfterChange(change: FsChange): Promise<void> {
 }
 
 /** Show the folder the panel is on — or the workspace root — in the OS file manager. */
+/**
+ * The Media tab re-reads the library on every visit (see the tab handler): a listing read at
+ * boot would miss every clip the agent has written since.
+ *
+ * A failed read leaves an empty list and says why in the panel notice — a blank card with no
+ * reason is what made the first version of the Files tab confusing.
+ */
+async function openMediaLibrary(): Promise<void> {
+  try {
+    state.media = await api.invoke('media.library', {});
+  } catch (error) {
+    state.media = { entries: [], truncated: false, roots: [] };
+    setPanelNotice(`Could not read the media library: ${(error as Error).message}`, 'warn');
+  }
+  renderPanels();
+}
+
+/**
+ * Delete one media file. The list is re-read either way: a refusal (already gone, or not a
+ * media file inside a scanned folder) still means what is on screen is out of date.
+ */
+async function removeMedia(entry: MediaLibraryEntry): Promise<void> {
+  try {
+    const result = await api.invoke('media.remove', { path: entry.path });
+    if (!result.removed) {
+      setPanelNotice(result.reason ?? `Could not remove ${entry.name}.`, 'warn');
+    }
+  } catch (error) {
+    setPanelNotice(`Could not remove ${entry.name}: ${(error as Error).message}`, 'warn');
+  }
+  await openMediaLibrary();
+}
+
+const mediaCallbacks: MediaLibraryCallbacks = {
+  refresh: () => void openMediaLibrary(),
+  reveal: (entry) => revealMediaFile(entry.path),
+  remove: (entry) => void removeMedia(entry),
+};
+
+/** Reveal one media file in the system file manager — the workspace is not involved. */
+function revealMediaFile(path: string): void {
+  void api.revealPath(path).catch((error: unknown) => {
+    setPanelNotice(`Could not show that file: ${(error as Error).message}`, 'error');
+  });
+}
+
 function revealInExplorer(path?: string): void {
   const target = path ?? state.explorer.path ?? state.workspace?.root;
   if (!target) {

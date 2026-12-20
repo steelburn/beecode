@@ -434,6 +434,42 @@ billable.
 `,
   },
 
+  {
+    id: 'media-playback',
+    title: 'Playing, listening to and keeping media',
+    category: 'Working with beeCode',
+    summary: 'Where generated audio, video and images show up, the Media tab, and the local toolchain.',
+    keywords: ['media', 'play', 'playback', 'listen', 'audio', 'video', 'image', 'library', 'whisper', 'piper', 'ffmpeg', 'toolchain'],
+    body: `
+Media beeCode produces or collects is meant to be usable without leaving the app.
+
+| Where | What you get |
+| --- | --- |
+| a message | a fenced block named \`audio\`, \`mp3\`, \`video\`, \`mp4\` or \`webm\` becomes a player. The block holds either a file path or a base64 payload. |
+| the Files tab | opening a media file shows the same player, with duration and size, inside the document pane. |
+| the **Media** tab | one list of everything: the app's media folder, the configured \`media.outputDir\` and any media the open workspace carries. Each row plays in place, with **Reveal** and **Remove**. |
+
+Nothing plays on its own — every player waits for a click — and a player seeks, because the
+app answers byte-range requests for its own files.
+
+**The toolchain.** Speaking, transcribing and converting run on this machine, not on a paid
+endpoint, through three executables. **Settings → General → Media toolchain** shows each
+one, its licence and whether it is installed:
+
+| Component | For | How it arrives |
+| --- | --- | --- |
+| whisper.cpp | speech to text | in the installer — MIT |
+| piper | text to speech | downloaded on first use — it links espeak-ng, which is GPL-3.0 |
+| ffmpeg | format conversion | downloaded on first use — H.264/AAC sit under the MPEG-LA patent pools |
+
+The last two are not shipped inside the installer on purpose: their licences do not allow
+redistributing them with the app. Install fetches them into your own user folder
+(\`~/.beecode/toolchain\`) and only when you ask. Playback needs none of them.
+
+*Related: Talking instead of typing · Experimental media: speech, images and video.*
+`,
+  },
+
   /* ---------------------------------------------------------- extending beeCode */
   {
     id: 'mcp',

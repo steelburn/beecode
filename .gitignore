@@ -21,5 +21,10 @@ docs/images/capture-report.json
 # Vendored Python runtime: scripts/fetch-python.mjs re-creates it, only the README is source.
 resources/python/*
 !resources/python/README.md
+# Bundled media toolchain: scripts/fetch-media.mjs re-creates it, only the README is source.
+# (piper and ffmpeg are NOT here — their licences forbid shipping them; see
+# docs/media-playback.md.)
+resources/media/*
+!resources/media/README.md
 resources/.cache/
 .tmp-*

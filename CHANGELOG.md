@@ -10,6 +10,21 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **View, play and manage generated media inside the app.** A fenced `audio` or `video`
+  block in a message now becomes a player, opening an audio or video file in the Files tab
+  mounts the same player in the document pane, and a new **Media** tab lists every clip in
+  the app's media folder, the configured `media.outputDir` and the open workspace — each row
+  playing in place, with **Reveal** and **Remove**. Players seek because the
+  `app://beecode/file` route now answers byte-range requests with audio and video MIME
+  types. Nothing plays on its own: every player waits for a click.
+- **Speech and media tooling ships with the installer, or installs itself on first run.** A
+  shared manifest (`src/shared/mediaToolchain.ts`) decides per component whether it may be
+  redistributed. whisper.cpp is MIT and travels inside the installer; piper (MIT, but linked
+  against GPL-3.0 espeak-ng) and ffmpeg (LGPL build, but H.264/AAC sit under the MPEG-LA
+  pools) cannot be bundled legally, so Settings → Media downloads them into
+  `~/.beecode/toolchain` on first use, verifying SHA-256 when the manifest pins a hash.
+  `scripts/fetch-media.mjs` refuses to vendor a component the manifest does not mark
+  `bundled`, so the build cannot contradict the licence decision.
 - **Pick the voice replies are spoken in.** The composer gains a voice select beside the
   speaker (`#voice-pick`): the provider default, the name `media.tts.voice` configures and
   the common OpenAI-compatible voices, remembered per window as `beecode.voice.name`. The

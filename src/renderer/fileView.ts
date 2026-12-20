@@ -30,6 +30,7 @@ import {
   type LogEntry,
   type LogLevel,
 } from './logView';
+import { assetUrl } from './assetUrl';
 import { htmlPreviewMarkup, sanitizeHtml, type FileView } from './preview';
 import type { FsFile } from '../shared/protocol';
 
@@ -41,6 +42,8 @@ export type ViewerKind =
   | 'csv'
   | 'log'
   | 'image'
+  | 'audio'
+  | 'video'
   | 'pdf'
   | 'word'
   | 'excel'
@@ -71,6 +74,20 @@ const EXTENSION_KINDS: Record<string, ViewerKind> = {
   '.avif': 'image',
   '.svg': 'image',
   '.ico': 'image',
+  '.mp3': 'audio',
+  '.wav': 'audio',
+  '.m4a': 'audio',
+  '.aac': 'audio',
+  '.flac': 'audio',
+  '.opus': 'audio',
+  '.oga': 'audio',
+  '.ogg': 'audio',
+  '.mp4': 'video',
+  '.m4v': 'video',
+  '.webm': 'video',
+  '.mov': 'video',
+  '.mkv': 'video',
+  '.avi': 'video',
   '.pdf': 'pdf',
   '.docx': 'word',
   '.docm': 'word',
@@ -106,6 +123,8 @@ export function canShowFile(file: FsFile): boolean {
   if (file.render?.kind === 'html') return true;
   const kind = viewerKind(file.name);
   if (kind === 'image' || kind === 'pdf') return true;
+  // A clip is always playable: the pane hands it to a player, not to a text preview.
+  if (kind === 'audio' || kind === 'video') return true;
   return !file.binary;
 }
 
@@ -116,6 +135,8 @@ export function kindLabel(kind: ViewerKind): string {
   if (kind === 'powerpoint') return 'PowerPoint deck';
   if (kind === 'pdf') return 'PDF document';
   if (kind === 'image') return 'Picture';
+  if (kind === 'audio') return 'Audio';
+  if (kind === 'video') return 'Video';
   if (kind === 'csv') return 'Delimited file';
   if (kind === 'log') return 'Log file';
   return 'Text file';
@@ -125,13 +146,11 @@ export function kindLabel(kind: ViewerKind): string {
  * Same-origin URL for one workspace file, served by the main process.
  *
  * The origin is the renderer's own, so the strict `default-src 'self'` CSP still holds;
- * the main process refuses anything outside the workspace root or of a type no viewer
- * asks for.
+ * the main process refuses anything outside the roots a viewer may read or of a type no
+ * viewer asks for. The URL itself is built by `assetUrl`, which the message renderer
+ * shares.
  */
-export function fileAssetUrl(path: string): string {
-  const origin = typeof location === 'undefined' ? '' : location.origin;
-  return `${origin}/file?path=${encodeURIComponent(path)}`;
-}
+export const fileAssetUrl = assetUrl;
 
 export interface FileViewOptions {
   /** The pane's rendered/source switch; only Markdown, HTML and text have a source view. */
@@ -160,6 +179,9 @@ export function mountFileView(file: FsFile, options: FileViewOptions = {}): HTML
       return logView(file);
     case 'image':
       return imageView(file);
+    case 'audio':
+    case 'video':
+      return mediaView(file, kind);
     case 'pdf':
       return pdfView(file);
     case 'word':
@@ -224,6 +246,65 @@ function imageView(file: FsFile): HTMLElement {
     ),
   );
   return wrap;
+}
+
+/**
+ * An audio or video file in the pane (docs/media-playback.md).
+ *
+ * Nothing is bundled for this: Chromium decodes every format it ships with, and the
+ * `app://beecode/file` route serves the bytes with `Range` support so the player can seek.
+ * The player is created paused — a document pane must never start making noise on its own.
+ */
+function mediaView(file: FsFile, kind: 'audio' | 'video'): HTMLElement {
+  const wrap = h('div', { class: `fileview doc-media doc-${kind}` });
+  const source = fileAssetUrl(file.path);
+  const player =
+    kind === 'audio'
+      ? h('audio', { class: 'media-player', src: source, controls: true, preload: 'metadata' })
+      : h('video', {
+          class: 'media-player',
+          src: source,
+          controls: true,
+          preload: 'metadata',
+          playsinline: true,
+        });
+  const meta = h('span', { class: 'doc-image-meta', text: formatBytes(file.size) });
+  const element = player as HTMLMediaElement;
+  element.addEventListener('loadedmetadata', () => {
+    const seconds = Number.isFinite(element.duration) ? element.duration : 0;
+    if (seconds > 0) {
+      meta.textContent = `${formatDuration(seconds)} · ${formatBytes(file.size)}`;
+    }
+  });
+  element.addEventListener('error', () => {
+    clear(wrap);
+    wrap.append(
+      notice(
+        `The ${kind} could not be played here — the format may not be one this build decodes. ` +
+          'Open it in your own player instead.',
+      ),
+    );
+  });
+  wrap.append(
+    player,
+    h(
+      'div',
+      { class: 'doc-image-bar' },
+      h('span', { class: 'doc-image-name', text: file.name }),
+      meta,
+    ),
+  );
+  return wrap;
+}
+
+/** `m:ss`, or `h:mm:ss` once a clip runs past an hour. */
+export function formatDuration(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const rest = total % 60;
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(rest)}` : `${minutes}:${pad(rest)}`;
 }
 
 function pdfView(file: FsFile): HTMLElement {

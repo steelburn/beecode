@@ -49,3 +49,6 @@
 @import url("./styles/36-glass.css") layer(components);
 
 @import url("./styles/37-appearance.css") layer(components);
+
+/* Playback surfaces: the message players, the document pane's and the Media tab. */
+@import url("./styles/38-media.css") layer(components);

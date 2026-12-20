@@ -20,6 +20,9 @@
  */
 
 /** Everything the model wrote is text first: nothing reaches the markup unescaped. */
+import { assetUrl } from './assetUrl';
+
+/** `&<>"'` -> entities for any value interpolated into the HTML this module returns. */
 function esc(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -373,5 +376,135 @@ export function inlineImage(alt: string, href: string): string | null {
   return (
     `<img class="media-img media-img-inline" alt="${esc(label)}" title="${esc(label)}" loading="lazy" ` +
     `src="data:${mime};base64,${base64}"${size} />`
+  );
+}
+
+// ---------------------------------------------------------------- audio and video
+
+/**
+ * Audio and video in a message (docs/media-playback.md).
+ *
+ *   ```audio                           ```video
+ *   C:\\Users\\me\\media\\take.mp3         C:\\Users\\me\\media\\take.mp4
+ *   ```                                ```
+ *
+ * The payload is a *reference*, never markup: a path becomes the same-origin
+ * `app://beecode/file` URL the document pane already uses, and the main process serves it
+ * with `Range` support — without byte ranges an `<audio>` element plays from the start but
+ * cannot seek, and some containers refuse to start at all. The route still only serves
+ * paths inside a root the viewer may already read, so a fence cannot name
+ * `C:\\Windows\\win.ini` and get bytes back.
+ *
+ * A second form carries small bytes the model produced itself, either as a data URL or as
+ * bare base64 under a language that names the format (```` ```mp3 ````).
+ *
+ * Inline bytes are capped hard: a transcript is not a media store, and a megabyte of base64
+ * in the DOM is re-parsed every time the message re-renders. Anything longer belongs on
+ * disk, referenced by its path.
+ *
+ * No dependency is needed to play these back — Chromium decodes every format it ships
+ * with. The toolchain in Settings -> Media is for speech in and out, not for playback.
+ */
+
+/** Fence language -> mime, for the languages that each name one playable format. */
+export const AUDIO_FENCE_MIME: Record<string, string> = {
+  audio: '',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  m4a: 'audio/mp4',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  opus: 'audio/opus',
+  flac: 'audio/flac',
+  aac: 'audio/aac',
+};
+
+export const VIDEO_FENCE_MIME: Record<string, string> = {
+  video: '',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  mkv: 'video/x-matroska',
+};
+
+/** Longest inline payload (characters, not bytes) the players will accept. */
+export const MAX_INLINE_MEDIA_CHARS = 1_500_000;
+
+/** Which kind of player a fence language asks for, or null when it is not a media fence. */
+export function mediaLanguage(language: string): 'audio' | 'video' | null {
+  // hasOwn, not `in`: a fence language comes from the document, so a fence named
+  // "toString" must not reach Object.prototype and be read as a format this table lists.
+  if (Object.hasOwn(AUDIO_FENCE_MIME, language)) return 'audio';
+  if (Object.hasOwn(VIDEO_FENCE_MIME, language)) return 'video';
+  return null;
+}
+
+type MediaSource = { ok: true; url: string; inline: boolean } | { ok: false; error: string };
+
+function tooLarge(chars: number): MediaSource {
+  const kb = Math.round(chars / 1024);
+  return {
+    ok: false,
+    error: `the inline payload is ${kb} kB — too large to embed; save the file and reference its path instead`,
+  };
+}
+
+/**
+ * Turn a block body into something an `<audio>`/`<video>` can load: a same-origin file URL
+ * for a path, or a data URL for base64. Anything else is refused with a reason the reader
+ * can act on — an empty player with no explanation is worse than no player.
+ */
+function resolveMediaSource(body: string, mime: string): MediaSource {
+  const text = body.trim();
+  if (!text) return { ok: false, error: 'the block is empty' };
+
+  if (/^data:/i.test(text)) {
+    const url = text.replace(/\s+/g, '');
+    if (!/^data:(?:audio|video)\/[a-z0-9.+-]{1,40};base64,[A-Za-z0-9+/]+=*$/i.test(url)) {
+      return { ok: false, error: 'only a base64 audio or video data URL is playable here' };
+    }
+    if (url.length > MAX_INLINE_MEDIA_CHARS) return tooLarge(url.length);
+    return { ok: true, url, inline: true };
+  }
+
+  // Bare base64 is only unambiguous when the fence language names the format.
+  if (mime && !/\s/.test(text) && text.length >= 16 && /^[A-Za-z0-9+/]+={0,2}$/.test(text)) {
+    if (text.length > MAX_INLINE_MEDIA_CHARS) return tooLarge(text.length);
+    return { ok: true, url: `data:${mime};base64,${text}`, inline: true };
+  }
+
+  if (/\s/.test(text)) {
+    return { ok: false, error: 'expected one file path or a base64 payload, got several lines' };
+  }
+  return { ok: true, url: assetUrl(text), inline: false };
+}
+
+/** ```` ```audio ```` / ```` ```video ```` -> a figure with a native player. */
+export function renderMediaFrame(body: string, language: string): string {
+  const kind = mediaLanguage(language) ?? 'audio';
+  const mime = (kind === 'audio' ? AUDIO_FENCE_MIME : VIDEO_FENCE_MIME)[language] ?? '';
+  const title = kind === 'audio' ? 'Audio' : 'Video';
+  const resolved = resolveMediaSource(body, mime);
+  if (!resolved.ok) {
+    return (
+      `<figure class="media-block media-error">` +
+      `<figcaption class="media-error-title">${title} not played</figcaption>` +
+      `<p class="media-error-reason">${esc(resolved.error)}</p>` +
+      `</figure>`
+    );
+  }
+  const path = body.trim();
+  const name = resolved.inline ? `inline ${kind}` : path.split(/[\\/]/).pop() || path;
+  // `preload="metadata"` only: nothing is downloaded until the reader presses play, and the
+  // caption can still show a duration. No autoplay and no loop — a transcript is a quiet page.
+  const player =
+    kind === 'audio'
+      ? `<audio class="media-player" controls preload="metadata" src="${esc(resolved.url)}"></audio>`
+      : `<video class="media-player" controls preload="metadata" playsinline src="${esc(resolved.url)}"></video>`;
+  return (
+    `<figure class="media-block media-${kind}">` +
+    player +
+    `<figcaption class="media-caption">${esc(name)}</figcaption>` +
+    `</figure>`
   );
 }

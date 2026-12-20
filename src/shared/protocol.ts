@@ -1019,6 +1019,68 @@ export interface MediaSpeakResult {
   model: string;
 }
 
+/** What the media library sorts an entry by (docs/media-playback.md). */
+export type MediaLibraryKind = 'audio' | 'image' | 'video';
+
+/** One file the media library can show, play or remove. */
+export interface MediaLibraryEntry {
+  /** Absolute path; the renderer turns it into an `app://beecode/file` URL. */
+  path: string;
+  name: string;
+  kind: MediaLibraryKind;
+  bytes: number;
+  /** ISO timestamp of the last write. */
+  modified: string;
+  /** Set when the entry is not a file this app can play itself (documents, models…). */
+  note?: string;
+}
+
+/** The library as the panel lists it. */
+export interface MediaLibraryState {
+  entries: MediaLibraryEntry[];
+  /** True when the caps stopped the list short. */
+  truncated: boolean;
+  /** The folders that were scanned, in order. */
+  roots: string[];
+}
+
+/** One local toolchain component as Settings shows it. */
+export interface MediaToolchainState {
+  id: string;
+  label: string;
+  purpose: string;
+  summary: string;
+  /** `bundled` travels with the installer; `first-run` is installed on demand. */
+  delivery: string;
+  license: { name: string; redistributable: boolean; note: string };
+  executable?: string;
+  source?: 'bundled' | 'installed' | 'system';
+  ready: boolean;
+  downloadBytes: number;
+  pinned: boolean;
+  missing?: string;
+}
+
+/** Progress of a first-run install, streamed while it runs. */
+export interface MediaToolchainProgress {
+  id: string;
+  stage: 'download' | 'verify' | 'extract' | 'done' | 'failed';
+  received?: number;
+  total?: number;
+  message?: string;
+}
+
+/** The result of installing one component. */
+export interface MediaToolchainInstallResult {
+  id: string;
+  ok: boolean;
+  executable?: string;
+  files: number;
+  /** True when the archive matched the hash the manifest pinned. */
+  verified: boolean;
+  error?: string;
+}
+
 /**
  * Ceilings on the two voice payloads that cost money (docs/voice-mode.md). Both ends enforce
  * them: the renderer stops the recorder at the clip limit so a microphone nobody stopped
@@ -1983,6 +2045,29 @@ export interface RpcRequests {
    * the picker holds, so choosing one needs neither a trip to Settings nor a restart.
    */
   'media.speak': { params: { text: string; format?: string; voice?: string }; result: MediaSpeakResult };
+  /**
+   * Everything the app produced or collected: the media folder, the configured output folder
+   * and any media the open workspace carries (docs/media-playback.md).
+   */
+  'media.library': { params: Record<string, never>; result: MediaLibraryState };
+  /**
+   * Delete one library entry. Only a media file inside a scanned folder can go, so this
+   * never becomes a delete-by-path over the renderer boundary.
+   */
+  'media.remove': { params: { path: string }; result: { removed: boolean; reason?: string } };
+  /** Which local media components this machine has, and how each one is allowed to arrive. */
+  'media.toolchain': { params: Record<string, never>; result: { components: MediaToolchainState[] } };
+  /**
+   * Install one component into `~/.beecode/toolchain`. This is the first-run dependency
+   * installer: it runs only when the user (or a capability they just switched on) asks for
+   * a component whose licence keeps it out of the shipped installer.
+   */
+  'media.toolchain.install': {
+    params: { id: string };
+    result: MediaToolchainInstallResult;
+  };
+  /** Drop an installed component, so the next install starts from nothing. */
+  'media.toolchain.remove': { params: { id: string }; result: { removed: boolean } };
 }
 
 export type RpcMethod = keyof RpcRequests;
@@ -2003,6 +2088,8 @@ export interface FsChange {
 export type ServiceEvent =
   | { type: 'session.snapshot'; payload: SessionSnapshot }
   | { type: 'gallery.progress'; payload: GalleryProgress }
+  /** A first-run toolchain install is under way (docs/media-playback.md). */
+  | { type: 'media.toolchain.progress'; payload: MediaToolchainProgress }
   | { type: 'fs.changed'; payload: FsChange }
   | { type: 'session.status'; payload: { sessionId: string; status: SessionStatus } }
   | { type: 'session.entry'; payload: { sessionId: string; entry: TranscriptEntry } }

@@ -66,6 +66,8 @@ import { setLoginRefresher, setSecretResolver } from './llm/types';
 import type { LlmMessage } from './llm/types';
 import { findExecutable } from './executables';
 import { MediaClient, MediaError } from './media/client';
+import { listLibrary, removeFromLibrary } from './media/library';
+import { installComponent, removeComponent, toolchainStates } from './media/toolchain';
 import type { MediaToolDeps } from './tools/media';
 import { SchedulerRunner } from './scheduler/runner';
 import { ScheduleStore } from './scheduler/store';
@@ -1773,6 +1775,44 @@ export class BeeCodeService {
           voice: result.voice,
           model: result.model,
         };
+      }
+
+      /**
+       * Media playback (docs/media-playback.md). The library lists what the app produced —
+       * its own `media/` folder, the configured output folder and media the open workspace
+       * carries — and the renderer plays an entry through the ordinary file route, so no
+       * bytes travel over this channel.
+       */
+      case 'media.library':
+        return listLibrary({ outputDir: this.config.media.outputDir, roots: this.workspaceRoots() });
+
+      case 'media.remove': {
+        const target = this.requireString(args, 'path');
+        return removeFromLibrary(
+          { outputDir: this.config.media.outputDir, roots: this.workspaceRoots() },
+          target,
+        );
+      }
+
+      /**
+       * The local media toolchain (docs/media-playback.md): what this machine already has,
+       * and — for the components whose licence keeps them out of the installer — the
+       * first-run install that fetches them on the user's behalf.
+       */
+      case 'media.toolchain':
+        return { components: toolchainStates() };
+
+      case 'media.toolchain.install': {
+        const id = this.requireString(args, 'id');
+        const outcome = await installComponent(id, (progress) =>
+          this.emit({ type: 'media.toolchain.progress', payload: progress }),
+        );
+        return outcome;
+      }
+
+      case 'media.toolchain.remove': {
+        const id = this.requireString(args, 'id');
+        return { removed: await removeComponent(id) };
       }
 
       default:

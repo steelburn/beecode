@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  TOOLCHAIN_COMPONENTS,
+  releaseFor,
+  releaseIsPinned,
+  toolchainComponent,
+  type ToolchainComponent,
+} from './mediaToolchain';
+
+test('every component declares a purpose, a licence and one folder', () => {
+  assert.ok(TOOLCHAIN_COMPONENTS.length >= 3);
+  const ids = new Set<string>();
+  for (const component of TOOLCHAIN_COMPONENTS) {
+    assert.ok(component.id, 'a component without an id cannot be resolved');
+    assert.equal(ids.has(component.id), false, `duplicate component id: ${component.id}`);
+    ids.add(component.id);
+    assert.ok(component.label.length > 0);
+    assert.ok(['asr', 'tts', 'playback'].includes(component.purpose));
+    assert.ok(component.license.name.length > 0);
+    assert.ok(component.binaries.length > 0);
+    assert.equal(component.folder.includes('/'), false, 'folder is one path segment');
+    assert.equal(component.folder.includes('..'), false, 'folder cannot escape the toolchain root');
+  }
+});
+
+test('a bundled component must be redistributable, and a first-run one must not be', () => {
+  // This is the whole point of the delivery field: it encodes the licence decision, so a
+  // component whose licence forbids redistribution cannot be marked bundled by accident.
+  for (const component of TOOLCHAIN_COMPONENTS) {
+    if (component.delivery === 'bundled') {
+      assert.equal(
+        component.license.redistributable,
+        true,
+        `${component.id} is marked bundled but its licence is not redistributable`,
+      );
+    } else {
+      assert.equal(component.delivery, 'first-run');
+    }
+  }
+  const firstRun = TOOLCHAIN_COMPONENTS.filter((c) => c.delivery === 'first-run');
+  assert.ok(firstRun.length > 0, 'the first-run installer needs something to install');
+});
+
+test('every component offers a download for this platform', () => {
+  for (const component of TOOLCHAIN_COMPONENTS) {
+    const release = releaseFor(component);
+    assert.ok(release, `${component.id} has no release for ${process.platform}`);
+    assert.match(release.url, /^https:\/\//, 'downloads must not travel in clear text');
+    assert.ok(release.bytes > 0, 'the byte count is what the progress bar divides by');
+  }
+});
+
+test('an unpinned release is reported as unpinned rather than trusted', () => {
+  const component = toolchainComponent('whisper');
+  assert.ok(component);
+  const release = releaseFor(component);
+  assert.ok(release);
+  const pinned: ToolchainComponent['releases'][number] = { ...release, sha256: 'a'.repeat(64) };
+  assert.equal(releaseIsPinned(pinned), true);
+  assert.equal(releaseIsPinned({ ...release, sha256: '' }), false);
+  assert.equal(releaseIsPinned({ ...release, sha256: 'not-a-hash' }), false);
+});
+
+test('an unknown id resolves to nothing instead of throwing', () => {
+  assert.equal(toolchainComponent('no-such-component'), undefined);
+});

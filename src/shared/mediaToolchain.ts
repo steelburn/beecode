@@ -1,0 +1,207 @@
+/**
+ * The local media toolchain: the executables beeCode needs when speech, sound or video has
+ * to be handled on this machine rather than by a paid endpoint (docs/media-playback.md).
+ *
+ * Two kinds of component live here, and the difference is legal, not technical:
+ *
+ *  - `bundled`     — the licence allows redistribution inside the installer, so the binary
+ *                    travels with the app (`resources/media`, copied outside the asar).
+ *  - `first-run`   — it does not, so the app installs it into `~/.beecode/toolchain` the
+ *                    first time a capability needs it, on the user's own initiative.
+ *
+ * Playback needs nothing at all: the Electron renderer plays every format Chromium decodes,
+ * so an `<audio>`/`<video>` element is the whole dependency. `ffmpeg` appears here only
+ * because probing a container and transcoding for ASR are not playback.
+ *
+ * This module is data and pure helpers, so both the service (which resolves and installs)
+ * and the renderer (which explains the licences in Settings) read exactly the same table.
+ */
+
+/** How a component is allowed to reach the machine. */
+export type ToolchainDelivery = 'bundled' | 'first-run';
+
+/** What a component is needed for. */
+export type ToolchainPurpose = 'asr' | 'tts' | 'playback';
+
+/** One downloadable archive for a platform. */
+export interface ToolchainRelease {
+  /** Platform the asset is built for (`win32`, `linux`, `darwin`). */
+  platform: NodeJS.Platform | 'any';
+  /** Architecture, when the asset is not universal. */
+  arch?: 'x64' | 'arm64';
+  url: string;
+  /** Size of the archive in bytes — the cap a download is held to. */
+  bytes: number;
+  /**
+   * SHA-256 of the archive. Required for a hash-checked install; an empty string means the
+   * release asset has not been pinned yet and the installer reports the download as
+   * unverified instead of pretending otherwise.
+   */
+  sha256: string;
+}
+
+/** One executable the app can start. */
+export interface ToolchainComponent {
+  id: string;
+  /** Name shown in Settings. */
+  label: string;
+  purpose: ToolchainPurpose;
+  /** One line on what it does for the app. */
+  summary: string;
+  /**
+   * Why it travels with the installer, or why it cannot. Shown verbatim in Settings, so it
+   * says the licence, not a marketing line.
+   */
+  license: {
+    name: string;
+    /** True only when redistribution inside the installer is permitted. */
+    redistributable: boolean;
+    note: string;
+  };
+  delivery: ToolchainDelivery;
+  /** Executable names (with extension) the resolver looks for, in order. */
+  binaries: string[];
+  /** Folder name under the bundled and installed roots. */
+  folder: string;
+  /** Release assets, one per platform. */
+  releases: ToolchainRelease[];
+}
+
+/**
+ * The components themselves.
+ *
+ * whisper.cpp is MIT including the ggml weights, so it can ship. Piper cannot: it links
+ * espeak-ng, which is GPL-3.0, and shipping that inside an MIT app drags a copyleft
+ * obligation onto the whole bundle. ffmpeg is LGPL-2.1-or-later only when built without the
+ * GPL parts, and even then its H.264/AAC decoders sit under the MPEG-LA pools — a patent
+ * question that a per-download install sidesteps entirely.
+ */
+export const TOOLCHAIN_COMPONENTS: ReadonlyArray<ToolchainComponent> = [
+  {
+    id: 'whisper',
+    label: 'Whisper (speech to text)',
+    purpose: 'asr',
+    summary: 'Transcribes a recorded clip locally, with no endpoint and no key.',
+    license: {
+      name: 'MIT',
+      redistributable: true,
+      note:
+        'whisper.cpp and the ggml weights it loads are MIT, so the binary ships inside the ' +
+        'installer.',
+    },
+    delivery: 'bundled',
+    binaries: ['whisper-cli.exe', 'whisper-cli', 'main.exe', 'main'],
+    folder: 'whisper',
+    releases: [
+      {
+        platform: 'win32',
+        arch: 'x64',
+        url: 'https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.6/whisper-bin-x64.zip',
+        bytes: 20_000_000,
+        sha256: '',
+      },
+      {
+        platform: 'any',
+        url: 'https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.6/whisper-bin-x64.zip',
+        bytes: 20_000_000,
+        sha256: '',
+      },
+    ],
+  },
+  {
+    id: 'piper',
+    label: 'Piper (text to speech)',
+    purpose: 'tts',
+    summary: 'Speaks a reply locally, with no endpoint and no key.',
+    license: {
+      name: 'MIT, with GPL-3.0 espeak-ng inside',
+      redistributable: false,
+      note:
+        'Piper phonemises through espeak-ng, which is GPL-3.0. Bundling it would put a ' +
+        'copyleft binary in the installer, so the app fetches it on first use instead.',
+    },
+    delivery: 'first-run',
+    binaries: ['piper.exe', 'piper'],
+    folder: 'piper',
+    releases: [
+      {
+        platform: 'win32',
+        arch: 'x64',
+        url: 'https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip',
+        bytes: 30_000_000,
+        sha256: '',
+      },
+      {
+        platform: 'any',
+        url: 'https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip',
+        bytes: 30_000_000,
+        sha256: '',
+      },
+    ],
+  },
+  {
+    id: 'ffmpeg',
+    label: 'FFmpeg (probe and transcode)',
+    purpose: 'playback',
+    summary:
+      'Reads the duration and format of a clip and converts it to what a transcriber expects. ' +
+      'Playback itself does not use it — the app plays media in its own window.',
+    license: {
+      name: 'LGPL-2.1-or-later (no GPL parts)',
+      redistributable: false,
+      note:
+        'An LGPL build may be redistributed, but its H.264 and AAC decoders are licensed by ' +
+        'the MPEG-LA patent pools, and the licence text has to travel with the binary. The ' +
+        'app therefore downloads it on first use and the user accepts that themselves.',
+    },
+    delivery: 'first-run',
+    binaries: ['ffmpeg.exe', 'ffmpeg'],
+    folder: 'ffmpeg',
+    releases: [
+      {
+        platform: 'win32',
+        arch: 'x64',
+        url: 'https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip',
+        bytes: 90_000_000,
+        sha256: '',
+      },
+      {
+        platform: 'any',
+        url: 'https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip',
+        bytes: 90_000_000,
+        sha256: '',
+      },
+    ],
+  },
+];
+
+/** One component by id. */
+export function toolchainComponent(id: string): ToolchainComponent | undefined {
+  return TOOLCHAIN_COMPONENTS.find((entry) => entry.id === id);
+}
+
+/** The components a media capability needs before it can run locally. */
+export function componentsFor(purpose: ToolchainPurpose): ToolchainComponent[] {
+  return TOOLCHAIN_COMPONENTS.filter((entry) => entry.purpose === purpose);
+}
+
+/**
+ * The release asset for this machine: the exact platform+arch match first, then a
+ * platform-only match, then the `any` row. Undefined when the component ships nothing here.
+ */
+export function releaseFor(
+  component: ToolchainComponent,
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): ToolchainRelease | undefined {
+  const exact = component.releases.find((r) => r.platform === platform && r.arch === arch);
+  if (exact) return exact;
+  const byPlatform = component.releases.find((r) => r.platform === platform && !r.arch);
+  if (byPlatform) return byPlatform;
+  return component.releases.find((r) => r.platform === 'any');
+}
+
+/** True when the archive is pinned to a hash, so an install can be verified. */
+export function releaseIsPinned(release: ToolchainRelease): boolean {
+  return /^[0-9a-f]{64}$/i.test(release.sha256.trim());
+}

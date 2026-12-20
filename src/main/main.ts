@@ -7,8 +7,9 @@ import { UpdateDownloader } from './updateDownload';
 import type { RunNotice } from './runNotify';
 import { ThemeRegistry } from './themeRegistry';
 import { WindowTheme } from './windowTheme';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { appendFileSync, existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFileSync, createReadStream, existsSync } from 'node:fs';
+import { Readable } from 'node:stream';
 import { spawn } from 'node:child_process';
 import { basename, dirname, extname, join, relative, resolve, isAbsolute } from 'node:path';
 import { createServer } from 'node:http';
@@ -17,7 +18,8 @@ import { pathToFileURL } from 'node:url';
 import type { BrowserExecParams, BrowserState } from '../shared/browser';
 import { defaultConfig } from '../shared/defaults';
 import type { BrowserConfig } from '../shared/protocol';
-import { beeCodeHome } from '../shared/tools';
+import { beeCodeHome, paths } from '../shared/tools';
+import { MEDIA_TYPES, contentRange, parseRange } from './mediaRange';
 import { BrowserHost } from './browser/host';
 import { pipeServiceEvents, registerIpc } from './ipc';
 import { SLATE_LIVE_SCHEME_PRIVILEGES, SlateLiveHost, serveSlateLive } from './slate/host';
@@ -131,7 +133,7 @@ async function bootstrap(): Promise<void> {
   protocol.handle('app', async (request) => {
     const url = new URL(request.url);
     // The document pane's viewers (pictures, PDFs) load the file itself, not its bytes.
-    if (url.pathname === '/file') return serveWorkspaceFile(url.searchParams.get('path'));
+    if (url.pathname === '/file') return serveWorkspaceFile(request);
     const rel = decodeURIComponent(url.pathname).replace(/^\/+/, '') || 'index.html';
     const file = resolve(rendererDir, rel);
     const inside = !relative(rendererDir, file).startsWith('..') && !isAbsolute(relative(rendererDir, file));
@@ -399,6 +401,8 @@ const VIEWABLE_TYPES: Record<string, string> = {
   '.avif': 'image/avif',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
+  // Audio and video: the renderer's players (docs/media-playback.md).
+  ...MEDIA_TYPES,
 };
 
 let viewerRootCache: { at: number; roots: string[] } | undefined;
@@ -413,7 +417,13 @@ async function viewerRoots(): Promise<string[]> {
   const config = await supervisor.request('config.get', {}).catch(() => undefined);
   const root = (config?.workspace.root ?? '').trim() || workspace;
   const knowledge = (config?.workspace.knowledge ?? []).map((folder) => folder.path);
-  const roots = [root, ...knowledge].map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+  // The media folder the tools write to, plus a media output folder the user configured:
+  // the library lists both, so the players must be able to play both (docs/media-playback.md).
+  const output = (config?.media?.outputDir ?? '').trim();
+  const media = [paths().media, output ? resolve(root || process.cwd(), output) : ''];
+  const roots = [root, ...knowledge, ...media]
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
   viewerRootCache = { at: Date.now(), roots };
   return roots;
 }
@@ -426,7 +436,8 @@ async function viewerRoots(): Promise<string[]> {
  * inside the workspace root or a knowledge folder only, and only for the types a viewer asks
  * for — so it cannot turn into a general file reader the renderer could abuse.
  */
-async function serveWorkspaceFile(input: string | null): Promise<Response> {
+async function serveWorkspaceFile(request: Request): Promise<Response> {
+  const input = new URL(request.url).searchParams.get('path');
   if (!input) return new Response('missing path', { status: 400 });
   const file = resolve(input);
   const type = VIEWABLE_TYPES[extname(file).toLowerCase()];
@@ -438,6 +449,40 @@ async function serveWorkspaceFile(input: string | null): Promise<Response> {
     return inside.length > 0 && !inside.startsWith('..') && !isAbsolute(inside);
   });
   if (!allowed) return new Response('forbidden', { status: 403 });
+
+  // A clip is fetched with `Range` so a player can seek (src/main/mediaRange.ts): the slice
+  // is read straight from disk, since a streamed body is the one thing `net.fetch` on a
+  // file URL cannot slice.
+  if (type.startsWith('audio/') || type.startsWith('video/')) {
+    const size = await stat(file).catch(() => undefined);
+    if (!size?.isFile()) return new Response('not found', { status: 404 });
+    const range = parseRange(request.headers.get('range'), size.size);
+    if (range === 'invalid') {
+      return new Response('range not satisfiable', {
+        status: 416,
+        headers: { 'Content-Range': `bytes */${size.size}` },
+      });
+    }
+    const headers: Record<string, string> = {
+      'Content-Type': type,
+      'Cache-Control': 'no-cache',
+      'Accept-Ranges': 'bytes',
+    };
+    const stream = range
+      ? createReadStream(file, { start: range.start, end: range.end })
+      : createReadStream(file);
+    const body = Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>;
+    if (!range) return new Response(body, { status: 200, headers: { ...headers, 'Content-Length': String(size.size) } });
+    return new Response(body, {
+      status: 206,
+      headers: {
+        ...headers,
+        'Content-Length': String(range.end - range.start + 1),
+        'Content-Range': contentRange(range, size.size),
+      },
+    });
+  }
+
   const source = await net.fetch(pathToFileURL(file).toString());
   if (!source.ok) return source;
   return new Response(source.body, {

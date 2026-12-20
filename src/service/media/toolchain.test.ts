@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { TOOLCHAIN_COMPONENTS, releaseFor, toolchainComponent } from '../../shared/mediaToolchain';
+import { zipArchive } from '../../shared/zip';
+import { resetExecutableCache } from '../executables';
+import {
+  componentDir,
+  installComponent,
+  installedRoot,
+  removeComponent,
+  toolchainState,
+  toolchainStates,
+} from './toolchain';
+
+/** A throw-away BEECODE_HOME + bundled root, cleaned up when the test finishes. */
+async function withHomes(run: (home: string, media: string) => Promise<void>): Promise<void> {
+  const home = mkdtempSync(join(tmpdir(), 'beecode-toolchain-home-'));
+  const media = mkdtempSync(join(tmpdir(), 'beecode-toolchain-media-'));
+  const previousHome = process.env.BEECODE_HOME;
+  const previousMedia = process.env.BEECODE_MEDIA_HOME;
+  process.env.BEECODE_HOME = home;
+  process.env.BEECODE_MEDIA_HOME = media;
+  resetExecutableCache();
+  try {
+    await run(home, media);
+  } finally {
+    if (previousHome === undefined) delete process.env.BEECODE_HOME;
+    else process.env.BEECODE_HOME = previousHome;
+    if (previousMedia === undefined) delete process.env.BEECODE_MEDIA_HOME;
+    else process.env.BEECODE_MEDIA_HOME = previousMedia;
+    resetExecutableCache();
+    rmSync(home, { recursive: true, force: true });
+    rmSync(media, { recursive: true, force: true });
+  }
+}
+
+/** Answer the next `fetch` with these bytes, and count the calls. */
+function stubFetch(bytes: Buffer): { calls: () => number; restore: () => void } {
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls += 1;
+    return new Response(new Uint8Array(bytes), { status: 200, statusText: 'OK' });
+  }) as typeof fetch;
+  return {
+    calls: () => calls,
+    restore: () => {
+      globalThis.fetch = original;
+    },
+  };
+}
+
+test('toolchainStates reports one entry per component, in manifest order', async () => {
+  await withHomes(async () => {
+    const states = toolchainStates();
+    assert.deepEqual(
+      states.map((state) => state.id),
+      TOOLCHAIN_COMPONENTS.map((component) => component.id),
+    );
+    for (const state of states) {
+      assert.equal(typeof state.label, 'string');
+      assert.equal(typeof state.delivery, 'string');
+      assert.equal(typeof state.license.redistributable, 'boolean');
+      assert.equal(typeof state.ready, 'boolean');
+      assert.equal(typeof state.pinned, 'boolean');
+    }
+  });
+});
+
+test('a bundled binary is found in the media resources folder and reported as such', async () => {
+  await withHomes(async (_home, media) => {
+    const whisper = toolchainComponent('whisper');
+    assert.ok(whisper);
+    const dir = join(media, whisper.folder);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, whisper.binaries[0] as string), 'MZ');
+
+    const state = toolchainState(whisper);
+    assert.equal(state.ready, true);
+    assert.equal(state.source, 'bundled');
+    assert.equal(state.executable, join(dir, whisper.binaries[0] as string));
+  });
+});
+
+test('a component nobody installed reports itself ready:false, not an error', async () => {
+  await withHomes(async () => {
+    const piper = toolchainComponent('piper');
+    assert.ok(piper);
+    const state = toolchainState(piper);
+    // It may still be on PATH on a developer machine; what matters is the shape of the answer.
+    assert.equal(state.id, 'piper');
+    assert.equal(state.ready, state.executable !== undefined);
+  });
+});
+
+test('installing a component writes its files and reports the executable', async () => {
+  await withHomes(async () => {
+    const piper = toolchainComponent('piper');
+    assert.ok(piper);
+    const release = releaseFor(piper);
+    assert.ok(release);
+    const archive = zipArchive([{ name: 'piper', data: Buffer.from('#!/bin/sh\n') }]);
+
+    // The manifest ships unpinned hashes for the upstream assets, so an install of a real
+    // release reports itself unverified — that is the honest answer, not a pass.
+    const stub = stubFetch(archive.buffer);
+    const progress: string[] = [];
+    try {
+      const result = await installComponent('piper', (event) => progress.push(event.stage));
+      assert.equal(result.ok, true, result.error);
+      assert.equal(result.files, 1);
+      const installed = join(componentDir(piper), 'piper');
+      assert.equal(existsSync(installed), true);
+      assert.equal(readFileSync(installed, 'utf8'), '#!/bin/sh\n');
+      assert.ok(progress.includes('download'));
+      assert.ok(progress.includes('extract'));
+      assert.ok(progress.includes('done'));
+    } finally {
+      stub.restore();
+    }
+  });
+});
+
+test('an archive that escapes its folder fails and writes nothing outside it', async () => {
+  await withHomes(async (home) => {
+    const piper = toolchainComponent('piper');
+    assert.ok(piper);
+    const archive = zipArchive([
+      { name: 'piper', data: Buffer.from('ok') },
+      { name: '../../escaped.txt', data: Buffer.from('should never land') },
+    ]);
+
+    const stub = stubFetch(archive.buffer);
+    try {
+      const result = await installComponent('piper');
+      assert.equal(result.ok, false, 'a path-escaping entry must fail the install');
+      assert.match(result.error ?? '', /escape|outside|path/i);
+    } finally {
+      stub.restore();
+    }
+
+    assert.equal(existsSync(join(home, 'escaped.txt')), false);
+    assert.equal(existsSync(join(installedRoot(), 'escaped.txt')), false);
+    // The folder is only replaced after the whole archive validates, so nothing was kept.
+    assert.equal(existsSync(join(componentDir(piper), 'piper')), false);
+  });
+});
+
+test('an unknown component is refused without a download', async () => {
+  await withHomes(async () => {
+    const stub = stubFetch(Buffer.alloc(0));
+    try {
+      const result = await installComponent('nope');
+      assert.equal(result.ok, false);
+      assert.match(result.error ?? '', /unknown component/);
+      assert.equal(stub.calls(), 0);
+    } finally {
+      stub.restore();
+    }
+  });
+});
+
+test('a failed download reports its error and leaves the previous install alone', async () => {
+  await withHomes(async () => {
+    const piper = toolchainComponent('piper');
+    assert.ok(piper);
+    const dir = componentDir(piper);
+    mkdirSync(dir, { recursive: true });
+    const kept = join(dir, 'piper');
+    writeFileSync(kept, 'previous');
+
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => new Response('gone', { status: 404, statusText: 'Not Found' })) as typeof fetch;
+    try {
+      const result = await installComponent('piper');
+      assert.equal(result.ok, false);
+      assert.match(result.error ?? '', /404/);
+    } finally {
+      globalThis.fetch = original;
+    }
+    assert.equal(readFileSync(kept, 'utf8'), 'previous');
+  });
+});
+
+test('removeComponent drops an installed folder and reports whether it existed', async () => {
+  await withHomes(async () => {
+    const piper = toolchainComponent('piper');
+    assert.ok(piper);
+    const dir = componentDir(piper);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'piper'), 'x');
+
+    assert.equal(await removeComponent('piper'), true);
+    assert.equal(existsSync(dir), false);
+    assert.equal(await removeComponent('piper'), false);
+    assert.equal(await removeComponent('nope'), false);
+  });
+});

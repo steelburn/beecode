@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'none'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'none'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>beeCode</title>
@@ -222,6 +222,7 @@
           <button class="tab" data-panel="activity" role="tab">Activity</button>
           <button class="tab" data-panel="slates" role="tab">Slates</button>
           <button class="tab" data-panel="explorer" role="tab">Files</button>
+          <button class="tab" data-panel="media" role="tab" title="Generated audio, video and images">Media</button>
           <!-- Unpinned, the panel floats over the workspace and slides away when the user
                clicks outside it; pinned, it owns a grid column (renderer/columns.ts). -->
           <button type="button" class="panel-pin" id="panel-pin" aria-pressed="true"

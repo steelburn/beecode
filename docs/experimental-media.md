@@ -1,5 +1,8 @@
 # Experimental media: speech, images and video
 
+> Listening to and playing what this produces — and the executables that let speech run on
+> this machine — is described in [media-playback.md](media-playback.md).
+
 beeCode can transcribe audio, speak text, and generate images and video — four capabilities
 that each call a paid, external endpoint. They are **experimental**, so they ship off, and
 they stay invisible until two switches agree.

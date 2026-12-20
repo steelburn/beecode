@@ -1,0 +1,169 @@
+/* -------------------------------------------------------------------- media
+
+   Playback surfaces (docs/media-playback.md): a fence in a message, the document pane's
+   player, and the Media tab's rows. All three are the browser's own <audio>/<video>, so
+   the only thing left to style is the frame around them.
+
+   The players get their own background and border because the UA control strip is
+   transparent: over the code block's background it reads as one grey smear, and over the
+   panel's it disappears entirely. */
+
+/* --------------------------------------------------------- message fence */
+
+.media-player {
+  display: block;
+  width: 100%;
+  max-width: 640px;
+  background: var(--bg-inset);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-8);
+}
+
+.media-block .media-caption {
+  margin: var(--space-8) 0 0;
+  font-size: var(--font-size-12);
+  font-weight: 600;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.media-video .media-player { max-height: 60vh; }
+
+/* ----------------------------------------------------------- document pane */
+
+.doc-media {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  align-items: flex-start;
+}
+
+.doc-media .media-player { max-width: 100%; }
+.doc-media video.media-player { max-height: 62vh; }
+
+/* --------------------------------------------------------------- Media tab */
+
+.media-lib {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+}
+
+.media-lib-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.media-lib-count {
+  font-size: var(--font-size-12);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.media-lib-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.media-lib-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-10);
+  align-items: center;
+  padding: var(--space-8);
+  background: var(--bg-inset);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-8);
+}
+
+.media-lib-thumb {
+  width: 96px;
+  height: 64px;
+  object-fit: cover;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-6);
+  background: var(--bg-sunken);
+}
+
+.media-lib-player { width: 240px; }
+
+.media-lib-info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.media-lib-name {
+  font-size: var(--font-size-13);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.media-lib-meta {
+  font-size: var(--font-size-12);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.media-lib-actions {
+  display: flex;
+  gap: var(--space-6);
+}
+
+/* Removing deletes the file, so the button only turns red once it is armed: the colour is
+   the "click again" warning, not decoration. */
+.media-lib-danger.is-armed {
+  color: var(--danger-text);
+  border-color: var(--line-danger);
+  background: var(--bg-danger-soft);
+}
+
+.media-lib-note,
+.media-lib-empty,
+.media-lib-roots {
+  margin: 0;
+  font-size: var(--font-size-12);
+  color: var(--text-dim);
+}
+
+.media-lib-roots { overflow-wrap: anywhere; }
+
+/* ------------------------------------------------------- settings toolchain
+
+   The Settings → Media rows: one per local component, with its licence, its delivery (in the
+   installer or fetched on first run) and the two buttons that install or remove it. */
+
+.media-toolchain-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+  margin-top: var(--space-10);
+}
+
+.media-toolchain-row {
+  padding: var(--space-10) var(--space-12);
+  background: var(--bg-sunken);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-6);
+}
+
+.media-toolchain-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.media-toolchain-head strong {
+  flex: 1 1 auto;
+  font-size: var(--font-size-13);
+}
+
+.media-toolchain-row p {
+  margin: var(--space-4) 0 0;
+}

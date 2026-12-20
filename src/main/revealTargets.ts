@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { beeCodeHome } from '../shared/tools';
+import { beeCodeHome, paths } from '../shared/tools';
 import { isInsideWorkspace } from './terminal';
 
 /**
@@ -14,7 +14,11 @@ import { isInsideWorkspace } from './terminal';
  */
 export function revealRoots(workspace: string): string[] {
   const memory = join(beeCodeHome(), 'memory');
-  return workspace ? [workspace, memory] : [memory];
+  // The Media tab reveals clips out of `<home>/media`, which sits beside the memory notes
+  // rather than in the workspace. Same rule as above: a fixed root computed here, never one
+  // the renderer named.
+  const media = paths().media;
+  return workspace ? [workspace, memory, media] : [memory, media];
 }
 
 /** True when `target` sits in one of the roots the host is willing to reveal. */

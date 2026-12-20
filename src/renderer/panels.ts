@@ -53,8 +53,9 @@ import { renderWalletCard } from './walletPanel';
 import { workspaceGuideList } from './workspaceGuide';
 import { providerSignInRow } from './providerSignIn';
 import { modelPicker, type ModelProbe } from './modelField';
+import { mediaToolchainCard, type MediaToolchainCallbacks } from './mediaToolchainPanel';
 
-export interface PanelCallbacks {
+export interface PanelCallbacks extends MediaToolchainCallbacks {
   savePolicy(next: PolicyDocument): Promise<void>;
   /** Safe Wallet: save, forget or try one stored credential (see walletPanel.ts). */
   saveWallet?(input: WalletEntryInput): Promise<void>;
@@ -3601,6 +3602,8 @@ export function renderSettings(
         }
       }
       host.append(mediaCard);
+      /* ----- local media toolchain (docs/media-playback.md) ----- */
+      host.append(mediaToolchainCard(cb));
     }
 
     if (tab === 'workspace') {

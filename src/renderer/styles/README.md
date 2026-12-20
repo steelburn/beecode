@@ -68,6 +68,7 @@ zero-padded and why two files are pinned:
 | `33-forms.css` | components | 7 | form controls gathered from four sections |
 | `34-utilities.css` | utilities | 1 | `.hidden` |
 | `35-help.css` | components | 1 | the Help tab: topic list, article |
+| `38-media.css` | components | 20 | media players in messages and the document pane, the Media tab |
 
 `--doc-*` stays in `24-doc-pane.css` rather than `01-tokens.css` on purpose: `.doc-body` sets
 the dark values and `[data-theme='light'] .doc-body` re-points them, so hoisting either half

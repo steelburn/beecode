@@ -231,3 +231,7 @@ The recorder path itself cannot be covered by unit tests — `MediaRecorder` and
 device are the test's only missing pieces — so a change here wants a manual pass in the
 window: arm the microphone, speak a sentence, and check the transcript lands and the reply is
 read back.
+
+Playing back the audio and video beeCode produces — inline players, the **Media** tab, and the
+toolchain that ships with the installer or installs on first run — is described in
+[media-playback.md](media-playback.md).

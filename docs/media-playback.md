@@ -1,0 +1,143 @@
+# Media playback and the local media toolchain
+
+beeCode produces a lot of media: a reply read aloud, a transcribed clip, a generated image, a
+short video, a screen recording. All of it should be **viewable, listenable and playable in
+the app**, and the executables needed to *make* speech and video locally should arrive with
+the app instead of being a scavenger hunt.
+
+Two separate concerns, deliberately solved separately:
+
+| Concern | Solved by | Dependency |
+| --- | --- | --- |
+| Viewing, playing, seeking | `<audio>` / `<video>` elements in the renderer | **none** — Chromium decodes the container |
+| Transcribing / speaking / converting | local executables in `resources/media` or `~/.beecode/toolchain` | a toolchain component |
+
+Playback therefore works on a brand-new install with nothing downloaded. The toolchain only
+matters when a capability should run on this machine rather than against a paid endpoint
+(see [experimental-media.md](experimental-media.md), [voice-mode.md](voice-mode.md)).
+
+## Where media shows up
+
+Three surfaces, one player look (`src/renderer/styles/38-media.css`):
+
+1. **A fence in a message.** ```` ```audio ````, ```` ```mp3 ````, ```` ```video ````, ```` ```mp4 ````,
+   ```` ```webm ```` … (`src/renderer/media.ts`). The body is either a path — served from the
+   same origin, so the strict CSP still holds — or a base64 / `data:` payload, capped at
+   `MAX_INLINE_MEDIA_CHARS` (1.5 M characters) with a refusal that says why.
+2. **The document pane.** Opening a media file in the Files tab mounts the same element
+   (`src/renderer/fileView.ts`, viewer kinds `audio` and `video`). It shows duration and
+   size once metadata arrives and explains itself when a file will not decode.
+3. **The Media tab.** One list of everything the app produced or collected
+   (`src/renderer/mediaLibrary.ts`, RPC `media.library`): `<home>/media`, the configured
+   `media.outputDir`, and a bounded walk of the open workspace(s). Each row shows a thumbnail
+   or a player, the size and the timestamp, plus **Reveal** and **Remove**.
+
+Nothing autoplays — a transcript with a dozen clips stays quiet — and every player is
+paused until the user clicks it.
+
+## Serving a clip: byte ranges
+
+`app://beecode/file?path=…` used to serve a whole file in one piece, which is right for a
+PNG and wrong for an MP4: a `<video>` seeks by asking for byte ranges, and some containers
+will not play at all without them.
+
+`src/main/mediaRange.ts` owns the two things the route needed:
+
+- `MEDIA_TYPES` — audio and video MIME types, merged into the route's table.
+- `parseRange(header, size)` — `bytes=a-b`, `bytes=a-`, `bytes=-n`; an end past the file is
+  clamped, a start at or past the end is `'invalid'` (answered `416`), and a header that
+  cannot be sliced at all (another unit, a multi-range request, nothing after the `=`) is
+  ignored, so the client gets the whole file as `200`.
+
+A ranged answer is `206` with `Content-Range` and `Accept-Ranges: bytes`, streamed with
+`createReadStream(file, { start, end })` — `net.fetch` on a `file:` URL cannot hand back a
+slice of the body.
+
+`viewerRoots()` (`src/main/main.ts`) is the allowlist for that route, so it grew the two
+folders the Media tab lists: `<home>/media` and a configured `media.outputDir`. A list that
+shows a file the player then refuses to open would be worse than no list.
+
+## The toolchain: what ships, what installs itself
+
+`src/shared/mediaToolchain.ts` is the manifest — components, licences, delivery, downloads.
+`src/service/media/toolchain.ts` resolves and installs them.
+
+| Component | Purpose | Licence | Delivery |
+| --- | --- | --- | --- |
+| whisper.cpp (`whisper-cli`, `main`) | speech to text | MIT | **bundled** — in the installer |
+| piper | text to speech | MIT, but links **espeak-ng (GPL-3.0)** | **first-run** |
+| ffmpeg | format conversion | LGPL, but **H.264/AAC** sit under MPEG-LA patent pools | **first-run** |
+
+### The legal rule the manifest encodes
+
+It is **not** safe to put everything in the installer. `delivery: 'bundled'` is only allowed
+when `license.redistributable` is true; anything copyleft or patent-encumbered is
+`first-run`, and the app fetches it on demand into the user's own folder:
+
+- **espeak-ng is GPL-3.0.** Distributing a binary that links it inside an MIT-licensed
+  installer would drag copyleft obligations onto the distribution. The user downloading it
+  for themselves is a different act, and that is what `first-run` means.
+- **H.264 and AAC are covered by the MPEG-LA pools.** An LGPL ffmpeg build is only free to
+  redistribute as far as its *code* goes; the codecs need a patent licence from the pool for
+  a redistributor. Not shipping it avoids needing one.
+
+`scripts/fetch-media.mjs` refuses to run if the manifest stops calling a component
+`bundled`, so a build cannot silently contradict the licence decision. The test
+`src/shared/mediaToolchain.test.ts` pins the same rule from the other side: every component
+marked `bundled` must declare `redistributable: true`.
+
+### Resolving without the network
+
+`toolchainState(component)` looks in `<bundled roots>` → `~/.beecode/toolchain` → `PATH` and
+reports `bundled` / `installed` / `system` with the resolved path. It never touches the
+network, so Settings can always say what this machine has. `BEECODE_MEDIA_HOME` overrides
+the bundled root (used by the tests and by a checkout).
+
+### Installing on first run
+
+`installComponent(id, onProgress)`:
+
+1. Streams the release for this platform with progress (`media.toolchain.progress` events).
+2. Verifies **SHA-256 when the manifest pins one** (`releaseIsPinned`); an unpinned release
+   installs *unverified* and says so — the answer to "did we check this?" is "no", not a
+   silent pass. Upstream assets currently ship with `sha256: ''`.
+3. Unpacks into a staging folder and rejects any entry that would escape the component
+   folder — `../evil` fails the whole install, and the previous folder is only replaced once
+   the archive has validated, so a bad download cannot leave a half-installed binary behind.
+
+Settings → General → *Media toolchain* (`src/renderer/mediaToolchainPanel.ts`) is the only
+place that starts an install: one row per component with its licence, its delivery, its
+resolved path and an **Install** / **Reinstall** / **Remove** button plus a live percentage.
+Nothing is fetched without a click.
+
+## What the installer carries
+
+`scripts/fetch-media.mjs` vendors the bundled component into `resources/media`, and
+`electron-builder.yml` copies that folder next to the asar (`extraResources`), because an
+executable cannot run from inside `app.asar` — the same treatment `resources/python` gets.
+
+```bash
+npm run media:fetch            # vendor the bundled component
+npm run media:fetch -- --force # re-download it
+```
+
+Both `prepackage` and `predist` run it after `fetch-python.mjs`. Skip it and the app falls
+back to a binary on `PATH`, or reports the component as not installed — playback is
+unaffected either way.
+
+## Verify
+
+```bash
+npm run typecheck
+npm run styles                       # guards the layered stylesheet (38-media.css)
+npm test -- mediaRange library toolchain mediaFrame fileView
+```
+
+| Test | What it pins |
+| --- | --- |
+| `src/main/mediaRange.test.ts` | range parsing, clamping, `416`, `Content-Range` |
+| `src/service/media/library.test.ts` | the three sources, de-duplication, the directory caps, remove refusing anything outside a scanned folder |
+| `src/service/media/toolchain.test.ts` | bundle/first-run resolution, install, a path-escaping archive, a failed download keeping the previous install |
+| `src/shared/mediaToolchain.test.ts` | manifest shape and the bundle/licence rule |
+| `src/renderer/mediaFrame.test.ts` | fence → player markup, data URLs, the size cap, refusals |
+| `src/renderer/fileView.test.ts` | the audio/video viewer kinds and duration formatting |
