@@ -8,6 +8,8 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-20
+
 ### Added
 
 - **The experimental media settings have a Configuration page of their own.** They used to
@@ -21,17 +23,12 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   echo cancellation, automatic gain) off for a headset that filters on its own, and the
   three-step sensitivity moves the level conversation mode takes for speech — low in a noisy
   room, high for a soft voice. The defaults are what the app did before, on and normal.
-
-## [0.3.4] - 2026-12-20
-
-### Added
-
 - **Speech to text and text to speech can now run on this machine — whisper.cpp and piper,
   no endpoint and no API key.** Voice mode and `media_transcribe` / `media_speak` reached
   speech only through an OpenAI-compatible endpoint, so the binaries the toolchain installs
   sat unused. A capability may now name the reserved preset `local`, which the service routes
   to a runner that spawns `whisper-cli` and `piper` from the toolchain, converting the clip
-  to 16 kHz mono WAV with the toolchain's ffmpeg when it is present. Settings → Media offers
+  to 16 kHz mono WAV with the toolchain's ffmpeg when it is present. Settings → Experimental offers
   it as "Local (this machine — no endpoint, no key)"; it is advertised only once the binary
   *and* its weights are on disk, it serves speech only (image and video are refused with a
   reason), and when something is missing it names the component to install instead of failing
@@ -48,7 +45,7 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   shared manifest (`src/shared/mediaToolchain.ts`) decides per component whether it may be
   redistributed. whisper.cpp is MIT and travels inside the installer; piper (MIT, but linked
   against GPL-3.0 espeak-ng) and ffmpeg (LGPL build, but H.264/AAC sit under the MPEG-LA
-  pools) cannot be bundled legally, so Settings → Media downloads them into
+  pools) cannot be bundled legally, so Settings → Experimental downloads them into
   `~/.beecode/toolchain` on first use, verifying SHA-256 when the manifest pins a hash.
   The bundled whisper.cpp v1.7.6 asset is pinned, so a truncated or swapped download
   fails the build instead of reaching `resources/media`; piper and ffmpeg remain
@@ -95,17 +92,16 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   contract `desktop_screenshot save` uses, so a clip outlives the turn and a later call can
   point at it instead of paying for the same generation twice. The `media` tool group is
   not grantable to subagents, so a delegated child cannot spend money. Settings gains a
-  **Media (experimental)** card on the Models page: one switch, then per-capability enable,
-  preset, and a model dropdown filled from the endpoint's own model list (`models.list`,
-  narrowed to the kind of model the capability sends) with a text input beside it that
-  overrides the list for anything else (its empty choice names the model the preset would
-  use, so "preset default" says what it means), a line saying how many of the ids the
-  endpoint advertised the row got — or why none of them matched — and Refresh to ask
-  again. Saving it is enough, because a `config.set` that changes the feature flag, a
-  capability or the preset list now rebuilds the tool registries, so the tools appear (and
-  disappear) without a restart. A capability that is ticked but whose
-  preset no longer resolves — or never had one — is inert in the service, so the row says
-  so instead of letting the switch promise a tool the model never sees, and the dangling
+  **Experimental** page of its own holding a **Media (experimental)** card: one switch, then
+  per-capability enable, preset, and a model dropdown filled from the endpoint's own model list
+  (`models.list`, narrowed to the kind of model the capability sends) with a text input beside it
+  that overrides the list for anything else (its empty choice names the model the preset would use,
+  so "preset default" says what it means), a line saying how many of the ids the endpoint advertised
+  the row got — or why none of them matched — and Refresh to ask again. Saving it is enough, because
+  a `config.set` that changes the feature flag, a capability or the preset list now rebuilds the
+  tool registries, so the tools appear (and disappear) without a restart. A capability that is
+  ticked but whose preset no longer resolves — or never had one — is inert in the service, so the
+  row says so instead of letting the switch promise a tool the model never sees, and the dangling
   preset stays listed as `(missing)` so the dropdown shows what the warning names. See
   [docs/experimental-media.md](./docs/experimental-media.md).
 - **Experimental voice mode: talk to the agent, and hear it answer.** A microphone button in
