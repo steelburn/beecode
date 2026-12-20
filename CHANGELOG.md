@@ -84,6 +84,18 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   claiming everything is saved. Switching Settings pages no longer throws an unsaved draft
   away either — the pages are views of one draft.
 
+- **A tick on an external CLI agent is no longer undone by a repaint.** `agents.save`
+  re-probes every CLI on PATH, so the save takes seconds, and the card kept its enable
+  state in the render closure: a repaint inside that window (switching Settings pages, the
+  catalogue probe) rebuilt the checklist from the probe answer that predated the click.
+  The service had already written the tick to `config.json`, so the box showed unticked
+  while the config said enabled, and the tick came back after a restart. The draft now
+  lives outside the render like the Settings one (`adoptAgentsDraft`): a tick survives the
+  repaint, the save queue and its version are shared so two cards can never write at once,
+  and a save that did not carry a later click says `agents saved ✓ — newer edits are not
+  saved yet`. `Detect agents` folds its answer into the draft only when nothing has been
+  clicked since it started, and closing the dialog drops the draft.
+
 ## [0.3.3] - 2026-12-19
 
 ### Added

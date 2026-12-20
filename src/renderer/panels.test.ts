@@ -4,12 +4,16 @@ import type { AgentInfo, MediaCapabilityConfig } from '../shared/protocol';
 import { defaultConfig } from '../shared/defaults';
 import { galleryCollectionPrompt } from './galleryPanel';
 import {
+  adoptAgentCatalogue,
+  adoptAgentsDraft,
   adoptSettingsDraft,
   applyMediaModel,
   clearSettingsDraft,
   mediaModelsFor,
   mediaModelsNote,
   mediaSettingsRows,
+  newAgentsDraft,
+  resetAgentsDraft,
   settingsDraftMoved,
   settingsNoteIsDirty,
   usableAgents,
@@ -378,4 +382,73 @@ test('only an edit note marks the draft dirty', () => {
   ]) {
     assert.equal(settingsNoteIsDirty(text), false, text);
   }
+});
+
+/* ------------------------------------------------------------ agents draft */
+
+const cliAgent = (id: string, enabled: boolean): AgentInfo => ({
+  id,
+  label: id,
+  kind: 'cli',
+  available: true,
+  command: id,
+  enabled,
+});
+
+test('the agents draft outlives the render, so a tick in flight survives a repaint', () => {
+  const catalogue = [cliAgent('claude', false), cliAgent('codex', true)];
+  const opened = adoptAgentsDraft(undefined, catalogue);
+  assert.equal(opened.on.get('claude'), false);
+  assert.equal(opened.on.get('codex'), true);
+
+  // The tick, then the repaint that carries the catalogue the probe last answered.
+  opened.version += 1;
+  opened.on.set('claude', true);
+  const repainted = adoptAgentsDraft(opened, catalogue);
+  assert.equal(repainted, opened, 'one draft, so every closure paints the same thing');
+  assert.equal(repainted.on.get('claude'), true, 'the tick survives the repaint');
+});
+
+test('a CLI that turns up later gets a starting value, a choice already made is kept', () => {
+  const opened = adoptAgentsDraft(undefined, [cliAgent('claude', false)]);
+  opened.on.set('claude', true);
+  const repainted = adoptAgentsDraft(opened, [cliAgent('claude', false), cliAgent('gemini', true)]);
+  assert.equal(repainted.on.get('gemini'), true, 'the newcomer comes from the catalogue');
+  assert.equal(repainted.on.get('claude'), true, 'the click is not overwritten');
+});
+
+test('a detect answers only for the clicks nobody has superseded', () => {
+  const draft = adoptAgentsDraft(undefined, [cliAgent('claude', false)]);
+  const stamp = draft.version;
+  draft.on.set('claude', true);
+  draft.version += 1;
+  // The probe ran before the tick, so its answer must not undo it.
+  assert.equal(adoptAgentCatalogue(draft, [cliAgent('claude', false)], stamp), false);
+  assert.equal(draft.on.get('claude'), true);
+  // With no click in the meantime the answer is the truth.
+  assert.equal(adoptAgentCatalogue(draft, [cliAgent('claude', false)], draft.version), true);
+  assert.equal(draft.on.get('claude'), false);
+});
+
+test('a custom command the probe reports is folded out of the pending list', () => {
+  const draft = adoptAgentsDraft(undefined, [cliAgent('claude', false)]);
+  draft.extra.push({ id: 'my-agent', label: 'my-agent', command: 'C:\\tools\\my-agent.cmd', args: [], enabled: true, custom: true });
+  adoptAgentCatalogue(draft, [cliAgent('claude', false), cliAgent('my-agent', true)], draft.version);
+  assert.deepEqual(draft.extra, [], 'it is a catalogue row now, and would be saved twice');
+});
+
+test('closing the dialog drops the edits but keeps the save queue', () => {
+  const draft = adoptAgentsDraft(undefined, [cliAgent('claude', false)]);
+  draft.on.set('claude', true);
+  draft.version = 7;
+  const queue = Promise.resolve();
+  draft.queue = queue;
+  resetAgentsDraft(draft);
+  assert.equal(draft.seeded, false);
+  // Reopening re-reads the catalogue: the unsaved tick is gone, like Cancel.
+  const reopened = adoptAgentsDraft(draft, [cliAgent('claude', false)]);
+  assert.equal(reopened.on.get('claude'), false);
+  assert.equal(reopened.version, 7, 'a save still in flight cannot overlap the next one');
+  assert.equal(reopened.queue, queue);
+  assert.equal(newAgentsDraft().seeded, false, 'and a fresh draft starts empty');
 });

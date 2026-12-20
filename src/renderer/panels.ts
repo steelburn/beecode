@@ -2290,6 +2290,111 @@ function toggle(label: string, checked: boolean, onChange: (checked: boolean) =>
 /* ---------------------------------------------------------- agent catalogue */
 
 /**
+ * Enable state of the CLI agent catalogue, held at module scope like `pendingSettings`.
+ *
+ * It used to live in the render closure, so any repaint rebuilt it from the last probe
+ * answer. `agents.save` re-probes every CLI (about ten seconds) and the settings page
+ * repaints on its own (the catalogue probe, a detect, switching page), so a click inside
+ * that window was replaced by an answer that predated it: the service had already written
+ * config.json while the box showed the old value.
+ */
+export interface AgentsDraftState {
+  /** Per-agent enable state, seeded from the catalogue once per dialog. */
+  on: Map<string, boolean>;
+  /** Commands added in this card that the probed catalogue does not know yet. */
+  extra: CliAgentEntry[];
+  /** Bumped on every click; a save only reconciles a response nobody has superseded. */
+  version: number;
+  /** Serialises saves across repaints: two cards must never write at once. */
+  queue: Promise<void>;
+  /** Checkboxes of the card on screen; a render rebinds them. */
+  boxes: Map<string, HTMLInputElement>;
+  /** A fresh catalogue was asked for and has not been folded in yet. */
+  refreshPending: boolean;
+  /** True once the catalogue has seeded `on`; closing the dialog clears it. */
+  seeded: boolean;
+}
+
+let pendingAgents: AgentsDraftState | undefined;
+
+/** An empty draft: the first render after the dialog opens, and tests. */
+export function newAgentsDraft(): AgentsDraftState {
+  return {
+    on: new Map(),
+    extra: [],
+    version: 0,
+    queue: Promise.resolve(),
+    boxes: new Map(),
+    refreshPending: false,
+    seeded: false,
+  };
+}
+
+/**
+ * Take the shared draft for one render. The first render seeds `on` from the catalogue;
+ * every later one keeps it, so a repaint cannot undo a click - while a CLI that showed up
+ * in the meantime still gets a starting value.
+ */
+export function adoptAgentsDraft(
+  pending: AgentsDraftState | undefined,
+  catalogue: AgentInfo[],
+): AgentsDraftState {
+  const draft = pending ?? newAgentsDraft();
+  if (!draft.seeded) {
+    draft.on.clear();
+    for (const agent of catalogue) draft.on.set(agent.id, agent.enabled === true);
+    draft.seeded = true;
+    return draft;
+  }
+  for (const agent of catalogue) {
+    if (!draft.on.has(agent.id)) draft.on.set(agent.id, agent.enabled === true);
+  }
+  return draft;
+}
+
+/**
+ * Fold an explicitly probed catalogue into the draft. The answer is the truth, but only
+ * for a draft nobody has clicked since `stamp` - otherwise the click wins.
+ */
+export function adoptAgentCatalogue(
+  draft: AgentsDraftState,
+  agents: AgentInfo[],
+  stamp: number,
+): boolean {
+  if (stamp !== draft.version) return false;
+  let changed = false;
+  for (const agent of agents) {
+    if (agent.kind !== 'cli' || typeof agent.enabled !== 'boolean') continue;
+    if (draft.on.get(agent.id) === agent.enabled) continue;
+    draft.on.set(agent.id, agent.enabled);
+    const box = draft.boxes.get(agent.id);
+    if (box) box.checked = agent.enabled;
+    changed = true;
+  }
+  // A custom command the probe knows now is a catalogue row; the pending copy would be
+  // persisted twice.
+  const live = new Set(agents.map((agent) => agent.id));
+  for (let index = draft.extra.length - 1; index >= 0; index -= 1) {
+    if (live.has(draft.extra[index].id)) draft.extra.splice(index, 1);
+  }
+  return changed;
+}
+
+/** Closing the dialog is Cancel: the next render re-reads the catalogue. */
+export function resetAgentsDraft(draft: AgentsDraftState): void {
+  draft.on.clear();
+  draft.extra.length = 0;
+  draft.boxes.clear();
+  draft.refreshPending = false;
+  draft.seeded = false;
+  // `version` and `queue` survive: a save still in flight must not overlap the next one.
+}
+
+export function clearAgentsDraft(): void {
+  if (pendingAgents) resetAgentsDraft(pendingAgents);
+}
+
+/**
  * External coding agents. The presets are always listed (a CLI found on PATH is offered
  * even when it is not enabled yet); enabling one persists a `subagents.cliAgents` entry
  * through `agents.save`, which probes again and returns the refreshed catalogue.
@@ -2300,18 +2405,16 @@ function renderAgentsCard(
   setNote: (text: string) => void,
 ): HTMLElement {
   const catalogue = agents.filter((agent) => agent.kind === 'cli');
-  /**
-   * Enable state of the catalogue, held locally and mutated in place. The card used to
-   * rebuild every save from the `agents` snapshot it was rendered with, so a second
-   * click that landed before the save round-trip finished reverted the first one.
-   */
-  const on = new Map(catalogue.map((agent) => [agent.id, agent.enabled === true]));
+  // Out of this render: a repaint reuses the draft instead of rebuilding it, so the click
+  // it would otherwise undo survives (see AgentsDraftState).
+  const draft = adoptAgentsDraft(pendingAgents, catalogue);
+  pendingAgents = draft;
+  const on = draft.on;
   /** Commands added in this card that the probed catalogue does not know yet. */
-  const extra: CliAgentEntry[] = [];
+  const extra = draft.extra;
   /** Checkbox per agent id, so a rejected entry can be put back without a re-render. */
-  const boxes = new Map<string, HTMLInputElement>();
-  /** Bumped on every click; a save only reconciles a response nobody has superseded. */
-  let version = 0;
+  const boxes = draft.boxes;
+  boxes.clear();
 
   const entryFor = (agent: AgentInfo): CliAgentEntry => ({
     id: agent.id,
@@ -2337,18 +2440,15 @@ function renderAgentsCard(
     return [...list, ...extra];
   };
 
-  let queue: Promise<void> = Promise.resolve();
-  let refreshPending = false;
-
   /**
    * Persist the model, one request at a time: overlapping `agents.save` calls raced and
    * the slower answer won. A save never re-renders the panel — the checkbox keeps its
    * own state and only an explicit detect (or a new custom row) refreshes the card.
    */
   const persist = (refresh = false): Promise<void> => {
-    if (refresh) refreshPending = true;
-    queue = queue.then(async () => {
-      const stamp = version;
+    if (refresh) draft.refreshPending = true;
+    draft.queue = draft.queue.then(async () => {
+      const stamp = draft.version;
       setNote('saving agents…');
       let saved: AgentInfo[] | undefined;
       try {
@@ -2360,7 +2460,7 @@ function renderAgentsCard(
       // The service normalises what it is given (duplicate commands and reserved ids are
       // dropped), so the echo is the truth — but only for a list nobody has superseded:
       // applying an older echo would undo the click that came after it.
-      if (saved && stamp === version) {
+      if (saved && stamp === draft.version) {
         const live = new Set(saved.map((agent) => agent.id));
         for (const agent of saved) {
           if (agent.kind !== 'cli' || typeof agent.enabled !== 'boolean') continue;
@@ -2378,17 +2478,23 @@ function renderAgentsCard(
           if (live.has(extra[index].id)) extra.splice(index, 1);
         }
       }
-      setNote('agents saved ✓');
-      if (refreshPending) {
-        refreshPending = false;
+      // An echo that has been superseded still saved something; say so instead of
+      // claiming the edits still on screen are on disk.
+      setNote(
+        stamp === draft.version
+          ? 'agents saved ✓'
+          : 'agents saved ✓ — newer edits are not saved yet',
+      );
+      if (draft.refreshPending) {
+        draft.refreshPending = false;
         await cb.detectAgents?.();
       }
     });
-    return queue;
+    return draft.queue;
   };
 
   const toggle = (agent: AgentInfo, enabled: boolean): void => {
-    version += 1;
+    draft.version += 1;
     on.set(agent.id, enabled);
     void persist();
   };
@@ -2396,7 +2502,7 @@ function renderAgentsCard(
   const agentRow = (agent: AgentInfo): HTMLElement => {
     const box = h('input', {
       type: 'checkbox',
-      checked: agent.enabled === true,
+      checked: on.get(agent.id) === true,
       on: { change: (event: Event) => toggle(agent, (event.target as HTMLInputElement).checked) },
     });
     boxes.set(agent.id, box);
@@ -2449,8 +2555,10 @@ function renderAgentsCard(
         on: {
           click: async () => {
             setNote('probing PATH…');
+            const stamp = draft.version;
             try {
-              await cb.detectAgents?.();
+              const probed = await cb.detectAgents?.();
+              if (probed) adoptAgentCatalogue(draft, probed, stamp);
               setNote('detection finished');
             } catch (error) {
               setNote(`detection failed: ${(error as Error).message}`);
