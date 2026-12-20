@@ -209,7 +209,7 @@ export class MediaClient {
     const settings = this.config[capability];
     if (!settings?.enabled) {
       throw new MediaError(
-        `media capability "${capability}" is switched off — enable it in Settings → Media (${capability}.enabled)`,
+        `media capability "${capability}" is switched off — enable it in Settings → Experimental (${capability}.enabled)`,
       );
     }
     if (!settings.presetId) {

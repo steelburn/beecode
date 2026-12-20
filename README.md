@@ -112,9 +112,10 @@ shape.
 
 **Settings** — the gear in the topbar, or `Ctrl+,` — is where the endpoint, the model and
 the working directory are chosen, no file editing required. It is one dialog with a section
-per subject down its left side: **General**, **Appearance**, **Models**, **Workspace**,
-**Desktop**, **Agents**, **Tools**, **Permissions**, **MCP & skills** and **Scheduled runs** —
-plus **Safe Wallet**, which appears only while Developer mode is on.
+per subject down its left side: **General**, **Appearance**, **Voice**, **Models**,
+**Workspace**, **Desktop**, **Agents**, **Tools**, **Permissions**, **MCP & skills**,
+**Scheduled runs** and **Experimental** — plus **Safe Wallet**, which appears only while
+Developer mode is on.
 
 ![The settings dialog on its General section: run setup again, the background service, and developer mode](docs/images/settings-dialog.png)
 

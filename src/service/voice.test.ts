@@ -104,7 +104,7 @@ test('voice mode: media.voice reports the gates and the calls refuse while they 
     // Shipped off: the composer hides both buttons and neither call reaches a provider.
     const shut = (await rpc('media.voice')).result as MediaVoiceState;
     assert.deepEqual({ asr: shut.asr, tts: shut.tts }, { asr: false, tts: false });
-    assert.match(shut.reason ?? '', /Media/);
+    assert.match(shut.reason ?? '', /Settings -> Experimental/);
     const refusedTranscribe = await rpc('media.transcribe', {
       dataBase64: Buffer.from('clip').toString('base64'),
       mime: 'audio/webm',

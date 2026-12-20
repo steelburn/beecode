@@ -405,7 +405,7 @@ workspace. Adding a source is an explicit step, not a side effect of reading a f
     keywords: ['voice', 'microphone', 'speak', 'speech', 'talk', 'audio', 'listen', 'conversation', 'noise', 'sensitivity'],
     body: `
 Three round buttons sit at the right end of the composer. They stay hidden until both
-halves are configured — **Settings → Models → Media (experimental)**: tick *Enable
+halves are configured — **Settings → Experimental → Media (experimental)**: tick *Enable
 experimental media*, then switch on **Speech to text** and **Text to speech**, each with
 either a preset that names a model or *Local (this machine)* — and until Windows lets desktop
 apps use the microphone.
@@ -482,7 +482,7 @@ Install lands the executable at \`~/.beecode/toolchain/<component>/<binary>\` �
 \`…/piper/piper.exe\` — and unwraps an archive that wraps its files in a folder of its own, so
 the binary never sits a level below the path beeCode looks at.
 
-To use it, open **Settings → Models → Media (experimental)** and choose *Local (this machine —
+To use it, open **Settings → Experimental → Media (experimental)** and choose *Local (this machine —
 no endpoint, no key)* for speech to text and/or text to speech. Nothing is uploaded in that
 mode — the clip goes to whisper.cpp and every spoken sentence to piper as a local process —
 and the capability is only switched on once the binary and its weights are both on disk; a

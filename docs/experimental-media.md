@@ -24,9 +24,11 @@ OpenAI-compatible gateway works the same way.
 
 Three things must be true before a tool exists:
 
-1. **`features.experimentalMedia`** — Settings → Models → **Media (experimental)** → *Enable
+1. **`features.experimentalMedia`** — Settings → **Experimental** → Media (experimental) → *Enable
    experimental media*. Off by default, unlike every other feature switch, because this is
-   the one that spends money.
+   the one that spends money. The card has a Configuration section of its own in the
+   dialog's left nav, beside the local media toolchain card, rather than sitting at the
+   bottom of **Models**.
 2. **`media.<capability>.enabled`** — the capability's own tick box.
 3. **`media.<capability>.presetId`** — an id that is present in `models`. The **preset**
    supplies both the endpoint and the credential, so no media key is stored anywhere new; a
@@ -140,4 +142,6 @@ chronologically and stay legal on Windows.
 | Provider calls (transport only) | `src/service/media/client.ts` |
 | The four tools and the registration gate | `src/service/tools/media.ts` |
 | Wiring and the `experimentalMedia` gate | `src/service/service.ts` (`mediaToolDeps`) |
-| Settings card | `src/renderer/panels.ts` (`Media (experimental)`) |
+| Settings nav item and section dispatch | `src/renderer/index.html` (`data-settings="experimental"`), `src/renderer/main.ts` (`SettingsSection`) |
+| Settings card | `src/renderer/panels.ts` (`Media (experimental)`, `ConfigTab` = `experimental`) |
+| Local toolchain card on the same section | `src/renderer/mediaToolchainPanel.ts` |

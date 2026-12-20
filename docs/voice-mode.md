@@ -14,7 +14,7 @@ Both capabilities can also point at **Local (this machine)**: `presetId: "local"
 whisper.cpp and piper out of the media toolchain, with no endpoint and no key at all — see
 [media-playback.md](media-playback.md). Such a capability registers only while the toolchain
 has its binary *and* its weights on disk. There is no separate voice key: otherwise the
-capability rows in **Settings → Models → Media (experimental)** point at a model preset, and
+capability rows in **Settings → Experimental → Media (experimental)** point at a model preset, and
 that preset is what voice mode spends. A capability that is off (or whose provider cannot be
 resolved) leaves its button **hidden** rather than present-but-failing, so the composer only
 ever offers a control the service would honour.
@@ -85,7 +85,7 @@ to the config.
   `VOICE_MAX_NAME_CHARS` (40) letters, digits, dot, dash or underscore. Anything else is
   refused with a message naming the offending value and never reaches a paid endpoint.
 - There is no voice-list endpoint to ask, so the offered names are the OpenAI-compatible
-  set. A provider that answers to other names is configured in Settings → Models → Media (experimental), and that
+  set. A provider that answers to other names is configured in Settings → Experimental → Media (experimental), and that
   name then appears in the picker as well.
 
 ## Conversation mode

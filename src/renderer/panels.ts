@@ -272,7 +272,7 @@ export function mediaModelsNote(
   return `none of the ${many(total)} this endpoint advertises look like ${kind} — type the model id in the box`;
 }
 
-/** One row of the Settings → Media card, resolved from the config being edited. */
+/** One row of the Settings → Experimental media card, resolved from the config being edited. */
 export interface MediaSettingsRow {
   id: MediaCapability;
   label: string;
@@ -298,7 +298,7 @@ export interface MediaSettingsRow {
 }
 
 /**
- * The Settings → Models "Media (experimental)" card as data (docs/experimental-media.md).
+ * The Settings → Experimental "Media (experimental)" card as data (docs/experimental-media.md).
  * With the master switch off the card draws no capability rows at all: nothing would be
  * registered, so there is nothing to configure. `live` mirrors the service's own gate
  * (feature on, capability on, preset still in `models`) so an inert row can say so.
@@ -2715,7 +2715,7 @@ function settingsChoice<T extends string>(
 }
 
 /** Which Settings page a config card belongs to. General used to hold all of them. */
-export type ConfigTab = 'general' | 'models' | 'workspace' | 'desktop' | 'agents';
+export type ConfigTab = 'general' | 'models' | 'workspace' | 'desktop' | 'agents' | 'experimental';
 
 /**
  * The heading card a split page opens with. The sub line carries the whole of the page's
@@ -2741,6 +2741,10 @@ const CONFIG_TAB_HEAD: Record<ConfigTab, { title: string; sub: string }> = {
   agents: {
     title: 'Agents',
     sub: 'How the loop behaves and who it may delegate to: the step cap, subagents, and the external CLI agents it can call.',
+  },
+  experimental: {
+    title: 'Experimental',
+    sub: 'Opt-in features that may still change: the media pipeline (speech, images, video) and the local media toolchain. Press Save changes for these to reach config.json.',
   },
 };
 
@@ -3532,7 +3536,9 @@ export function renderSettings(
           ),
         ),
       );
+    }
 
+    if (tab === 'experimental') {
       /* ----- experimental media (docs/experimental-media.md) ----- */
       const mediaCard = h(
         'div',

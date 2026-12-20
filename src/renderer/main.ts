@@ -329,6 +329,7 @@ type SettingsSection =
   | 'permissions'
   | 'integrations'
   | 'scheduled'
+  | 'experimental'
   // Developer mode only for now: paintSettingsNav hides the nav item without it.
   | 'wallet';
 

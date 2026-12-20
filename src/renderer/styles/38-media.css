@@ -167,7 +167,7 @@
 
 /* ------------------------------------------------------- settings toolchain
 
-   The Settings → Media rows: one per local component, with its licence, its delivery (in the
+   The Settings → Experimental media rows: one per local component, with its licence, its delivery (in the
    installer or fetched on first run) and the two buttons that install or remove it. */
 
 .media-toolchain-list {

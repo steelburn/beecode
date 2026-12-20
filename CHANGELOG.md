@@ -10,6 +10,11 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **The experimental media settings have a Configuration page of their own.** They used to
+  sit at the bottom of Settings → Models, where a switch that is off by default and billed
+  per call was easy to miss. Settings → Experimental now carries the media pipeline card
+  (the master switch and the four capability rows) and the local media toolchain, so Models
+  is back to endpoints, presets and keys.
 - **The microphone's noise cancellation and sensitivity are now settings.** Both live under
   Settings → Voice and are read when a recording starts, so a change applies from the next
   utterance: noise cancellation switches the browser's voice processing (noise suppression,

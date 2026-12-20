@@ -1914,13 +1914,13 @@ export class BeeCodeService {
    */
   private voiceClient(capability: 'asr' | 'tts'): MediaClient {
     const client = this.mediaClient();
-    if (!client) throw new MediaError('the experimental media feature is off (Settings -> Media)');
+    if (!client) throw new MediaError('the experimental media feature is off (Settings -> Experimental)');
     if (!client.enabled(capability)) {
       const label = capability === 'asr' ? 'speech to text' : 'text to speech';
       // The switch is on and the preset is the local one, so "pick a preset" would send the
       // user to the wrong page: what is missing is the toolchain.
       const local = this.config.media[capability].enabled ? this.localSpeechHint(capability) : undefined;
-      throw new MediaError(local ?? `${label} is off or has no preset (Settings -> Media)`);
+      throw new MediaError(local ?? `${label} is off or has no preset (Settings -> Experimental)`);
     }
     return client;
   }
@@ -1935,7 +1935,7 @@ export class BeeCodeService {
       return {
         asr: false,
         tts: false,
-        reason: 'Turn on Settings -> Media (experimental) to use voice mode.',
+        reason: 'Turn on Settings -> Experimental to use voice mode.',
       };
     }
     const asr = client.enabled('asr');
@@ -1950,8 +1950,8 @@ export class BeeCodeService {
       tts,
       voice: tts ? this.config.media.tts.voice : undefined,
       reason: asr
-        ? silent ?? 'Pick a text-to-speech preset in Settings -> Media (experimental) to hear replies.'
-        : deaf ?? 'Pick a speech-to-text preset in Settings -> Media (experimental) to talk to the agent.',
+        ? silent ?? 'Pick a text-to-speech preset in Settings -> Experimental to hear replies.'
+        : deaf ?? 'Pick a speech-to-text preset in Settings -> Experimental to talk to the agent.',
     };
   }
 
@@ -1965,7 +1965,7 @@ export class BeeCodeService {
     const preset = capability === 'asr' ? 'speech-to-text' : 'text-to-speech';
     return (
       `${half} is not installed yet — Settings -> General -> Media toolchain -> Install runs ` +
-      `it on this machine, or pick a ${preset} preset in Settings -> Media (experimental).`
+      `it on this machine, or pick a ${preset} preset in Settings -> Experimental.`
     );
   }
 

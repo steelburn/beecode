@@ -403,7 +403,7 @@ export function inlineImage(alt: string, href: string): string | null {
  * disk, referenced by its path.
  *
  * No dependency is needed to play these back — Chromium decodes every format it ships
- * with. The toolchain in Settings -> Media is for speech in and out, not for playback.
+ * with. The toolchain in Settings -> Experimental is for speech in and out, not for playback.
  */
 
 /** Fence language -> mime, for the languages that each name one playable format. */
