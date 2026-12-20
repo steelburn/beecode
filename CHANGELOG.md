@@ -35,6 +35,24 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   so instead of letting the switch promise a tool the model never sees, and the dangling
   preset stays listed as `(missing)` so the dropdown shows what the warning names. See
   [docs/experimental-media.md](./docs/experimental-media.md).
+- **Holding "+" asks which workspace the new session belongs to.** A plain click still
+  drafts a session in the current workspace; a long press (450 ms) — or right click, the
+  context-menu key or Shift+F10 — lists the active workspace plus every remembered one,
+  and picking another switches the workspace first (persisted, explorer, docs and the
+  permission gate re-rooted) and then starts the session there, so a session can begin in
+  another workspace without a detour through the workspace menu. The click the browser
+  fires on release is swallowed, so the menu it just opened is not dismissed by it.
+
+### Changed
+
+- **The topbar has one column switch instead of two, and it is a hamburger that turns
+  into an X.** The side panel's chevron is gone from the icon strip — the panel already
+  opens from its own tab strip, the pin and the edge handle — and the rail toggle moved
+  out of the strip into its own spot at the head of the topbar, where it draws as a
+  hamburger while the column is shown and as an X while it is hidden, with the tooltip,
+  `aria-label` and `aria-expanded` following the same state so the button always says
+  what the click will do. The panels now collapse by unpinning (then clicking away) and
+  come back from the edge handle, which is what the smoke probe exercises.
 
 ### Fixed
 

@@ -18,8 +18,6 @@
            aria-orientation="vertical" aria-label="Resize the navigation column"></div>
       <!-- The way back when a side column is collapsed: a slim handle pinned to the
            window edge, so it does not move when the column it belongs to disappears. -->
-      <button type="button" class="col-reveal reveal-rail" id="reveal-rail" hidden
-              title="Show the navigation column" aria-label="Show the navigation column"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12.6 6.6 18.1 12l-5.5 5.4"/><path d="M5.6 6.6 11.1 12l-5.5 5.4"/></svg></button>
       <button type="button" class="col-reveal reveal-panel" id="reveal-panel" hidden
               title="Show the side panel" aria-label="Show the side panel"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11.4 6.6 5.9 12l5.5 5.4"/><path d="M18.4 6.6 12.9 12l5.5 5.4"/></svg></button>
 
@@ -32,7 +30,7 @@
               <div class="brand-sub">agentic desktop</div>
             </div>
           </div>
-          <button id="new-session" class="btn ghost small" title="New session — pick the workspace, or just start typing (Ctrl+N)">＋</button>
+          <button id="new-session" class="btn ghost small" title="New session — hold for another workspace, or just start typing (Ctrl+N)">＋</button>
         </div>
         <div class="rail-section-label">Sessions</div>
         <div class="session-list" id="session-list"></div>
@@ -53,6 +51,10 @@
         <section class="workspace-gate hidden" id="workspace-gate" aria-label="Workspace setup"></section>
 
         <header class="topbar">
+          <div class="topbar-rail">
+            <button type="button" id="toggle-rail" class="btn ghost" aria-expanded="true"
+                    title="Hide the navigation column" aria-label="Hide the navigation column"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 7l10 10"/><path d="M17 7 7 17"/></svg></button>
+          </div>
           <div class="topbar-title">
             <h1 id="session-title">New session</h1>
             <!-- The folder this session runs in sits under its title: the icon is the
@@ -71,10 +73,6 @@
               <span>model</span>
               <select id="model-select"></select>
             </label>
-            <button type="button" id="toggle-rail" class="btn ghost small" aria-pressed="true"
-                    title="Hide the navigation column"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11.4 6.6 5.9 12l5.5 5.4"/><path d="M18.4 6.6 12.9 12l5.5 5.4"/></svg></button>
-            <button type="button" id="toggle-panel" class="btn ghost small" aria-pressed="true"
-                    title="Hide the side panel"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12.6 6.6 18.1 12l-5.5 5.4"/><path d="M5.6 6.6 11.1 12l-5.5 5.4"/></svg></button>
             <button type="button" id="toggle-terminal" class="btn ghost small" aria-pressed="false"
                     title="Show or hide the workspace terminal (Ctrl+&#96;)"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.8 17.4 11 12 4.8 6.6"/><path d="M12.6 17.4h6.6"/></svg></button>
             <button type="button" id="toggle-browser" class="btn ghost small" aria-pressed="false"

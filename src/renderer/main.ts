@@ -499,7 +499,6 @@ const els = {
   panelNotice: document.getElementById('panel-notice') as HTMLElement,
   panelNoticeText: document.getElementById('panel-notice-text') as HTMLElement,
   panelNoticeClose: document.getElementById('panel-notice-close') as HTMLButtonElement,
-  togglePanel: document.getElementById('toggle-panel') as HTMLButtonElement,
   settingsModal: document.getElementById('settings-modal') as HTMLElement,
   settingsNav: document.getElementById('settings-nav') as HTMLElement,
   settingsBody: document.getElementById('settings-body') as HTMLElement,
@@ -512,7 +511,6 @@ const els = {
   toggleTerminal: document.getElementById('toggle-terminal') as HTMLButtonElement,
   toggleBrowser: document.getElementById('toggle-browser') as HTMLButtonElement,
   toggleRail: document.getElementById('toggle-rail') as HTMLButtonElement,
-  revealRail: document.getElementById('reveal-rail') as HTMLButtonElement,
   revealPanel: document.getElementById('reveal-panel') as HTMLButtonElement,
   railResizer: document.getElementById('resizer-rail') as HTMLElement,
   panelResizer: document.getElementById('resizer-panel') as HTMLElement,
@@ -966,7 +964,7 @@ function bindUi(): void {
   // (renderer/status.ts owns the lifetime).
   els.panelNoticeClose.addEventListener('click', () => clearPanelNotice());
 
-  els.newSession.addEventListener('click', () => startSessionDraft());
+  wireNewSessionButton(els.newSession);
 
   // One folder button for both questions: which folder the window is on, and which folder
   // the next session starts in. The menu asks which one before it does anything.
@@ -1030,10 +1028,8 @@ function bindUi(): void {
     railResizer: els.railResizer,
     panelResizer: els.panelResizer,
     toggleRail: els.toggleRail,
-    togglePanel: els.togglePanel,
     panel: els.panel,
     panelPin: els.panelPin,
-    revealRail: els.revealRail,
     revealPanel: els.revealPanel,
   });
 
@@ -1151,6 +1147,67 @@ function bindUi(): void {
 
 /* ---------------------------------------------------------------- actions */
 
+/**
+ * Wire the + button. A click starts a draft in the workspace on screen; holding the button
+ * down (or a right click) asks which workspace the new session belongs to first.
+ *
+ * The hold opens its menu before the pointer comes up, and the release still sends a click
+ * to the button — `held` is what keeps that click from also starting a draft.
+ */
+function wireNewSessionButton(button: HTMLButtonElement): void {
+  const HOLD_MS = 450;
+  let timer: number | undefined;
+  let held = false;
+
+  const cancel = (): void => {
+    if (timer === undefined) return;
+    window.clearTimeout(timer);
+    timer = undefined;
+  };
+
+  button.addEventListener('click', () => {
+    if (held) {
+      held = false;
+      return;
+    }
+    const menu = document.getElementById('new-session-menu');
+    // A click while the list is up is the way back out of it.
+    if (menu) {
+      menu.remove();
+      return;
+    }
+    startSessionDraft();
+  });
+
+  button.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    held = false;
+    cancel();
+    timer = window.setTimeout(() => {
+      timer = undefined;
+      held = true;
+      openNewSessionMenu(button);
+    }, HOLD_MS);
+  });
+  // Released, dragged off or cancelled: no hold happened, so the click keeps its meaning.
+  button.addEventListener('pointerup', cancel);
+  button.addEventListener('pointerleave', cancel);
+  button.addEventListener('pointercancel', cancel);
+  // A right click asks the same question without waiting the hold out.
+  button.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    cancel();
+    openNewSessionMenu(button);
+  });
+  // A hold has no keyboard, so the menu key reaches the same list.
+  button.addEventListener('keydown', (event) => {
+    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+    event.preventDefault();
+    cancel();
+    openNewSessionMenu(button);
+  });
+}
+
 async function newSession(): Promise<void> {
   // Nothing to start until there is a folder to work in: the gate is the only action.
   if (!state.workspace?.configured) {
@@ -1184,6 +1241,19 @@ async function newSession(): Promise<void> {
     }
   }
   els.input.focus();
+}
+
+/**
+ * Start a new session in `path`, making that folder the active workspace when it is not the
+ * one the window is open on. The switch re-roots the explorer, the documents and the gate and
+ * hands back a fresh session in the new folder; when it leaves the conversation on screen
+ * alone (it was already rooted there, or the window was in a draft) the draft state is what
+ * the user asked for instead.
+ */
+async function newSessionInWorkspace(path: string): Promise<void> {
+  const before = state.current?.id;
+  if (path !== state.workspace?.root) await applyWorkspace(path);
+  if (!state.current || state.current.id === before) startSessionDraft();
 }
 
 /**
@@ -4368,6 +4438,69 @@ async function saveDocAs(path: string): Promise<void> {
 /* ------------------------------------------------------------- workspace menu */
 
 /**
+ * The list the + button shows when it is held down: every workspace a new session can
+ * start in, which is the folder the window is open on plus the ones opened before.
+ *
+ * Picking a row makes that folder the active workspace — the explorer, the documents and
+ * the gate follow it — and starts the new session inside it.
+ */
+function openNewSessionMenu(anchor: HTMLElement): void {
+  const existing = document.getElementById('new-session-menu');
+  if (existing) {
+    existing.remove();
+    return;
+  }
+  // Nowhere to start a session until a folder is configured: the gate is the only answer.
+  if (!state.workspace?.configured) {
+    paintWorkspaceGate();
+    return;
+  }
+  const root = state.workspace.root;
+  const menu = h('div', { class: 'workspace-menu', id: 'new-session-menu' });
+  menu.append(h('div', { class: 'workspace-menu-title', text: 'New session in' }));
+
+  const here = h('button', { class: 'workspace-menu-item active', type: 'button', title: root });
+  here.append(
+    h('span', { class: 'workspace-menu-name', text: workspaceLabel(root) }),
+    h('span', { class: 'workspace-menu-path', text: root }),
+  );
+  here.addEventListener('click', () => {
+    menu.remove();
+    void newSessionInWorkspace(root);
+  });
+  menu.append(here);
+
+  const others = (state.workspace.recent ?? []).filter((path) => path !== root);
+  if (!others.length) {
+    menu.append(h('div', { class: 'workspace-menu-empty', text: 'No other workspace opened yet' }));
+  }
+  for (const path of others) {
+    const item = h('button', { class: 'workspace-menu-item', type: 'button', title: path });
+    item.append(
+      h('span', { class: 'workspace-menu-name', text: workspaceLabel(path) }),
+      h('span', { class: 'workspace-menu-path', text: path }),
+    );
+    item.addEventListener('click', () => {
+      menu.remove();
+      void newSessionInWorkspace(path);
+    });
+    menu.append(item);
+  }
+
+  const otherWorkspace = h('button', { class: 'workspace-menu-item action', type: 'button' });
+  otherWorkspace.append(
+    h('span', { class: 'workspace-menu-name', text: 'Open another folder as workspace…' }),
+  );
+  otherWorkspace.addEventListener('click', () => {
+    menu.remove();
+    void workspaceActions.choose();
+  });
+  menu.append(otherWorkspace);
+
+  mountPopup(menu, anchor, anchor);
+}
+
+/**
  * The one workspace control: the folder the window is open on, the folders this app has
  * opened before, and the two ways to point work somewhere else — switch the whole workspace
  * (heavier: it re-roots the explorer, the documents and the gate) or move only the next
@@ -4512,7 +4645,7 @@ function prefillComposer(text: string): void {
  * Mount a popup underneath the control it belongs to and dismiss it on the first click
  * outside. Menus are appended to the app root so the topbar cannot clip them.
  */
-function mountPopup(menu: HTMLElement, anchor: Element | null): void {
+function mountPopup(menu: HTMLElement, anchor: Element | null, keep?: Element): void {
   // A native page is painted above the whole DOM, so a menu that reaches into one disappears
   // behind it; opting in here is what lets the page give up the band the menu covers.
   menu.setAttribute(STAGE_STRIP_ATTRIBUTE, '');
@@ -4524,7 +4657,11 @@ function mountPopup(menu: HTMLElement, anchor: Element | null): void {
   // One-shot dismissal: any click outside the menu closes it, like every other popup here.
   setTimeout(() => {
     const close = (event: Event): void => {
-      if (menu.contains(event.target as Node)) return;
+      const target = event.target as Node;
+      if (menu.contains(target)) return;
+      // A menu opened by a long press already exists when the pointer comes up, and that
+      // release still sends a click at `keep`: the anchor closes this menu itself.
+      if (keep?.contains(target)) return;
       menu.remove();
       document.removeEventListener('click', close, true);
     };

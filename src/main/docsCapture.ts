@@ -809,11 +809,17 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
       await restoreOrigin();
     }
 
-    // A collapsed side column must leave its way back on screen: the topbar toggle
-    // travels with the column, so the shot proves the edge handle exists where the
-    // column used to be. The drawer is already folded away, so this is the bare shell.
+    // A collapsed side column must leave its way back on screen: the panel folds away by
+    // being unpinned and clicked away from, so the shot proves the edge handle exists where
+    // the column used to be. The drawer is already folded away, so this is the bare shell.
     await opts.window.webContents
-      .executeJavaScript(`(() => { document.getElementById('toggle-panel')?.click(); return true; })()`)
+      .executeJavaScript(`(() => {
+        const app = document.getElementById('app');
+        if (!app) return false;
+        if (!app.classList.contains('panel-float')) document.getElementById('panel-pin')?.click();
+        document.querySelector('.workspace')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        return true;
+      })()`)
       .catch(() => undefined);
     const collapsed = await poll(
       `document.getElementById('app')?.classList.contains('panel-hidden') ? 1 : 0`,
@@ -831,7 +837,12 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
     await shoot('panel-collapsed.png');
     // Leave the shell open again for whatever runs next.
     await opts.window.webContents
-      .executeJavaScript(`(() => { document.getElementById('reveal-panel')?.click(); return true; })()`)
+      .executeJavaScript(`(() => {
+        const app = document.getElementById('app');
+        document.getElementById('reveal-panel')?.click();
+        if (app?.classList.contains('panel-float')) document.getElementById('panel-pin')?.click();
+        return true;
+      })()`)
       .catch(() => undefined);
     await poll(
       `document.getElementById('app')?.classList.contains('panel-hidden') ? 0 : 1`,

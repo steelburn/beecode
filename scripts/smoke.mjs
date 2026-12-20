@@ -682,27 +682,35 @@ const tabMenuOk =
   (tabMenu.items ?? []).includes('Close other tabs') &&
   (tabMenu.items ?? []).includes('Close all tabs');
 
-// Both side columns: each one hides from its toggle and comes back, and the rail grip
-// drags a new width that is remembered — the two ways the shell hands the columns over.
+// Both side columns: the rail hides from its own topbar hamburger, the panel by being
+// unpinned and clicked away from, each comes back from a control that outlives it, and the
+// rail grip drags a new width that is remembered — the ways the shell hands the columns over.
 const columns = report.dom?.columns ?? {};
 const columnsOk =
   columns.rail > 0 &&
   columns.panel > 0 &&
   columns.railHidden === true &&
   columns.railShown === true &&
+  columns.railToggleSwapped === true &&
+  columns.railToggleRestored === true &&
+  columns.railToggleReach === true &&
+  columns.railToggleIdle?.label === 'Hide the navigation column' &&
+  columns.railToggleIdle?.expanded === 'true' &&
+  columns.panelUnpinned === true &&
+  columns.panelFloatShown === true &&
   columns.panelHidden === true &&
   columns.panelShown === true &&
   columns.railDragged === true &&
   columns.railStored === true &&
   columns.railReset === true &&
   columns.handlesIdle === true &&
-  columns.railHandleShown === true &&
-  columns.railHandleHidden === true &&
   columns.panelHandleShown === true &&
   columns.panelHandleHidden === true &&
   columns.railToggleLabel === 'Show the navigation column' &&
-  columns.panelToggleLabel === 'Show the side panel' &&
-  columns.collapsedReach?.togglePanel === true &&
+  columns.railToggleExpanded === 'false' &&
+  columns.pinUnpressed === true &&
+  columns.panelPinnedBack === true &&
+  columns.collapsedReach?.rail === true &&
   columns.collapsedReach?.settings === true &&
   columns.collapsedReach?.terminal === true &&
   columns.bothPanelAway === true &&
@@ -723,6 +731,17 @@ const columnsOk =
 // The split main area and the floating side panel: chat and page side by side, the page
 // back at full width when the split is off, and a floated panel that leaves the workspace
 // its width and slides away on a click outside.
+// The + button: a click starts a session, a hold asks which workspace to start it in.
+const newSessionMenu = report.dom?.newSessionMenu ?? {};
+const newSessionMenuOk =
+  newSessionMenu.missing === false &&
+  newSessionMenu.opened === true &&
+  newSessionMenu.actionRow === true &&
+  newSessionMenu.activeRow === true &&
+  newSessionMenu.clickSwallowed === true &&
+  newSessionMenu.closedOnOutsideClick === true &&
+  newSessionMenu.nothingStarted === true;
+
 const layout = report.dom?.layout ?? {};
 const layoutOk =
   layout.splitDefault === true &&
@@ -749,7 +768,7 @@ const layoutOk =
   layout.pinnedStored === true &&
   layout.closedOnOutsideClick === true &&
   layout.floatHidden?.handleShown === true &&
-  layout.toggleRestores === true &&
+  layout.handleOnlyRestores === true &&
   layout.sheetReachable === true &&
   layout.handleRestores === true &&
   layout.pinnedBack === true &&
@@ -888,6 +907,7 @@ const ok =
   topbarOk &&
   markdownOk &&
   columnsOk &&
+  newSessionMenuOk &&
   layoutOk &&
   panelTabsOk &&
   settingsOk &&
@@ -943,6 +963,8 @@ if (!modelPickerOk)
   console.error(`[smoke] model picker check failed: ${JSON.stringify(modelPicker)}`);
 if (!topbarOk) console.error(`[smoke] topbar squeeze check failed: ${JSON.stringify(topbar)}`);
 if (!columnsOk) console.error(`[smoke] side column check failed: ${JSON.stringify(columns)}`);
+if (!newSessionMenuOk)
+  console.error(`[smoke] new session menu check failed: ${JSON.stringify(newSessionMenu)}`);
 if (!layoutOk) console.error(`[smoke] layout check failed: ${JSON.stringify(layout)}`);
 if (!slatesOk) console.error(`[smoke] slate check failed: ${JSON.stringify(slates)}`);
 if (!liveSlateOk) console.error(`[smoke] live slate check failed: ${JSON.stringify(liveSlate)}`);

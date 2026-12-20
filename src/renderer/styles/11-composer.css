@@ -54,11 +54,17 @@
 
 .hint:empty { display: none; }
 
-/* Icon-only controls (workspace, both column toggles, terminal, browser, settings): the
-   glyph is an inline SVG, so it needs a tighter, centred box than a text label. */
-#workspace-btn, #toggle-rail, #toggle-panel, #toggle-terminal, #toggle-browser, #open-settings {
+/* Icon-only controls (workspace, the rail toggle, terminal, browser, settings): the glyph
+   is an inline SVG, so it needs a tighter, centred box than a text label. */
+#workspace-btn, #toggle-rail, #toggle-terminal, #toggle-browser, #open-settings {
   display: inline-flex; align-items: center; justify-content: center; padding: var(--space-5) var(--space-7);
 }
+
+/* The rail's toggle is round, like the hamburger it is: it sits in its own topbar area, so
+   it should not read as one more square of the icon strip. */
+#toggle-rail { width: 30px; height: 30px; padding: 0; border-radius: 50%; }
+
+#toggle-rail svg { width: 17px; height: 17px; display: block; }
 
 .topbar-controls .btn svg { width: 15px; height: 15px; display: block; }
 

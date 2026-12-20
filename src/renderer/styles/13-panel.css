@@ -125,7 +125,7 @@
    the hit area — 40x40 on controls with room around them, 28x28 on closers that sit inside
    a composite row, where a 40px overlay would cover the row's own click target. */
 .plan-btn, .chip, .log-chip, .skill-remove, .gallery-chip,
-#theme-toggle, #workspace-btn, #toggle-rail, #toggle-panel, #toggle-terminal, #toggle-browser,
+#theme-toggle, #workspace-btn, #toggle-rail, #toggle-terminal, #toggle-browser,
 #open-settings, .doc-view, .doc-action, .update-badge { position: relative; }
 
 .browser-tab-close, .view-tab-close,
@@ -133,7 +133,7 @@
 .session-item .s-del, .session-item .s-fork { position: relative; }
 
 .plan-btn::after, .chip::after, .log-chip::after, .skill-remove::after, .gallery-chip::after,
-#theme-toggle::after, #workspace-btn::after, #toggle-rail::after, #toggle-panel::after,
+#theme-toggle::after, #workspace-btn::after, #toggle-rail::after,
 #toggle-terminal::after, #toggle-browser::after, #open-settings::after,
 .doc-view::after, .doc-action::after, .update-badge::after {
   content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);

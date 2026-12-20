@@ -133,7 +133,6 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 
 .col-reveal[hidden] { display: none; }
 
-.reveal-rail { left: 0; border-right: 1px solid var(--line); }
 
 .reveal-panel { right: 0; border-left: 1px solid var(--line); }
 

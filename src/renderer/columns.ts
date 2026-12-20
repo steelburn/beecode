@@ -2,7 +2,8 @@
  * Column sizing and hiding for the two side columns of the app shell.
  *
  * The shell is one CSS grid — `rail | workspace | panel` — and both side columns belong to
- * the user: each has a drag grip on its inner edge, a toggle that collapses it away and a
+ * the user: each has a drag grip on its inner edge, a way to collapse it away — a
+ * hamburger in the topbar for the rail, the panel's own tabs and pin for the panel — and a
  * width that outlives the window. A width is a display preference of this window, not a
  * service setting, so it lives in localStorage next to the plan panel's collapsed flag.
  *
@@ -48,6 +49,13 @@ const CHEVRONS = {
   right: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12.6 6.6 18.1 12l-5.5 5.4"/><path d="M5.6 6.6 11.1 12l-5.5 5.4"/></svg>',
 };
 
+/** The rail's own toggle, in the topbar's left-hand area: a hamburger while the column is
+ *  away and an X while it is open, so the button always shows what the click will do. */
+const RAIL_ICONS = {
+  menu: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5.5 8h13"/><path d="M5.5 12h13"/><path d="M5.5 16h13"/></svg>',
+  close: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 7l10 10"/><path d="M17 7 7 17"/></svg>',
+};
+
 const KEY = {
   railWidth: 'beecode.rail.width',
   panelWidth: 'beecode.panel.width',
@@ -70,13 +78,13 @@ export interface ColumnElements {
   railResizer: HTMLElement;
   panelResizer: HTMLElement;
   toggleRail: HTMLButtonElement;
-  togglePanel: HTMLButtonElement;
+  /** The panel has no topbar toggle any more — wired only if a host still renders one. */
+  togglePanel?: HTMLButtonElement;
   /** The panel column itself: a floating panel closes on a click anywhere outside it. */
   panel: HTMLElement;
   /** Pin toggle in the panel's tab strip; wired only if present. */
   panelPin?: HTMLButtonElement;
-  /** Edge handles that bring a collapsed column back; wired only if present. */
-  revealRail?: HTMLButtonElement;
+  /** The panel's edge handle, which brings a collapsed panel back; wired if present. */
   revealPanel?: HTMLButtonElement;
 }
 
@@ -183,17 +191,13 @@ export function initColumns(els: ColumnElements): ColumnState {
     // floating panel has no column edge to drag at all.
     els.railResizer.hidden = state.railHidden;
     els.panelResizer.hidden = state.panelHidden || !state.panelPinned;
-    els.toggleRail.setAttribute('aria-pressed', String(!state.railHidden));
-    els.togglePanel.setAttribute('aria-pressed', String(!state.panelHidden));
+    setRailToggle();
 
-    // The toggle says what the click will do and which way the column travels — the
-    // chevron points at the window edge the column lives on, so a collapsed column
-    // never reads as a one-way trip.
-    setToggle(els.toggleRail, state.railHidden, true, 'navigation column');
+    // The panel opens from its own tabs and floats when unpinned, so the chevron is a
+    // leftover: it only paints if the markup still carries the button.
     setToggle(els.togglePanel, state.panelHidden, false, 'side panel');
-    // And a collapsed column leaves a handle on the edge it left from, where the user
-    // still is: the toggle above just moved out from under the pointer.
-    reveal(els.revealRail, state.railHidden, 'Show the navigation column');
+    // A collapsed panel leaves a handle on the edge it left from, where the user still is:
+    // its toggle left the topbar, so the edge is the way back.
     reveal(els.revealPanel, state.panelHidden, 'Show the side panel');
     pinLabel();
   }
@@ -210,13 +214,23 @@ export function initColumns(els: ColumnElements): ColumnState {
     pin.setAttribute('aria-label', pin.title);
   }
 
+  /** Hamburger to open the rail, X to close it; the label names the same next state. */
+  function setRailToggle(): void {
+    const button = els.toggleRail;
+    button.innerHTML = state.railHidden ? RAIL_ICONS.menu : RAIL_ICONS.close;
+    button.title = state.railHidden ? 'Show the navigation column' : 'Hide the navigation column';
+    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-expanded', String(!state.railHidden));
+  }
+
   /** Chevron plus title for a column toggle, in the direction the click moves it. */
   function setToggle(
-    button: HTMLButtonElement,
+    button: HTMLButtonElement | undefined,
     hidden: boolean,
     left: boolean,
     name: string,
   ): void {
+    if (!button) return;
     const outward = left ? CHEVRONS.left : CHEVRONS.right;
     const inward = left ? CHEVRONS.right : CHEVRONS.left;
     button.innerHTML = hidden ? inward : outward;
@@ -331,8 +345,7 @@ export function initColumns(els: ColumnElements): ColumnState {
   }
 
   els.toggleRail.addEventListener('click', () => setHidden('rail', !state.railHidden));
-  els.togglePanel.addEventListener('click', () => setHidden('panel', !state.panelHidden));
-  els.revealRail?.addEventListener('click', () => setHidden('rail', false));
+  els.togglePanel?.addEventListener('click', () => setHidden('panel', !state.panelHidden));
   els.revealPanel?.addEventListener('click', () => setHidden('panel', false));
 
   // A narrower window must not squeeze the conversation out of existence; the stored width
@@ -353,7 +366,7 @@ export function initColumns(els: ColumnElements): ColumnState {
       const target = event.target as Node | null;
       if (!target) return;
       if (els.panel.contains(target)) return;
-      if (els.togglePanel.contains(target) || els.revealPanel?.contains(target)) return;
+      if (els.togglePanel?.contains(target) || els.revealPanel?.contains(target)) return;
       setHidden('panel', true);
     },
     true,

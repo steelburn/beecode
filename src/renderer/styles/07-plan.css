@@ -104,6 +104,10 @@
   padding: var(--space-12) var(--space-18); border-bottom: 1px solid var(--line); background: var(--bg);
 }
 
+/* The navigation column's toggle keeps an area of its own ahead of the title: the icon strip
+   belongs to the session, the rail belongs to the window. */
+.topbar-rail { display: flex; align-items: center; flex: none; }
+
 /* Only the title block gives up width: the session name truncates instead of the field
    labels, which were the shrink victims before - "how much it decides" broke into two
    wrapped lines and the cluster drifted over the folder line. If both groups still cannot

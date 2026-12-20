@@ -806,6 +806,27 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
       `(async () => {
         const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         const waitFor = async (fn, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await sleep(100); } return false; };
+        // The panel lost its topbar chevron: it folds away by being unpinned and clicked away
+        // from, and comes back from the edge handle it leaves on the window edge. Probes that
+        // need the panel out of the layout go through these two, which put the pin back as
+        // they go, so a probe can pair them and leave the shell as it found it.
+        const appEl = () => document.getElementById('app');
+        const panelAway = async () => {
+          if (appEl().classList.contains('panel-hidden')) return true;
+          if (!appEl().classList.contains('panel-float')) document.getElementById('panel-pin')?.click();
+          document.querySelector('.workspace')
+            ?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+          return waitFor(() => appEl().classList.contains('panel-hidden'), 8000);
+        };
+        const panelBack = async () => {
+          if (appEl().classList.contains('panel-hidden')) {
+            document.getElementById('reveal-panel')?.click();
+          }
+          const ok = await waitFor(() => !appEl().classList.contains('panel-hidden'), 8000);
+          if (appEl().classList.contains('panel-float')) document.getElementById('panel-pin')?.click();
+          await waitFor(() => !appEl().classList.contains('panel-float'), 8000);
+          return ok;
+        };
         return {
         bridge: typeof window.beeCode === 'object',
         sessions: document.querySelectorAll('.session-item').length,
@@ -971,6 +992,40 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             selected: select ? select.value : '',
           };
         })(),
+        // The + button: a plain click starts a session, holding it down asks which workspace
+        // to start the new one in. Released, the browser follows up with a click — that one
+        // must be swallowed, or the list the hold just opened would be hidden by it.
+        newSessionMenu: await (async () => {
+          const button = document.getElementById('new-session');
+          if (!button) return { missing: true };
+          const out = { missing: false };
+          const list = () => document.getElementById('new-session-menu');
+          const labels = () => Array.from(document.querySelectorAll('#new-session-menu .workspace-menu-item'))
+            .map((row) => (row.textContent || '').trim());
+          const sessions = () => document.querySelectorAll('#session-list .session-item').length;
+          const before = sessions();
+          const press = (type) => button.dispatchEvent(new PointerEvent(type, {
+            bubbles: true, button: 0, pointerId: 1,
+          }));
+          press('pointerdown');
+          await sleep(700);
+          press('pointerup');
+          button.click();
+          await sleep(150);
+          out.opened = Boolean(list());
+          out.rows = labels();
+          out.actionRow = out.rows.some((label) => label.startsWith('Open another folder as workspace'));
+          const current = (document.getElementById('workspace-btn')?.getAttribute('title') || '')
+            .split(' — ')[0];
+          out.activeRow = Boolean(current) && out.rows.some((label) => label.includes(current));
+          out.clickSwallowed = sessions() === before;
+          // A click anywhere else puts the list away and starts nothing.
+          document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+          await sleep(200);
+          out.closedOnOutsideClick = !list();
+          out.nothingStarted = sessions() === before;
+          return out;
+        })().catch((err) => ({ error: String(err) })),
         panelTabs: await (async () => {
           const tabs = Array.from(document.querySelectorAll('.panel-tabs .tab'));
           return {
@@ -1895,83 +1950,121 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           toggle.click();
           return out;
         })().catch((err) => ({ error: String(err) })),
-        // Side columns: both are draggable and both collapse away. Hide each one, bring it
-        // back, then drag the rail grip and check the width it lands on and remembers.
-        columns: await (async () => {
-          const out = { rail: 0, panel: 0 };
-          const widthOf = (sel) => Math.round(document.querySelector(sel)?.getBoundingClientRect().width ?? -1);
-          const toggleRail = document.getElementById('toggle-rail');
-          const togglePanel = document.getElementById('toggle-panel');
-          const grip = document.getElementById('resizer-rail');
-          if (!toggleRail || !togglePanel || !grip) return { missing: true };
-          out.rail = widthOf('#rail');
-          out.panel = widthOf('#panel');
-          // Coming back is what a collapsed column has to make easy. The toggle itself
-          // travels with the column, so what the user can still reach is the edge
-          // handle: this is the gate for "collapsed the panel and could not get it back".
-          const revealRail = document.getElementById('reveal-rail');
-          const revealPanel = document.getElementById('reveal-panel');
-          if (!revealRail || !revealPanel) return { ...out, error: 'reveal handles missing' };
-          const shown = (el) => !el.hidden && window.getComputedStyle(el).display !== 'none';
-          out.handlesIdle = revealRail.hidden && revealPanel.hidden;
-          toggleRail.click();
-          out.railHidden = await waitFor(() => widthOf('#rail') === 0, 20000);
-          out.railAwayCentre = widthOf('.workspace');
-          out.railHandleShown = shown(revealRail);
-          out.railToggleLabel = toggleRail.getAttribute('aria-label');
-          revealRail.click();
-          out.railShown = await waitFor(() => widthOf('#rail') === out.rail, 20000);
-          out.railHandleHidden = await waitFor(() => revealRail.hidden, 20000);
-          togglePanel.click();
-          out.panelHidden = await waitFor(() => widthOf('#panel') === 0, 20000);
-          out.panelHandleShown = shown(revealPanel);
-          out.panelToggleLabel = togglePanel.getAttribute('aria-label');
-          // The handle is pinned to the window edge, which is where the topbar's last
-          // controls live. Restoring the panel must not cost the user the gear or the
-          // terminal button, so hit-test the centre of each one while the panel is away.
-          const reachable = (id) => {
-            const el = document.getElementById(id);
-            if (!el) return 'missing';
-            const r = el.getBoundingClientRect();
-            const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-            return !!top && (top === el || el.contains(top) || top.contains(el));
-          };
-          out.collapsedReach = {
-            togglePanel: reachable('toggle-panel'),
-            settings: reachable('open-settings'),
-            terminal: reachable('toggle-terminal'),
-          };
-          revealPanel.click();
-          out.panelShown = await waitFor(() => widthOf('#panel') === out.panel, 20000);
-          out.panelHandleHidden = await waitFor(() => revealPanel.hidden, 20000);
+          // Side columns: the rail collapses from its own hamburger in the topbar, the panel by
+          // being unpinned and clicked away from, and each one comes back from a control that
+          // stays reachable while it is gone — no column is a dead end. Then drag the rail grip
+          // and check the width it lands on and remembers.
+          columns: await (async () => {
+            const out = { rail: 0, panel: 0 };
+            const widthOf = (sel) => Math.round(document.querySelector(sel)?.getBoundingClientRect().width ?? -1);
+            const app = document.getElementById('app');
+            const toggleRail = document.getElementById('toggle-rail');
+            const pin = document.getElementById('panel-pin');
+            const grip = document.getElementById('resizer-rail');
+            if (!app || !toggleRail || !pin || !grip) {
+              return { missing: true, rail: Boolean(toggleRail), pin: Boolean(pin), grip: Boolean(grip) };
+            }
+            const revealPanel = document.getElementById('reveal-panel');
+            if (!revealPanel) return { ...out, error: 'reveal handle missing' };
+            out.rail = widthOf('#rail');
+            out.panel = widthOf('#panel');
+            const shown = (el) => !el.hidden && window.getComputedStyle(el).display !== 'none';
+            const reachable = (id) => {
+              const el = document.getElementById(id);
+              if (!el) return 'missing';
+              const r = el.getBoundingClientRect();
+              const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+              return !!top && (top === el || el.contains(top) || top.contains(el));
+            };
+            // The panel has no topbar chevron any more: it folds away the way a floating
+            // panel does — unpinned, then a click anywhere else — and comes back from the
+            // edge handle it leaves behind.
+            const clickAway = () => document
+              .querySelector('.workspace')
+              .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+            out.handlesIdle = revealPanel.hidden;
 
-          // Both at once - hide the side panel first, then the navigation column. Each
-          // column comes back through its own edge handle, so the gate here is that the
-          // window is not a dead end with both gone: both handles are shown and
-          // hit-testable and the centre column takes the space back.
-          const centreBefore = widthOf('.workspace');
-          togglePanel.click();
-          out.bothPanelAway = await waitFor(() => widthOf('#panel') === 0, 20000);
-          toggleRail.click();
-          out.bothRailAway = await waitFor(() => widthOf('#rail') === 0, 20000);
-          out.bothHandlesShown = !revealRail.hidden && !revealPanel.hidden;
-          out.bothReach = { rail: reachable('reveal-rail'), panel: reachable('reveal-panel') };
-          out.bothCentreWidth = widthOf('.workspace');
+            // The rail's way back is the button that took it away, in its own topbar area: it
+            // stays hit-testable while the column is gone, so the collapse is a round trip. Its
+            // glyph flips from the X to the hamburger as the column leaves.
+            const idleIcon = toggleRail.innerHTML;
+            out.railToggleIdle = {
+              label: toggleRail.getAttribute('aria-label'),
+              expanded: toggleRail.getAttribute('aria-expanded'),
+            };
+            toggleRail.click();
+            out.railHidden = await waitFor(() => widthOf('#rail') === 0, 20000);
+            out.railAwayCentre = widthOf('.workspace');
+            out.railToggleLabel = toggleRail.getAttribute('aria-label');
+            out.railToggleExpanded = toggleRail.getAttribute('aria-expanded');
+            out.railToggleSwapped = toggleRail.innerHTML !== idleIcon;
+            out.railToggleReach = reachable('toggle-rail');
+            toggleRail.click();
+            out.railShown = await waitFor(() => widthOf('#rail') === out.rail, 20000);
+            out.railToggleRestored = toggleRail.innerHTML === idleIcon
+              && toggleRail.getAttribute('aria-expanded') === 'true';
 
-          await new Promise((r) => setTimeout(r, 300));
-          out.bothCentreSettled = widthOf('.workspace');
-          out.bothCentreGrew = out.bothCentreWidth > centreBefore;
-          revealRail.click();
-          out.bothRailBack = await waitFor(() => widthOf('#rail') === out.rail, 20000);
-          revealPanel.click();
-          out.bothPanelBack = await waitFor(() => widthOf('#panel') === out.panel, 20000);
-          out.bothHandlesHidden = revealRail.hidden && revealPanel.hidden;
-          out.sharedGrid = {
-            rail: widthOf('#rail'),
-            panel: widthOf('#panel'),
-            centre: widthOf('.workspace'),
-            window: window.innerWidth,
-          };
+            pin.click();
+            out.panelUnpinned = await waitFor(() => app.classList.contains('panel-float'), 20000);
+            // Unpinned it is a sheet over the workspace, sized by --sheet-w rather than the
+            // column width, so what matters here is that it is still on screen.
+            out.panelFloatShown = widthOf('#panel') >= 200 && !app.classList.contains('panel-hidden');
+            // Slid away rather than unmounted: float mode keeps the sheet painted and
+            // moves it off screen, so the class is what says it is gone, not a zero width.
+            clickAway();
+            out.panelHidden = await waitFor(() => app.classList.contains('panel-hidden'), 20000);
+            out.panelHandleShown = shown(revealPanel);
+            out.pinUnpressed = pin.getAttribute('aria-pressed') === 'false';
+            // The handle is pinned to the window edge, which is where the topbar's last
+            // controls live. Restoring the panel must not cost the user the gear or the
+            // terminal button, so hit-test the centre of each one while the panel is away.
+            out.collapsedReach = {
+              rail: reachable('toggle-rail'),
+              settings: reachable('open-settings'),
+              terminal: reachable('toggle-terminal'),
+            };
+            revealPanel.click();
+            out.panelShown = await waitFor(() => widthOf('#panel') >= 200, 20000);
+            out.panelHandleHidden = await waitFor(() => revealPanel.hidden, 20000);
+            // Pinning puts it back in the grid where it started.
+            pin.click();
+            out.panelPinnedBack = await waitFor(
+              () => !app.classList.contains('panel-float')
+                && pin.getAttribute('aria-pressed') === 'true'
+                && widthOf('#panel') === out.panel,
+              20000,
+            );
+
+            // Both columns away at once: the gate here is that the window is not a dead end
+            // with both gone — the hamburger in the topbar and the panel's edge handle are
+            // both shown and hit-testable and the centre column takes the space back.
+            const centreBefore = widthOf('.workspace');
+            pin.click();
+            await waitFor(() => app.classList.contains('panel-float'), 20000);
+            clickAway();
+            out.bothPanelAway = await waitFor(() => app.classList.contains('panel-hidden'), 20000);
+            toggleRail.click();
+            out.bothRailAway = await waitFor(() => widthOf('#rail') === 0, 20000);
+            out.bothHandlesShown = !revealPanel.hidden;
+            out.bothReach = { rail: reachable('toggle-rail'), panel: reachable('reveal-panel') };
+            out.bothCentreWidth = widthOf('.workspace');
+
+            await new Promise((r) => setTimeout(r, 300));
+            out.bothCentreSettled = widthOf('.workspace');
+            out.bothCentreGrew = out.bothCentreWidth > centreBefore;
+            toggleRail.click();
+            out.bothRailBack = await waitFor(() => widthOf('#rail') === out.rail, 20000);
+            revealPanel.click();
+            out.bothPanelBack = await waitFor(() => widthOf('#panel') >= 200, 20000);
+            pin.click();
+            await waitFor(() => !app.classList.contains('panel-float'), 20000);
+            out.bothHandlesHidden = await waitFor(() => revealPanel.hidden, 20000);
+            out.sharedGrid = {
+              rail: widthOf('#rail'),
+              panel: widthOf('#panel'),
+              centre: widthOf('.workspace'),
+              window: window.innerWidth,
+            };
           // A synthetic drag: press the grip, move 60px right, release.
           const before = widthOf('#rail');
           const x = Math.round(grip.getBoundingClientRect().left) + 4;
@@ -2149,9 +2242,8 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           // Even by default, and measured with both side columns tucked away — the case the
           // split exists for: the chat floor leaves no room to resize while they are open.
           const toggleRail = document.getElementById('toggle-rail');
-          const togglePanel = document.getElementById('toggle-panel');
           toggleRail.click();
-          togglePanel.click();
+          await panelAway();
           await settle();
           out.tucked = {
             rail: app.classList.contains('rail-hidden'),
@@ -2189,7 +2281,7 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
 
           // Both columns back, so the panel checks below find the layout they expect.
           toggleRail.click();
-          togglePanel.click();
+          await panelBack();
           await settle();
 
           // Off again: one view at a time, exactly as before the split existed.
@@ -2214,16 +2306,16 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           );
           out.closedOnOutsideClick = await waitFor(() => app.classList.contains('panel-hidden'), 20000);
 
-          // The user's way back: away, the pin is inside the sheet, so the topbar toggle and
-          // the edge handle are all that is left. Both have to bring the sheet round again.
+          // The user's way back: away, the pin is inside the sheet, so the edge handle is
+          // all that is left. It has to bring the sheet round again on its own.
           out.floatHidden = {
             floating: app.classList.contains('panel-float'),
             hidden: app.classList.contains('panel-hidden'),
             handleShown: !document.getElementById('reveal-panel')?.hidden,
           };
-          document.getElementById('toggle-panel').click();
+          document.getElementById('reveal-panel').click();
           await settle();
-          out.toggleRestores = await waitFor(() => widthOf('#panel') >= 200, 20000);
+          out.handleOnlyRestores = await waitFor(() => widthOf('#panel') >= 200, 20000);
           const sheet = box('#panel');
           const sheetStyle = getComputedStyle(document.getElementById('panel'));
           out.sheet = {
@@ -2261,10 +2353,10 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           );
           await waitFor(() => app.classList.contains('panel-hidden'), 20000);
 
-          // Pinned again, the panel is a column and the topbar toggle still reaches it.
+          // Pinned again, the panel is a column and the edge handle still reaches it.
           pin.click();
           out.pinnedBack = !app.classList.contains('panel-float');
-          document.getElementById('toggle-panel').click();
+          document.getElementById('reveal-panel').click();
           out.panelBack = await waitFor(() => widthOf('#panel') >= 200, 20000);
           // Leave the window on the chat, where the probes that follow expect it.
           tabNamed('Chat')?.click();
@@ -2689,8 +2781,8 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         const app = document.getElementById('app');
         const pin = document.getElementById('panel-pin');
-        const toggle = document.getElementById('toggle-panel');
-        if (!app || !pin || !toggle) return { missing: true };
+        const reveal = document.getElementById('reveal-panel');
+        if (!app || !pin || !reveal) return { missing: true };
         const round = (r) => (r ? {
           x: Math.round(r.left), y: Math.round(r.top),
           width: Math.round(r.width), height: Math.round(r.height),
@@ -2698,7 +2790,7 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
         // Unpinned, the panel leaves the grid and slides over the workspace.
         if (!app.classList.contains('panel-float')) pin.click();
         await wait(90);
-        if (app.classList.contains('panel-hidden')) toggle.click();
+        if (app.classList.contains('panel-hidden')) reveal.click();
         await wait(460);
         return {
           floating: app.classList.contains('panel-float'),
@@ -2975,15 +3067,18 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         const app = document.getElementById('app');
         const pin = document.getElementById('panel-pin');
-        const toggle = document.getElementById('toggle-panel');
+        const reveal = document.getElementById('reveal-panel');
         const round = (r) => (r ? {
           x: Math.round(r.left), y: Math.round(r.top),
           width: Math.round(r.width), height: Math.round(r.height),
         } : null);
-        if (!app || !pin || !toggle) return { missing: true };
+        if (!app || !pin || !reveal) return { missing: true };
         if (!app.classList.contains('panel-float')) pin.click();
         await wait(120);
-        if (!app.classList.contains('panel-hidden')) toggle.click();
+        if (!app.classList.contains('panel-hidden')) {
+          document.querySelector('.workspace')
+            ?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        }
         await wait(700);
         return {
           floating: app.classList.contains('panel-float'),
@@ -3091,10 +3186,10 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         const app = document.getElementById('app');
         const pin = document.getElementById('panel-pin');
-        const toggle = document.getElementById('toggle-panel');
+        const reveal = document.getElementById('reveal-panel');
         if (pin && app?.classList.contains('panel-float')) pin.click();
         await wait(150);
-        if (toggle && app?.classList.contains('panel-hidden')) toggle.click();
+        if (reveal && app?.classList.contains('panel-hidden')) reveal.click();
         await wait(200);
         return true;
       })()`);
