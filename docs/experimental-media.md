@@ -58,6 +58,12 @@ is on (`mediaSettingsRows` in `src/renderer/panels.ts`), and marks a row `live` 
 the service would really register it: switched on, and its preset still in `models`. A
 capability whose preset was deleted stays switched on in the card but registers no tool.
 
+The same row is where the reserved `local` choice comes from, and it is offered once: `asr`
+and `tts` name the built-in local provider (`localPresetChoices`), which never appears in
+`models`, so the dropdown appends its `<id> (missing)` option only for an id that is
+neither configured nor local. A working local provider therefore reads *Local (this machine
+— no endpoint, no key)* and not a missing entry.
+
 ## Configuration reference
 
 | Key | Default | Meaning |

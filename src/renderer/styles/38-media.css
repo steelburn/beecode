@@ -62,10 +62,13 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The list is its own container so the rows can answer to the width they were given: the
+   panel can be dragged narrow (see the narrow-panel block at the end of this section). */
 .media-lib-list {
   display: flex;
   flex-direction: column;
   gap: var(--space-8);
+  container: media-lib / inline-size;
 }
 
 .media-lib-row {
@@ -88,7 +91,7 @@
   background: var(--bg-sunken);
 }
 
-.media-lib-player { width: 240px; }
+.media-lib-player { width: 240px; max-width: 100%; }
 
 .media-lib-info {
   display: flex;
@@ -133,6 +136,34 @@
 }
 
 .media-lib-roots { overflow-wrap: anywhere; }
+
+/* ---------------------------------------------------- Media tab: narrow panel */
+
+/* The player (240px), a one-line meta (~190px), the two buttons (~130px) and the gaps and
+   padding add up to ~600px. Below that the three columns cannot coexist: the meta column was
+   squeezed to a character per line and the Remove button hung off the row, giving the whole
+   tab a horizontal scrollbar. Stack instead — player, then the name and meta, then the
+   actions on their own line. */
+@container media-lib (max-width: 600px) {
+  .media-lib-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-6);
+    align-items: stretch;
+  }
+
+  .media-lib-player {
+    width: 100%;
+  }
+
+  .media-lib-thumb {
+    width: 100%;
+    height: 120px;
+  }
+
+  .media-lib-actions {
+    justify-content: flex-end;
+  }
+}
 
 /* ------------------------------------------------------- settings toolchain
 

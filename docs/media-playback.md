@@ -30,7 +30,10 @@ Three surfaces, one player look (`src/renderer/styles/38-media.css`):
 3. **The Media tab.** One list of everything the app produced or collected
    (`src/renderer/mediaLibrary.ts`, RPC `media.library`): `<home>/media`, the configured
    `media.outputDir`, and a bounded walk of the open workspace(s). Each row shows a thumbnail
-   or a player, the size and the timestamp, plus **Reveal** and **Remove**.
+   or a player, the size and the timestamp, plus **Reveal** and **Remove**. The row answers
+   to the width of its list (a container query, `src/renderer/styles/38-media.css`): past
+   ~600px the three columns sit side by side, below it they stack — player, name and meta, buttons —
+   so a narrow panel never squeezes the meta to a character per line.
 
 Nothing autoplays — a transcript with a dozen clips stays quiet — and every player is
 paused until the user clicks it.
@@ -96,6 +99,11 @@ reports `bundled` / `installed` / `system` with the resolved path. It never touc
 network, so Settings can always say what this machine has. `BEECODE_MEDIA_HOME` overrides
 the bundled root (used by the tests and by a checkout).
 
+A candidate counts only when it is a **file**: `binaryIn` stats it, because a directory
+that happens to be named `piper` is not an executable and accepting one turns every
+utterance into a failed spawn. It also tries one folder down, so an install an older build
+left nested — `…/toolchain/piper/piper/piper.exe` — resolves without a re-download.
+
 ### Installing on first run
 
 `installComponent(id, onProgress)`:
@@ -110,6 +118,13 @@ the bundled root (used by the tests and by a checkout).
 3. Unpacks into a staging folder and rejects any entry that would escape the component
    folder — `../evil` fails the whole install, and the previous folder is only replaced once
    the archive has validated, so a bad download cannot leave a half-installed binary behind.
+4. Strips a wrapper folder when the archive carries one. `piper_windows_amd64.zip` holds
+   everything inside a `piper/` directory of its own, so writing the entry names literally
+   put the executable at `toolchain/piper/piper/piper.exe` — a level below where the lookup
+   looks, with a directory sitting where the binary should be. `archiveWrapper` removes the
+   single common top-level folder before the entries are written, and the escape check runs
+   on the stripped names. An archive with files at its top level, or with more than one
+   top-level folder, is unpacked as it is.
 
 Settings → General → *Media toolchain* (`src/renderer/mediaToolchainPanel.ts`) is the only
 place that starts an install: one row per component with its licence, its delivery, its

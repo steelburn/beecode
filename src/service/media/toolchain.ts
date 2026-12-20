@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import {
@@ -60,11 +60,37 @@ export function componentDir(component: ToolchainComponent): string {
   return join(installedRoot(), component.folder);
 }
 
+/** A real file, not a folder that happens to share the executable's name. */
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /** The executable inside a directory, if this machine has one there. */
 function binaryIn(dir: string, component: ToolchainComponent): string | undefined {
   for (const name of component.binaries) {
     const candidate = join(dir, name);
-    if (existsSync(candidate)) return candidate;
+    if (isFile(candidate)) return candidate;
+  }
+  // An archive that wraps its files in a folder of its own (piper's release is
+  // `piper/piper.exe`) leaves the binary one level down. Looking there means an install
+  // made that way still speaks instead of having to be downloaded again.
+  let children: string[] = [];
+  try {
+    children = readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+  } catch {
+    return undefined;
+  }
+  for (const child of children) {
+    for (const name of component.binaries) {
+      const candidate = join(dir, child, name);
+      if (isFile(candidate)) return candidate;
+    }
   }
   return undefined;
 }
@@ -335,6 +361,26 @@ async function readBody(
 }
 
 /**
+ * The folder an archive wraps every file in, if it wraps them in exactly one — piper's
+ * release ships as `piper/piper.exe`, and unpacking that literally leaves the binary a
+ * level below where the toolchain looks for it. Returns '' when there is nothing to strip
+ * (files at the top level, or more than one top-level folder).
+ */
+function archiveWrapper(entries: ReadonlyArray<{ name: string }>): string {
+  let wrapper = '';
+  for (const entry of entries) {
+    const name = entry.name.replace(/\\/g, '/');
+    if (name.endsWith('/')) continue;
+    const cut = name.indexOf('/');
+    if (cut <= 0) return '';
+    const head = name.slice(0, cut + 1);
+    if (!wrapper) wrapper = head;
+    else if (wrapper !== head) return '';
+  }
+  return wrapper;
+}
+
+/**
  * Write the archive into the component folder. The existing folder is replaced only after
  * the archive has been read, so a failed install never leaves half a toolchain behind.
  */
@@ -343,10 +389,12 @@ function writeEntries(
   entries: ReadonlyArray<{ name: string; data: Buffer }>,
 ): { count: number; executable?: string } {
   const root = resolve(componentDir(component));
+  const wrapper = archiveWrapper(entries);
   const files: Array<{ target: string; data: Buffer }> = [];
   for (const entry of entries) {
     if (entry.name.endsWith('/')) continue;
-    const target = resolve(root, entry.name.replace(/\\/g, '/'));
+    const name = entry.name.replace(/\\/g, '/');
+    const target = resolve(root, wrapper ? name.slice(wrapper.length) : name);
     const rel = relative(root, target);
     if (!rel || rel.startsWith('..') || rel.includes(`..${sep}`)) {
       throw new Error(`archive entry escapes the toolchain folder: ${entry.name}`);

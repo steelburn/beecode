@@ -20,6 +20,17 @@
 
 .settings-row .settings-input { flex: 1; }
 
+/* A capability's model field: the advertised-model dropdown beside the override input, then
+   the probe note and its Refresh button on a row of their own. The note carries the card's
+   .sub bottom margin, which lifted the button into the row above — reset it, and space the
+   two rows so the button can never collide with the field above or get squeezed by a long
+   note: the note takes the row's remaining width and the button keeps its own. */
+.settings-model-field { display: flex; flex-direction: column; gap: var(--space-6); }
+.settings-model-field .sub { margin: 0; }
+.settings-model-field .settings-row { flex-wrap: wrap; }
+.settings-model-field .settings-row > .sub { flex: 1 1 14ch; }
+.settings-model-field .settings-row > .btn { flex: 0 0 auto; }
+
 .settings-default { display: flex; align-items: center; gap: var(--space-5); font-size: var(--font-size-12); color: var(--text-faint); white-space: nowrap; }
 
 .settings-radio-input { accent-color: var(--accent); }

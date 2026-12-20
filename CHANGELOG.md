@@ -8,6 +8,8 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-20
+
 ### Added
 
 - **Speech to text and text to speech can now run on this machine — whisper.cpp and piper,
@@ -153,6 +155,20 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   in docs/images were regenerated from it.
 
 ### Fixed
+
+- **A working local provider is no longer listed as `local (missing)`.** The preset dropdown
+  appended a dangling-id option whenever the configured id was absent from `models`, and
+  `local` never appears there — it is the built-in provider behind whisper.cpp and piper — so
+  the list carried a second `local` entry labelled `(missing)`, and that later copy was the
+  one the select displayed. The fallback option is skipped when the local choice already
+  covers the id, so both dropdowns read `Local (this machine — no endpoint, no key)` while the
+  capability is live.
+- **Piper installs speak as soon as they finish.** The release archive arrives wrapped in
+  a folder of its own (`piper/piper.exe`), so unpacking it literally hid the binary one
+  level below where the toolchain looks for it and Settings reported the component as
+  installed while local TTS failed. `writeEntries` now strips a single wrapper folder, and
+  a binary that an earlier install left in that wrapper is still found — no re-download,
+  and a folder sharing the binary's name is no longer mistaken for it.
 
 - **The media-playback help text describes what the app actually does.** It claimed speaking
   and transcribing already ran on this machine through three executables, while the code

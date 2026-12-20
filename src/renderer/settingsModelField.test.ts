@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+/**
+ * The Media (experimental) card's model field (`mediaModelField` in panels.ts) is two rows: the
+ * advertised-model dropdown beside the override input, then the probe note with its Refresh
+ * button. The function is DOM-bound, so what is pinned here is the stylesheet contract that
+ * keeps that button off the field above it: the wrapper owns the spacing between the rows, the
+ * note drops the card's `.sub` bottom margin that used to lift the button up into the input
+ * row, and the row wraps instead of squeezing the button when the note is long.
+ */
+const CSS = readFileSync('src/renderer/styles/14-settings.css', 'utf8').replace(/\r\n/g, '\n');
+const PANELS = readFileSync('src/renderer/panels.ts', 'utf8').replace(/\r\n/g, '\n');
+
+test('the model field wrapper spaces its two rows', () => {
+  assert.match(
+    CSS,
+    /\.settings-model-field\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*gap:\s*var\(--space-\d+\)/,
+  );
+});
+
+test('the probe note no longer carries the card .sub margin into the row', () => {
+  assert.match(CSS, /\.settings-model-field\s+\.sub\s*\{[^}]*margin:\s*0;/);
+});
+
+test('the note and its Refresh button share the row without squeezing it', () => {
+  assert.match(CSS, /\.settings-model-field\s+\.settings-row\s*\{[^}]*flex-wrap:\s*wrap/);
+  assert.match(CSS, /\.settings-model-field\s+\.settings-row\s*>\s*\.btn\s*\{[^}]*flex:\s*0\s+0\s+auto/);
+});
+
+test('mediaModelField wraps both rows in the model-field class', () => {
+  assert.match(
+    PANELS,
+    /return h\(\s*'div',\s*\{ class: 'settings-model-field' \},\s*h\('div', \{ class: 'settings-row' \}, select, input\),/,
+  );
+});

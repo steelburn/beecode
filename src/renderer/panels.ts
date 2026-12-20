@@ -327,11 +327,11 @@ export function mediaSettingsRows(
     const capability = config.media[row.id];
     const presetId = capability?.presetId ?? '';
     const enabled = capability?.enabled === true;
+    const localChoices = localPresetChoices(row.id);
     const live =
       enabled &&
       !!presetId &&
-      (known.has(presetId) ||
-        localPresetChoices(row.id).some((option) => option.value === presetId));
+      (known.has(presetId) || localChoices.some((option) => option.value === presetId));
     const defaultModel = known.has(presetId)
       ? config.models.find((model) => model.id === presetId)?.model ?? ''
       : '';
@@ -344,11 +344,13 @@ export function mediaSettingsRows(
     const modelChoice = !model ? '' : models.includes(model) ? model : 'custom';
     const modelCustom = modelChoice === 'custom' ? model : '';
     // A dangling id still has to be an option: without it the dropdown falls back to
-    // "— none —" and the row would contradict the warning printed under it.
+    // "— none —" and the row would contradict the warning printed under it. The local
+    // provider is not in `models` but it is not missing either — `localChoices` already
+    // offers it under its real label, and a second entry would be the one shown.
     const presetOptions =
-      presetId && !known.has(presetId)
-        ? [...knownPresets, ...localPresetChoices(row.id), { value: presetId, label: `${presetId} (missing)` }]
-        : [...knownPresets, ...localPresetChoices(row.id)];
+      presetId && !known.has(presetId) && !localChoices.some((option) => option.value === presetId)
+        ? [...knownPresets, ...localChoices, { value: presetId, label: `${presetId} (missing)` }]
+        : [...knownPresets, ...localChoices];
     return {
       id: row.id,
       label: row.label,
@@ -505,7 +507,7 @@ function mediaModelField(
 
   return h(
     'div',
-    null,
+    { class: 'settings-model-field' },
     h('div', { class: 'settings-row' }, select, input),
     h(
       'div',

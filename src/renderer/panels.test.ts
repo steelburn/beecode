@@ -156,6 +156,15 @@ test('the Media (experimental) card draws its rows from the config', () => {
   };
   const localRows = mediaSettingsRows(localConfig);
   assert.equal(localRows[0].live, true, 'the local provider needs no preset in models to be live');
+  assert.deepEqual(
+    localRows[0].presetOptions.filter((option) => option.value === 'local'),
+    [{ value: 'local', label: 'Local (this machine — no endpoint, no key)' }],
+    'the local provider is offered once — a second "(missing)" entry would be the one the dropdown shows',
+  );
+  assert.ok(
+    localRows[0].presetOptions.every((option) => !/missing/.test(option.label)),
+    'a working local provider is not labelled missing',
+  );
 
   const noPreset = mediaSettingsRows({
     ...config,

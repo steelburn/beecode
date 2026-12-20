@@ -141,6 +141,47 @@ test('installing a component writes its files and reports the executable', async
   });
 });
 
+test('an archive wrapped in a folder of its own is unwrapped into the component folder', async () => {
+  await withHomes(async () => {
+    const piper = toolchainComponent('piper');
+    assert.ok(piper);
+    // piper's upstream release ships as `piper/piper.exe` with `piper/espeak-ng-data/…`
+    // beside it, so the wrapper folder must not survive the extraction.
+    const archive = zipArchive([
+      { name: 'piper/piper', data: Buffer.from('#!/bin/sh\n') },
+      { name: 'piper/espeak-ng-data/af_dict', data: Buffer.from('dict') },
+    ]);
+
+    const stub = stubFetch(archive.buffer);
+    try {
+      fakeWeights('piper');
+      const result = await installComponent('piper');
+      assert.equal(result.ok, true, result.error);
+      assert.equal(existsSync(join(componentDir(piper), 'piper')), true);
+      assert.equal(existsSync(join(componentDir(piper), 'piper', 'piper')), false);
+      assert.equal(existsSync(join(componentDir(piper), 'espeak-ng-data', 'af_dict')), true);
+      assert.equal(toolchainState(piper).executable, join(componentDir(piper), 'piper'));
+    } finally {
+      stub.restore();
+    }
+  });
+});
+
+test('a binary one folder down, where an older install left it, is still found', async () => {
+  await withHomes(async () => {
+    const piper = toolchainComponent('piper');
+    assert.ok(piper);
+    const nested = join(componentDir(piper), 'piper');
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(join(nested, 'piper'), '#!/bin/sh\n');
+    fakeWeights('piper');
+
+    const state = toolchainState(piper);
+    assert.equal(state.ready, true);
+    assert.equal(state.executable, join(nested, 'piper'));
+  });
+});
+
 test('an archive that escapes its folder fails and writes nothing outside it', async () => {
   await withHomes(async (home) => {
     const piper = toolchainComponent('piper');

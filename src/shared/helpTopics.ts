@@ -472,6 +472,10 @@ on: whisper's \`ggml-base.en.bin\` (about 148 MB) and piper's \`en_US-lessac-med
 plus its \`.onnx.json\`. A weight must match a pinned SHA-256 before it is kept; **Remove**
 deletes the weights with the executable. Playback needs none of them.
 
+Install lands the executable at \`~/.beecode/toolchain/<component>/<binary>\` — piper at
+\`…/piper/piper.exe\` — and unwraps an archive that wraps its files in a folder of its own, so
+the binary never sits a level below the path beeCode looks at.
+
 To use it, open **Settings → Models → Media (experimental)** and choose *Local (this machine —
 no endpoint, no key)* for speech to text and/or text to speech. Nothing is uploaded in that
 mode — the clip goes to whisper.cpp and every spoken sentence to piper as a local process —
