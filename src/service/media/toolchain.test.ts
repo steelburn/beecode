@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -34,6 +34,21 @@ async function withHomes(run: (home: string, media: string) => Promise<void>): P
     resetExecutableCache();
     rmSync(home, { recursive: true, force: true });
     rmSync(media, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Put weight files of the promised size on disk, so a test never downloads 200 MB.
+ * `truncateSync` makes them sparse: the size is right and no bytes are written.
+ */
+function fakeWeights(id: string): void {
+  const component = toolchainComponent(id);
+  const dir = join(process.env.BEECODE_HOME ?? '', 'toolchain', 'models');
+  mkdirSync(dir, { recursive: true });
+  for (const model of component?.models ?? []) {
+    const file = join(dir, model.file);
+    writeFileSync(file, '');
+    truncateSync(file, model.bytes);
   }
 }
 
@@ -77,6 +92,7 @@ test('a bundled binary is found in the media resources folder and reported as su
     const dir = join(media, whisper.folder);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, whisper.binaries[0] as string), 'MZ');
+    fakeWeights('whisper');
 
     const state = toolchainState(whisper);
     assert.equal(state.ready, true);
@@ -109,6 +125,7 @@ test('installing a component writes its files and reports the executable', async
     const stub = stubFetch(archive.buffer);
     const progress: string[] = [];
     try {
+      fakeWeights('piper');
       const result = await installComponent('piper', (event) => progress.push(event.stage));
       assert.equal(result.ok, true, result.error);
       assert.equal(result.files, 1);

@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { defaultConfig } from '../../shared/defaults';
 import type { MediaCapabilityConfig, MediaConfig, ModelPreset } from '../../shared/protocol';
+import { LOCAL_MEDIA_PRESET } from '../../shared/mediaToolchain';
 import { MediaClient, MediaError, nextSpeechFormat } from './client';
+import type { LocalMedia } from './local';
 
 const KEY_ENV = 'BEECODE_MEDIA_TEST_KEY';
 
@@ -380,4 +382,105 @@ test('nextSpeechFormat reads the provider refusal, and ignores everything else',
   );
   assert.equal(nextSpeechFormat(new Error('401 Unauthorized'), 'mp3'), undefined);
   assert.equal(nextSpeechFormat('boom', 'mp3'), undefined, 'a bare string is not a format refusal');
+});
+
+/** A stand-in for the local provider: no whisper, no piper, no spawn. */
+function localStub(ready: { asr?: boolean; tts?: boolean } = { asr: true, tts: true }) {
+  const calls: string[] = [];
+  const stub = {
+    available: (capability: 'asr' | 'tts') => Boolean(ready[capability]),
+    transcribe: async (input: { filename: string; language?: string }) => {
+      calls.push(`transcribe ${input.filename} ${input.language ?? '-'}`);
+      return { text: 'spoken words', model: 'ggml-base.en' };
+    },
+    speak: async (input: { text: string; voice?: string }) => {
+      calls.push(`speak ${input.text} ${input.voice ?? '-'}`);
+      return {
+        data: new Uint8Array([7, 7]),
+        extension: 'wav',
+        mime: 'audio/wav',
+        model: 'en_US-lessac-medium',
+        voice: 'en_US-lessac-medium',
+      };
+    },
+  };
+  return { calls, local: stub as unknown as LocalMedia };
+}
+
+/** Any call at all is a bug: the local provider must not touch the network. */
+const noNetwork = (() => {
+  throw new Error('local speech must not open a connection');
+}) as unknown as typeof fetch;
+
+test('local: speech capabilities need no preset, no endpoint and no key', async () => {
+  const { calls, local } = localStub();
+  const client = new MediaClient({
+    config: mediaConfig({
+      asr: capability({ presetId: LOCAL_MEDIA_PRESET }),
+      tts: capability({ presetId: LOCAL_MEDIA_PRESET }),
+      image: capability({ enabled: false }),
+      video: capability({ enabled: false }),
+    }),
+    presets: [],
+    fetch: noNetwork,
+    local,
+  });
+  assert.equal(client.enabled('asr'), true, 'local whisper counts as usable with no preset configured');
+  assert.equal(client.enabled('tts'), true);
+  assert.deepEqual(client.enabledCapabilities().sort(), ['asr', 'tts'], 'nothing is offered for image or video');
+
+  const heard = await client.transcribe({
+    data: new Uint8Array([1, 2, 3]),
+    filename: 'clip.wav',
+    mime: 'audio/wav',
+    language: 'en',
+  });
+  assert.deepEqual(heard, { text: 'spoken words', model: 'ggml-base.en' });
+
+  const spoken = await client.speak({ text: 'hello there', format: 'wav' });
+  assert.equal(spoken.extension, 'wav');
+  assert.equal(spoken.voice, 'en_US-lessac-medium');
+  assert.deepEqual(calls, ['transcribe clip.wav en', 'speak hello there -'], 'both halves ran on this machine');
+});
+
+test('local: image and video stay unavailable and say why when called anyway', async () => {
+  const { local } = localStub();
+  const client = new MediaClient({
+    config: mediaConfig({
+      image: capability({ presetId: LOCAL_MEDIA_PRESET, model: 'gpt-image-1' }),
+      video: capability({ presetId: LOCAL_MEDIA_PRESET, model: 'sora-2' }),
+    }),
+    presets: [preset()],
+    fetch: noNetwork,
+    local,
+  });
+  assert.equal(client.enabled('image'), false, 'whisper and piper draw no pictures');
+  assert.equal(client.enabled('video'), false);
+  await assert.rejects(() => client.image({ prompt: 'a cat' }), /serves speech only/);
+  await assert.rejects(() => client.video({ prompt: 'a cat' }), /serves speech only/);
+});
+
+test('local: a capability whose halves are not on disk is not offered, and an unwired provider says so', async () => {
+  const { local } = localStub({ asr: false, tts: false });
+  const missing = new MediaClient({
+    config: mediaConfig({
+      asr: capability({ presetId: LOCAL_MEDIA_PRESET }),
+      tts: capability({ presetId: LOCAL_MEDIA_PRESET }),
+    }),
+    presets: [],
+    fetch: noNetwork,
+    local,
+  });
+  assert.equal(missing.enabled('asr'), false, 'no weights yet means the capability is not advertised');
+  assert.deepEqual(missing.enabledCapabilities(), []);
+
+  const unwired = new MediaClient({
+    config: mediaConfig({ asr: capability({ presetId: LOCAL_MEDIA_PRESET }) }),
+    presets: [],
+    fetch: noNetwork,
+  });
+  await assert.rejects(
+    () => unwired.transcribe({ data: new Uint8Array([1]), filename: 'a.wav', mime: 'audio/wav' }),
+    /local provider is not available in this build/,
+  );
 });

@@ -4,8 +4,10 @@
 > this machine — is described in [media-playback.md](media-playback.md).
 
 beeCode can transcribe audio, speak text, and generate images and video — four capabilities
-that each call a paid, external endpoint. They are **experimental**, so they ship off, and
-they stay invisible until two switches agree.
+that each name a provider endpoint and are billed by it. They are **experimental**, so they
+ship off, and they stay invisible until two switches agree. Speech is the exception: pointed
+at `local` it runs whisper.cpp and piper on this machine, with no endpoint, no key and no
+bill ([media-playback.md](media-playback.md)).
 
 | Capability | `media.*` key | Tool | Provider endpoint |
 | --- | --- | --- | --- |
@@ -29,6 +31,10 @@ Three things must be true before a tool exists:
 3. **`media.<capability>.presetId`** — an id that is present in `models`. The **preset**
    supplies both the endpoint and the credential, so no media key is stored anywhere new; a
    capability whose preset was deleted registers nothing until it is pointed at a live one.
+   The one other id allowed is the reserved `local`, and only for `asr` and `tts`: it names
+   this machine's own whisper.cpp / piper, so it needs nothing in `models`, and it registers
+   only once the toolchain has the binary *and* its weights on disk. An `image` or `video`
+   capability set to `local` is refused — those two always need an endpoint.
 
 `media.<capability>.model` is the model id sent to the provider (empty falls back to the
 preset's chat model, which is rarely right for media — say `whisper-1`, `tts-1`,

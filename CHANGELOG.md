@@ -10,6 +10,17 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **Speech to text and text to speech can now run on this machine — whisper.cpp and piper,
+  no endpoint and no API key.** Voice mode and `media_transcribe` / `media_speak` reached
+  speech only through an OpenAI-compatible endpoint, so the binaries the toolchain installs
+  sat unused. A capability may now name the reserved preset `local`, which the service routes
+  to a runner that spawns `whisper-cli` and `piper` from the toolchain, converting the clip
+  to 16 kHz mono WAV with the toolchain's ffmpeg when it is present. Settings → Media offers
+  it as "Local (this machine — no endpoint, no key)"; it is advertised only once the binary
+  *and* its weights are on disk, it serves speech only (image and video are refused with a
+  reason), and when something is missing it names the component to install instead of failing
+  with a spawn error.
+
 - **View, play and manage generated media inside the app.** A fenced `audio` or `video`
   block in a message now becomes a player, opening an audio or video file in the Files tab
   mounts the same player in the document pane, and a new **Media** tab lists every clip in
@@ -112,6 +123,22 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Changed
 
+- **Installing a media component now fetches its model weights, so a fresh Install ends with a
+  working engine.** The manifest pinned an executable and nothing to run it on: whisper.cpp
+  needs a `ggml-*.bin` and piper an `.onnx` voice plus its `.onnx.json`. Each component now
+  lists those weights with their size and SHA-256, and Install streams them under
+  `~/.beecode/toolchain/…`, capping each download at the manifest size and verifying the
+  pinned digest before the file is written — a mismatch is discarded, not kept. Remove deletes
+  the weights with the binary, the state reports `models: { total, present, bytes }`, and a
+  component whose binary is already on disk fetches only the weights missing beside it.
+
+- **The voice gate, the media tool cards and the settings card know the local provider.** A
+  speech capability switched on but pointed at `local` while the toolchain is absent now names
+  the component to install instead of "pick a speech-to-text preset"; the approval card for
+  `media_transcribe` / `media_speak` says "runs on this machine, nothing is billed" rather than
+  naming a billed endpoint; and the Media settings card offers the local row and shows how many
+  weight files are already on disk.
+
 - **The topbar has one column switch instead of two, and it is a hamburger that turns
   into an X.** The side panel's chevron is gone from the icon strip — the panel already
   opens from its own tab strip, the pin and the edge handle — and the rail toggle moved
@@ -126,6 +153,13 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   in docs/images were regenerated from it.
 
 ### Fixed
+
+- **The media-playback help text describes what the app actually does.** It claimed speaking
+  and transcribing already ran on this machine through three executables, while the code
+  reached speech only through an endpoint and shipped no weights. The `media-playback` topic
+  and `docs/media-playback.md` now describe the `local` preset, the weights Install fetches
+  with their sizes and the checksum rule, and that installed binaries alone never make a
+  capability live.
 
 - **The Files tab can walk back up out of a session folder, play its media, and hand it to
   Explorer.** A session created in a folder outside the workspace made that folder a

@@ -407,7 +407,8 @@ workspace. Adding a source is an explicit step, not a side effect of reading a f
 Three round buttons sit at the right end of the composer. They stay hidden until both
 halves are configured — **Settings → Models → Media (experimental)**: tick *Enable
 experimental media*, then switch on **Speech to text** and **Text to speech**, each with
-a preset that names a model — and until Windows lets desktop apps use the microphone.
+either a preset that names a model or *Local (this machine)* — and until Windows lets desktop
+apps use the microphone.
 
 | Button | What it does |
 | --- | --- |
@@ -428,7 +429,8 @@ In conversation mode the microphone is closed while a turn runs and while a repl
 being spoken, so it never hears its own answer: talking over a reply does not interrupt it,
 and those words are not heard at all. Nothing is streamed — the clip is uploaded when you
 stop, and every spoken sentence is its own provider call, which is what makes both halves
-billable.
+billable — unless the capability is set to *Local (this machine)*, which spends nothing but
+time.
 
 *Related: Settings, models and endpoints · The built-in tools.*
 `,
@@ -452,9 +454,10 @@ Media beeCode produces or collects is meant to be usable without leaving the app
 Nothing plays on its own — every player waits for a click — and a player seeks, because the
 app answers byte-range requests for its own files.
 
-**The toolchain.** Speaking, transcribing and converting run on this machine, not on a paid
-endpoint, through three executables. **Settings → General → Media toolchain** shows each
-one, its licence and whether it is installed:
+**The local toolchain.** whisper.cpp hears and piper speaks using nothing but files on
+this machine — no endpoint, no API key, no bill. **Settings → General → Media toolchain**
+shows each executable, its licence, whether it is installed and how many of its model weights
+are on disk:
 
 | Component | For | How it arrives |
 | --- | --- | --- |
@@ -463,8 +466,18 @@ one, its licence and whether it is installed:
 | ffmpeg | format conversion | downloaded on first use — H.264/AAC sit under the MPEG-LA patent pools |
 
 The last two are not shipped inside the installer on purpose: their licences do not allow
-redistributing them with the app. Install fetches them into your own user folder
-(\`~/.beecode/toolchain\`) and only when you ask. Playback needs none of them.
+redistributing them with the app. **Install** fetches an executable into your own user folder
+(\`~/.beecode/toolchain\`) — only when you ask — and with it the model weights it runs
+on: whisper's \`ggml-base.en.bin\` (about 148 MB) and piper's \`en_US-lessac-medium.onnx\`
+plus its \`.onnx.json\`. A weight must match a pinned SHA-256 before it is kept; **Remove**
+deletes the weights with the executable. Playback needs none of them.
+
+To use it, open **Settings → Models → Media (experimental)** and choose *Local (this machine —
+no endpoint, no key)* for speech to text and/or text to speech. Nothing is uploaded in that
+mode — the clip goes to whisper.cpp and every spoken sentence to piper as a local process —
+and the capability is only switched on once the binary and its weights are both on disk; a
+call that arrives earlier names what to install. Image and video generation still need a
+preset from **Models**.
 
 *Related: Talking instead of typing · Experimental media: speech, images and video.*
 `,

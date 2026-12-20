@@ -53,6 +53,7 @@ import { renderWalletCard } from './walletPanel';
 import { workspaceGuideList } from './workspaceGuide';
 import { providerSignInRow } from './providerSignIn';
 import { modelPicker, type ModelProbe } from './modelField';
+import { LOCAL_MEDIA_PRESET } from '../shared/mediaToolchain';
 import { mediaToolchainCard, type MediaToolchainCallbacks } from './mediaToolchainPanel';
 
 export interface PanelCallbacks extends MediaToolchainCallbacks {
@@ -302,6 +303,16 @@ export interface MediaSettingsRow {
  * registered, so there is nothing to configure. `live` mirrors the service's own gate
  * (feature on, capability on, preset still in `models`) so an inert row can say so.
  */
+/**
+ * The local provider as a preset choice, offered to the two capabilities it serves:
+ * whisper.cpp and piper run on this machine, so `local` needs no entry in `models`
+ * (docs/media-playback.md).
+ */
+function localPresetChoices(capability: string): Array<{ value: string; label: string }> {
+  if (capability !== 'asr' && capability !== 'tts') return [];
+  return [{ value: LOCAL_MEDIA_PRESET, label: 'Local (this machine — no endpoint, no key)' }];
+}
+
 export function mediaSettingsRows(
   config: BeeCodeConfig,
   reported: Readonly<Record<string, ReadonlyArray<string>>> = {},
@@ -316,7 +327,11 @@ export function mediaSettingsRows(
     const capability = config.media[row.id];
     const presetId = capability?.presetId ?? '';
     const enabled = capability?.enabled === true;
-    const live = enabled && !!presetId && known.has(presetId);
+    const live =
+      enabled &&
+      !!presetId &&
+      (known.has(presetId) ||
+        localPresetChoices(row.id).some((option) => option.value === presetId));
     const defaultModel = known.has(presetId)
       ? config.models.find((model) => model.id === presetId)?.model ?? ''
       : '';
@@ -332,8 +347,8 @@ export function mediaSettingsRows(
     // "— none —" and the row would contradict the warning printed under it.
     const presetOptions =
       presetId && !known.has(presetId)
-        ? [...knownPresets, { value: presetId, label: `${presetId} (missing)` }]
-        : knownPresets;
+        ? [...knownPresets, ...localPresetChoices(row.id), { value: presetId, label: `${presetId} (missing)` }]
+        : [...knownPresets, ...localPresetChoices(row.id)];
     return {
       id: row.id,
       label: row.label,
@@ -3527,7 +3542,9 @@ export function renderSettings(
             'Speech to text, text to speech, image and video generation for the agent. A ' +
             'capability runs only while this feature is on, the capability is ticked and its ' +
             'preset still exists — while it is off the tools are not registered at all, so the ' +
-            'model never sees them. Every call is billed by the preset’s provider. Speech to ' +
+            'model never sees them. Every call is billed by the preset’s provider — unless the ' +
+            'capability names “Local”, which runs whisper.cpp and piper on this machine, with ' +
+            'no endpoint and no key, once the media toolchain is installed. Speech to ' +
             'text and text to speech also power voice mode in the composer (docs/voice-mode.md): ' +
             'a microphone button appears there once speech to text is on, and a speaker toggle ' +
             'reads replies back once text to speech is on.',

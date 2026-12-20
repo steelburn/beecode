@@ -13,9 +13,11 @@
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
+import { isLocalMediaPreset } from '../../shared/mediaToolchain';
 import type { MediaCapability, MediaConfig, ModelPreset } from '../../shared/protocol';
 import { paths, type ToolContext, type ToolDefinition } from '../../shared/tools';
 import { MediaClient, MediaError } from '../media/client';
+import type { LocalMedia } from '../media/local';
 import type { PolicyEngine } from '../policy';
 import { errorResult, jsonResult, str } from './registry';
 
@@ -24,6 +26,8 @@ export interface MediaToolDeps {
   presets: readonly ModelPreset[];
   /** The engine asked before a caller-chosen path is written. Omitted only by tests. */
   policy?: PolicyEngine;
+  /** The local provider: a capability pointed at the `local` preset runs on this machine. */
+  local?: LocalMedia;
   /** Injectable for tests: the provider calls and the video poll clock. */
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
@@ -118,18 +122,25 @@ function message(error: unknown): string {
 }
 
 /**
- * Every media tool spends credit at the provider, so the approval card stands unless the
- * session runs unattended (autonomous mode) — the same rule the desktop tools follow.
+ * A media tool spends credit at the provider — unless the capability is pointed at `local`,
+ * which spends only time — so the approval card stands either way unless the session runs
+ * unattended (autonomous mode), the same rule the desktop tools follow.
  */
-function mediaPreview(ctx: ToolContext, summary: string, detail: string): {
+function mediaPreview(
+  ctx: ToolContext,
+  summary: string,
+  detail: string,
+  local = false,
+): {
   requiresApproval: boolean;
   summary: string;
   reason: string;
 } {
+  const tail = local ? 'runs on this machine, nothing is billed' : 'billed by the media provider';
   return {
     requiresApproval: ctx.mode !== 'autonomous',
     summary,
-    reason: ctx.mode === 'autonomous' ? 'autonomous mode' : `${detail} — billed by the media provider`,
+    reason: ctx.mode === 'autonomous' ? 'autonomous mode' : `${detail} — ${tail}`,
   };
 }
 
@@ -141,7 +152,8 @@ function transcribeTool(client: MediaClient, deps: MediaToolDeps): ToolDefinitio
       'Transcribe an audio or video file to text (experimental speech-to-text). Give `path` to a ' +
       'file the session can read, e.g. a recording the user dropped into the workspace. Returns ' +
       'the transcript; nothing is written to disk. Needs a preset whose model is a transcription ' +
-      'model (whisper-1, gpt-4o-transcribe).',
+      'model (whisper-1, gpt-4o-transcribe) — or the local provider, when the service runs ' +
+      'whisper.cpp on this machine and nothing is uploaded.',
     mutating: false,
     group: 'media',
     inputSchema: {
@@ -157,7 +169,14 @@ function transcribeTool(client: MediaClient, deps: MediaToolDeps): ToolDefinitio
     },
     summarize: (args) => `transcribe ${arg(args, 'path')}`,
     preview: (args, ctx) =>
-      mediaPreview(ctx, `Transcribe ${arg(args, 'path')}`, 'the audio is uploaded to the configured preset'),
+      mediaPreview(
+        ctx,
+        `Transcribe ${arg(args, 'path')}`,
+        isLocalMediaPreset(deps.config.asr.presetId)
+          ? 'whisper.cpp transcribes the file on this machine'
+          : 'the audio is uploaded to the configured preset',
+        isLocalMediaPreset(deps.config.asr.presetId),
+      ),
     handler: async (args, ctx) => {
       const requested = arg(args, 'path');
       if (!requested) return errorResult('media_transcribe needs a `path` to an audio or video file');
@@ -199,7 +218,9 @@ function speakTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
     description:
       'Speak text out loud by generating an audio file (experimental text-to-speech) and saving ' +
       'it in the session. Returns the file path. The voice comes from `voice` here or ' +
-      'media.tts.voice in Settings; the model (tts-1, gpt-4o-mini-tts) must be a speech model.',
+      'media.tts.voice in Settings; the model (tts-1, gpt-4o-mini-tts) must be a speech model. ' +
+      'With the local provider the service runs piper on this machine instead, and nothing is ' +
+      'sent anywhere.',
     mutating: true,
     group: 'media',
     inputSchema: {
@@ -221,7 +242,12 @@ function speakTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
     },
     summarize: (args) => `speak ${arg(args, 'text').slice(0, 60)}`,
     preview: (args, ctx) =>
-      mediaPreview(ctx, `Speak ${arg(args, 'text').length} characters`, 'one audio file is generated'),
+      mediaPreview(
+        ctx,
+        `Speak ${arg(args, 'text').length} characters`,
+        'one audio file is generated',
+        isLocalMediaPreset(deps.config.tts.presetId),
+      ),
     handler: async (args, ctx) => {
       const text = arg(args, 'text');
       if (!text) return errorResult('media_speak needs `text` to speak');
@@ -369,6 +395,7 @@ export function mediaTools(deps: MediaToolDeps): ToolDefinition[] {
   const client = new MediaClient({
     config: deps.config,
     presets: deps.presets,
+    local: deps.local,
     fetch: deps.fetch,
     sleep: deps.sleep,
   });

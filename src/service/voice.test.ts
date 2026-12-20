@@ -202,3 +202,66 @@ test('voice mode: media.voice reports the gates and the calls refuse while they 
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('voice mode: a capability set to Local asks for the toolchain, not for a preset', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'beecode-voice-local-'));
+  const workspace = join(home, 'workspace');
+  await mkdir(workspace, { recursive: true });
+  const provider = await startProvider();
+  const previousHome = process.env.BEECODE_HOME;
+  process.env.BEECODE_HOME = home;
+  try {
+    const { BeeCodeService } = await import('./service');
+    const { startHttpTransport } = await import('./transports/http');
+    const service = await BeeCodeService.create({ transport: 'http', version: 'test', workspace });
+    const transport = await startHttpTransport(service, { port: 0, token: 'test-token' });
+    const rpc = async (method: string, params: unknown = {}) => {
+      const res = await fetch(`http://127.0.0.1:${transport.port}/rpc`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer test-token' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      });
+      return (await res.json()) as { result?: unknown; error?: { message: string } };
+    };
+
+    // Both halves on this machine — and this empty home has no toolchain, so neither works.
+    const base = (await rpc('config.get')).result as BeeCodeConfig;
+    const config = mediaConfig(voicePreset(provider.baseUrl), true);
+    (config.media as Record<string, Record<string, unknown>>).asr.presetId = 'local';
+    (config.media as Record<string, Record<string, unknown>>).tts.presetId = 'local';
+    await rpc('config.set', { config: { ...base, ...config } as BeeCodeConfig });
+
+    const state = (await rpc('media.voice')).result as MediaVoiceState;
+    assert.deepEqual({ asr: state.asr, tts: state.tts }, { asr: false, tts: false });
+    assert.match(
+      state.reason ?? '',
+      /whisper\.cpp is not installed yet/,
+      'the state names the toolchain and the button, not a preset the user already picked',
+    );
+    assert.match(state.reason ?? '', /Media toolchain/);
+
+    // A call that arrives anyway says the same thing rather than "pick a preset".
+    const refused = await rpc('media.transcribe', {
+      dataBase64: Buffer.from('clip').toString('base64'),
+      mime: 'audio/webm',
+    });
+    assert.match(refused.error?.message ?? '', /whisper\.cpp is not installed yet/);
+    assert.equal(provider.seen.length, 0, 'nothing local and nothing remote was reached');
+
+    // Whisper is fine on the endpoint half: only the text-to-speech row names piper.
+    const half = mediaConfig(voicePreset(provider.baseUrl), true);
+    (half.media as Record<string, Record<string, unknown>>).tts.presetId = 'local';
+    await rpc('config.set', { config: { ...base, ...half } as BeeCodeConfig });
+    const ttsOnly = (await rpc('media.voice')).result as MediaVoiceState;
+    assert.deepEqual({ asr: ttsOnly.asr, tts: ttsOnly.tts }, { asr: true, tts: false });
+    assert.match(ttsOnly.reason ?? '', /piper is not installed yet/);
+
+    await transport.close();
+    await service.shutdown();
+  } finally {
+    provider.server.close();
+    if (previousHome === undefined) delete process.env.BEECODE_HOME;
+    else process.env.BEECODE_HOME = previousHome;
+    await rm(home, { recursive: true, force: true });
+  }
+});

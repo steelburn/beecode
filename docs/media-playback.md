@@ -53,9 +53,12 @@ A ranged answer is `206` with `Content-Range` and `Accept-Ranges: bytes`, stream
 `createReadStream(file, { start, end })` — `net.fetch` on a `file:` URL cannot hand back a
 slice of the body.
 
-`viewerRoots()` (`src/main/main.ts`) is the allowlist for that route, so it grew the two
-folders the Media tab lists: `<home>/media` and a configured `media.outputDir`. A list that
-shows a file the player then refuses to open would be worse than no list.
+`viewerRoots()` (`src/main/main.ts`) is the allowlist for that route, so it covers every
+folder a list can show: the two the Media tab lists (`<home>/media` and a configured
+`media.outputDir`) and the folder each session was opened in, which the Files tab follows.
+Those come from the RPC `workspace.browseRoots` — the service owns the session store, so the
+host asks it rather than trusting a path the renderer sends. A list that shows a file the
+player then refuses to open would be worse than no list.
 
 ## The toolchain: what ships, what installs itself
 
@@ -113,6 +116,55 @@ place that starts an install: one row per component with its licence, its delive
 resolved path and an **Install** / **Reinstall** / **Remove** button plus a live percentage.
 Nothing is fetched without a click.
 
+### Model weights: fetched by the same Install
+
+A binary on its own transcribes and speaks nothing. A component in the manifest may list
+`models` — the weight files it loads — and `installComponent` fetches those too
+(`src/service/media/models.ts`, `installModels`):
+
+| Component | Weight | Bytes | SHA-256 |
+| --- | --- | --- | --- |
+| whisper.cpp | `ggml-base.en.bin` | 147,964,211 | pinned |
+| piper | `en_US-lessac-medium.onnx` | 63,201,294 | pinned |
+| piper | `en_US-lessac-medium.onnx.json` | 4,885 | pinned |
+
+Each weight is streamed into the component's own folder under its file name, aborted if the
+server sends more bytes than the manifest allows, and **discarded unless its SHA-256 matches
+the pinned value** — the manifest is the one authority on what a weight is. A file already on
+disk at the right size is skipped, so a second Install costs no bandwidth and needs no
+network. **Remove** deletes the weights with the binary.
+
+`toolchainState()` gained `models: { total, present, bytes }`; a component whose binary is
+there but whose weights are not reports `ready: false` with *"model weights not fetched yet
+(2 of 3) — press Install"*, and `downloadBytes` / `pinned` count the weights so the progress
+bar does not promise less than an Install really fetches. An install that finds the binary
+already in place fetches only the weights it is missing.
+
+### Speaking and listening on this machine
+
+Speech to text and text to speech have a provider that is not a model preset at all:
+`local` (`LOCAL_MEDIA_PRESET`, `src/shared/mediaToolchain.ts` → `isLocalMediaPreset`). It has
+no entry in `models`, no base URL and no API key — the local check runs before any endpoint
+lookup, so a capability pointed at it resolves no preset and opens no socket.
+
+`src/service/media/local.ts` is the runner:
+
+- **whisper** — `whisper-cli -m <ggml> -f <clip> -otxt -of <prefix> -np`, plus `-l <language>`
+  when the capability names one; the transcript is read back from `<prefix>.txt`, and `-np`
+  keeps the progress banner out of it.
+- **piper** — `piper -m <onnx> -f <out.wav>`, the sentence on stdin.
+- **ffmpeg** — when it is installed, the clip is converted to 16 kHz mono PCM WAV first,
+  because that is what whisper wants and a recording off a microphone is an m4a or an mp3.
+
+`MediaClient` sends a capability whose `presetId` is `local` to that runner (`usesLocal`), and
+`enabled()` now asks `LocalMedia.available()` — so a `local` capability is only advertised
+while the binary *and* its weights are on disk, and the tools are not registered before then.
+`local` serves `asr` and `tts` only: an image or video capability pointed at it is refused
+with *"the local provider, which serves speech only"*. When a half is missing, the call says
+which one and which button installs it instead of failing with a spawn error. Settings →
+Models offers *Local (this machine — no endpoint, no key)* in the speech dropdowns
+(`src/renderer/panels.ts`), and the toolchain card shows *weights n/m on disk*.
+
 ## What the installer carries
 
 `scripts/fetch-media.mjs` vendors the bundled component into `resources/media`, and
@@ -133,14 +185,17 @@ unaffected either way.
 ```bash
 npm run typecheck
 npm run styles                       # guards the layered stylesheet (38-media.css)
-npm test -- mediaRange library toolchain mediaFrame fileView
+npm test -- mediaRange library toolchain models local mediaFrame fileView client
 ```
 
 | Test | What it pins |
 | --- | --- |
 | `src/main/mediaRange.test.ts` | range parsing, clamping, `416`, `Content-Range` |
 | `src/service/media/library.test.ts` | the three sources, de-duplication, the directory caps, remove refusing anything outside a scanned folder |
-| `src/service/media/toolchain.test.ts` | bundle/first-run resolution, install, a path-escaping archive, a failed download keeping the previous install |
-| `src/shared/mediaToolchain.test.ts` | manifest shape and the bundle/licence rule |
+| `src/service/media/toolchain.test.ts` | bundle/first-run resolution, install, a path-escaping archive, a failed download keeping the previous install, a component that is installed but has no weights yet |
+| `src/shared/mediaToolchain.test.ts` | manifest shape, the bundle/licence rule, the pinned weights (name, size, checksum) |
+| `src/service/media/models.test.ts` | weight download: size cap, SHA-256 mismatch kept out, resume-free skip of a file already on disk, remove |
+| `src/service/media/local.test.ts` | whisper and piper argument lines, the ffmpeg conversion, a missing half naming the button that installs it |
+| `src/service/media/client.test.ts` | a `local` capability routing to the runner with no fetch and no key, image/video refused there |
 | `src/renderer/mediaFrame.test.ts` | fence → player markup, data URLs, the size cap, refusals |
 | `src/renderer/fileView.test.ts` | the audio/video viewer kinds and duration formatting |

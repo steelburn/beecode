@@ -41,6 +41,23 @@ export interface ToolchainRelease {
 }
 
 /** One executable the app can start. */
+/**
+ * One weight file a component loads when it runs (docs/media-playback.md). Weights are not
+ * archives: each is a single file that lands in the shared `models` folder of the toolchain
+ * home, so reinstalling a binary never re-downloads them.
+ */
+export interface ToolchainModel {
+  /** File name inside the toolchain's `models` folder. */
+  file: string;
+  url: string;
+  /** Size in bytes — the cap the download is held to, and what Settings shows. */
+  bytes: number;
+  /** SHA-256 of the file; '' while the asset is not pinned. */
+  sha256: string;
+  /** One line Settings shows next to it. */
+  label: string;
+}
+
 export interface ToolchainComponent {
   id: string;
   /** Name shown in Settings. */
@@ -65,6 +82,11 @@ export interface ToolchainComponent {
   folder: string;
   /** Release assets, one per platform. */
   releases: ToolchainRelease[];
+  /**
+   * Weight files the executable loads, in manifest order. A component that needs none
+   * (ffmpeg) leaves this out.
+   */
+  models?: ToolchainModel[];
 }
 
 /**
@@ -80,6 +102,15 @@ export interface ToolchainComponent {
 export const TOOLCHAIN_COMPONENTS: ReadonlyArray<ToolchainComponent> = [
   {
     id: 'whisper',
+    models: [
+      {
+        label: 'ggml-base.en — English speech recognition',
+        file: 'ggml-base.en.bin',
+        url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin',
+        bytes: 147_964_211,
+        sha256: 'a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002',
+      },
+    ],
     label: 'Whisper (speech to text)',
     purpose: 'asr',
     summary: 'Transcribes a recorded clip locally, with no endpoint and no key.',
@@ -111,6 +142,26 @@ export const TOOLCHAIN_COMPONENTS: ReadonlyArray<ToolchainComponent> = [
   },
   {
     id: 'piper',
+    models: [
+      {
+        label: 'en_US-lessac-medium — the voice piper speaks with',
+        file: 'en_US-lessac-medium.onnx',
+        url:
+          'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/' +
+          'en_US-lessac-medium.onnx',
+        bytes: 63_201_294,
+        sha256: '5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f',
+      },
+      {
+        label: 'en_US-lessac-medium — the voice\'s own settings',
+        file: 'en_US-lessac-medium.onnx.json',
+        url:
+          'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/' +
+          'en_US-lessac-medium.onnx.json',
+        bytes: 4_885,
+        sha256: 'efe19c417bed055f2d69908248c6ba650fa135bc868b0e6abb3da181dab690a0',
+      },
+    ],
     label: 'Piper (text to speech)',
     purpose: 'tts',
     summary: 'Speaks a reply locally, with no endpoint and no key.',
@@ -182,6 +233,31 @@ export function toolchainComponent(id: string): ToolchainComponent | undefined {
 }
 
 /** The components a media capability needs before it can run locally. */
+/** The weight files a component needs before it can run, in manifest order. */
+export function modelsFor(component: ToolchainComponent): ToolchainModel[] {
+  return component.models ?? [];
+}
+
+/** True when a weight file is pinned to a hash, so a download can be verified. */
+export function modelIsPinned(model: ToolchainModel): boolean {
+  return /^[0-9a-f]{64}$/i.test(model.sha256.trim());
+}
+
+/**
+ * The preset id that names the local provider instead of an endpoint (docs/media-playback.md).
+ *
+ * A capability whose `presetId` is this runs the toolchain's own whisper and piper, so no
+ * endpoint and no key are involved at all. It is a preset id rather than a new setting on
+ * purpose: every place that reads `media.<cap>.presetId` already handles it, and choosing
+ * between "this machine" and "a paid endpoint" stays one choice.
+ */
+export const LOCAL_MEDIA_PRESET = 'local';
+
+/** True when a configured preset id names the local provider. */
+export function isLocalMediaPreset(presetId: string | undefined): boolean {
+  return (presetId ?? '').trim().toLowerCase() === LOCAL_MEDIA_PRESET;
+}
+
 export function componentsFor(purpose: ToolchainPurpose): ToolchainComponent[] {
   return TOOLCHAIN_COMPONENTS.filter((entry) => entry.purpose === purpose);
 }

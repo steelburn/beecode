@@ -1,4 +1,6 @@
 import type { MediaCapability, MediaConfig, ModelPreset } from '../../shared/protocol';
+import { isLocalMediaPreset } from '../../shared/mediaToolchain';
+import type { LocalMedia } from './local';
 import { normalizeBaseUrl, resolveApiKey } from '../llm/types';
 
 /**
@@ -28,6 +30,8 @@ export interface MediaClientDeps {
   presets: readonly ModelPreset[];
   /** Injected by tests; the real client uses the global fetch. */
   fetch?: typeof fetch;
+  /** The local provider, used when a capability names the `local` preset (no endpoint, no key). */
+  local?: LocalMedia;
   /** Injected by tests: video polling needs a clock it can fast-forward. */
   sleep?: (ms: number) => Promise<void>;
 }
@@ -101,6 +105,10 @@ export interface VideoResult extends MediaBytes {
   waitedSeconds: number;
 }
 
+/** Said when a capability names `local` but no local provider was wired in at all. */
+const LOCAL_UNAVAILABLE =
+  'the local provider is not available in this build — point the capability at a preset from models';
+
 /** Audio/video containers keyed by the format name the TTS endpoint accepts. */
 const SPEECH_FORMATS: Record<string, { extension: string; mime: string }> = {
   mp3: { extension: 'mp3', mime: 'audio/mpeg' },
@@ -157,18 +165,33 @@ export class MediaClient {
   private readonly presets: readonly ModelPreset[];
   private readonly fetchImpl: typeof fetch;
   private readonly sleep: (ms: number) => Promise<void>;
+  private readonly local: LocalMedia | undefined;
 
   constructor(deps: MediaClientDeps) {
     this.config = deps.config;
     this.presets = deps.presets;
+    this.local = deps.local;
     this.fetchImpl = deps.fetch ?? ((...args) => fetch(...args));
     this.sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
-  /** True when the capability is switched on and its preset still exists. */
+  /** True when a capability is switched on and pointed at this machine, not at an endpoint. */
+  private usesLocal(capability: MediaCapability): boolean {
+    const settings = this.config[capability];
+    return Boolean(settings?.enabled) && isLocalMediaPreset(settings.presetId);
+  }
+
+  /** Local whisper and piper serve speech only: they have nothing to say about an image or a clip. */
+  private localAvailable(capability: MediaCapability): boolean {
+    if (capability !== 'asr' && capability !== 'tts') return false;
+    return Boolean(this.local?.available(capability));
+  }
+
+  /** True when the capability is switched on and its provider can actually run. */
   enabled(capability: MediaCapability): boolean {
     const settings = this.config[capability];
     if (!settings?.enabled || !settings.presetId) return false;
+    if (isLocalMediaPreset(settings.presetId)) return this.localAvailable(capability);
     return this.presets.some((preset) => preset.id === settings.presetId);
   }
 
@@ -192,6 +215,12 @@ export class MediaClient {
     if (!settings.presetId) {
       throw new MediaError(
         `media capability "${capability}" has no preset — set media.${capability}.presetId to a preset id from models`,
+      );
+    }
+    if (isLocalMediaPreset(settings.presetId)) {
+      throw new MediaError(
+        `media capability "${capability}" is set to the local provider, which serves speech only ` +
+          '(asr and tts) — point this capability at a preset from models',
       );
     }
     const preset = this.presets.find((candidate) => candidate.id === settings.presetId);
@@ -222,6 +251,10 @@ export class MediaClient {
 
   /** Speech to text. `POST /audio/transcriptions` with the audio as multipart form data. */
   async transcribe(input: TranscribeInput, signal?: AbortSignal): Promise<TranscribeResult> {
+    if (this.usesLocal('asr')) {
+      if (!this.local) throw new MediaError(LOCAL_UNAVAILABLE);
+      return this.local.transcribe(input, signal);
+    }
     const target = this.resolve('asr');
     const form = new FormData();
     const bytes = new Uint8Array(input.data);
@@ -248,6 +281,10 @@ export class MediaClient {
    * request and no configuration.
    */
   async speak(input: SpeakInput, signal?: AbortSignal): Promise<SpeakResult> {
+    if (this.usesLocal('tts')) {
+      if (!this.local) throw new MediaError(LOCAL_UNAVAILABLE);
+      return this.local.speak(input, signal);
+    }
     const target = this.resolve('tts');
     const voice = input.voice?.trim() || target.voice || 'alloy';
     const asked = (input.format ?? 'mp3').toLowerCase();

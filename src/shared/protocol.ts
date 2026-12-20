@@ -1057,6 +1057,8 @@ export interface MediaToolchainState {
   source?: 'bundled' | 'installed' | 'system';
   ready: boolean;
   downloadBytes: number;
+  /** Weight files it loads: how many it needs, how many are on disk, bytes still to fetch. */
+  models: { total: number; present: number; bytes: number };
   pinned: boolean;
   missing?: string;
 }

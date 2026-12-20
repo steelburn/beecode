@@ -66,6 +66,8 @@ import { setLoginRefresher, setSecretResolver } from './llm/types';
 import type { LlmMessage } from './llm/types';
 import { findExecutable } from './executables';
 import { MediaClient, MediaError } from './media/client';
+import { LocalMedia } from './media/local';
+import { isLocalMediaPreset } from '../shared/mediaToolchain';
 import { listLibrary, removeFromLibrary } from './media/library';
 import { installComponent, removeComponent, toolchainStates } from './media/toolchain';
 import type { MediaToolDeps } from './tools/media';
@@ -1876,9 +1878,14 @@ export class BeeCodeService {
    * pipeline the tools use, rebuilt from the live config so switching a capability on in
    * Settings takes effect without a restart.
    */
+  /** The local speech provider: whisper and piper on this machine, behind the `local` preset. */
+  private readonly localMedia = new LocalMedia();
+
   private mediaClient(): MediaClient | undefined {
     const deps = this.mediaToolDeps();
-    return deps ? new MediaClient({ config: deps.config, presets: deps.presets }) : undefined;
+    return deps
+      ? new MediaClient({ config: deps.config, presets: deps.presets, local: this.localMedia })
+      : undefined;
   }
 
   /**
@@ -1910,7 +1917,10 @@ export class BeeCodeService {
     if (!client) throw new MediaError('the experimental media feature is off (Settings -> Media)');
     if (!client.enabled(capability)) {
       const label = capability === 'asr' ? 'speech to text' : 'text to speech';
-      throw new MediaError(`${label} is off or has no preset (Settings -> Media)`);
+      // The switch is on and the preset is the local one, so "pick a preset" would send the
+      // user to the wrong page: what is missing is the toolchain.
+      const local = this.config.media[capability].enabled ? this.localSpeechHint(capability) : undefined;
+      throw new MediaError(local ?? `${label} is off or has no preset (Settings -> Media)`);
     }
     return client;
   }
@@ -1931,14 +1941,32 @@ export class BeeCodeService {
     const asr = client.enabled('asr');
     const tts = client.enabled('tts');
     if (asr && tts) return { asr, tts, voice: this.config.media.tts.voice };
+    // A local capability that is still missing its toolchain has nothing to pick — say so
+    // instead of pointing at a preset page that already shows it is set to Local.
+    const silent = this.config.media.tts.enabled ? this.localSpeechHint('tts') : undefined;
+    const deaf = this.config.media.asr.enabled ? this.localSpeechHint('asr') : undefined;
     return {
       asr,
       tts,
       voice: tts ? this.config.media.tts.voice : undefined,
       reason: asr
-        ? 'Pick a text-to-speech preset in Settings -> Media (experimental) to hear replies.'
-        : 'Pick a speech-to-text preset in Settings -> Media (experimental) to talk to the agent.',
+        ? silent ?? 'Pick a text-to-speech preset in Settings -> Media (experimental) to hear replies.'
+        : deaf ?? 'Pick a speech-to-text preset in Settings -> Media (experimental) to talk to the agent.',
     };
+  }
+
+  /**
+   * Said when a speech capability names `local` but the toolchain is not on disk yet.
+   * Undefined when the capability uses an endpoint preset — then "pick a preset" is right.
+   */
+  private localSpeechHint(capability: 'asr' | 'tts'): string | undefined {
+    if (!isLocalMediaPreset(this.config.media[capability].presetId)) return undefined;
+    const half = capability === 'asr' ? 'whisper.cpp' : 'piper';
+    const preset = capability === 'asr' ? 'speech-to-text' : 'text-to-speech';
+    return (
+      `${half} is not installed yet — Settings -> General -> Media toolchain -> Install runs ` +
+      `it on this machine, or pick a ${preset} preset in Settings -> Media (experimental).`
+    );
   }
 
   /**
@@ -1948,7 +1976,12 @@ export class BeeCodeService {
    */
   private mediaToolDeps(): MediaToolDeps | undefined {
     if (!this.config.features.experimentalMedia) return undefined;
-    return { config: this.config.media, presets: this.config.models, policy: this.policy };
+    return {
+      config: this.config.media,
+      presets: this.config.models,
+      policy: this.policy,
+      local: this.localMedia,
+    };
   }
 
   /**

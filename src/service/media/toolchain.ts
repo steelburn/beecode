@@ -4,6 +4,8 @@ import { rm } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import {
   TOOLCHAIN_COMPONENTS,
+  modelIsPinned,
+  modelsFor,
   releaseFor,
   releaseIsPinned,
   toolchainComponent,
@@ -11,6 +13,7 @@ import {
 } from '../../shared/mediaToolchain';
 import { beeCodeHome } from '../../shared/tools';
 import { findExecutable } from '../executables';
+import { installModels, missingModelBytes, missingModels, modelsReady, removeModels } from './models';
 import { readZip } from '../skills/zip';
 
 /**
@@ -74,6 +77,24 @@ export function searchDirs(component: ToolchainComponent): string[] {
   return dirs;
 }
 
+/** How much of a component's weight files is already on disk. */
+export interface ModelsSummary {
+  total: number;
+  present: number;
+  /** Bytes the missing weight files would cost to download. */
+  bytes: number;
+}
+
+/** How much of a component's weight files is on disk, for the Settings card. */
+function modelSummary(component: ToolchainComponent): ModelsSummary {
+  const total = modelsFor(component).length;
+  return {
+    total,
+    present: total - missingModels(component).length,
+    bytes: missingModelBytes(component),
+  };
+}
+
 export interface ToolchainState {
   id: string;
   label: string;
@@ -91,6 +112,8 @@ export interface ToolchainState {
   downloadBytes: number;
   /** False while the release asset carries no pinned hash (docs/media-playback.md). */
   pinned: boolean;
+  /** Weight files it loads: how many it needs, how many are on disk, bytes still to fetch. */
+  models: ModelsSummary;
   /** Why it is not ready, when it is not. */
   missing?: string;
 }
@@ -114,8 +137,11 @@ export function toolchainState(component: ToolchainComponent): ToolchainState {
     summary: component.summary,
     delivery: component.delivery,
     license: component.license,
-    downloadBytes: release?.bytes ?? 0,
-    pinned: release ? releaseIsPinned(release) : false,
+    downloadBytes: (release?.bytes ?? 0) + missingModelBytes(component),
+    models: modelSummary(component),
+    pinned:
+      (release ? releaseIsPinned(release) : false) &&
+      modelsFor(component).every((model) => modelIsPinned(model)),
   };
 
   let executable = findExecutable(component.binaries[0] ?? component.id, {
@@ -128,7 +154,18 @@ export function toolchainState(component: ToolchainComponent): ToolchainState {
     }
   }
   if (executable) {
-    return { ...base, executable, source: classify(component, executable), ready: true };
+    if (modelsReady(component)) {
+      return { ...base, executable, source: classify(component, executable), ready: true };
+    }
+    return {
+      ...base,
+      executable,
+      source: classify(component, executable),
+      ready: false,
+      missing:
+        `model weights not fetched yet (${base.models.present} of ${base.models.total})` +
+        ' — press Install to download them',
+    };
   }
   return {
     ...base,
@@ -209,6 +246,25 @@ export async function installComponent(
     };
   }
 
+  // The binary may already be in place — bundled, or installed earlier — while the weights
+  // are not. Then install fetches only the weights, instead of the whole archive again.
+  const present = toolchainState(component).executable;
+  if (present && !modelsReady(component)) {
+    const weights = await installModels(component, onProgress);
+    if (!weights.ok) {
+      onProgress({ id, stage: 'failed', message: weights.error ?? 'weight download failed' });
+      return {
+        id,
+        ok: false,
+        executable: present,
+        files: weights.files,
+        verified: weights.verified,
+        error: weights.error,
+      };
+    }
+    return { id, ok: true, executable: present, files: weights.files, verified: weights.verified };
+  }
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS);
   try {
@@ -231,9 +287,19 @@ export async function installComponent(
 
     onProgress({ id, stage: 'extract', received: archive.length, total: release.bytes });
     const files = writeEntries(component, readZip(archive));
+    const weights = await installModels(component, onProgress);
+    if (!weights.ok) {
+      throw new Error(weights.error ?? 'the model weights failed to download');
+    }
 
     onProgress({ id, stage: 'done', received: archive.length, total: release.bytes });
-    return { id, ok: true, executable: files.executable, files: files.count, verified };
+    return {
+      id,
+      ok: true,
+      executable: files.executable,
+      files: files.count + weights.files,
+      verified: verified && weights.verified,
+    };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     onProgress({ id, stage: 'failed', message });
@@ -306,7 +372,8 @@ export async function removeComponent(id: string): Promise<boolean> {
   const component = toolchainComponent(id);
   if (!component) return false;
   const dir = componentDir(component);
-  if (!existsSync(dir)) return false;
+  if (!existsSync(dir)) return removeModels(component);
   await rm(dir, { recursive: true, force: true });
+  await removeModels(component);
   return true;
 }

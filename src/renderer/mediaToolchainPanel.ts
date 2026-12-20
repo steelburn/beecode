@@ -75,6 +75,9 @@ export function mediaToolchainCard(cb: MediaToolchainCallbacks): HTMLElement {
         `Licence: ${state.license.name}` +
         (state.license.redistributable ? ' (redistributable)' : ' (not redistributable)') +
         ` · ${state.delivery === 'bundled' ? 'ships with the installer' : 'installed on first run'}` +
+        (state.models.total > 0
+          ? ` · weights ${state.models.present}/${state.models.total} on disk`
+          : '') +
         (state.downloadBytes > 0 ? ` · about ${megabyte(state.downloadBytes)}` : '') +
         (state.pinned ? '' : ' · download not pinned'),
     });

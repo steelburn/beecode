@@ -115,6 +115,7 @@ test('the Media (experimental) card draws its rows from the config', () => {
       { value: '', label: '— none —' },
       { value: 'preset-a', label: 'Preset A' },
       { value: 'preset-b', label: 'preset-b' },
+      { value: 'local', label: 'Local (this machine — no endpoint, no key)' },
     ],
     'the dropdown offers every model, falling back to the id when a preset has no label',
   );
@@ -138,6 +139,23 @@ test('the Media (experimental) card draws its rows from the config', () => {
   assert.equal(rows[2].live, false, 'the capability is switched off');
   assert.equal(rows[2].warning, undefined, 'nothing to warn about while the switch is off');
   assert.equal(rows[3].presetId, '', 'an unset preset is the empty choice');
+  assert.ok(
+    rows[0].presetOptions.some((option) => option.value === 'local'),
+    'speech can be pointed at this machine instead of an endpoint',
+  );
+  assert.ok(
+    rows[2].presetOptions.every((option) => option.value !== 'local'),
+    'whisper and piper say nothing about an image, so image generation is not offered them',
+  );
+  const localConfig = {
+    ...config,
+    media: {
+      ...config.media,
+      asr: { ...config.media.asr, enabled: true, presetId: 'local' },
+    },
+  };
+  const localRows = mediaSettingsRows(localConfig);
+  assert.equal(localRows[0].live, true, 'the local provider needs no preset in models to be live');
 
   const noPreset = mediaSettingsRows({
     ...config,

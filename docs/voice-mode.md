@@ -10,11 +10,14 @@ halves are experimental and ship **off**, riding the same two gates as the media
 | Listen | `features.experimentalMedia` + `media.asr.enabled` | `media.transcribe` → `POST /audio/transcriptions` |
 | Speak | `features.experimentalMedia` + `media.tts.enabled` | `media.speak` → `POST /audio/speech` |
 
-Nothing else has to be enabled and there is no separate voice key: the capability rows in
-**Settings → Models → Media (experimental)** already point at a model preset, and that preset
-is what voice mode spends. A capability that is off (or whose preset cannot be resolved)
-leaves its button **hidden** rather than present-but-failing, so the composer only ever offers
-a control the service would honour.
+Both capabilities can also point at **Local (this machine)**: `presetId: "local"` runs
+whisper.cpp and piper out of the media toolchain, with no endpoint and no key at all — see
+[media-playback.md](media-playback.md). Such a capability registers only while the toolchain
+has its binary *and* its weights on disk. There is no separate voice key: otherwise the
+capability rows in **Settings → Models → Media (experimental)** point at a model preset, and
+that preset is what voice mode spends. A capability that is off (or whose provider cannot be
+resolved) leaves its button **hidden** rather than present-but-failing, so the composer only
+ever offers a control the service would honour.
 
 ## Using it
 
@@ -138,7 +141,8 @@ worth a request, and a run with no full stop in it at all is cut at a word bound
 
 ## What the two paid payloads may cost
 
-Both calls are billed by the preset's provider, so both payloads have a ceiling — and both
+Both calls are billed by the preset's provider — by nobody when the capability is set to
+`local`, which costs time and nothing else — so both payloads have a ceiling, and both
 ends enforce it (`VOICE_MAX_CLIP_SECONDS`, `VOICE_MAX_AUDIO_BASE64`,
 `VOICE_MAX_SPEAK_CHARS` in `src/shared/protocol.ts`):
 
