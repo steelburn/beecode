@@ -482,7 +482,13 @@ export class ProviderLogin {
 
   /** OpenRouter answers with an API key rather than a token: it never expires, never refreshes. */
   private async exchangeOpenRouter(spec: LoginSpec, flow: PkceFlow, code: string): Promise<LoginTokens> {
-    const answer = await this.postJson(spec.tokenUrl, { code, code_verifier: flow.verifier });
+    // OpenRouter checks the method on the exchange too, not just on /auth: without it the key
+    // endpoint answers "Invalid code_challenge_method" and a perfectly good code is refused.
+    const answer = await this.postJson(spec.tokenUrl, {
+      code,
+      code_verifier: flow.verifier,
+      code_challenge_method: 'S256',
+    });
     const data = await readBody(answer);
     const key = String(data.key ?? '');
     if (!key) throw new Error(this.explain(spec.label, answer.status, data, 'refused the code'));

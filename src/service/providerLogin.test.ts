@@ -215,6 +215,17 @@ test('OpenRouter returns a plain key: it never expires and never refreshes', asy
   assert.equal(exchange.code, 'or-code-9');
   assert.ok(exchange.code_verifier);
 
+  // OpenRouter validates the method on the exchange as well as on /auth: without it the key
+  // endpoint refuses even a fresh code with "Invalid code_challenge_method". The verifier it
+  // is validated against must be the one the /auth URL's challenge was derived from.
+  assert.equal(exchange.code_challenge_method, 'S256');
+  const authorize = new URL(prompt.url);
+  assert.equal(authorize.searchParams.get('code_challenge_method'), 'S256');
+  assert.equal(
+    createHash('sha256').update(exchange.code_verifier).digest('base64url'),
+    authorize.searchParams.get('code_challenge')
+  );
+
   // No expiry, so the key is handed back as-is and no refresh request is ever made.
   assert.equal(calls.length, 1);
   assert.equal(await login.ensureFresh('openrouter'), 'sk-or-v1-key');

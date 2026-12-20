@@ -43,7 +43,15 @@ export async function listModels(input: ModelListInput): Promise<ModelListResult
   };
   // A sign-in token is read through the same resolver a chat request uses, so it has to be
   // current first — Copilot's is minted from the GitHub one, and both can expire.
-  if (!input.apiKey?.trim()) await refreshLoginCredential(preset);
+  if (!input.apiKey?.trim()) {
+    try {
+      await refreshLoginCredential(preset);
+    } catch (error) {
+      // A sign-in that is missing or expired is a note under the field, not a failed probe:
+      // the refresher's sentence already says where to sign in.
+      return { models: [], warning: error instanceof Error ? error.message : String(error) };
+    }
+  }
   const key = input.apiKey?.trim() || probeKey(preset);
   const headers: Record<string, string> = { accept: 'application/json' };
   if (key) {

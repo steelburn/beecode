@@ -138,14 +138,20 @@ export function modelPicker(options: {
   // read yet arrives through `canProbe` + `schedule()` once it does.
   if (preset.hasKey || options.canProbe?.()) void load();
 
+  // Two rows, as the stylesheet expects: the model id beside its dropdown, then the probe note
+  // with its Refresh button. One row put the note, the button and the select in the same narrow
+  // grid column, where a long note printed over them both.
   return {
     el: h(
       'div',
-      { class: 'settings-row' },
-      input,
-      picked,
-      h('button', { class: 'btn small', type: 'button', text: 'Refresh', on: { click: () => void load() } }),
-      status,
+      { class: 'settings-model-field' },
+      h('div', { class: 'settings-row' }, input, picked),
+      h(
+        'div',
+        { class: 'settings-row' },
+        status,
+        h('button', { class: 'btn small', type: 'button', text: 'Refresh', on: { click: () => void load() } }),
+      ),
     ),
     schedule,
   };

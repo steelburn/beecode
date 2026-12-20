@@ -94,6 +94,25 @@ test('models.list: a signed-in preset probes with its token, renewed before it i
   }
 });
 
+test('models.list: a sign-in that is not there yet is a note, not a failed probe', async () => {
+  const target = await probe({ '/v1/models': { body: { data: [{ id: 'anthropic/claude-sonnet-4.5' }] } } });
+  setLoginRefresher(async () => {
+    throw new Error('not signed in to OpenRouter — sign in from Settings → Models');
+  });
+  try {
+    const result = await listModels({
+      provider: 'openai-compatible',
+      baseUrl: target.url,
+      login: 'openrouter',
+    });
+    assert.deepEqual(result.models, []);
+    assert.match(result.warning ?? '', /not signed in to OpenRouter/);
+  } finally {
+    setLoginRefresher(undefined);
+    await close(target);
+  }
+});
+
 test('models.list: an unreachable endpoint reports a warning instead of throwing', async () => {
   const target = await probe({});
   const url = target.url;

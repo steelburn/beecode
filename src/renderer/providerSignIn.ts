@@ -65,9 +65,12 @@ export function providerSignInRow(
     placeholder: 'Paste the code from the page you were sent to',
   });
   const pasteButton = h('button', { class: 'btn small', type: 'button', text: 'Finish sign-in' });
-  const pasteRow = h('div', { class: 'row' }, paste, pasteButton);
+  const head = h('div', { class: 'settings-row' }, select, action);
+  const pasteRow = h('div', { class: 'settings-row' }, paste, pasteButton);
   pasteRow.style.display = 'none';
-  const row = h('div', {}, select, action, pasteRow, status);
+  // Column, not a bare div: the picker and its button share a row, the code box the flow asks
+  // for gets one of its own, and the note goes under both.
+  const row = h('div', { class: 'signin-field' }, head, pasteRow, status);
   const wrapper = field('Sign in', row);
 
   let logins: LoginProviderInfo[] = [];

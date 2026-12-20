@@ -8,6 +8,24 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Fixed
+
+- **OpenRouter sign-in finishes instead of failing with "Invalid code_challenge_method".**
+  OpenRouter checks the PKCE method on the key exchange as well as on `/auth`, and the
+  exchange sent only the code and its verifier, so a code the browser had just handed back was
+  always refused. The exchange now names `S256` — the same method the authorize URL asks
+  for — and the verifier it carries is checked against the challenge the flow started with.
+- **Settings → Models reads as a form again where it used to print over itself.** Three
+  defects met in the model field: the probe threw when a sign-in was missing, so the field
+  showed Electron's raw `Error invoking remote method 'beecode:invoke'` wrapper instead of a
+  sentence; the shared model field built one `settings-row` where the stylesheet expects the
+  two-row `settings-model-field` the media card uses, so a long note printed across the
+  select and the Refresh button; and the sign-in control had no layout class at all, which
+  stacked the picker, the button, the code box and the note flush and let the code box run out
+  of the 150px settings column. The probe now returns the "sign in from Settings → Models"
+  sentence as a note, the sign-in control is a `.signin-field` column, and the preload strips
+  `Error invoking remote method …` from every error the renderer shows.
+
 ## [0.3.4] - 2026-12-20
 
 ### Added

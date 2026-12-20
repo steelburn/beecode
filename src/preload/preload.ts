@@ -28,7 +28,11 @@ const bridge: BeeCodeBridge = {
   restartService: () => ipcRenderer.invoke('beecode:restart-service'),
 
   invoke: <M extends RpcMethod>(method: M, params: RpcRequests[M]['params']) =>
-    ipcRenderer.invoke('beecode:invoke', { method, params }),
+    ipcRenderer
+      .invoke('beecode:invoke', { method, params })
+      .catch((error: unknown) => {
+        throw new Error(ipcMessage(error));
+      }),
 
   getPolicy: () => ipcRenderer.invoke('beecode:policy-get'),
 
@@ -200,3 +204,18 @@ const bridge: BeeCodeBridge = {
 };
 
 contextBridge.exposeInMainWorld('beeCode', bridge);
+
+/**
+ * Electron prefixes everything a main-process handler throws with
+ * `Error invoking remote method 'beecode:invoke': Error: `. The renderer prints that text
+ * verbatim under a field or in the note of a card, so the wrapper comes off once, here, and
+ * every surface that shows an error gets the sentence the service meant.
+ */
+function ipcMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  const stripped = raw
+    .replace(/^Error invoking remote method '[^']*':\s*/, '')
+    .replace(/^(?:Error:\s*)+/, '')
+    .trim();
+  return stripped || raw;
+}

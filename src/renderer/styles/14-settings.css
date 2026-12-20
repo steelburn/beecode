@@ -31,6 +31,14 @@
 .settings-model-field .settings-row > .sub { flex: 1 1 14ch; }
 .settings-model-field .settings-row > .btn { flex: 0 0 auto; }
 
+/* The provider sign-in control: the picker and its Sign in / Sign out button on one line, the
+   code box a PKCE flow needs on its own, then the note. Stacked flush in the 150px settings
+   column the code box used to run out of the field and over its neighbour. */
+.signin-field { display: flex; flex-direction: column; gap: var(--space-6); }
+.signin-field .sub { margin: 0; }
+.signin-field .settings-row { flex-wrap: wrap; }
+.signin-field .settings-row > .btn { flex: 0 0 auto; }
+
 .settings-default { display: flex; align-items: center; gap: var(--space-5); font-size: var(--font-size-12); color: var(--text-faint); white-space: nowrap; }
 
 .settings-radio-input { accent-color: var(--accent); }

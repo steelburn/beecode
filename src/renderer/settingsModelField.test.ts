@@ -12,6 +12,8 @@ import test from 'node:test';
  */
 const CSS = readFileSync('src/renderer/styles/14-settings.css', 'utf8').replace(/\r\n/g, '\n');
 const PANELS = readFileSync('src/renderer/panels.ts', 'utf8').replace(/\r\n/g, '\n');
+const MODEL_FIELD = readFileSync('src/renderer/modelField.ts', 'utf8').replace(/\r\n/g, '\n');
+const SIGN_IN = readFileSync('src/renderer/providerSignIn.ts', 'utf8').replace(/\r\n/g, '\n');
 
 test('the model field wrapper spaces its two rows', () => {
   assert.match(
@@ -34,4 +36,18 @@ test('mediaModelField wraps both rows in the model-field class', () => {
     PANELS,
     /return h\(\s*'div',\s*\{ class: 'settings-model-field' \},\s*h\('div', \{ class: 'settings-row' \}, select, input\),/,
   );
+});
+
+test('the shared model field uses the same two-row wrapper as the media card', () => {
+  assert.match(MODEL_FIELD, /\{ class: 'settings-model-field' \}/);
+  assert.match(MODEL_FIELD, /h\('div', \{ class: 'settings-row' \}, input, picked\)/);
+});
+
+test('the provider sign-in control stacks picker row, code row and note in a column', () => {
+  assert.match(SIGN_IN, /h\('div', \{ class: 'settings-row' \}, select, action\)/);
+  assert.match(SIGN_IN, /h\('div', \{ class: 'settings-row' \}, paste, pasteButton\)/);
+  assert.match(SIGN_IN, /h\('div', \{ class: 'signin-field' \}, head, pasteRow, status\)/);
+  assert.match(CSS, /\.signin-field\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column/);
+  assert.match(CSS, /\.signin-field\s+\.sub\s*\{[^}]*margin:\s*0;/);
+  assert.match(CSS, /\.signin-field\s+\.settings-row\s*>\s*\.btn\s*\{[^}]*flex:\s*0\s+0\s+auto/);
 });
