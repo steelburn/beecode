@@ -440,13 +440,15 @@ with its origin and file count.
 
 The rail and the side panel are yours to size: drag the grip on the inner edge of either
 one, double-click it to return to the shipped width, or use the arrow keys while it has
-focus. Both collapse from their topbar chevron — `«` sends the rail away, `»` the panel,
-and both flip direction once the column is gone.
+focus. The navigation column folds from the `✕` at the head of the rail, and the same
+button returns as `☰` in the topbar's left slot while the column is collapsed — it always
+says what the click will do. The side panel folds from its own pin: unpin it, then click
+outside it.
 
-A collapsed column leaves a handle on the window edge it vacated. That handle is the
-point: the toggle in the topbar slides right along with the panel it just hid, so the
-handle is the one control that stays where you are looking. Click it — or the topbar
-chevron — to bring the column back; both remember their width across restarts.
+A collapsed panel leaves a handle on the window edge it vacated. That handle is the point:
+it is the one control that stays where you are looking when the column you were using
+disappears. Click it and the panel floats back; pin it to restore the grid column. Both
+columns remember their width across restarts.
 
 ![The side panel collapsed, with the edge handle that brings it back](docs/images/panel-collapsed.png)
 
@@ -520,6 +522,10 @@ and a to-do list, plus its transcript. Sessions are persisted per id under
 `~/.beecode/sessions/`, so they survive a restart; the 50 most recently used stay live in
 memory and older ones are reloaded from disk on demand. `BEECODE_HOME` moves that folder
 elsewhere.
+
+The `＋` at the head of the rail starts a session in the current workspace. Hold it (or
+right-click it) and beeCode lists every workspace it knows instead: pick one and it
+switches to that workspace and starts the session there.
 
 The transcript follows the newest output only while you are at the tail. Scroll up to read
 something earlier and the column stays where you are; output that arrives meanwhile raises

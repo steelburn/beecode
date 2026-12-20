@@ -23,6 +23,12 @@
 
       <aside class="rail" id="rail">
         <div class="rail-head">
+          <!-- The toggle that hides the navigation column lives on that column, at the window's
+               far-left edge, so it never reads as a neighbour of the new-session button. One
+               element, one id: columns.ts moves it to the topbar slot above while the column
+               is collapsed, and back here when it returns. -->
+          <button type="button" id="toggle-rail" class="btn ghost" aria-expanded="true"
+                  title="Hide the navigation column" aria-label="Hide the navigation column"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 7l10 10"/><path d="M17 7 7 17"/></svg></button>
           <div class="brand">
             <span class="brand-mark" aria-hidden="true"></span>
             <div>
@@ -51,10 +57,10 @@
         <section class="workspace-gate hidden" id="workspace-gate" aria-label="Workspace setup"></section>
 
         <header class="topbar">
-          <div class="topbar-rail">
-            <button type="button" id="toggle-rail" class="btn ghost" aria-expanded="true"
-                    title="Hide the navigation column" aria-label="Hide the navigation column"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 7l10 10"/><path d="M17 7 7 17"/></svg></button>
-          </div>
+          <!-- Where the rail toggle lands while the navigation column is collapsed: with the
+               column gone this is the window's far-left edge. Empty (and out of the way) while
+               the column and its own head are on screen. -->
+          <div class="topbar-rail"></div>
           <div class="topbar-title">
             <h1 id="session-title">New session</h1>
             <!-- The folder this session runs in sits under its title: the icon is the

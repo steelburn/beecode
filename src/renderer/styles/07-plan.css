@@ -105,8 +105,15 @@
 }
 
 /* The navigation column's toggle keeps an area of its own ahead of the title: the icon strip
-   belongs to the session, the rail belongs to the window. */
+   belongs to the session, the rail belongs to the window. It only holds the button while the
+   rail is collapsed — with the column on screen the toggle sits on the rail's own head. */
 .topbar-rail { display: flex; align-items: center; flex: none; }
+.topbar-rail:empty { display: none; }
+/* Collapsed, the button takes this slot at the same left offset it has in the rail head
+   (head padding), so toggling the column never nudges it sideways. */
+.app.rail-hidden .topbar-rail {
+  margin-left: calc(var(--space-12) - var(--space-18) - var(--reveal-w, var(--space-18)));
+}
 
 /* Only the title block gives up width: the session name truncates instead of the field
    labels, which were the shrink victims before - "how much it decides" broke into two

@@ -1992,6 +1992,15 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
               label: toggleRail.getAttribute('aria-label'),
               expanded: toggleRail.getAttribute('aria-expanded'),
             };
+            // The toggle hides the column to its left, so it belongs on that column at the
+            // window's far-left edge — led by the rail's own head, ahead of the brand, and
+            // never tucked beside the new-session button under the title.
+            const edgeOf = (node) => Math.round(node?.getBoundingClientRect().left ?? -1);
+            out.railToggleAt = {
+              inRailHead: toggleRail.closest('.rail-head') !== null,
+              left: edgeOf(toggleRail),
+              brandLeft: edgeOf(document.querySelector('.brand')),
+            };
             toggleRail.click();
             out.railHidden = await waitFor(() => widthOf('#rail') === 0, 20000);
             out.railAwayCentre = widthOf('.workspace');
@@ -1999,10 +2008,17 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             out.railToggleExpanded = toggleRail.getAttribute('aria-expanded');
             out.railToggleSwapped = toggleRail.innerHTML !== idleIcon;
             out.railToggleReach = reachable('toggle-rail');
+            // Collapsed, the head went with the column, so the same button takes the topbar's
+            // leftmost slot — still the window's far-left control, at the same offset.
+            out.railToggleAway = {
+              inTopbarSlot: toggleRail.closest('.topbar-rail') !== null,
+              left: edgeOf(toggleRail),
+            };
             toggleRail.click();
             out.railShown = await waitFor(() => widthOf('#rail') === out.rail, 20000);
             out.railToggleRestored = toggleRail.innerHTML === idleIcon
               && toggleRail.getAttribute('aria-expanded') === 'true';
+            out.railToggleBack = toggleRail.closest('.rail-head') !== null;
 
             pin.click();
             out.panelUnpinned = await waitFor(() => app.classList.contains('panel-float'), 20000);

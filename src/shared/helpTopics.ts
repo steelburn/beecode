@@ -108,6 +108,9 @@ on screen — that is deliberate, not a bug.
 - **Switch from the folder under the session title.** It opens a menu: *Other workspaces*
   lists the folders you worked in before, one click each, and *Open another folder as
   workspace…* picks a new one.
+- **Start a session somewhere else.** Hold the \`＋\` at the head of the rail (or right-click
+  it) and the same menu opens: the workspace you pick becomes the active one and the new
+  session starts in it.
 - **Switch in Settings.** *Settings → Workspace* shows the folder in force with **Change…**
   and **Forget**, then the recent folders; any of them can be chosen there.
 - **Sessions keep their folder.** An older session remembers the workspace it ran in, so
@@ -578,7 +581,7 @@ the app's own process; nothing is fetched from the network to open a document.
     title: 'What the icons do',
     category: 'Reference',
     summary: 'The glyph-only buttons in the window chrome and inside the panels, one by one.',
-    keywords: ['icons', 'icon', 'glyph', 'button', 'toolbar', 'topbar', 'rail', 'chrome', 'panel', 'explorer', 'gallery', 'memory', 'document', 'legend'],
+    keywords: ['icons', 'icon', 'glyph', 'button', 'toolbar', 'topbar', 'rail', 'chrome', 'panel', 'explorer', 'gallery', 'memory', 'document', 'legend', 'hamburger', 'column', 'hold', 'long press'],
     body: `
 Most of beeCode is buttons with words on them. The glyph-only ones are the chrome around the
 window — present in every session, and each naming itself when you hover it — plus a handful
@@ -588,7 +591,11 @@ that sit inside the panels. Here they are in the order you meet them.
 
 | Glyph | What it does |
 | --- | --- |
-| \`＋\` beside the name | Start a new session (\`Ctrl+N\`) |
+| \`✕\` at the left of the name | Fold the navigation column away — with the column
+  gone the same button sits at the topbar's left edge as \`☰\` and brings it back |
+| \`＋\` beside the name | Start a new session in this workspace (\`Ctrl+N\`). Hold it, or
+  right-click it, to pick a different workspace: beeCode switches to it and starts the
+  session there |
 | \`▸\` / \`▾\` on a group header | Collapse or expand that workspace's sessions; the chips beside it count what is in there (\`open\`, \`2 busy\`, \`●\` unread, the session count) |
 | the dot at the foot | The agent service's state — a status, not a button |
 | \`⟳\` beside the dot | Restart the agent service; the session, its transcript and its files stay |
@@ -602,8 +609,6 @@ that sit inside the panels. Here they are in the order you meet them.
 | \`◐\` | The colour scheme: click to cycle the list Appearance shows |
 | the *how much it decides* select | see *How much beeCode decides* |
 | the model select | the model that answers this session |
-| \`«\` | Hide the navigation column |
-| \`»\` | Hide the side panel |
 | the terminal prompt \`>_\` | The workspace terminal drawer (\`Ctrl+Backtick\`) |
 | the globe | The embedded browser tab (\`Ctrl+Shift+B\`) |
 | the two columns | Split the main area: chat beside the document or browser (\`Ctrl+Shift+S\`) |
@@ -611,10 +616,12 @@ that sit inside the panels. Here they are in the order you meet them.
 | \`?\` | This manual, as a tab beside the chat (\`Ctrl+Shift+H\`) |
 | the gear | Settings (\`Ctrl+,\`) |
 
-A hidden column leaves a chevron on the window edge pointing back in: \`»\` for the rail,
-\`«\` for the side panel. The **New messages** pill with a chevron appears over the bottom of
-the transcript when you have scrolled up and a later message arrived; it jumps to the newest
-one.
+The column switch never leaves the window's left edge: it is the \`✕\` at the head of the
+rail while the column is up, and \`☰\` in the topbar's left slot while the column is
+collapsed. The side panel folds away from its own pin — unpin it and click outside it — and
+returns from the slim handle on the right window edge. The **New messages** pill with a
+chevron appears over the bottom of the transcript when you have scrolled up and a later
+message arrived; it jumps to the newest one.
 
 ## The composer
 
@@ -629,8 +636,8 @@ one.
 
 | Glyph | What it does |
 | --- | --- |
-| \`✕\` | Close whatever it sits in — a main-area tab, the settings dialog (\`Esc\`), a notice, the What's new card. The tooltip names the thing |
-| the pin | The side panel: pinned it is a column, unpinned it floats over the chat |
+| \`✕\` | Close whatever it sits in — a main-area tab, the settings dialog (\`Esc\`), a notice, the What's new card. The tooltip names the thing. The one \`✕\` that closes nothing is the one at the head of the rail: it folds the navigation column |
+| the pin | The side panel: pinned it is a column, unpinned it floats over the chat — clicked away while unpinned it hides, leaving the handle on the right edge |
 
 ## Inside a panel
 
@@ -651,6 +658,9 @@ toolbar; **Details**, **Install**, **Reload** and **Load more** in the gallery; 
 | \`✕\` | The terminal drawer's header | Hide the terminal |
 | \`✕\` | A session row in the rail | Delete the session |
 
+- Hold means press and keep holding for about half a second. One button uses it: the \`＋\`
+  at the head of the rail, where a hold (or a right-click) picks the workspace for the new
+  session instead of starting one here.
 - Not buttons: \`▸\` for a folder and \`·\` for a file in the file list.
 - Two of the buttons above still say something, so they read fine on their own: the
   breadcrumb \`↑ up\`, and the live switch, whose word follows the state.

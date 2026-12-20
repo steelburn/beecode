@@ -48,11 +48,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 - **The topbar has one column switch instead of two, and it is a hamburger that turns
   into an X.** The side panel's chevron is gone from the icon strip — the panel already
   opens from its own tab strip, the pin and the edge handle — and the rail toggle moved
-  out of the strip into its own spot at the head of the topbar, where it draws as a
-  hamburger while the column is shown and as an X while it is hidden, with the tooltip,
-  `aria-label` and `aria-expanded` following the same state so the button always says
-  what the click will do. The panels now collapse by unpinning (then clicking away) and
-  come back from the edge handle, which is what the smoke probe exercises.
+  out of the strip onto the column it hides: it leads the navigation column's own head at
+  the window's far-left edge, clear of the "+" new-session button, and while the column
+  is collapsed the topbar's first slot takes the same element back at the same offset.
+  It draws as a hamburger while the column is shown and as an X while it is hidden, with
+  the tooltip, `aria-label` and `aria-expanded` following the same state so the button
+  always says what the click will do. The panels now collapse by unpinning (then clicking away) and
+  come back from the edge handle, which is what the smoke probe exercises. The manual’s icon
+  reference and the README's side-columns section follow the new placement, and the screenshots
+  in docs/images were regenerated from it.
 
 ### Fixed
 

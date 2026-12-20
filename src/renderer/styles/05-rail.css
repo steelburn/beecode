@@ -14,10 +14,13 @@
 .rail-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  /* The column toggle leads the row, the brand follows it, and the new-session button holds
+     the right edge — it is the only child that grows into the gap. */
   gap: var(--space-8);
   padding: var(--space-14) var(--space-12) var(--space-10);
 }
+
+.rail-head > #new-session { margin-left: auto; }
 
 .brand { display: flex; align-items: center; gap: var(--space-10); }
 

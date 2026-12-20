@@ -682,7 +682,8 @@ const tabMenuOk =
   (tabMenu.items ?? []).includes('Close other tabs') &&
   (tabMenu.items ?? []).includes('Close all tabs');
 
-// Both side columns: the rail hides from its own topbar hamburger, the panel by being
+// Both side columns: the rail hides from a toggle led by its own head at the window's
+// far-left edge (it keeps the topbar's first slot while the column is away), the panel by being
 // unpinned and clicked away from, each comes back from a control that outlives it, and the
 // rail grip drags a new width that is remembered — the ways the shell hands the columns over.
 const columns = report.dom?.columns ?? {};
@@ -694,6 +695,15 @@ const columnsOk =
   columns.railToggleSwapped === true &&
   columns.railToggleRestored === true &&
   columns.railToggleReach === true &&
+  // The toggle sits on the column it hides, at the window's far-left edge: leading the
+  // rail head ahead of the brand while the rail is on screen, then the topbar's first
+  // slot — at the same offset — while the rail is collapsed. Never beside the "+".
+  columns.railToggleAt?.inRailHead === true &&
+  columns.railToggleAway?.inTopbarSlot === true &&
+  columns.railToggleBack === true &&
+  columns.railToggleAt.left >= 0 && columns.railToggleAt.left <= 16 &&
+  columns.railToggleAt.left < columns.railToggleAt.brandLeft &&
+  Math.abs(columns.railToggleAway.left - columns.railToggleAt.left) <= 4 &&
   columns.railToggleIdle?.label === 'Hide the navigation column' &&
   columns.railToggleIdle?.expanded === 'true' &&
   columns.panelUnpinned === true &&

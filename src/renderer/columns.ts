@@ -3,7 +3,7 @@
  *
  * The shell is one CSS grid — `rail | workspace | panel` — and both side columns belong to
  * the user: each has a drag grip on its inner edge, a way to collapse it away — a
- * hamburger in the topbar for the rail, the panel's own tabs and pin for the panel — and a
+ * hamburger at the window's far-left edge for the rail, the panel's own tabs and pin for the panel — and a
  * width that outlives the window. A width is a display preference of this window, not a
  * service setting, so it lives in localStorage next to the plan panel's collapsed flag.
  *
@@ -78,6 +78,11 @@ export interface ColumnElements {
   railResizer: HTMLElement;
   panelResizer: HTMLElement;
   toggleRail: HTMLButtonElement;
+  /** The two slots the rail toggle moves between: the rail's own head while the column is on
+   *  screen, the topbar's leftmost slot while it is collapsed. Optional, so a host without
+   *  them keeps the toggle where the markup put it. */
+  railHead?: HTMLElement;
+  topbarRail?: HTMLElement;
   /** The panel has no topbar toggle any more — wired only if a host still renders one. */
   togglePanel?: HTMLButtonElement;
   /** The panel column itself: a floating panel closes on a click anywhere outside it. */
@@ -214,9 +219,23 @@ export function initColumns(els: ColumnElements): ColumnState {
     pin.setAttribute('aria-label', pin.title);
   }
 
+  /** The toggle hides the column to its left, so it belongs on that column's own head, at the
+   *  window's far-left edge. Collapsed, the head is gone with the column and the topbar's
+   *  leftmost slot takes the button back. One element either way — moved, not cloned, so its
+   *  listeners, its id and its focus survive the trip. */
+  function homeRailToggle(): void {
+    const button = els.toggleRail;
+    const home = state.railHidden ? els.topbarRail : els.railHead;
+    if (!home || button.parentElement === home) return;
+    const focused = document.activeElement === button;
+    home.insertBefore(button, home.firstChild);
+    if (focused) button.focus();
+  }
+
   /** Hamburger to open the rail, X to close it; the label names the same next state. */
   function setRailToggle(): void {
     const button = els.toggleRail;
+    homeRailToggle();
     button.innerHTML = state.railHidden ? RAIL_ICONS.menu : RAIL_ICONS.close;
     button.title = state.railHidden ? 'Show the navigation column' : 'Hide the navigation column';
     button.setAttribute('aria-label', button.title);
