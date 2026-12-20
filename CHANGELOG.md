@@ -23,8 +23,11 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   against GPL-3.0 espeak-ng) and ffmpeg (LGPL build, but H.264/AAC sit under the MPEG-LA
   pools) cannot be bundled legally, so Settings → Media downloads them into
   `~/.beecode/toolchain` on first use, verifying SHA-256 when the manifest pins a hash.
-  `scripts/fetch-media.mjs` refuses to vendor a component the manifest does not mark
-  `bundled`, so the build cannot contradict the licence decision.
+  The bundled whisper.cpp v1.7.6 asset is pinned, so a truncated or swapped download
+  fails the build instead of reaching `resources/media`; piper and ffmpeg remain
+  unpinned until their release hashes are pinned, and an install of either then reports
+  itself unverified. `scripts/fetch-media.mjs` refuses to vendor a component the
+  manifest does not mark `bundled`, so the build cannot contradict the licence decision.
 - **Pick the voice replies are spoken in.** The composer gains a voice select beside the
   speaker (`#voice-pick`): the provider default, the name `media.tts.voice` configures and
   the common OpenAI-compatible voices, remembered per window as `beecode.voice.name`. The

@@ -43,10 +43,11 @@ const BUNDLED = [
     folder: 'whisper',
     binaries: ['whisper-cli.exe', 'whisper-cli', 'main.exe', 'main'],
     url: 'https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.6/whisper-bin-x64.zip',
-    // Empty means unpinned: the download is then accepted without a hash check, exactly as
-    // a first-run install does, and the build log says so. Pin it and both ends verify.
-    sha256: '',
-    minBytes: 5_000_000,
+    // Pinned to the v1.7.6 asset: the build refuses a download whose SHA-256 differs, so a
+    // truncated or swapped asset cannot reach resources/media. An empty hash would mean
+    // "accept unverified", as a first-run install does.
+    sha256: '0d2eca299c248f965bd0341bcb219db4b433c7f0c0ce2200d4df85765e8156a9',
+    minBytes: 3_000_000,
   },
 ];
 

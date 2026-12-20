@@ -100,7 +100,10 @@ the bundled root (used by the tests and by a checkout).
 1. Streams the release for this platform with progress (`media.toolchain.progress` events).
 2. Verifies **SHA-256 when the manifest pins one** (`releaseIsPinned`); an unpinned release
    installs *unverified* and says so — the answer to "did we check this?" is "no", not a
-   silent pass. Upstream assets currently ship with `sha256: ''`.
+   silent pass. The bundled whisper.cpp v1.7.6 asset is pinned
+   (`0d2eca299c248f965bd0341bcb219db4b433c7f0c0ce2200d4df85765e8156a9`); piper and ffmpeg still ship with `sha256: ''` because their
+   release hashes have not been pinned yet, so installing either reports itself
+   unverified.
 3. Unpacks into a staging folder and rejects any entry that would escape the component
    folder — `../evil` fails the whole install, and the previous folder is only replaced once
    the archive has validated, so a bad download cannot leave a half-installed binary behind.

@@ -70,7 +70,8 @@ export interface ToolchainComponent {
 /**
  * The components themselves.
  *
- * whisper.cpp is MIT including the ggml weights, so it can ship. Piper cannot: it links
+ * whisper.cpp is MIT, so its binary can ship (the weights are MIT too, but are fetched).
+ * Piper cannot: it links
  * espeak-ng, which is GPL-3.0, and shipping that inside an MIT app drags a copyleft
  * obligation onto the whole bundle. ffmpeg is LGPL-2.1-or-later only when built without the
  * GPL parts, and even then its H.264/AAC decoders sit under the MPEG-LA pools — a patent
@@ -86,8 +87,8 @@ export const TOOLCHAIN_COMPONENTS: ReadonlyArray<ToolchainComponent> = [
       name: 'MIT',
       redistributable: true,
       note:
-        'whisper.cpp and the ggml weights it loads are MIT, so the binary ships inside the ' +
-        'installer.',
+        'whisper.cpp is MIT, so the binary ships inside the installer. The model weights ' +
+        'are MIT as well, but they are fetched, not bundled.',
     },
     delivery: 'bundled',
     binaries: ['whisper-cli.exe', 'whisper-cli', 'main.exe', 'main'],
@@ -97,14 +98,14 @@ export const TOOLCHAIN_COMPONENTS: ReadonlyArray<ToolchainComponent> = [
         platform: 'win32',
         arch: 'x64',
         url: 'https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.6/whisper-bin-x64.zip',
-        bytes: 20_000_000,
-        sha256: '',
+        bytes: 3_675_974,
+        sha256: '0d2eca299c248f965bd0341bcb219db4b433c7f0c0ce2200d4df85765e8156a9',
       },
       {
         platform: 'any',
         url: 'https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.6/whisper-bin-x64.zip',
-        bytes: 20_000_000,
-        sha256: '',
+        bytes: 3_675_974,
+        sha256: '0d2eca299c248f965bd0341bcb219db4b433c7f0c0ce2200d4df85765e8156a9',
       },
     ],
   },
