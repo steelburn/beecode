@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'none'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>beeCode</title>
@@ -139,6 +139,34 @@
                   </button>
                   <button type="button" id="composer-ext" class="tool-btn" title="Add an MCP server or create a skill (also in Settings → MCP &amp; Skills)" aria-label="MCP servers and skills">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v4M15 3v4M7.5 7h9v3.5a4.5 4.5 0 0 1-9 0Z"/><path d="M12 15v6"/></svg>
+                  </button>
+                  <!-- Voice mode (docs/voice-mode.md): both stay hidden until the service
+                       says the capability is on, so the composer never offers a control that
+                       could only fail. -->
+                  <button type="button" id="mic" class="tool-btn hidden"
+                    title="Talk to the agent (voice mode)" aria-label="Talk to the agent" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <rect x="9" y="3.5" width="6" height="10.5" rx="3"/>
+                      <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0"/>
+                      <path d="M12 18v3"/>
+                    </svg>
+                  </button>
+                  <button type="button" id="speak" class="tool-btn hidden"
+                    title="Speak replies out loud" aria-label="Speak replies" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M4 9.5h3l4.5-3.5v12L7 14.5H4Z"/>
+                      <path d="M15.5 9.2a4.2 4.2 0 0 1 0 5.6"/>
+                      <path d="M18.2 6.8a7.6 7.6 0 0 1 0 10.4"/>
+                    </svg>
+                  </button>
+                  <!-- Conversation mode (docs/voice-mode.md): the microphone stays open, a
+                       pause sends what was said, the answer is read back — needs both halves. -->
+                  <button type="button" id="converse" class="tool-btn hidden"
+                    title="Conversation mode — speak, pause, hear a short answer" aria-label="Conversation mode" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M4 5.5h16v10.5H10l-6 4.5z"/>
+                      <path d="M8 9.5h8M8 13h5"/>
+                    </svg>
                   </button>
                   <span class="spacer"></span>
                   <button type="button" id="stop" class="tool-btn danger hidden" title="Stop the running turn" aria-label="Stop">

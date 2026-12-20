@@ -106,8 +106,11 @@ chronologically and stay legal on Windows.
 
 * **Not for subagents.** The `media` group is absent from `SUBAGENT_CAPABILITIES`, so a
   delegated child session cannot spend money.
-* **No streaming.** Audio and video arrive as complete files; there is no live microphone or
-  speaker path, and nothing here records the user.
+* **No streaming.** Audio and video arrive as complete files; the four *tools* have no live
+  microphone or speaker path and nothing here records the user. The desktop app's voice mode
+  ([docs/voice-mode.md](./voice-mode.md)) is the one live path: the renderer captures a clip
+  only while the microphone button is armed and uploads it through `media.transcribe`, on the
+  same two switches described above — so voice mode can never be on while these are off.
 * **No retries.** A failed provider call returns the provider's own message; the agent can
   decide whether to try again.
 * **One image per call.** `n` is fixed at 1: batching hides the cost.

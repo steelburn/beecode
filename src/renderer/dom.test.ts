@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clear, releaseScroll, resetScroll, restoreHeldScroll, type ScrollBox } from './dom';
+import {
+  clear,
+  followTailAfterScroll,
+  releaseScroll,
+  resetScroll,
+  restoreHeldScroll,
+  type ScrollBox,
+} from './dom';
 
 /**
  * A scroll container with one child — as much of the DOM surface clear() touches. Taking
@@ -83,4 +90,35 @@ test('restoreHeldScroll() skips a container that left the document', () => {
   box.isConnected = false;
   restoreHeldScroll([{ el: box, top: 80, left: 0 }]);
   assert.equal(box.scrollTop, 0);
+});
+
+test('followTailAfterScroll() reads a shrunken viewport as no reader movement', () => {
+  // Following at the tail (offset 900); the composer grew a line, so the tail moved out of
+  // reach while the offset stayed put. Still following — the reader did not scroll.
+  assert.equal(
+    followTailAfterScroll({ following: true, scrollTop: 900, lastScrollTop: 900, atTail: false }),
+    true,
+  );
+});
+
+test('followTailAfterScroll() stops following once the reader scrolls up', () => {
+  assert.equal(
+    followTailAfterScroll({ following: true, scrollTop: 700, lastScrollTop: 900, atTail: false }),
+    false,
+  );
+});
+
+test('followTailAfterScroll() resumes when the reader returns to the tail', () => {
+  assert.equal(
+    followTailAfterScroll({ following: false, scrollTop: 900, lastScrollTop: 700, atTail: true }),
+    true,
+  );
+});
+
+test('followTailAfterScroll() stays off while a reader in the history is resized', () => {
+  // Scrolled up (not following), then the window resized: nothing may drag the view down.
+  assert.equal(
+    followTailAfterScroll({ following: false, scrollTop: 700, lastScrollTop: 700, atTail: false }),
+    false,
+  );
 });

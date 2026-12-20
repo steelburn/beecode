@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { defaultConfig } from '../../shared/defaults';
 import type { MediaCapabilityConfig, MediaConfig, ModelPreset } from '../../shared/protocol';
-import { MediaClient, MediaError } from './client';
+import { MediaClient, MediaError, nextSpeechFormat } from './client';
 
 const KEY_ENV = 'BEECODE_MEDIA_TEST_KEY';
 
@@ -311,4 +311,73 @@ test('media client: a provider error keeps its status and body, and never the ke
   } finally {
     restore();
   }
+});
+
+test('media client: a refused container is retried in the one the provider names', async () => {
+  const restore = withKey();
+  try {
+    const audio = new Uint8Array([1, 2, 3, 4]);
+    const { calls, fetchImpl } = recorder([
+      json(
+        {
+          error: {
+            message:
+              "litellm.BadRequestError: OpenAIException - Error code: 400 - {'detail': " +
+              "\"response_format 'mp3' is not supported by DeepSeek TTS. Use 'wav' or 'pcm'.\"}",
+          },
+        },
+        400,
+      ),
+      binary(audio, 'audio/wav'),
+    ]);
+    const client = new MediaClient({ config: mediaConfig(), presets: [preset()], fetch: fetchImpl });
+    const result = await client.speak({ text: 'good morning' });
+
+    assert.equal(result.extension, 'wav', 'the retry answered, not the refusal');
+    assert.equal(result.mime, 'audio/wav');
+    assert.equal(result.data.byteLength, 4);
+    assert.equal(calls.length, 2, 'one extra request, no more');
+    const retried = JSON.parse(String(calls[1].init.body)) as Record<string, unknown>;
+    assert.equal(retried.response_format, 'wav', 'pcm is skipped: a browser cannot play raw samples');
+    assert.equal(retried.input, 'good morning', 'only the container changed');
+  } finally {
+    restore();
+  }
+});
+
+test('media client: a refusal that names no container is not retried', async () => {
+  const restore = withKey();
+  try {
+    const { calls, fetchImpl } = recorder([
+      json({ error: { message: 'model group tts is not available' } }, 400),
+    ]);
+    const client = new MediaClient({ config: mediaConfig(), presets: [preset()], fetch: fetchImpl });
+    await assert.rejects(() => client.speak({ text: 'hi' }), /400/);
+    assert.equal(calls.length, 1, 'a provider failure is reported as itself');
+  } finally {
+    restore();
+  }
+});
+
+test('nextSpeechFormat reads the provider refusal, and ignores everything else', () => {
+  const refusal = new Error(
+    "tts request to /audio/speech failed: 400 Bad Request — response_format 'mp3' is not supported by DeepSeek TTS. Use 'wav' or 'pcm'.",
+  );
+  assert.equal(nextSpeechFormat(refusal, 'mp3'), 'wav');
+  assert.equal(nextSpeechFormat(refusal, 'wav'), undefined, 'never asks for what just failed');
+  assert.equal(
+    nextSpeechFormat(new Error("response_format 'wav' is not supported. Use 'opus'."), 'wav'),
+    'opus',
+  );
+  assert.equal(
+    nextSpeechFormat(new Error("response_format 'flac' is not supported. Use 'pcm' or 'opus'."), 'flac'),
+    'opus',
+  );
+  assert.equal(
+    nextSpeechFormat(new Error("'mp3' is not a supported audio format"), 'mp3'),
+    'wav',
+    'a refusal that offers nothing still names a format',
+  );
+  assert.equal(nextSpeechFormat(new Error('401 Unauthorized'), 'mp3'), undefined);
+  assert.equal(nextSpeechFormat('boom', 'mp3'), undefined, 'a bare string is not a format refusal');
 });

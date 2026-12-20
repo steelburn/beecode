@@ -29,6 +29,7 @@ import type {
   AgentInfo,
   ApprovalRequest,
   LoginProviderId,
+  MediaVoiceState,
   ArchivedGoal,
   AuditEntry,
   BeeCodeConfig,
@@ -85,7 +86,18 @@ import { docLiveHoldsLive, fileDocLiveTarget, slateDocLiveTarget } from './slate
 import type { SlateLiveState } from '../shared/slateSandbox';
 import { initColumns } from './columns';
 import {
+  createVoice,
+  readConverseMode,
+  readSpeakReplies,
+  writeConverseMode,
+  writeSpeakReplies,
+  CONVERSE_PROMPT_SUFFIX,
+  takeSpeakableSentences,
+  type VoicePhase,
+} from './voice';
+import {
   clear,
+  followTailAfterScroll,
   formatJsonForDisplay,
   h,
   releaseScroll,
@@ -479,6 +491,9 @@ const els = {
   hint: document.getElementById('composer-hint') as HTMLElement,
   attach: document.getElementById('attach') as HTMLButtonElement,
   composerExt: document.getElementById('composer-ext') as HTMLButtonElement,
+  mic: document.getElementById('mic') as HTMLButtonElement,
+  speak: document.getElementById('speak') as HTMLButtonElement,
+  converse: document.getElementById('converse') as HTMLButtonElement,
   attachments: document.getElementById('composer-attachments') as HTMLElement,
   serviceDot: document.getElementById('service-dot') as HTMLElement,
   serviceText: document.getElementById('service-text') as HTMLElement,
@@ -831,6 +846,8 @@ async function loadAll(): Promise<void> {
 }
 
 async function readAll(): Promise<void> {
+  // Voice mode reads the media gates, so it is re-asked with every reload.
+  void refreshVoice();
   try {
     const [
       sessions,
@@ -923,6 +940,13 @@ function bindUi(): void {
   fillModeOptions();
   els.tailPill.addEventListener('click', () => jumpToLatest());
   els.transcript.addEventListener('scroll', () => watchTranscriptScroll(), { passive: true });
+  // A resize fires no scroll event, so the viewport losing a line to the composer (its hint
+  // line appearing, the input wrapping) would otherwise leave the last line below the fold
+  // with nothing to bring it back. While the view follows the tail, stay pinned to it.
+  new ResizeObserver(() => {
+    if (!followingTail || tailGliding || rebuildingTranscript) return;
+    if (!atTail()) scrollToBottom();
+  }).observe(els.transcript);
   els.composer.addEventListener('submit', (event) => {
     event.preventDefault();
     void sendPrompt();
@@ -941,6 +965,9 @@ function bindUi(): void {
   });
 
   els.composerExt.addEventListener('click', () => toggleComposerExtMenu());
+  els.mic.addEventListener('click', () => void toggleVoiceInput());
+  els.speak.addEventListener('click', () => toggleSpeakReplies());
+  els.converse.addEventListener('click', () => toggleConversation());
   bindDragAndDrop();
 
   els.input.addEventListener('input', fitInput);
@@ -1370,6 +1397,9 @@ async function openSession(sessionId: string): Promise<void> {
     if (state.panel === 'explorer') void openExplorer(sessionRoot);
   }
   state.entries = snapshot.entries;
+  // A transcript loaded whole was not heard being spoken; the set belongs to one session.
+  spokenEntries.clear();
+  speechBuffers.clear();
   state.approval = snapshot.pendingApproval;
   state.question = undefined;
   // A restored session comes back with its plan; `restored` only tells the UI it came
@@ -1829,11 +1859,215 @@ async function copyDroppedPaths(paths: string[], targetDir?: string): Promise<vo
   }
 }
 
+/* ------------------------------------------------------------------ voice mode */
+
+/**
+ * Voice mode (docs/voice-mode.md): the microphone turns speech into the next prompt and the
+ * speaker reads the agent's reply back. Both buttons stay hidden until the service says the
+ * media pipeline can do that half — the same two switches the media tools answer to — so
+ * the composer never offers a control that could only fail.
+ */
+const voice = createVoice({
+  invoke: (method, params) => api.invoke(method, params),
+  onPhase: (phase, note) => paintVoice(phase, note),
+  // A clip that reached the ceiling stops itself; its words still go out.
+  onTranscript: (transcript) => void applyTranscript(transcript),
+  // Conversation mode listens only between turns, never over its own voice.
+  busy: () => sessionBusy(),
+});
+
+/** Which halves the service allows; both false until `media.voice` says otherwise. */
+let voiceLimits: MediaVoiceState = { asr: false, tts: false };
+/** Id of the entry last read out loud, so the same reply is never spoken twice. */
+/**
+ * Entry ids already read out loud: a step re-emitted with the same id is not said twice, and
+ * the turn-end read picks up only what has not been spoken yet.
+ */
+const spokenEntries = new Set<string>();
+/**
+ * Answer text received from a stream that has not been spoken yet, per entry id. Sentences
+ * are read out as they are written and the tail waits for the next chunk
+ * (see `takeSpeakableSentences`); the entry's own announcement flushes what is left.
+ */
+const speechBuffers = new Map<string, string>();
+/** True while the hint line is ours, so going idle clears ours and nothing else. */
+let voiceHinted = false;
+
+/** Ask the service what voice mode may do, and show exactly those controls. */
+async function refreshVoice(): Promise<void> {
+  try {
+    voiceLimits = await voice.availability();
+  } catch (error) {
+    voiceLimits = { asr: false, tts: false, reason: (error as Error).message };
+  }
+  const bothHalves = voiceLimits.asr && voiceLimits.tts;
+  els.mic.classList.toggle('hidden', !voiceLimits.asr);
+  els.speak.classList.toggle('hidden', !voiceLimits.tts);
+  els.converse.classList.toggle('hidden', !bothHalves);
+  // A gate switched off in Settings ends a conversation that was under way.
+  if (!bothHalves && voice.conversing()) voice.setConversation(false);
+  // ...and a conversation the user left on picks up again where it stopped.
+  else if (bothHalves && !voice.conversing() && readConverseMode()) voice.setConversation(true);
+  paintVoice(voice.phase());
+}
+
+/** Paint the microphone, the speaker and the one line that says what is happening. */
+function paintVoice(phase: VoicePhase, note?: string): void {
+  const speaking = readSpeakReplies();
+  const conversing = voice.conversing();
+  els.converse.classList.toggle('is-on', conversing);
+  els.converse.setAttribute('aria-pressed', String(conversing));
+  els.converse.disabled = !(voiceLimits.asr && voiceLimits.tts);
+  els.converse.title = conversing
+    ? 'Conversation mode is on — click to stop listening'
+    : (voiceLimits.reason ?? 'Conversation mode — speak, pause, hear a short answer');
+  els.mic.classList.toggle('is-recording', phase === 'listening');
+  els.mic.classList.toggle('is-busy', phase === 'transcribing');
+  els.mic.setAttribute('aria-pressed', String(phase === 'listening'));
+  els.mic.disabled = phase === 'transcribing';
+  els.mic.title =
+    phase === 'listening'
+      ? 'Stop and send what you said'
+      : (voiceLimits.reason ?? 'Talk to the agent (voice mode)');
+  els.speak.classList.toggle('is-on', speaking);
+  els.speak.setAttribute('aria-pressed', String(speaking));
+
+  if (note) setHint(note, 'error');
+  else if (phase === 'listening')
+    setHint(
+      conversing
+        ? 'Listening — speak, then pause and the answer is read back.'
+        : 'Listening — click the microphone again to send what you said.',
+    );
+  else if (phase === 'transcribing') setHint('Transcribing…');
+  else if (phase === 'speaking') setHint('Speaking the reply — the microphone or the speaker stops it.');
+  else if (voiceHinted) setHint('');
+  voiceHinted = phase !== 'idle';
+}
+
+/**
+ * One press starts the microphone, the next stops it and sends what was said. The transcript
+ * lands in the composer and leaves through the ordinary send path, so every guard a typed
+ * prompt meets — workspace, model, attachments — applies to a spoken one unchanged.
+ */
+async function toggleVoiceInput(): Promise<void> {
+  // While conversation mode runs the microphone is its own control: one press ends it.
+  if (voice.conversing()) {
+    stopConversation();
+    return;
+  }
+  if (voice.phase() === 'speaking') hushSpeech();
+  const transcript = await voice.toggleListening();
+  if (!transcript) return;
+  await applyTranscript(transcript);
+}
+
+/**
+ * Conversation mode (docs/voice-mode.md#conversation-mode): the microphone stays open, a
+ * pause in the speaking sends what was heard, and the answer is read back short before it
+ * listens again. It is the two halves working together, so it needs both — and it reads its
+ * replies aloud by definition, which is why turning it on turns speaking on too.
+ */
+function toggleConversation(): void {
+  if (voice.conversing()) {
+    stopConversation();
+    return;
+  }
+  if (!(voiceLimits.asr && voiceLimits.tts)) {
+    setHint(
+      'Conversation mode needs speech-to-text and text-to-speech both enabled in Settings.',
+      'error',
+    );
+    return;
+  }
+  writeSpeakReplies(true);
+  writeConverseMode(true);
+  voice.setConversation(true);
+  setHint('Conversation mode on — speak, then pause and the answer is read back.');
+  paintVoice(voice.phase());
+}
+
+/** End conversation mode: the microphone closes and the preference is forgotten. */
+function stopConversation(): void {
+  voice.setConversation(false);
+  writeConverseMode(false);
+  setHint('Conversation mode off.');
+  paintVoice(voice.phase());
+}
+
+/**
+ * Put a transcript in the composer and send it. A manual stop and a clip that stopped itself
+ * at the length ceiling both come through here, so the words take exactly one path.
+ */
+async function applyTranscript(transcript: string): Promise<void> {
+  const typed = els.input.value.trim();
+  els.input.value = typed ? `${typed} ${transcript}` : transcript;
+  await sendPrompt('auto', voice.conversing() ? CONVERSE_PROMPT_SUFFIX : '');
+}
+
+/** The speaker toggle: a stored preference, since it outlives the session. */
+function toggleSpeakReplies(): void {
+  const next = !readSpeakReplies();
+  writeSpeakReplies(next);
+  if (!next) hushSpeech();
+  paintVoice(voice.phase());
+  setHint(next ? 'Replies will be spoken out loud.' : 'Replies stay silent.');
+}
+
+/**
+ * Read one assistant message out loud. Every assistant message is spoken, not only the last
+ * one: an agent that says "this will take a few steps" should be heard saying it, and the
+ * final answer follows in the queue instead of replacing it. voice.speak() does the cleanup
+ * and the cut — a conversation's answer is shorter than a report's.
+ */
+function speakEntry(entry: TranscriptEntry): void {
+  if (!readSpeakReplies() || !voiceLimits.tts) return;
+  if (entry.role !== 'assistant' || !entry.text?.trim()) return;
+  if (spokenEntries.has(entry.id)) return;
+  spokenEntries.add(entry.id);
+  // An answer that streamed was already read out while it was written; only its tail is left.
+  if (speechBuffers.has(entry.id)) {
+    const tail = speechBuffers.get(entry.id) ?? '';
+    speechBuffers.delete(entry.id);
+    if (tail.trim()) void voice.speak(tail);
+    return;
+  }
+  void voice.speak(entry.text);
+}
+
+/**
+ * A chunk of an answer still being written. Speaking waits for the whole message otherwise,
+ * which for a long answer is the same as never — so the finished sentences go out now and the
+ * half-written tail is kept for the next chunk.
+ */
+function speakStream(entryId: string, chunk: string): void {
+  if (!readSpeakReplies() || !voiceLimits.tts) return;
+  const { ready, rest } = takeSpeakableSentences((speechBuffers.get(entryId) ?? '') + chunk);
+  speechBuffers.set(entryId, rest);
+  for (const sentence of ready) void voice.speak(sentence);
+}
+
+/**
+ * Silence the reader and forget half-spoken answers. Their entry ids are marked as spoken so
+ * a late announcement does not restart a reply the user has already moved on from.
+ */
+function hushSpeech(): void {
+  for (const id of speechBuffers.keys()) spokenEntries.add(id);
+  speechBuffers.clear();
+  voice.hush();
+}
+
+/** A turn ending is the moment its answer exists to be read out — if nothing has said it. */
+function speakLastReply(): void {
+  const reply = [...state.entries].reverse().find((entry) => entry.role === 'assistant' && entry.text?.trim());
+  if (reply) speakEntry(reply);
+}
+
 /**
  * Send what the composer holds. While a turn is running the message steers it; `queue` defers
  * it to the next turn instead. The service decides per session, so both paths stay honest.
  */
-async function sendPrompt(delivery: 'auto' | 'queue' = 'auto'): Promise<void> {
+async function sendPrompt(delivery: 'auto' | 'queue' = 'auto', suffix = ''): Promise<void> {
   const text = els.input.value.trim();
   const marks = [...state.marks];
   // A mark is both a file (so the chip row and the file tools can point at it) and the
@@ -1876,7 +2110,9 @@ async function sendPrompt(delivery: 'auto' | 'queue' = 'auto'): Promise<void> {
   try {
     const result = await api.invoke('session.prompt', {
       sessionId: session.id,
-      text: text || '(see the attached file)',
+      // `suffix` rides along without being shown in the composer: conversation mode asks
+      // for a short answer that way, and the transcript stays exactly what was said.
+      text: text ? `${text}${suffix}` : '(see the attached file)',
       attachments: attachments.length ? attachments : undefined,
       images: images.length ? images : undefined,
       delivery,
@@ -1973,6 +2209,9 @@ function handleEvent(event: import('../shared/protocol').ServiceEvent): void {
         return;
       }
       upsertEntry(event.payload.entry);
+      // Mid-turn messages count: the preamble an agent speaks before a long piece of work is
+      // the whole point of hearing it while it happens.
+      speakEntry(event.payload.entry);
       break;
 
     case 'assistant.delta': {
@@ -2037,13 +2276,21 @@ function handleEvent(event: import('../shared/protocol').ServiceEvent): void {
       break;
     }
 
-    case 'session.status':
+    case 'session.status': {
       // A background session changes status too — record it before deciding what to paint.
+      const before = state.statuses[event.payload.sessionId];
       noteStatus(event.payload.sessionId, event.payload.status);
       if (event.payload.sessionId !== state.current?.id) return;
       if (state.current) state.current.status = event.payload.status;
+      // Voice mode: a turn starting silences whatever was being read, a turn ending is the
+      // moment its answer exists to be read out. Status changes inside a turn (thinking →
+      // running-tool …) must leave a mid-turn update alone — it is the agent talking.
+      const starting = event.payload.status !== 'idle' && (before === 'idle' || before === undefined);
+        if (starting) hushSpeech();
+      else if (event.payload.status === 'idle' && before && before !== 'idle') speakLastReply();
       renderBusy();
       break;
+    }
 
     case 'approval.request':
       if (event.payload.sessionId !== state.current?.id) return;
@@ -2634,6 +2881,24 @@ function renderWelcome(): HTMLElement {
 
 const entryNodes = new Map<string, HTMLElement>();
 
+/**
+ * Live entries arrive as `session.entry` events, not as a `session.get` snapshot, so the
+ * in-memory transcript has to be kept in step by hand: a rebuild repaints from it and voice mode
+ * reads the agent's last reply out of it.
+ */
+function rememberEntry(entry: TranscriptEntry): void {
+  const index = state.entries.findIndex((known) => known.id === entry.id);
+  if (index === -1) state.entries.push(entry);
+  else state.entries[index] = entry;
+}
+
+/** A streamed chunk: the entry is in the transcript before its final `session.entry` lands. */
+function rememberDelta(entryId: string, text: string): void {
+  const known = state.entries.find((entry) => entry.id === entryId);
+  if (known) known.text = text;
+  else state.entries.push({ id: entryId, role: 'assistant', text, at: new Date().toISOString() });
+}
+
 function appendEntryElement(entry: TranscriptEntry): void {
   const node = buildEntry(entry);
   entryNodes.set(entry.id, node);
@@ -2641,6 +2906,7 @@ function appendEntryElement(entry: TranscriptEntry): void {
 }
 
 function upsertEntry(entry: TranscriptEntry): void {
+  rememberEntry(entry);
   const existing = entryNodes.get(entry.id);
   if (existing) {
     const rebuilt = buildEntry(entry);
@@ -2861,6 +3127,8 @@ function appendDelta(entryId: string, text: string): void {
   const accumulated = (body.dataset.raw ?? '') + text;
   body.dataset.raw = accumulated;
   body.innerHTML = renderMarkdown(accumulated);
+  rememberDelta(entryId, accumulated);
+  speakStream(entryId, text);
   noteNewOutput();
 }
 
@@ -2871,6 +3139,7 @@ function addSystemEntry(text: string): void {
     text,
     at: new Date().toISOString(),
   };
+  rememberEntry(entry);
   appendEntryElement(entry);
   noteNewOutput();
 }
@@ -3237,6 +3506,8 @@ function renderPanels(): void {
     saveConfig: async (next: BeeCodeConfig) => {
       state.config = await api.saveConfig(next);
       populateModels();
+      // The media gates live in this config: a save can switch voice mode on or off.
+      void refreshVoice();
       // The service reconnects servers whose definition changed while saving, so read
       // the resulting statuses back instead of reconnecting a second time here.
       const mcp = await api.invoke('mcp.list', {});
@@ -4748,6 +5019,8 @@ const TAIL_SLACK_PX = 24;
  * pill (or sending a prompt) re-arms it.
  */
 let followingTail = true;
+/** The offset the app last set or observed: a scroll event that leaves it unchanged is a resize. */
+let lastTailScrollTop = 0;
 /** New output arrived while the reader was in the history; the pill is offering the jump. */
 let tailUnseen = false;
 /** A pill click is gliding to the bottom; the scroll events it produces are not the reader's. */
@@ -4784,6 +5057,7 @@ function scrollToBottom(): void {
   followingTail = true;
   tailUnseen = false;
   els.transcript.scrollTo({ top: els.transcript.scrollHeight, behavior: 'instant' });
+  lastTailScrollTop = els.transcript.scrollTop;
   renderTailPill();
 }
 
@@ -4800,16 +5074,30 @@ function jumpToLatest(): void {
   els.transcript.scrollTo({ top: els.transcript.scrollHeight, behavior: 'smooth' });
   window.setTimeout(() => {
     tailGliding = false;
+    lastTailScrollTop = els.transcript.scrollTop;
   }, 700);
 }
 
 /** The transcript scrolled: scrolling away from the tail stops following, back to it resumes. */
 function watchTranscriptScroll(): void {
   if (tailGliding) return;
+  const top = els.transcript.scrollTop;
   const tail = atTail();
-  if (tail === followingTail) return;
-  followingTail = tail;
-  if (tail) tailUnseen = false;
+  const next = followTailAfterScroll({
+    following: followingTail,
+    scrollTop: top,
+    lastScrollTop: lastTailScrollTop,
+    atTail: tail,
+  });
+  lastTailScrollTop = top;
+  if (next === followingTail) {
+    // Still following with the tail out of reach: the viewport shrank under us rather than the
+    // reader scrolling up (the composer grew a line). Follow it back down.
+    if (next && !tail) scrollToBottom();
+    return;
+  }
+  followingTail = next;
+  if (next) tailUnseen = false;
   renderTailPill();
 }
 

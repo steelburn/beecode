@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, Menu, nativeImage, nativeTheme, net, Notification, protocol, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, Menu, nativeImage, nativeTheme, net, Notification, protocol, session, shell, Tray } from 'electron';
 import { WINDOW_BACKGROUND } from '../shared/theme';
 import { USER_THEME_DIR } from '../shared/themes';
 import { UPDATE_CHECK_INTERVAL_MS, UPDATE_REPO, formatUpdateSize, updateNotice } from '../shared/update';
@@ -447,6 +447,13 @@ async function serveWorkspaceFile(input: string | null): Promise<Response> {
 }
 
 function createWindow(): void {
+  // Voice mode needs the microphone, and nothing else in the app does (docs/voice-mode.md).
+  // The handler narrows exactly one permission — audio capture is granted to beeCode's own
+  // origin and refused everywhere else — while the rest keep Electron's default. The browser
+  // dock and the slates run in their own partitions with their own deny-all handlers.
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => {
+    callback(permission !== 'media' || contents.getURL().startsWith('app://beecode'));
+  });
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 840,

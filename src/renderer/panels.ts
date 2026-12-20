@@ -3526,7 +3526,10 @@ export function renderSettings(
             'Speech to text, text to speech, image and video generation for the agent. A ' +
             'capability runs only while this feature is on, the capability is ticked and its ' +
             'preset still exists — while it is off the tools are not registered at all, so the ' +
-            'model never sees them. Every call is billed by the preset’s provider.',
+            'model never sees them. Every call is billed by the preset’s provider. Speech to ' +
+            'text and text to speech also power voice mode in the composer (docs/voice-mode.md): ' +
+            'a microphone button appears there once speech to text is on, and a speaker toggle ' +
+            'reads replies back once text to speech is on.',
         }),
         toggle('Enable experimental media', draft.features.experimentalMedia, (checked) => {
           draft.features.experimentalMedia = checked;

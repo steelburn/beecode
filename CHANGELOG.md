@@ -10,6 +10,23 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **Voice replies start speaking while the answer is still being written.** A message is
+  announced only once its stream has ended, so a long answer stayed silent until the very
+  end. Every streamed chunk is now cut into finished sentences
+  (`takeSpeakableSentences` — 40-character minimum group, 240-character cap on a run with no
+  full stop) and spoken as it is written; the half-written tail is held for the next chunk and
+  flushed when the message lands. A code fence is never read out, closed or still open.
+- **Conversation mode: speak, pause, and hear the answer — hands-free.** A third composer
+  button keeps the microphone open and uses a loudness gate (`VAD_SILENCE_MS`, 1100 ms of
+  quiet) to decide an utterance is finished, so a spoken prompt needs no button press; the
+  answer is asked for in two short sentences and read back cut to 260 characters, then it
+  listens again. The microphone is closed while a turn runs and while a reply plays, so it
+  never answers its own voice. Every assistant message is spoken as it arrives — a mid-turn
+  update is read out while the agent keeps working, and the answer queues behind it — and the
+  prompt directive asks for one short sentence up front when a task will take several steps.
+  Done on top of the existing `media.transcribe` /
+  `media.speak` RPCs — no protocol change, and it only appears when both halves are
+  enabled.
 - **An experimental media pipeline: speech to text, text to speech, image and video
   generation — off by default, and invisible until it is turned on.** Four capabilities
   (`media.asr`, `media.tts`, `media.image`, `media.video`) sit behind one master switch,
@@ -35,6 +52,27 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   so instead of letting the switch promise a tool the model never sees, and the dangling
   preset stays listed as `(missing)` so the dropdown shows what the warning names. See
   [docs/experimental-media.md](./docs/experimental-media.md).
+- **Experimental voice mode: talk to the agent, and hear it answer.** A microphone button in
+  the composer records a clip, `media.transcribe` turns it into text and the transcript goes
+  out through the ordinary send path, so a spoken prompt meets every guard a typed one meets;
+  a speaker toggle (remembered as `beecode.voice.speak`) reads each finished reply back
+  through `media.speak`. Both buttons are hidden until `media.voice` says the capability is
+  on, so the composer never offers a control the service would refuse, and a capability that
+  is switched on in Settings works without a restart. What is spoken is reduced first — code
+  fences, tables, links and markup are dropped, and a long answer is cut at a sentence end
+  near 1400 characters — so the billed audio carries words rather than diff syntax, and a
+  hushed reply can never speak late. Both paid payloads have a ceiling that both ends
+  enforce: the recorder stops itself after 90 seconds (sending what was said rather than
+  dropping it) and the service refuses an oversized clip before it is even decoded, or text
+  past 4000 characters, without calling a provider. The clip is re-encoded in the renderer
+  from Chrome's WebM/Opus to 16-bit PCM WAV (16 kHz mono) before upload, so endpoints that
+  refuse that container — Gemini through LiteLLM answers 400 "expected 16-bit PCM WAV or Ogg
+  Opus" — accept it. The reply is fetched as MP3 and, when the TTS backend refuses that
+  container (DeepSeek TTS answers "response_format 'mp3' is not supported … Use 'wav' or
+  'pcm'"), retried once in a container the refusal itself names — WAV preferred, since PCM
+  is raw samples a browser cannot play. The microphone permission is granted to beeCode's own
+  origin only; the browser dock and the slates keep their deny-all partitions. See
+  [docs/voice-mode.md](./docs/voice-mode.md).
 - **Holding "+" asks which workspace the new session belongs to.** A plain click still
   drafts a session in the current workspace; a long press (450 ms) — or right click, the
   context-menu key or Shift+F10 — lists the active workspace plus every remembered one,
@@ -59,6 +97,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   in docs/images were regenerated from it.
 
 ### Fixed
+
+- **The transcript keeps following a streaming answer while the composer grows.** The
+  scroll listener read any offset short of the tail as the reader having scrolled up into the
+  history, so when the composer took an extra line — its hint line appearing as the voice
+  loop announced "transcribing" and "speaking", or the input wrapping — the view stopped
+  following and the tail pill offered a jump nobody had left for. A scroll event that leaves
+  the offset unchanged is now read as a resize rather than a reader move
+  (`followTailAfterScroll`), and a ResizeObserver on the transcript pins the view back to
+  the tail while it is following, since a resize fires no scroll event of its own.
 
 - **A repaint no longer throws the page back to the top.** Every render rebuilds its
   surface with `clear()`, whose child removal collapses the scroll height and clamps the

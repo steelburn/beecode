@@ -197,6 +197,11 @@ export const RENDERER_METHODS: RpcMethod[] = [
   'scheduler.remove',
   'scheduler.run',
   'scheduler.save',
+  // Voice mode (docs/voice-mode.md): the composer microphone transcribes, the speaker plays a
+  // reply. Both ride the experimental media pipeline, so they are ordinary service calls.
+  'media.voice',
+  'media.transcribe',
+  'media.speak',
 ];
 
 /**

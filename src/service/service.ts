@@ -12,7 +12,12 @@ import {
 } from '../shared/defaults';
 import { installSecrets, SecretsStore } from './secrets';
 import { normalizePromptImages } from '../shared/promptImages';
-import { normalizeSubagentCapabilities } from '../shared/protocol';
+import {
+  normalizeSubagentCapabilities,
+  VOICE_MAX_AUDIO_BASE64,
+  VOICE_MAX_CLIP_SECONDS,
+  VOICE_MAX_SPEAK_CHARS,
+} from '../shared/protocol';
 import type {
   BeeCodeConfig,
   LlmPortalStatus,
@@ -41,6 +46,7 @@ import type {
   McpServerConfig,
   McpSnippetResult,
   McpVerifyResult,
+  MediaVoiceState,
 } from '../shared/protocol';
 import type { HostCall } from '../shared/browser';
 import { paths } from '../shared/tools';
@@ -58,6 +64,7 @@ import { streamChat } from './llm/client';
 import { setLoginRefresher, setSecretResolver } from './llm/types';
 import type { LlmMessage } from './llm/types';
 import { findExecutable } from './executables';
+import { MediaClient, MediaError } from './media/client';
 import type { MediaToolDeps } from './tools/media';
 import { SchedulerRunner } from './scheduler/runner';
 import { ScheduleStore } from './scheduler/store';
@@ -1711,6 +1718,60 @@ export class BeeCodeService {
       case 'memory.discardProposal':
         return this.discardMemoryProposal(args);
 
+      /**
+       * Voice mode (docs/voice-mode.md): the composer's microphone and speaker, on the same
+       * two switches as the media tools, so the renderer is never offered a control the
+       * service would refuse.
+       */
+      case 'media.voice':
+        return this.mediaVoiceState();
+
+      case 'media.transcribe': {
+        // Input first, gate second, exactly like media.speak: a bad request is a bad request
+        // whether or not the feature is on, and it never costs a provider call.
+        const dataBase64 = this.requireString(args, 'dataBase64');
+        // Measured on the encoded string, before the decode: an unbounded clip must not be
+        // buffered into memory just to be refused.
+        if (dataBase64.length > VOICE_MAX_AUDIO_BASE64) {
+          throw new Error(
+            `the clip is too big to transcribe: keep it under ${VOICE_MAX_CLIP_SECONDS} seconds`,
+          );
+        }
+        const audio = Buffer.from(dataBase64, 'base64');
+        if (!audio.length) throw new Error('dataBase64 holds no audio');
+        const client = this.voiceClient('asr');
+        const result = await client.transcribe({
+          data: new Uint8Array(audio),
+          mime: this.requireString(args, 'mime'),
+          filename: typeof args.filename === 'string' ? args.filename : `voice-${Date.now()}.webm`,
+          language: typeof args.language === 'string' && args.language ? args.language : undefined,
+        });
+        return { text: result.text, model: result.model };
+      }
+
+      case 'media.speak': {
+        // Input first, gate second: "nothing to say" is a bad request whether or not the
+        // feature is on, and it never costs a provider call either way.
+        const text = this.requireString(args, 'text').trim();
+        if (!text) throw new Error('nothing to say: text is empty');
+        if (text.length > VOICE_MAX_SPEAK_CHARS) {
+          throw new Error(
+            `the text is too long to speak: ${text.length} characters, limit ${VOICE_MAX_SPEAK_CHARS}`,
+          );
+        }
+        const client = this.voiceClient('tts');
+        const result = await client.speak({
+          text,
+          format: typeof args.format === 'string' ? args.format : undefined,
+        });
+        return {
+          audioBase64: Buffer.from(result.data).toString('base64'),
+          mime: result.mime,
+          voice: result.voice,
+          model: result.model,
+        };
+      }
+
       default:
         throw new Error(`unknown method "${method}"`);
     }
@@ -1760,6 +1821,56 @@ export class BeeCodeService {
     await this.mcp.stop();
     await this.audit.flush();
     this.log.info('service stopping');
+  }
+
+  /**
+   * The client the host voice mode rides (docs/voice-mode.md): the same experimental media
+   * pipeline the tools use, rebuilt from the live config so switching a capability on in
+   * Settings takes effect without a restart.
+   */
+  private mediaClient(): MediaClient | undefined {
+    const deps = this.mediaToolDeps();
+    return deps ? new MediaClient({ config: deps.config, presets: deps.presets }) : undefined;
+  }
+
+  /**
+   * One half of the voice mode. A closed gate is a MediaError like any provider failure, so
+   * the renderer shows the same hint either way.
+   */
+  private voiceClient(capability: 'asr' | 'tts'): MediaClient {
+    const client = this.mediaClient();
+    if (!client) throw new MediaError('the experimental media feature is off (Settings -> Media)');
+    if (!client.enabled(capability)) {
+      const label = capability === 'asr' ? 'speech to text' : 'text to speech';
+      throw new MediaError(`${label} is off or has no preset (Settings -> Media)`);
+    }
+    return client;
+  }
+
+  /**
+   * What the voice mode may do right now. Both halves answer to the same switches as the
+   * media tools, so the composer hides a control the service would only refuse.
+   */
+  private mediaVoiceState(): MediaVoiceState {
+    const client = this.mediaClient();
+    if (!client) {
+      return {
+        asr: false,
+        tts: false,
+        reason: 'Turn on Settings -> Media (experimental) to use voice mode.',
+      };
+    }
+    const asr = client.enabled('asr');
+    const tts = client.enabled('tts');
+    if (asr && tts) return { asr, tts, voice: this.config.media.tts.voice };
+    return {
+      asr,
+      tts,
+      voice: tts ? this.config.media.tts.voice : undefined,
+      reason: asr
+        ? 'Pick a text-to-speech preset in Settings -> Media (experimental) to hear replies.'
+        : 'Pick a speech-to-text preset in Settings -> Media (experimental) to talk to the agent.',
+    };
   }
 
   /**

@@ -1,0 +1,193 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { VOICE_MAX_AUDIO_BASE64, VOICE_MAX_SPEAK_CHARS } from '../shared/protocol';
+import type {
+  BeeCodeConfig,
+  MediaSpeakResult,
+  MediaTranscribeResult,
+  MediaVoiceState,
+} from '../shared/protocol';
+
+/**
+ * The service half of voice mode (docs/voice-mode.md): `media.voice` reports what the
+ * experimental media pipeline may do and the two calls ride it. A stand-in provider on
+ * loopback answers both halves, so the base64 round trip through the RPC is what is being
+ * tested — not the provider.
+ */
+interface Provider {
+  server: Server;
+  baseUrl: string;
+  seen: Array<{ path: string; auth: string; body: string }>;
+}
+
+async function startProvider(): Promise<Provider> {
+  const seen: Provider['seen'] = [];
+  const server = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on('data', (chunk: Buffer) => chunks.push(chunk));
+    request.on('end', () => {
+      const body = Buffer.concat(chunks);
+      const path = request.url ?? '';
+      seen.push({ path, auth: String(request.headers.authorization ?? ''), body: body.toString('utf8') });
+      if (path.endsWith('/audio/transcriptions')) {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ text: 'hello from the microphone' }));
+        return;
+      }
+      if (path.endsWith('/audio/speech')) {
+        response.writeHead(200, { 'content-type': 'audio/mpeg' });
+        response.end(Buffer.from('ID3-spoken-reply'));
+        return;
+      }
+      response.writeHead(404).end();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  return { server, baseUrl: `http://127.0.0.1:${port}/v1`, seen };
+}
+
+/** A preset that points at the stand-in provider: loopback, so no key is required. */
+function voicePreset(baseUrl: string): Record<string, unknown> {
+  return {
+    id: 'voice-local',
+    label: 'Voice (local)',
+    provider: 'openai-compatible',
+    // A chat model is required: normalizeConfig drops a preset without one, and then the
+    // media presetId no longer resolves (which is what an untended test would trip over).
+    model: 'gpt-4o-mini',
+    baseUrl,
+    apiKeyEnv: 'BEECODE_TEST_UNUSED_KEY',
+  };
+}
+
+function mediaConfig(preset: Record<string, unknown>, on: boolean): Record<string, unknown> {
+  return {
+    models: [preset],
+    defaultModelId: 'voice-local',
+    features: { experimentalMedia: on },
+    media: {
+      asr: { enabled: on, presetId: 'voice-local', model: 'whisper-1' },
+      tts: { enabled: on, presetId: 'voice-local', model: 'tts-1', voice: 'alloy' },
+      image: { enabled: false },
+      video: { enabled: false },
+    },
+  };
+}
+
+test('voice mode: media.voice reports the gates and the calls refuse while they are shut', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'beecode-voice-'));
+  const workspace = join(home, 'workspace');
+  await mkdir(workspace, { recursive: true });
+  const provider = await startProvider();
+  const previousHome = process.env.BEECODE_HOME;
+  process.env.BEECODE_HOME = home;
+  try {
+    const { BeeCodeService } = await import('./service');
+    const { startHttpTransport } = await import('./transports/http');
+    const service = await BeeCodeService.create({ transport: 'http', version: 'test', workspace });
+    const transport = await startHttpTransport(service, { port: 0, token: 'test-token' });
+    const rpc = async (method: string, params: unknown = {}) => {
+      const res = await fetch(`http://127.0.0.1:${transport.port}/rpc`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer test-token' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      });
+      return (await res.json()) as { result?: unknown; error?: { message: string } };
+    };
+
+    // Shipped off: the composer hides both buttons and neither call reaches a provider.
+    const shut = (await rpc('media.voice')).result as MediaVoiceState;
+    assert.deepEqual({ asr: shut.asr, tts: shut.tts }, { asr: false, tts: false });
+    assert.match(shut.reason ?? '', /Media/);
+    const refusedTranscribe = await rpc('media.transcribe', {
+      dataBase64: Buffer.from('clip').toString('base64'),
+      mime: 'audio/webm',
+    });
+    assert.match(refusedTranscribe.error?.message ?? '', /media/i);
+    const refusedSpeak = await rpc('media.speak', { text: 'hello' });
+    assert.match(refusedSpeak.error?.message ?? '', /media/i);
+    assert.equal(provider.seen.length, 0, 'a shut gate never calls the provider');
+
+    // Turn the feature and both halves on: the state follows, without a restart.
+    const base = (await rpc('config.get')).result as BeeCodeConfig;
+    await rpc('config.set', {
+      config: { ...base, ...mediaConfig(voicePreset(provider.baseUrl), true) } as BeeCodeConfig,
+    });
+    const open = (await rpc('media.voice')).result as MediaVoiceState;
+    assert.deepEqual({ asr: open.asr, tts: open.tts, voice: open.voice }, { asr: true, tts: true, voice: 'alloy' });
+
+    // Speech to text: the clip arrives as a multipart upload, the transcript comes back.
+    const transcript = (
+      await rpc('media.transcribe', {
+        dataBase64: Buffer.from('pretend-this-is-a-webm-clip').toString('base64'),
+        mime: 'audio/webm',
+        filename: 'speech.webm',
+      })
+    ).result as MediaTranscribeResult;
+    assert.equal(transcript.text, 'hello from the microphone');
+    assert.equal(transcript.model, 'whisper-1');
+    const upload = provider.seen.find((entry) => entry.path.endsWith('/audio/transcriptions'));
+    assert.ok(upload, 'the transcription reached the provider');
+    assert.match(upload.body, /pretend-this-is-a-webm-clip/, 'the clip itself was uploaded');
+    assert.match(upload.body, /speech\.webm/);
+
+    // Text to speech: the audio comes back base64 and the voice is the preset's.
+    const spoken = (await rpc('media.speak', { text: 'Two approvals are waiting.' })).result as MediaSpeakResult;
+    assert.equal(Buffer.from(spoken.audioBase64, 'base64').toString('utf8'), 'ID3-spoken-reply');
+    assert.equal(spoken.mime, 'audio/mpeg');
+    assert.equal(spoken.voice, 'alloy');
+    const synthesis = provider.seen.find((entry) => entry.path.endsWith('/audio/speech'));
+    assert.ok(synthesis, 'the synthesis reached the provider');
+    assert.match(synthesis.body, /Two approvals are waiting\./);
+
+    // Only one capability on: the state says which half is missing instead of failing later.
+    await rpc('config.set', {
+      config: {
+        ...base,
+        ...mediaConfig(voicePreset(provider.baseUrl), true),
+        media: {
+          asr: { enabled: true, presetId: 'voice-local', model: 'whisper-1' },
+          tts: { enabled: false },
+          image: { enabled: false },
+          video: { enabled: false },
+        },
+      } as BeeCodeConfig,
+    });
+    const half = (await rpc('media.voice')).result as MediaVoiceState;
+    assert.deepEqual({ asr: half.asr, tts: half.tts }, { asr: true, tts: false });
+    assert.match(half.reason ?? '', /text-to-speech/i);
+    const silent = await rpc('media.speak', { text: 'hello' });
+    assert.match(silent.error?.message ?? '', /text to speech/i, 'the refused half says which half it is');
+
+    // An empty prompt is refused before any provider call.
+    const blank = await rpc('media.speak', { text: '   ' });
+    assert.match(blank.error?.message ?? '', /empty/i);
+
+    // Both paid payloads have a ceiling, and a refusal costs nothing: the clip is refused on
+    // its encoded length (so it is never buffered), the text on its character count, and
+    // neither reaches the provider.
+    const callsBefore = provider.seen.length;
+    const refusedClip = await rpc('media.transcribe', {
+      dataBase64: 'A'.repeat(VOICE_MAX_AUDIO_BASE64 + 4),
+      mime: 'audio/webm',
+    });
+    assert.match(refusedClip.error?.message ?? '', /too big/i);
+    const refusedText = await rpc('media.speak', { text: 'x'.repeat(VOICE_MAX_SPEAK_CHARS + 1) });
+    assert.match(refusedText.error?.message ?? '', /too long/i);
+    assert.equal(provider.seen.length, callsBefore, 'a refused payload never calls the provider');
+
+    await transport.close();
+    await service.shutdown();
+  } finally {
+    provider.server.close();
+    if (previousHome === undefined) delete process.env.BEECODE_HOME;
+    else process.env.BEECODE_HOME = previousHome;
+    await rm(home, { recursive: true, force: true });
+  }
+});

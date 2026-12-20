@@ -990,6 +990,52 @@ export interface MediaConfig {
   videoTimeoutSeconds: number;
 }
 
+/**
+ * What the host voice mode (docs/voice-mode.md) may do right now, read from the live
+ * config: a capability is on only while features.experimentalMedia and its own switch
+ * agree and its preset still exists — exactly what the media tools require.
+ */
+export interface MediaVoiceState {
+  /** Speech to text is configured: the composer's microphone can transcribe. */
+  asr: boolean;
+  /** Text to speech is configured: assistant replies can be spoken. */
+  tts: boolean;
+  /** The voice the TTS capability names, when it names one. */
+  voice?: string;
+  /** One line saying why a half that is off cannot be used. */
+  reason?: string;
+}
+
+export interface MediaTranscribeResult {
+  text: string;
+  model: string;
+}
+
+export interface MediaSpeakResult {
+  /** The audio itself, base64: the renderer makes a blob URL of it and plays it. */
+  audioBase64: string;
+  mime: string;
+  voice: string;
+  model: string;
+}
+
+/**
+ * Ceilings on the two voice payloads that cost money (docs/voice-mode.md). Both ends enforce
+ * them: the renderer stops the recorder at the clip limit so a microphone nobody stopped
+ * cannot spend by accident, and the service refuses anything over either limit *before* it
+ * buffers the clip or calls a provider — so a client that is not this renderer cannot spend
+ * without bound either.
+ */
+export const VOICE_MAX_CLIP_SECONDS = 90;
+/**
+ * Base64 characters, so 3 MiB of audio — well under the 25 MB upload cap. A clip arrives as
+ * 16-bit PCM WAV at 16 kHz mono (32 kB/s), so the 90-second ceiling above costs 2.88 MB, or
+ * 3.84 M characters encoded: the renderer's self-stop always lands under this refusal line.
+ */
+export const VOICE_MAX_AUDIO_BASE64 = 4 * 1024 * 1024;
+/** Characters of speakable text, far above the renderer's own 1400-character sentence cut. */
+export const VOICE_MAX_SPEAK_CHARS = 4000;
+
 export interface BeeCodeConfig {
   version: number;
   models: ModelPreset[];
@@ -1911,6 +1957,22 @@ export interface RpcRequests {
   };
   /** Drop a staged note without writing anything. */
   'memory.discardProposal': { params: { id: string; cwd?: string }; result: { removed: boolean } };
+  /**
+   * Host voice mode (docs/voice-mode.md): what the composer's microphone and speaker may do
+   * right now. Read from the live config, so a capability switched on in Settings works
+   * without a restart and the composer never shows a control that could only fail.
+   */
+  'media.voice': { params: Record<string, never>; result: MediaVoiceState };
+  /**
+   * Transcribe one push-to-talk clip. The recording travels as base64: small enough for a
+   * spoken turn, and one JSON payload keeps the service protocol binary-free.
+   */
+  'media.transcribe': {
+    params: { dataBase64: string; mime: string; filename?: string; language?: string };
+    result: MediaTranscribeResult;
+  };
+  /** Speak one reply aloud. The audio comes back base64 and never touches the disk. */
+  'media.speak': { params: { text: string; format?: string }; result: MediaSpeakResult };
 }
 
 export type RpcMethod = keyof RpcRequests;

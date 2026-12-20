@@ -34,6 +34,29 @@
 
 .tool-btn:hover:not(:disabled) { background: var(--bg-active); color: var(--text); }
 
+/* Voice mode (docs/voice-mode.md): the microphone and the speaker sit with the other
+   composer controls. Recording is the one state that must be impossible to miss, and
+   "speak replies" reads as on through colour rather than a second glyph. */
+#mic, #speak, #converse { border-radius: 50%; }
+#mic.is-recording {
+  background: var(--bg-danger-soft); color: var(--danger-text); border-color: var(--line-danger);
+  animation: voice-pulse 1.3s ease-in-out infinite;
+}
+#mic.is-busy { color: var(--amber); }
+#speak.is-on { color: var(--amber); border-color: var(--line); background: var(--bg-active); }
+/* Conversation mode is "on" for as long as it is listening, so it also takes the recording
+   border: the one control whose state a glance across the room should still catch. */
+#converse.is-on { color: var(--amber); border-color: var(--amber); background: var(--bg-active); }
+
+@keyframes voice-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 var(--bg-danger-soft); }
+  50% { box-shadow: 0 0 0 4px var(--bg-danger-soft); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #mic.is-recording { animation: none; }
+}
+
 .tool-btn:disabled { opacity: .4; cursor: not-allowed; }
 
 .tool-btn.primary { background: var(--amber); color: var(--on-amber); border-color: #c79100; }

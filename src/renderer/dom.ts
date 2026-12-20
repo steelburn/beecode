@@ -124,6 +124,27 @@ export function resetScroll(node: HTMLElement): void {
   }
 }
 
+/**
+ * What a scroll event on the transcript means. A reader scrolling up into the history leaves
+ * the tail. A viewport that merely shrank — the composer growing when its hint line appears,
+ * or the input wrapping — moves the tail out of reach without the reader touching anything:
+ * the offset is identical, only `scrollHeight - clientHeight` grew. Reading that as the
+ * reader leaving is what freezes the transcript while the agent is still writing.
+ */
+export function followTailAfterScroll(input: {
+  /** Whether the view was following the tail before this event. */
+  following: boolean;
+  /** The container's offset now. */
+  scrollTop: number;
+  /** The offset the app last set or observed. */
+  lastScrollTop: number;
+  /** Whether the container sits at its tail now. */
+  atTail: boolean;
+}): boolean {
+  if (input.atTail) return true;
+  return input.scrollTop === input.lastScrollTop ? input.following : false;
+}
+
 /** A node of an icon: the centre of a donut on the icon's 24x24 grid. */
 export type IconNode = readonly [x: number, y: number];
 

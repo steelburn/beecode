@@ -111,6 +111,34 @@ const SPEECH_FORMATS: Record<string, { extension: string; mime: string }> = {
   pcm: { extension: 'pcm', mime: 'audio/pcm' },
 };
 
+/**
+ * Containers a refused request may fall back to, best first. `wav` leads: it is a header
+ * plus PCM, so it is both the widest supported and the one a browser can play.
+ * `pcm` is deliberately absent — raw samples with no header, which no audio element plays.
+ */
+const SPEECH_FALLBACKS = ['wav', 'mp3', 'opus', 'flac', 'aac'];
+
+/**
+ * The container to try instead, read out of the provider's own refusal — or undefined when
+ * the failure has nothing to do with the container, so every other error surfaces as itself.
+ */
+export function nextSpeechFormat(error: unknown, tried: string): string | undefined {
+  const message = error instanceof Error ? error.message : String(error);
+  if (!/response_format|audio format|container/i.test(message)) return undefined;
+  const quoted = (text: string): string[] =>
+    [...text.matchAll(/'([a-z0-9]+)'/gi)].map((match) => match[1].toLowerCase());
+  // "Use 'wav' or 'pcm'" is the provider naming its own alternatives — read that clause
+  // first, so a container the message merely mentions is never mistaken for one it takes.
+  const offer = /\buse\b([^.;]*)/i.exec(message);
+  const offered = quoted(offer ? offer[1] : message);
+  const usable = offered.filter((name) => name !== tried && name in SPEECH_FORMATS);
+  const pick = SPEECH_FALLBACKS.find((name) => usable.includes(name));
+  if (pick) return pick;
+  // A refusal that names no container we know: anything is better than what just failed.
+  return tried === 'wav' ? undefined : 'wav';
+}
+
+
 /** Video containers by file extension, for the content type the render endpoint returns. */
 const VIDEO_MIMES: Record<string, string> = {
   mp4: 'video/mp4',
@@ -211,11 +239,35 @@ export class MediaClient {
     return { text, model: target.model };
   }
 
-  /** Text to speech. `POST /audio/speech` — the provider answers with the audio bytes. */
+  /**
+   * Text to speech. `POST /audio/speech` — the provider answers with the audio bytes.
+   *
+   * Not every backend speaks the container we would pick: one answers 400 "response_format
+   * 'mp3' is not supported by DeepSeek TTS. Use 'wav' or 'pcm'." The refusal names its own
+   * alternatives, so one retry in a container the provider does support costs one extra
+   * request and no configuration.
+   */
   async speak(input: SpeakInput, signal?: AbortSignal): Promise<SpeakResult> {
     const target = this.resolve('tts');
     const voice = input.voice?.trim() || target.voice || 'alloy';
-    const format = (input.format ?? 'mp3').toLowerCase();
+    const asked = (input.format ?? 'mp3').toLowerCase();
+    const first = asked in SPEECH_FORMATS ? asked : 'mp3';
+    try {
+      return await this.speakIn(target, input.text, voice, first, signal);
+    } catch (error) {
+      const retry = nextSpeechFormat(error, first);
+      if (!retry) throw error;
+      return this.speakIn(target, input.text, voice, retry, signal);
+    }
+  }
+
+  private async speakIn(
+    target: ResolvedMedia,
+    text: string,
+    voice: string,
+    format: string,
+    signal?: AbortSignal,
+  ): Promise<SpeakResult> {
     const container = SPEECH_FORMATS[format] ?? SPEECH_FORMATS.mp3;
     const response = await this.send(
       target,
@@ -223,7 +275,7 @@ export class MediaClient {
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: target.model, input: input.text, voice, response_format: format }),
+        body: JSON.stringify({ model: target.model, input: text, voice, response_format: format }),
       },
       signal,
     );
