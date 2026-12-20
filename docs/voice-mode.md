@@ -46,6 +46,28 @@ ever offers a control the service would honour.
 The capability is re-asked with every reload (`media.voice`) and again whenever a
 `config.set` lands, so flipping a media switch in Settings takes effect without a restart.
 
+## What the microphone hears
+
+Two preferences under **Settings → Voice** shape the input side. Neither writes config and
+neither has a save button: both are read every time a recording starts — `readNoiseCancellation()`
+and `readMicSensitivity()` in `src/renderer/voice.ts` — so a change applies from the next
+utterance, and in conversation mode from the next time the microphone is armed.
+
+- **Noise cancellation** (`beecode.voice.noise`, on unless it is switched off). On, the
+  microphone is opened with `audioConstraints(true)`: `noiseSuppression`, `echoCancellation`
+  and `autoGainControl` all true — the browser's voice processing, which filters steady
+  background noise, cancels the reply being played while the microphone is open, and lifts a
+  quiet microphone. Off, all three are false and the raw signal is recorded, which is what a
+  headset with its own filtering wants.
+- **Sensitivity** (`beecode.voice.sensitivity`: `low`, `normal`, `high`; `normal` until one
+  is picked). It scales the level a frame has to reach to count as speech in conversation mode
+  — `speechRmsFor()` multiplies `VAD_SPEECH_RMS` (0.02) by 2, 1 or 0.5 — so `low` waits for a
+  loud, clear voice in a noisy room and `high` takes a soft one. It never touches the clip: a
+  recording goes out at the level the microphone produced, and a one-shot press ends when the
+  user stops it rather than when a threshold is crossed.
+- The room floor inside `createSilenceDetector()` still sits above both: a fan lifts the bar
+  past the setting instead of being taken for a voice.
+
 ## Choosing the voice
 
 `media.tts.voice` in Settings is the default. The composer picker overrides it for spoken
@@ -221,6 +243,8 @@ the gate, without a provider call.
 | Renderer allowlist | `src/shared/bridge.ts` (`media.voice`, `media.transcribe`, `media.speak`) |
 | The three handlers | `src/service/service.ts` (`mediaClient`, `voiceClient`, `mediaVoiceState`) |
 | Microphone, playback, `speechText` | `src/renderer/voice.ts` |
+| Microphone preferences: keys, constraints, speech bar | `readNoiseCancellation` / `readMicSensitivity` / `audioConstraints` / `speechRmsFor` in `src/renderer/voice.ts` |
+| Settings → Voice card | `src/renderer/micSettings.ts`, rendered from `src/renderer/main.ts` |
 | Silence detector, conversation loop | `src/renderer/voice.ts` (`createSilenceDetector`, `startVad`, `scheduleArm`) |
 | Spoken-message queue | `src/renderer/voice.ts` (`playLine`, `drainSpeech`) and `speakEntry` in `src/renderer/main.ts` |
 | Sentence-at-a-time speech while streaming | `takeSpeakableSentences` in `src/renderer/voice.ts` and `speakStream` in `src/renderer/main.ts` |
@@ -228,7 +252,7 @@ the gate, without a provider call.
 | Voice picker: options, stored choice, override | `voiceChoices` / `readVoiceName` / `writeVoiceName` in `src/renderer/voice.ts`, `voiceName` in `src/service/service.ts` |
 | Recording / busy / speak-on / conversation-on states | `src/renderer/styles/11-composer.css` |
 | Microphone permission | `src/main/main.ts` (`setPermissionRequestHandler`) |
-| Tests | `src/service/voice.test.ts`, `src/renderer/voice.test.ts` |
+| Tests | `src/service/voice.test.ts`, `src/renderer/voice.test.ts`, `src/renderer/micSettings.test.ts`, `src/renderer/settingsNav.test.ts` |
 | User-facing manual | the `voice` topic in `src/shared/helpTopics.ts` |
 
 The recorder path itself cannot be covered by unit tests — `MediaRecorder` and an audio

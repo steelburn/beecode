@@ -8,6 +8,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Added
+
+- **The microphone's noise cancellation and sensitivity are now settings.** Both live under
+  Settings → Voice and are read when a recording starts, so a change applies from the next
+  utterance: noise cancellation switches the browser's voice processing (noise suppression,
+  echo cancellation, automatic gain) off for a headset that filters on its own, and the
+  three-step sensitivity moves the level conversation mode takes for speech — low in a noisy
+  room, high for a soft voice. The defaults are what the app did before, on and normal.
+
 ## [0.3.4] - 2026-12-20
 
 ### Added

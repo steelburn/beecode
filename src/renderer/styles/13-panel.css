@@ -76,6 +76,16 @@
 
 .card .tool-switch .sub { grid-column: 2 / -1; margin: 0; font-size: var(--font-size-12); }
 
+/* A card row whose control is a picker, not a checkbox: there is no 16px switch for the
+   gutter, so the name takes the first column, the picker the second, and the explanation
+   still runs underneath. It is a plain row — no pointer, and its own top border, because
+   `:first-of-type` above reads a tag and a <div> row is a first div child of the card. */
+.card .tool-switch.tool-switch-picker { grid-template-columns: auto 1fr; cursor: default; border-top: 1px solid var(--line); }
+
+.card .tool-switch.tool-switch-picker .tool-switch-name { grid-column: 1; }
+
+.card .tool-switch.tool-switch-picker select { grid-column: 2; justify-self: start; width: auto; }
+
 .app-rule { border: 1px solid var(--line-soft); border-radius: var(--radius-8); padding: var(--space-10); margin-bottom: var(--space-8); background: var(--bg-sunken); }
 
 .app-rule .head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-8); margin-bottom: var(--space-6); }

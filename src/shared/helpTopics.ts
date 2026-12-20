@@ -402,7 +402,7 @@ workspace. Adding a source is an explicit step, not a side effect of reading a f
     title: 'Talking instead of typing',
     category: 'Working with beeCode',
     summary: 'The microphone, spoken replies and conversation mode.',
-    keywords: ['voice', 'microphone', 'speak', 'speech', 'talk', 'audio', 'listen', 'conversation'],
+    keywords: ['voice', 'microphone', 'speak', 'speech', 'talk', 'audio', 'listen', 'conversation', 'noise', 'sensitivity'],
     body: `
 Three round buttons sit at the right end of the composer. They stay hidden until both
 halves are configured — **Settings → Models → Media (experimental)**: tick *Enable
@@ -415,6 +415,12 @@ apps use the microphone.
 | the microphone | One click records, the next sends. The transcript joins whatever is already typed and leaves as an ordinary prompt, so every guard a typed prompt meets applies. It stops itself after 90 seconds. |
 | the speaker | Whether replies are read out loud. Off by default, even with text to speech configured. |
 | the speech bubble | Conversation mode: the microphone stays open, a pause of about a second sends what you said, and the answer is read back short. |
+
+**Settings → Voice** holds the two microphone preferences, both read when a recording starts:
+*Noise cancellation* lets the app filter steady background noise, cancel the reply it is
+playing and lift a quiet microphone — switch it off for a headset that filters on its own —
+and *Sensitivity* says how loud a voice has to be before conversation mode starts listening to
+it (low in a noisy room, high when you speak softly).
 
 The voice select beside the speaker picks the voice replies are spoken in — the provider
 default, whatever \`media.tts.voice\` configures, or a common name. It applies from the

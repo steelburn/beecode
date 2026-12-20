@@ -25,6 +25,34 @@ export const SPEECH_MAX_CHARS = 1400;
 export const VOICE_CONVERSE_KEY = 'beecode.voice.converse';
 
 /**
+ * Where the microphone's noise-cancellation switch lives. Absent means on, so a profile that
+ * never touched it keeps the browser's voice processing; '0' is the user switching it off.
+ */
+export const VOICE_NOISE_KEY = 'beecode.voice.noise';
+
+/** Where the microphone sensitivity lives: one of `MIC_SENSITIVITIES`. */
+export const VOICE_SENSITIVITY_KEY = 'beecode.voice.sensitivity';
+
+/**
+ * How loud a frame has to be to count as speech in conversation mode, in three steps: an open
+ * office wants `low`, a quiet room with a soft-spoken user wants `high`.
+ */
+export type MicSensitivity = 'low' | 'normal' | 'high';
+
+/** The sensitivities in the order the picker offers them, hardest to trigger first. */
+export const MIC_SENSITIVITIES: readonly MicSensitivity[] = ['low', 'normal', 'high'];
+
+/**
+ * What each sensitivity multiplies `VAD_SPEECH_RMS` by. `normal` is exactly 1, so a profile
+ * that never touched the setting hears speech at the level it always did.
+ */
+export const MIC_SENSITIVITY_FACTOR: Readonly<Record<MicSensitivity, number>> = {
+  low: 2,
+  normal: 1,
+  high: 0.5,
+};
+
+/**
  * Where the chosen reply voice lives. A listening preference of this window, kept beside the
  * other voice switches rather than in config.json: the choice rides along with each
  * media.speak call instead of rewriting the voice the media tools also speak with.
@@ -105,6 +133,52 @@ export function readConverseMode(): boolean {
 export function writeConverseMode(on: boolean): void {
   if (on) storage()?.setItem(VOICE_CONVERSE_KEY, '1');
   else storage()?.removeItem(VOICE_CONVERSE_KEY);
+}
+
+/**
+ * Whether the microphone runs through the browser's voice processing: noise suppression, echo
+ * cancellation — the reply is played while the microphone is open — and automatic gain. On
+ * unless it was switched off, which is what a headset with its own filtering asks for.
+ */
+export function readNoiseCancellation(): boolean {
+  return storage()?.getItem(VOICE_NOISE_KEY) !== '0';
+}
+
+/** Remember the noise-cancellation switch across restarts. */
+export function writeNoiseCancellation(on: boolean): void {
+  if (on) storage()?.removeItem(VOICE_NOISE_KEY);
+  else storage()?.setItem(VOICE_NOISE_KEY, '0');
+}
+
+/** How sensitive conversation mode is to a quiet voice: `normal` unless another is stored. */
+export function readMicSensitivity(): MicSensitivity {
+  const stored = storage()?.getItem(VOICE_SENSITIVITY_KEY)?.trim();
+  return MIC_SENSITIVITIES.includes(stored as MicSensitivity)
+    ? (stored as MicSensitivity)
+    : 'normal';
+}
+
+/** Remember the microphone sensitivity across restarts; the default is simply forgotten. */
+export function writeMicSensitivity(level: MicSensitivity): void {
+  if (level === 'normal') storage()?.removeItem(VOICE_SENSITIVITY_KEY);
+  else storage()?.setItem(VOICE_SENSITIVITY_KEY, level);
+}
+
+/**
+ * The microphone constraints for one recording: the browser's voice processing on, or all of
+ * it off for a microphone the user would rather hear raw.
+ */
+export function audioConstraints(noiseCancellation: boolean): MediaTrackConstraints {
+  return {
+    noiseSuppression: noiseCancellation,
+    echoCancellation: noiseCancellation,
+    autoGainControl: noiseCancellation,
+  };
+}
+
+/** The level a microphone frame has to reach to count as speech, for the chosen sensitivity. */
+export function speechRmsFor(sensitivity: MicSensitivity): number {
+  return VAD_SPEECH_RMS * MIC_SENSITIVITY_FACTOR[sensitivity];
 }
 
 export function writeSpeakReplies(on: boolean): void {
@@ -601,7 +675,7 @@ export function createVoice(options: VoiceOptions): VoiceController {
     vadSource = source;
     vadAnalyser = analyser;
     vadBuffer = new Float32Array(analyser.fftSize);
-    const detector = createSilenceDetector();
+    const detector = createSilenceDetector({ speechRms: speechRmsFor(readMicSensitivity()) });
     const buffer = vadBuffer;
     vadTimer = setInterval(() => {
       if (!vadAnalyser) return;
@@ -689,7 +763,10 @@ export function createVoice(options: VoiceOptions): VoiceController {
     }
     stopAudio();
     try {
-      stream = await devices.getUserMedia({ audio: true });
+      // Read per recording, so a change in Settings applies to the next utterance.
+      stream = await devices.getUserMedia({
+        audio: audioConstraints(readNoiseCancellation()),
+      });
     } catch (error) {
       setPhase('idle', `Microphone unavailable: ${(error as Error).message}`);
       return;

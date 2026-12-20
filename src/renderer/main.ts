@@ -165,6 +165,7 @@ import {
 } from './panels';
 import { renderPlan, renderWorkspaceGate, type WorkspaceActions } from './plan';
 import { openOnboardingWizard } from './onboardingWizard';
+import { renderMicSettings } from './micSettings';
 import { renderAppearance, type ThemeControl } from './themeChoice';
 import { VERBOSITY_DEFAULT, clampVerbosity } from '../shared/verbosity';
 
@@ -319,6 +320,7 @@ type PanelTab = 'subagents' | 'activity' | 'explorer' | 'slates' | 'media';
 type SettingsSection =
   | 'general'
   | 'appearance'
+  | 'voice'
   | 'models'
   | 'workspace'
   | 'desktop'
@@ -3777,6 +3779,10 @@ function renderPanels(): void {
     const section = state.settings.section;
     if (section === 'appearance') {
       renderAppearance(host, themeControl);
+      return;
+    }
+    if (section === 'voice') {
+      renderMicSettings(host, { speechToText: voiceLimits.asr });
       return;
     }
     if (section === 'tools' && state.config) {

@@ -16,11 +16,19 @@ import {
   createSilenceDetector,
   downmixToMono,
   encodeWav,
+  audioConstraints,
   readConverseMode,
+  readMicSensitivity,
+  readNoiseCancellation,
   readSpeakReplies,
   readVoiceName,
+  speechRmsFor,
   voiceChoices,
+  writeMicSensitivity,
+  writeNoiseCancellation,
   writeVoiceName,
+  VAD_SPEECH_RMS,
+  type MicSensitivity,
   VOICE_CHOICES,
   resampleLinear,
   speechText,
@@ -117,6 +125,60 @@ test('speak replies: off until the user turns it on, and the choice is stored', 
     assert.equal(readSpeakReplies(), false);
     assert.equal(store.size, 0, 'switching off leaves nothing behind');
   });
+});
+
+test('microphone: noise cancellation is on until the user switches it off', () => {
+  withStorage((store) => {
+    assert.equal(readNoiseCancellation(), true, 'the browser voice processing is the default');
+    writeNoiseCancellation(false);
+    assert.equal(readNoiseCancellation(), false);
+    assert.equal(store.get('beecode.voice.noise'), '0');
+    writeNoiseCancellation(true);
+    assert.equal(readNoiseCancellation(), true);
+    assert.equal(store.size, 0, 'switching it back on leaves nothing behind');
+  });
+});
+
+test('microphone: sensitivity is normal until another step is stored', () => {
+  withStorage((store) => {
+    assert.equal(readMicSensitivity(), 'normal');
+    writeMicSensitivity('high');
+    assert.equal(readMicSensitivity(), 'high');
+    store.set('beecode.voice.sensitivity', 'deafening');
+    assert.equal(readMicSensitivity(), 'normal', 'an unusable value falls back to the default');
+    writeMicSensitivity('low');
+    assert.equal(readMicSensitivity(), 'low');
+    writeMicSensitivity('normal');
+    assert.equal(store.size, 0, 'picking the default leaves nothing behind');
+  });
+});
+
+test('microphone: the switch picks the constraints and the step picks the speech bar', () => {
+  assert.deepEqual(audioConstraints(true), {
+    noiseSuppression: true,
+    echoCancellation: true,
+    autoGainControl: true,
+  });
+  assert.deepEqual(audioConstraints(false), {
+    noiseSuppression: false,
+    echoCancellation: false,
+    autoGainControl: false,
+  });
+  assert.equal(speechRmsFor('normal'), VAD_SPEECH_RMS, 'the default hears the level it always did');
+  assert.ok(speechRmsFor('low') > VAD_SPEECH_RMS, 'low waits for a louder voice');
+  assert.ok(speechRmsFor('high') < VAD_SPEECH_RMS, 'high takes a quieter one');
+});
+
+test('silence detector: a soft voice is speech on the high step and silence on the normal one', () => {
+  const soft = 0.015;
+  const heard = (sensitivity: MicSensitivity): boolean => {
+    const detector = createSilenceDetector({ speechRms: speechRmsFor(sensitivity) });
+    const feed = microphone(detector);
+    feed(Array(5).fill(QUIET)); // let the room floor settle before anyone speaks
+    return feed([soft]).includes('speech');
+  };
+  assert.equal(heard('high'), true, 'the high step picks a soft voice up');
+  assert.equal(heard('normal'), false, 'the normal step waits for a louder one');
 });
 
 test('voice choice: remembered on its own key and forgotten when the default is picked', () => {
