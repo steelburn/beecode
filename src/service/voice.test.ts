@@ -146,6 +146,17 @@ test('voice mode: media.voice reports the gates and the calls refuse while they 
     assert.ok(synthesis, 'the synthesis reached the provider');
     assert.match(synthesis.body, /Two approvals are waiting\./);
 
+    // The composer's picker overrides the configured voice for one line, and a name that is
+    // not one is refused before any provider call.
+    const reVoiced = (await rpc('media.speak', { text: 'Chosen voice.', voice: 'nova' })).result as MediaSpeakResult;
+    assert.equal(reVoiced.voice, 'nova', 'the picked voice is the one that spoke');
+    const chosen = provider.seen.filter((entry) => entry.path.endsWith('/audio/speech')).at(-1);
+    assert.match(chosen?.body ?? '', /"voice":"nova"/, 'the provider was asked for the picked voice');
+    const beforeRefusal = provider.seen.length;
+    const refusedVoice = await rpc('media.speak', { text: 'Any line.', voice: 'nova and now a sentence' });
+    assert.match(refusedVoice.error?.message ?? '', /voice name/i);
+    assert.equal(provider.seen.length, beforeRefusal, 'a refused voice never reaches the provider');
+
     // Only one capability on: the state says which half is missing instead of failing later.
     await rpc('config.set', {
       config: {

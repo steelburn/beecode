@@ -91,6 +91,9 @@ import {
   readSpeakReplies,
   writeConverseMode,
   writeSpeakReplies,
+  readVoiceName,
+  writeVoiceName,
+  voiceChoices,
   CONVERSE_PROMPT_SUFFIX,
   takeSpeakableSentences,
   type VoicePhase,
@@ -494,6 +497,7 @@ const els = {
   mic: document.getElementById('mic') as HTMLButtonElement,
   speak: document.getElementById('speak') as HTMLButtonElement,
   converse: document.getElementById('converse') as HTMLButtonElement,
+  voicePick: document.getElementById('voice-pick') as HTMLSelectElement,
   attachments: document.getElementById('composer-attachments') as HTMLElement,
   serviceDot: document.getElementById('service-dot') as HTMLElement,
   serviceText: document.getElementById('service-text') as HTMLElement,
@@ -968,6 +972,7 @@ function bindUi(): void {
   els.mic.addEventListener('click', () => void toggleVoiceInput());
   els.speak.addEventListener('click', () => toggleSpeakReplies());
   els.converse.addEventListener('click', () => toggleConversation());
+  els.voicePick.addEventListener('change', () => pickVoice(els.voicePick.value));
   bindDragAndDrop();
 
   els.input.addEventListener('input', fitInput);
@@ -1904,11 +1909,49 @@ async function refreshVoice(): Promise<void> {
   els.mic.classList.toggle('hidden', !voiceLimits.asr);
   els.speak.classList.toggle('hidden', !voiceLimits.tts);
   els.converse.classList.toggle('hidden', !bothHalves);
+  els.voicePick.classList.toggle('hidden', !voiceLimits.tts);
+  voice.setVoice(readVoiceName());
+  paintVoicePick();
   // A gate switched off in Settings ends a conversation that was under way.
   if (!bothHalves && voice.conversing()) voice.setConversation(false);
   // ...and a conversation the user left on picks up again where it stopped.
   else if (bothHalves && !voice.conversing() && readConverseMode()) voice.setConversation(true);
   paintVoice(voice.phase());
+}
+
+/**
+ * Fill the composer's voice picker: the provider default, the name Settings configures and the
+ * common OpenAI-compatible voices, with the remembered choice selected.
+ */
+function paintVoicePick(): void {
+  const chosen = readVoiceName();
+  const options = voiceChoices(voiceLimits.voice, chosen);
+  els.voicePick.replaceChildren(
+    ...options.map((option) => {
+      const node = document.createElement('option');
+      node.value = option.value;
+      node.textContent = option.label;
+      return node;
+    }),
+  );
+  els.voicePick.value = chosen ?? '';
+  els.voicePick.title = chosen
+    ? `Replies are spoken in "${chosen}" — pick another voice here`
+    : voiceLimits.voice
+      ? `Replies are spoken in "${voiceLimits.voice}" (Settings -> Media) — pick another voice here`
+      : "Replies are spoken in the provider's default voice — pick one here";
+}
+
+/**
+ * Keep the picked voice: remembered for the next window, and handed to the voice controller so
+ * the very next spoken sentence already uses it — no restart and no config write.
+ */
+function pickVoice(value: string): void {
+  const picked = value.trim();
+  writeVoiceName(picked || undefined);
+  voice.setVoice(picked || undefined);
+  paintVoicePick();
+  setHint(picked ? `Replies will be spoken in "${picked}".` : 'Replies use the configured voice.');
 }
 
 /** Paint the microphone, the speaker and the one line that says what is happening. */

@@ -36,7 +36,8 @@ model the capability sends — an endpoint serves chat, embedding and media mode
 many of the advertised ids it matched, and why when it matched none; a value the endpoint
 does not list is kept as the override instead of being blanked. Refresh asks the endpoint
 again. The dropdown's empty choice names the model the preset would use; the text input
-beside it takes anything else and wins over the dropdown while it is non-empty. `media.tts.voice` sets the default voice.
+beside it takes anything else and wins over the dropdown while it is non-empty. `media.tts.voice` sets the default voice, and the composer's voice select overrides it for
+replies read out loud ([docs/voice-mode.md](./voice-mode.md)) while the tools keep it.
 
 Because registration itself is the gate, the model never sees a media tool it cannot run:
 with the feature off the catalogue is byte-for-byte what it was before.

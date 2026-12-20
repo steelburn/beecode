@@ -159,6 +159,11 @@
                       <path d="M18.2 6.8a7.6 7.6 0 0 1 0 10.4"/>
                     </svg>
                   </button>
+                  <!-- The voice replies are read in (docs/voice-mode.md): the provider default,
+                       the name Settings configures and the common OpenAI-compatible voices. The
+                       choice rides along with each media.speak call, so the next sentence uses
+                       it. Hidden with the speaker, because a voice nothing speaks in is noise. -->
+                  <select id="voice-pick" class="voice-pick hidden" title="Voice replies are spoken in" aria-label="Reply voice"></select>
                   <!-- Conversation mode (docs/voice-mode.md): the microphone stays open, a
                        pause sends what was said, the answer is read back — needs both halves. -->
                   <button type="button" id="converse" class="tool-btn hidden"

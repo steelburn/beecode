@@ -397,6 +397,43 @@ workspace. Adding a source is an explicit step, not a side effect of reading a f
 `,
   },
 
+  {
+    id: 'voice',
+    title: 'Talking instead of typing',
+    category: 'Working with beeCode',
+    summary: 'The microphone, spoken replies and conversation mode.',
+    keywords: ['voice', 'microphone', 'speak', 'speech', 'talk', 'audio', 'listen', 'conversation'],
+    body: `
+Three round buttons sit at the right end of the composer. They stay hidden until both
+halves are configured — **Settings → Models → Media (experimental)**: tick *Enable
+experimental media*, then switch on **Speech to text** and **Text to speech**, each with
+a preset that names a model — and until Windows lets desktop apps use the microphone.
+
+| Button | What it does |
+| --- | --- |
+| the microphone | One click records, the next sends. The transcript joins whatever is already typed and leaves as an ordinary prompt, so every guard a typed prompt meets applies. It stops itself after 90 seconds. |
+| the speaker | Whether replies are read out loud. Off by default, even with text to speech configured. |
+| the speech bubble | Conversation mode: the microphone stays open, a pause of about a second sends what you said, and the answer is read back short. |
+
+The voice select beside the speaker picks the voice replies are spoken in — the provider
+default, whatever \`media.tts.voice\` configures, or a common name. It applies from the
+next sentence on and is remembered per window; the media tools keep speaking in the
+configured voice.
+
+Only the assistant's words are spoken: code blocks, links, tables and emphasis are
+stripped, and a long answer is cut at a sentence. While an answer is still being written,
+each finished sentence is spoken as it arrives, queued behind the one playing.
+
+In conversation mode the microphone is closed while a turn runs and while a reply is
+being spoken, so it never hears its own answer: talking over a reply does not interrupt it,
+and those words are not heard at all. Nothing is streamed — the clip is uploaded when you
+stop, and every spoken sentence is its own provider call, which is what makes both halves
+billable.
+
+*Related: Settings, models and endpoints · The built-in tools.*
+`,
+  },
+
   /* ---------------------------------------------------------- extending beeCode */
   {
     id: 'mcp',
@@ -631,6 +668,10 @@ message arrived; it jumps to the newest one.
 | the plug | Add an MCP server or create a skill — the dialog behind Settings → MCP & skills |
 | the up arrow | Send the prompt (\`Enter\`; \`Shift+Enter\` for a new line) |
 | the square | Stop the running turn — it replaces the arrow while one runs |
+| the microphone | Talk to the agent: click to record, click again to send what you said |
+| the speaker | Whether replies are read out loud |
+| the voice select | The voice replies are spoken in — the dropdown beside the speaker |
+| the speech bubble | Conversation mode: speak, pause, hear a short answer |
 
 ## Anywhere
 

@@ -23,6 +23,12 @@ a control the service would honour.
   in the composer, which then leaves through the ordinary send path. Every guard a typed
   prompt meets — workspace, model, attachments, mode — applies to a spoken one unchanged,
   because it *is* the same path.
+- **Voice picker** (`#voice-pick`, appears with the speaker). A select holding the provider
+  default, the voice `media.tts.voice` configures and the common OpenAI-compatible names
+  (`alloy`, `nova`, …). The choice lives per window as `beecode.voice.name` and travels
+  with every `media.speak` call as its `voice` argument, so the next spoken sentence
+  already uses it — no restart, and no write to `config.json`, which means the media tools
+  keep speaking in the configured voice. See [Choosing the voice](#choosing-the-voice).
 - **Speaker** (`#speak`). A toggle, stored per window as `beecode.voice.speak` in
   `localStorage`, so it is remembered across restarts and reads as off in a window without
   storage instead of throwing. While it is on, **every** assistant message is spoken: a
@@ -36,6 +42,26 @@ a control the service would honour.
 
 The capability is re-asked with every reload (`media.voice`) and again whenever a
 `config.set` lands, so flipping a media switch in Settings takes effect without a restart.
+
+## Choosing the voice
+
+`media.tts.voice` in Settings is the default. The composer picker overrides it for spoken
+replies alone — the media tools keep the configured voice, because nothing is written back
+to the config.
+
+- The options come from `voiceChoices(configured, chosen)`: `Default (…)` first, then the
+  offered names, the configured one and the remembered one — each exactly once, so a preset
+  that already names a voice shows in the default label instead of hiding behind it.
+- Picking a name stores it under `beecode.voice.name` and hands it to the controller
+  (`voice.setVoice`); `media.speak` carries it as the optional `voice` argument and
+  `MediaClient.speak` lets the argument win over the configured value. Picking *Default*
+  deletes the key, so the next line follows Settings again.
+- The service validates the name **before** the gate, like the other payloads: at most
+  `VOICE_MAX_NAME_CHARS` (40) letters, digits, dot, dash or underscore. Anything else is
+  refused with a message naming the offending value and never reaches a paid endpoint.
+- There is no voice-list endpoint to ask, so the offered names are the OpenAI-compatible
+  set. A provider that answers to other names is configured in Settings → Models → Media (experimental), and that
+  name then appears in the picker as well.
 
 ## Conversation mode
 
@@ -133,7 +159,7 @@ neither refusal reaches a provider.
 | --- | --- | --- |
 | `media.voice` | none | `{ asr, tts, reason? }` — what may be offered right now |
 | `media.transcribe` | `{ dataBase64, mime, filename?, language? }` | `{ text, model }` |
-| `media.speak` | `{ text, format? }` | `{ audioBase64, mime, voice, model }` |
+| `media.speak` | `{ text, format?, voice? }` | `{ audioBase64, mime, voice, model }` |
 
 All three are renderer-allowlisted in `src/shared/bridge.ts`, so the host can call them and a
 sandboxed document cannot. A closed gate is a `MediaError`, the same shape a provider failure
@@ -195,9 +221,11 @@ the gate, without a provider call.
 | Spoken-message queue | `src/renderer/voice.ts` (`playLine`, `drainSpeech`) and `speakEntry` in `src/renderer/main.ts` |
 | Sentence-at-a-time speech while streaming | `takeSpeakableSentences` in `src/renderer/voice.ts` and `speakStream` in `src/renderer/main.ts` |
 | Composer wiring, speak-on-turn-end, conversation switch | `src/renderer/main.ts`, `src/renderer/index.html` |
+| Voice picker: options, stored choice, override | `voiceChoices` / `readVoiceName` / `writeVoiceName` in `src/renderer/voice.ts`, `voiceName` in `src/service/service.ts` |
 | Recording / busy / speak-on / conversation-on states | `src/renderer/styles/11-composer.css` |
 | Microphone permission | `src/main/main.ts` (`setPermissionRequestHandler`) |
 | Tests | `src/service/voice.test.ts`, `src/renderer/voice.test.ts` |
+| User-facing manual | the `voice` topic in `src/shared/helpTopics.ts` |
 
 The recorder path itself cannot be covered by unit tests — `MediaRecorder` and an audio
 device are the test's only missing pieces — so a change here wants a manual pass in the

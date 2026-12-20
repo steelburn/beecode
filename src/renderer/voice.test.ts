@@ -18,6 +18,10 @@ import {
   encodeWav,
   readConverseMode,
   readSpeakReplies,
+  readVoiceName,
+  voiceChoices,
+  writeVoiceName,
+  VOICE_CHOICES,
   resampleLinear,
   speechText,
   takeSpeakableSentences,
@@ -113,6 +117,36 @@ test('speak replies: off until the user turns it on, and the choice is stored', 
     assert.equal(readSpeakReplies(), false);
     assert.equal(store.size, 0, 'switching off leaves nothing behind');
   });
+});
+
+test('voice choice: remembered on its own key and forgotten when the default is picked', () => {
+  withStorage((store) => {
+    assert.equal(readVoiceName(), undefined, 'nothing picked until the user picks one');
+    writeVoiceName('nova');
+    assert.equal(readVoiceName(), 'nova');
+    assert.equal(store.get('beecode.voice.name'), 'nova');
+    writeVoiceName('  ');
+    assert.equal(readVoiceName(), undefined, 'clearing the pick goes back to the configured voice');
+    assert.equal(store.size, 0, 'the default leaves no stray key behind');
+  });
+});
+
+test('voice choice: the picker lists the default once and every name once', () => {
+  const plain = voiceChoices();
+  assert.deepEqual(plain[0], { value: '', label: 'Default voice' });
+  assert.equal(new Set(plain.map((option) => option.value)).size, plain.length, 'no name twice');
+
+  const configured = voiceChoices('shimmer');
+  assert.deepEqual(configured[0], { value: '', label: 'Default (shimmer)' }, 'Settings names the default');
+  assert.equal(configured.filter((option) => option.value === 'shimmer').length, 1);
+
+  const custom = voiceChoices('provider-voice-7', 'provider-voice-7');
+  assert.equal(
+    custom.filter((option) => option.value === 'provider-voice-7').length,
+    1,
+    'a name Settings configured and the user also picked appears once',
+  );
+  assert.ok(VOICE_CHOICES.includes('nova'), 'the OpenAI-compatible names are on offer');
 });
 
 test('speech text: what the reducer produces is always a payload the service accepts', () => {
@@ -400,4 +434,37 @@ test('speaking: a hush empties the queue, so nothing is said after it', async ()
     assert.equal(FakeAudio.created.length, 1, 'the queued line is dropped with the one playing');
     await first;
   });
+});
+
+test('speaking: the picked voice rides along with the line, and clearing it hands the choice back', async () => {
+  const scope = globalThis as unknown as { Audio?: unknown };
+  const previous = scope.Audio;
+  FakeAudio.created = [];
+  scope.Audio = FakeAudio;
+  const sent: Record<string, unknown>[] = [];
+  const invoke = (async (_method: string, params: Record<string, unknown>) => {
+    sent.push(params);
+    return { audioBase64: btoa('RIFF'), mime: 'audio/wav', voice: 'alloy', model: 'tts-1' };
+  }) as unknown as VoiceInvoke;
+  try {
+    const voice = createVoice({ invoke });
+    const speakOne = async (text: string): Promise<void> => {
+      const said = voice.speak(text);
+      await settlePlayback();
+      FakeAudio.created.at(-1)?.fire('ended');
+      await said;
+    };
+    await speakOne('First line.');
+    voice.setVoice('nova');
+    await speakOne('Second line.');
+    voice.setVoice(undefined);
+    await speakOne('Third line.');
+
+    assert.equal(sent.length, 3);
+    assert.equal(sent[0].voice, undefined, 'no pick: the service uses the configured voice');
+    assert.equal(sent[1].voice, 'nova', 'the picked voice is sent with the line');
+    assert.equal(sent[2].voice, undefined, 'clearing the pick hands the choice back');
+  } finally {
+    scope.Audio = previous;
+  }
 });

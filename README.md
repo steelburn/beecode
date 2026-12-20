@@ -619,3 +619,9 @@ src/
 * The 50 most recently used sessions stay live in memory; each transcript is also persisted
   under `~/.beecode/sessions/`, alongside the durable records that are the audit log, the
   workspace memory notes and `~/.beecode/config.json`.
+* Voice mode is **experimental** and off by default: the microphone, the spoken replies and
+  conversation mode appear only when `features.experimentalMedia` is on and speech to text
+  and text to speech are each configured with a preset that names a model
+  ([docs/voice-mode.md](docs/voice-mode.md)). A clip is uploaded when you stop speaking,
+  every spoken sentence is its own provider call, and there is no barge-in — talking over a
+  reply waits instead of interrupting it.

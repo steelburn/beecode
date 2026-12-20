@@ -1035,6 +1035,12 @@ export const VOICE_MAX_CLIP_SECONDS = 90;
 export const VOICE_MAX_AUDIO_BASE64 = 4 * 1024 * 1024;
 /** Characters of speakable text, far above the renderer's own 1400-character sentence cut. */
 export const VOICE_MAX_SPEAK_CHARS = 4000;
+/**
+ * How long a voice name may be. A voice is a word ("alloy", "nova"), never a sentence: the
+ * composer's picker sends one with every line, and the service refuses anything else before
+ * a provider call, so a stored value cannot turn into an instruction on a paid endpoint.
+ */
+export const VOICE_MAX_NAME_CHARS = 40;
 
 export interface BeeCodeConfig {
   version: number;
@@ -1971,8 +1977,12 @@ export interface RpcRequests {
     params: { dataBase64: string; mime: string; filename?: string; language?: string };
     result: MediaTranscribeResult;
   };
-  /** Speak one reply aloud. The audio comes back base64 and never touches the disk. */
-  'media.speak': { params: { text: string; format?: string }; result: MediaSpeakResult };
+  /**
+   * Speak one reply aloud. The audio comes back base64 and never touches the disk. `voice`
+   * overrides the configured media.tts.voice for this one line: the composer sends the voice
+   * the picker holds, so choosing one needs neither a trip to Settings nor a restart.
+   */
+  'media.speak': { params: { text: string; format?: string; voice?: string }; result: MediaSpeakResult };
 }
 
 export type RpcMethod = keyof RpcRequests;

@@ -16,6 +16,7 @@ import {
   normalizeSubagentCapabilities,
   VOICE_MAX_AUDIO_BASE64,
   VOICE_MAX_CLIP_SECONDS,
+  VOICE_MAX_NAME_CHARS,
   VOICE_MAX_SPEAK_CHARS,
 } from '../shared/protocol';
 import type {
@@ -1759,10 +1760,12 @@ export class BeeCodeService {
             `the text is too long to speak: ${text.length} characters, limit ${VOICE_MAX_SPEAK_CHARS}`,
           );
         }
+        const voice = this.voiceName(args);
         const client = this.voiceClient('tts');
         const result = await client.speak({
           text,
           format: typeof args.format === 'string' ? args.format : undefined,
+          voice,
         });
         return {
           audioBase64: Buffer.from(result.data).toString('base64'),
@@ -1831,6 +1834,26 @@ export class BeeCodeService {
   private mediaClient(): MediaClient | undefined {
     const deps = this.mediaToolDeps();
     return deps ? new MediaClient({ config: deps.config, presets: deps.presets }) : undefined;
+  }
+
+  /**
+   * The voice the composer's picker holds, or nothing for "whatever Settings says". Refused
+   * here with the other bad requests, before the gate: a voice name is a word, and a value
+   * that is not one never reaches a paid endpoint.
+   */
+  private voiceName(args: Record<string, unknown>): string | undefined {
+    const raw = args.voice;
+    if (raw === undefined || raw === null || raw === '') return undefined;
+    if (typeof raw !== 'string') throw new Error('the voice name must be a string, e.g. "nova"');
+    const voice = raw.trim();
+    if (!voice) return undefined;
+    if (voice.length > VOICE_MAX_NAME_CHARS || !/^[A-Za-z0-9._-]+$/.test(voice)) {
+      throw new Error(
+        `the voice name "${voice.slice(0, 60)}" is not usable: up to ${VOICE_MAX_NAME_CHARS}` +
+          ' letters, digits, dot, dash or underscore',
+      );
+    }
+    return voice;
   }
 
   /**

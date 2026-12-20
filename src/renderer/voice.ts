@@ -25,6 +25,32 @@ export const SPEECH_MAX_CHARS = 1400;
 export const VOICE_CONVERSE_KEY = 'beecode.voice.converse';
 
 /**
+ * Where the chosen reply voice lives. A listening preference of this window, kept beside the
+ * other voice switches rather than in config.json: the choice rides along with each
+ * media.speak call instead of rewriting the voice the media tools also speak with.
+ */
+export const VOICE_NAME_KEY = 'beecode.voice.name';
+
+/**
+ * The voices an OpenAI-compatible speech endpoint answers to, offered by the composer picker.
+ * A provider with other names still works: a name configured in Settings is listed as well,
+ * and the field there takes any name at all.
+ */
+export const VOICE_CHOICES: readonly string[] = [
+  'alloy',
+  'ash',
+  'ballad',
+  'coral',
+  'echo',
+  'fable',
+  'nova',
+  'onyx',
+  'sage',
+  'shimmer',
+  'verse',
+];
+
+/**
  * Conversation mode is listened to on the spot, not read: a spoken answer is cut after a
  * couple of sentences, and whatever the agent said past that stays on screen for whoever
  * wants the detail. Well under SPEECH_MAX_CHARS, so its own cut never reaches the ceiling.
@@ -84,6 +110,43 @@ export function writeConverseMode(on: boolean): void {
 export function writeSpeakReplies(on: boolean): void {
   if (on) storage()?.setItem(VOICE_SPEAK_KEY, '1');
   else storage()?.removeItem(VOICE_SPEAK_KEY);
+}
+
+/** The voice picked for spoken replies, or undefined for whatever the provider defaults to. */
+export function readVoiceName(): string | undefined {
+  const stored = storage()?.getItem(VOICE_NAME_KEY)?.trim();
+  return stored ? stored : undefined;
+}
+
+/** Remember the picked voice; picking the default forgets it instead of storing an empty one. */
+export function writeVoiceName(name: string | undefined): void {
+  const chosen = name?.trim();
+  if (chosen) storage()?.setItem(VOICE_NAME_KEY, chosen);
+  else storage()?.removeItem(VOICE_NAME_KEY);
+}
+
+/**
+ * The picker's options: the provider default first, then every name on offer plus whatever
+ * Settings configured and whatever the user had picked — each exactly once, so a preset that
+ * already names a voice shows it in the default label instead of hiding it.
+ */
+export function voiceChoices(
+  configured?: string,
+  chosen?: string,
+): { value: string; label: string }[] {
+  const names: string[] = [];
+  const add = (name?: string): void => {
+    const trimmed = name?.trim();
+    if (trimmed && !names.includes(trimmed)) names.push(trimmed);
+  };
+  add(configured);
+  add(chosen);
+  for (const name of VOICE_CHOICES) add(name);
+  const fallback = configured?.trim();
+  return [
+    { value: '', label: fallback ? `Default (${fallback})` : 'Default voice' },
+    ...names.map((name) => ({ value: name, label: name })),
+  ];
 }
 
 /* ------------------------------------------------------------------ speech text */
@@ -419,6 +482,8 @@ export interface VoiceController {
   speak(text: string): Promise<void>;
   /** Cut off the current reply (and any audio still downloading). */
   hush(): void;
+  /** The voice to speak the next line in; undefined keeps what Settings configures. */
+  setVoice(name: string | undefined): void;
   /** What the service allows right now, so the composer only offers what can work. */
   /**
    * Turn conversation mode on or off (docs/voice-mode.md#conversation-mode): the microphone
@@ -448,6 +513,8 @@ export function createVoice(options: VoiceOptions): VoiceController {
   let clipTimer: ReturnType<typeof setTimeout> | undefined;
   /** Conversation mode is on: listen, send on a pause, speak the answer, listen again. */
   let conversation = false;
+  /** The voice the composer picked; undefined keeps whatever media.tts configures. */
+  let voiceName: string | undefined;
   /** The pending "can I listen yet?" tick; one at a time, so the loop cannot fork. */
   let armTimer: ReturnType<typeof setTimeout> | undefined;
   /** The frame timer that measures how loud the microphone is while conversation mode runs. */
@@ -721,7 +788,7 @@ export function createVoice(options: VoiceOptions): VoiceController {
     const mine = ++generation;
     setPhase('speaking');
     try {
-      const result = await invoke('media.speak', { text: said });
+      const result = await invoke('media.speak', voiceName ? { text: said, voice: voiceName } : { text: said });
       if (mine !== generation) return;
       audioUrl = URL.createObjectURL(new Blob([fromBase64(result.audioBase64)], { type: result.mime }));
       const player = new Audio(audioUrl);
@@ -808,6 +875,10 @@ export function createVoice(options: VoiceOptions): VoiceController {
     },
 
     conversing: () => conversation,
+
+    setVoice(name: string | undefined): void {
+      voiceName = name?.trim() || undefined;
+    },
 
     availability(): Promise<MediaVoiceState> {
       return invoke('media.voice', {});

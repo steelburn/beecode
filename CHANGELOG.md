@@ -10,6 +10,17 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **Pick the voice replies are spoken in.** The composer gains a voice select beside the
+  speaker (`#voice-pick`): the provider default, the name `media.tts.voice` configures and
+  the common OpenAI-compatible voices, remembered per window as `beecode.voice.name`. The
+  choice travels with each `media.speak` call as a new optional `voice` argument, so the
+  next sentence already uses it without a restart and without rewriting the voice the
+  media tools speak with. The service refuses a name that is not one (over
+  `VOICE_MAX_NAME_CHARS` or outside letters/digits/dot/dash/underscore) before any
+  provider call. The in-app manual gains a **Talking instead of typing** topic and the
+  composer icon table names the microphone, speaker, voice select and conversation
+  button; [docs/voice-mode.md](docs/voice-mode.md) records the picker and the
+  `voice` argument.
 - **Voice replies start speaking while the answer is still being written.** A message is
   announced only once its stream has ended, so a long answer stayed silent until the very
   end. Every streamed chunk is now cut into finished sentences
