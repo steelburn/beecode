@@ -46,7 +46,9 @@ model the capability sends — an endpoint serves chat, embedding and media mode
 `/models` answer, so the filter is what turns it into one row's options. The row says how
 many of the advertised ids it matched, and why when it matched none; a value the endpoint
 does not list is kept as the override instead of being blanked. Refresh asks the endpoint
-again. The dropdown's empty choice names the model the preset would use; the text input
+again, and the answer is remembered per preset shape — another base URL, another key env var
+or a sign-in the preset did not have before asks again, so a provider added to Models later
+reaches these dropdowns without a repaint trick. The dropdown's empty choice names the model the preset would use; the text input
 beside it takes anything else and wins over the dropdown while it is non-empty. `media.tts.voice` sets the default voice, and the composer's voice select overrides it for
 replies read out loud ([docs/voice-mode.md](./voice-mode.md)) while the tools keep it.
 

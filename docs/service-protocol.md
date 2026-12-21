@@ -140,8 +140,17 @@ code, the user types it on github.com/login/device, and `login.poll` collects th
 token — which the service exchanges for the short-lived Copilot session token the API
 actually takes, minting a new one whenever it comes due. Claude and OpenRouter are PKCE:
 `login.start` returns an authorize URL whose `code_challenge` matches the verifier that is
-later sent to the token endpoint, and the user pastes the code off the callback page into
-`login.complete`.
+later sent to the token endpoint. Their redirect URI is `http://127.0.0.1:<port>/callback`
+and the service listens on that port while the flow is open, so the browser's callback ends
+the flow by itself: the listener matches the callback to its flow by the `state` it echoes
+(OpenRouter echoes none, so the single stateless flow waiting takes it), runs the same key
+exchange `login.complete` runs, and answers with a small "signed in" page. A callback whose
+`state` matches no flow — or whose flow has expired — gets a 400 page and never reaches the
+token endpoint; a provider `error=` in the query ends the flow with that reason. `login.poll`
+reports `done` or `failed` for a short while after the flow settles, so a poll already in
+flight does not read "no longer active". `LoginPrompt.auto` marks a flow whose port the
+service holds, and the paste box stays for a browser on another machine: a port that cannot
+be bound degrades to exactly the old behaviour (`needsCode`, no `auto`).
 
 Credentials live in `~/.beecode/llm-logins.json` (0600, one entry per sign-in; for Copilot
 the GitHub token is kept as the refresh token). No token crosses to the renderer and none

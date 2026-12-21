@@ -471,6 +471,11 @@ export interface LoginPrompt {
   userCode?: string;
   /** PKCE flow: the page ends on a callback whose code has to be pasted back. */
   needsCode?: boolean;
+  /**
+   * The service listens on the callback's localhost port, so finishing in the browser
+   * finishes the sign-in: the paste box is then only a fallback for a browser elsewhere.
+   */
+  auto?: boolean;
 }
 
 /** Progress of a sign-in. `pending` means the browser step is still open. */

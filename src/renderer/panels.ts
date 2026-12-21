@@ -397,8 +397,26 @@ export function applyMediaModel(
  * What `models.list` last said about a preset, kept across repaints so a save does not
  * empty the dropdown it just filled. One answer covers every capability (the endpoint
  * speaks for the whole preset), and only the Refresh button asks again.
+ *
+ * The cache is keyed by the preset's shape, not by its id: another endpoint, another env var
+ * holding the key, or a sign-in the preset did not run on before changes what that endpoint
+ * will answer, so the stored answer would be to a question nobody is asking any more. A
+ * preset added since then has no entry at all and is therefore asked straight away — which
+ * is how a new provider's models reach the Media rows.
  */
 const mediaProbeCache = new Map<string, { models: string[]; warning?: string }>();
+
+/** The fields that decide what `models.list` answers, joined into one cache key. */
+export function mediaProbeKey(preset: ModelPreset): string {
+  return [
+    preset.id,
+    preset.provider,
+    preset.baseUrl ?? '',
+    preset.login ?? '',
+    preset.apiKeyEnv ?? '',
+    preset.hasKey ? 'key' : '',
+  ].join('|');
+}
 
 /**
  * The model control of one capability: a dropdown of the ids the capability's endpoint
@@ -494,12 +512,12 @@ function mediaModelField(
     });
     if (mine !== generation) return;
     const advertised = result.models ?? [];
-    mediaProbeCache.set(preset.id, { models: advertised, warning: result.warning });
+    mediaProbeCache.set(mediaProbeKey(preset), { models: advertised, warning: result.warning });
     fill(mediaModelsFor(row.id, advertised));
     status.textContent = mediaModelsNote(row.id, advertised, result.warning);
   };
 
-  const cached = preset ? mediaProbeCache.get(preset.id) : undefined;
+  const cached = preset ? mediaProbeCache.get(mediaProbeKey(preset)) : undefined;
   status.textContent = mediaModelsNote(row.id, cached?.models, cached?.warning);
   // One probe per preset: every switch and every save repaints this card, and asking the
   // endpoint again on each of those would be a request per click.
@@ -3332,6 +3350,9 @@ export function renderSettings(
                 onState: (value) => {
                   if (value === signedIn) return;
                   signedIn = value;
+                  // Signing in changes what the endpoint answers, so what the media rows were
+                  // told about it is stale from this moment on.
+                  mediaProbeCache.clear();
                   if (value) picker.schedule();
                 },
                 touched: (repaint) => {
@@ -3567,7 +3588,7 @@ export function renderSettings(
       // does not flash "custom" for a model the provider does list.
       const mediaReported: Record<string, ReadonlyArray<string>> = {};
       for (const preset of draft.models) {
-        const cached = mediaProbeCache.get(preset.id);
+        const cached = mediaProbeCache.get(mediaProbeKey(preset));
         if (cached) mediaReported[preset.id] = cached.models;
       }
       for (const row of mediaSettingsRows(draft, mediaReported)) {

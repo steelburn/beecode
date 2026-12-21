@@ -8,6 +8,28 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Added
+
+- **Provider sign-in callbacks are caught on the machine that started them.** OpenRouter and
+  Claude redirect the browser to `http://127.0.0.1:<port>/callback`; the service now listens on
+  that port while the flow is open, matches the callback to its flow by the `state` it echoes
+  (OpenRouter echoes none, so the single waiting flow takes it), runs the same key exchange the
+  paste box runs and answers with a small "signed in" page. Finishing in the browser is enough:
+  the Settings → Models card updates itself, and `LoginPrompt.auto` says so. The paste box
+  stays for a browser on another machine, and a port that cannot be bound degrades to exactly
+  the old behaviour. A settled flow keeps its outcome briefly, so a poll already in flight
+  still reads `done` or `failed` instead of "no longer active".
+
+### Changed
+
+- **The Media card asks a provider's endpoint again when the preset behind it changes.** The
+  probe cache was keyed by preset id, so a preset that was re-pointed at another base URL,
+  given another key env var or signed in to kept showing the list its endpoint returned
+  before. It is now keyed by the fields the answer depends on (id, provider, base URL, sign-in,
+  key env var, whether a key is stored) and cleared on every sign-in flip — so a provider
+  added to Models afterwards has no entry at all and its models reach the media dropdowns
+  straight away.
+
 ### Fixed
 
 - **OpenRouter sign-in finishes instead of failing with "Invalid code_challenge_method".**

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -38,12 +40,31 @@ function fakeFetch(replies: Reply[]) {
  * A login over a scratch file. Nothing here may read or write the real `llm-logins.json`:
  * a test that signed in for real would leave a credential on the machine running it.
  */
-function scratchLogin(t: { after(fn: () => void): void }, replies: Reply[], now?: () => number) {
+/** A port nothing else is on — the listener binds it instead of the real callback port. */
+async function freePort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+  const { port } = probe.address() as AddressInfo;
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  return port;
+}
+
+/**
+ * A login over a scratch file. Nothing here may read or write the real `llm-logins.json`:
+ * a test that signed in for real would leave a credential on the machine running it. Port 0
+ * keeps the callback listener off the machine's real port — `freePort()` opts back in.
+ */
+function scratchLogin(
+  t: { after(fn: () => void): void },
+  replies: Reply[],
+  now?: () => number,
+  listenPort = 0,
+) {
   const dir = mkdtempSync(join(tmpdir(), 'beecode-login-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'llm-logins.json');
   const { fetch, calls } = fakeFetch(replies);
-  const login = new ProviderLogin({ fetch, file, now });
+  const login = new ProviderLogin({ fetch, file, now, listenPort });
   return { login, calls, file };
 }
 
@@ -426,4 +447,82 @@ test('a paste with no code in it is refused, and the flow stays open', async (t)
   assert.equal(calls.length, 0, 'nothing is sent to the provider for a paste with no code in it');
   // The user can paste the right thing without starting the whole sign-in over.
   assert.equal((await login.poll(prompt.flowId)).status, 'pending');
+});
+
+test('the browser callback finishes the sign-in on its own — nothing to copy out of the URL', async (t) => {
+  const port = await freePort();
+  const { login, calls } = scratchLogin(t, [{ body: { key: 'sk-or-v1-key' } }], undefined, port);
+
+  const prompt = await login.start('openrouter');
+  assert.equal(prompt.auto, true, 'the listener holds the redirect URI port, so no paste is needed');
+  assert.equal(
+    new URL(prompt.url).searchParams.get('callback_url'),
+    'http://localhost',
+    'the browser is sent to the very address the listener holds',
+  );
+
+  // What the browser gets for finishing on openrouter.ai.
+  const answer = await fetch(`http://127.0.0.1:${port}/?code=or-code-9`);
+  assert.equal(answer.status, 200);
+  assert.match(await answer.text(), /Signed in to beeCode/, 'the tab says it worked');
+
+  let result = await login.poll(prompt.flowId);
+  for (let tries = 0; result.status === 'pending' && tries < 100; tries += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    result = await login.poll(prompt.flowId);
+  }
+  assert.equal(result.status, 'done');
+  assert.equal(result.provider, 'openrouter');
+  assert.equal(await login.ensureFresh('openrouter'), 'sk-or-v1-key');
+  assert.equal(calls.length, 1, 'the service did the exchange itself, once');
+});
+
+test('the outcome outlives the flow, so the poll already in flight still sees it', async (t) => {
+  const port = await freePort();
+  const { login } = scratchLogin(t, [{ body: { key: 'sk-or-v1-key' } }], undefined, port);
+  const prompt = await login.start('openrouter');
+
+  await fetch(`http://127.0.0.1:${port}/?code=or-code-9`);
+  for (let tries = 0; tries < 100; tries += 1) {
+    if ((await login.poll(prompt.flowId)).status === 'done') break;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+
+  const again = await login.poll(prompt.flowId);
+  assert.equal(again.status, 'done', 'a second poll is told the same thing, not "no longer active"');
+});
+
+test('a callback no flow is waiting for is refused and leaves the sign-in pending', async (t) => {
+  const port = await freePort();
+  const { login, calls } = scratchLogin(t, [claudeTokens], undefined, port);
+  const prompt = await login.start('anthropic');
+
+  const answer = await fetch(`http://127.0.0.1:${port}/callback?code=abc123&state=not-this-flow`);
+  assert.equal(answer.status, 400);
+  assert.match(await answer.text(), /expired/);
+  assert.equal((await login.poll(prompt.flowId)).status, 'pending');
+  assert.equal(calls.length, 0, 'a stranger\'s code never reaches the token endpoint');
+  login.cancel(prompt.flowId);
+});
+
+test('the browser saying no ends the sign-in with a sentence instead of waiting forever', async (t) => {
+  const port = await freePort();
+  const { login } = scratchLogin(t, [], undefined, port);
+  const prompt = await login.start('openrouter');
+
+  const answer = await fetch(`http://127.0.0.1:${port}/?error=access_denied`);
+  assert.equal(answer.status, 200, 'the tab still gets a page it can read');
+
+  const result = await login.poll(prompt.flowId);
+  assert.equal(result.status, 'failed');
+  assert.match(result.error ?? '', /cancelled in the browser/);
+});
+
+test('with no port to listen on the sign-in still ends in a pasted code', async (t) => {
+  const { login } = scratchLogin(t, [{ body: { key: 'sk-or-v1-key' } }]);
+  const prompt = await login.start('openrouter');
+
+  assert.equal(prompt.auto, false, 'nothing is listening, so the page must not promise a callback');
+  assert.equal(prompt.needsCode, true, 'the paste box stays as the way to finish');
+  assert.equal((await login.complete(prompt.flowId, 'or-code-9')).status, 'done');
 });

@@ -11,6 +11,7 @@ import {
   clearSettingsDraft,
   mediaModelsFor,
   mediaModelsNote,
+  mediaProbeKey,
   mediaSettingsRows,
   newAgentsDraft,
   resetAgentsDraft,
@@ -478,4 +479,69 @@ test('closing the dialog drops the edits but keeps the save queue', () => {
   assert.equal(reopened.version, 7, 'a save still in flight cannot overlap the next one');
   assert.equal(reopened.queue, queue);
   assert.equal(newAgentsDraft().seeded, false, 'and a fresh draft starts empty');
+});
+
+/**
+ * The Media card remembers what an endpoint advertised, so a save does not empty the
+ * dropdown it just filled. That memory has to follow the fields the answer depends on: the
+ * provider a preset runs on is added, pointed elsewhere or signed in to afterwards, and the
+ * media rows must then ask again instead of showing the answer to an older question.
+ */
+test('the media probe cache key follows what the endpoint would answer', () => {
+  const preset = {
+    id: 'or',
+    label: 'OpenRouter',
+    provider: 'openai-compatible' as const,
+    model: 'anthropic/claude-sonnet-4.5',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    login: 'openrouter' as const,
+  };
+  const key = mediaProbeKey(preset);
+
+  assert.equal(key, mediaProbeKey({ ...preset }), 'a repaint of the same preset reuses the answer');
+  assert.notEqual(key, mediaProbeKey({ ...preset, id: 'or-2' }), 'another preset is another key');
+  assert.notEqual(
+    key,
+    mediaProbeKey({ ...preset, baseUrl: 'https://gateway.example/v1' }),
+    'another endpoint is another question',
+  );
+  assert.notEqual(
+    key,
+    mediaProbeKey({ ...preset, login: undefined }),
+    'a preset switched off its sign-in answers differently',
+  );
+  assert.notEqual(key, mediaProbeKey({ ...preset, apiKeyEnv: 'OR_KEY' }));
+  assert.notEqual(key, mediaProbeKey({ ...preset, hasKey: true }), 'a key pasted since then');
+});
+
+test('a provider added after the card was built is offered to every capability', () => {
+  const base = defaultConfig();
+  const openrouter = {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    provider: 'openai-compatible' as const,
+    model: 'anthropic/claude-sonnet-4.5',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    login: 'openrouter' as const,
+  };
+  const config = {
+    ...base,
+    features: { ...base.features, experimentalMedia: true },
+    models: [openrouter],
+    media: {
+      ...base.media,
+      asr: { ...base.media.asr, enabled: true, presetId: 'openrouter' },
+      tts: { ...base.media.tts, enabled: true, presetId: 'openrouter' },
+    },
+  };
+
+  const rows = mediaSettingsRows(config, { openrouter: ['openai/whisper-1', 'openai/gpt-4o-mini-tts'] });
+  for (const row of rows) {
+    assert.ok(
+      row.presetOptions.some((option) => option.value === 'openrouter'),
+      `${row.id} offers the newly added provider`,
+    );
+  }
+  assert.deepEqual(rows.find((row) => row.id === 'asr')?.models, ['openai/whisper-1']);
+  assert.deepEqual(rows.find((row) => row.id === 'tts')?.models, ['openai/gpt-4o-mini-tts']);
 });

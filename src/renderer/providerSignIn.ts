@@ -196,7 +196,9 @@ export function providerSignInRow(
         action.textContent = 'Cancel';
         status.textContent = prompt.userCode
           ? `Type ${prompt.userCode} on the page that just opened.`
-          : 'Finish on the page that just opened, then paste the code it shows.';
+          : prompt.auto
+            ? 'Finish on the page that just opened — this page updates by itself. Paste the code only if the browser never comes back.'
+            : 'Finish on the page that just opened, then paste the code it shows.';
         timer = window.setInterval(() => {
           if (!alive()) {
             stop();

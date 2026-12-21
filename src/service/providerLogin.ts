@@ -10,6 +10,7 @@ import type {
   ProviderId,
 } from '../shared/protocol';
 import { paths } from '../shared/tools';
+import { LoginCallbackListener, callbackPort, type LoginCallbackHit } from './loginCallback';
 
 /**
  * Provider sign-in: use a subscription instead of an API key.
@@ -249,9 +250,22 @@ export class ProviderLogin {
   private readonly store: LoginStore;
   private readonly tokens = new Map<LoginProviderId, LoginTokens>();
   private readonly flows = new Map<string, Flow>();
+  /** Flows that already ended, so a poll landing just after one still hears how it went. */
+  private readonly settled = new Map<string, { at: number; result: LoginPollResult }>();
+  /** Catches the PKCE redirect, so the code never has to be copied out of the address bar. */
+  private readonly callback = new LoginCallbackListener();
 
-  constructor(options: { fetch?: LoginFetch; now?: () => number; file?: string } = {}) {
+  /**
+   * Port the callback listener binds. The real one is the redirect URI's; the tests point it
+   * at a free port so they neither need port 80 nor fight the running app for it.
+   */
+  private readonly listenPort?: number;
+
+  constructor(
+    options: { fetch?: LoginFetch; now?: () => number; file?: string; listenPort?: number } = {},
+  ) {
     this.fetch = options.fetch ?? ((url, init) => fetch(url, init));
+    this.listenPort = options.listenPort;
     this.now = options.now ?? (() => Date.now());
     this.store = new LoginStore(options.file);
     for (const [id, tokens] of Object.entries(this.store.all())) {
@@ -346,11 +360,19 @@ export class ProviderLogin {
       scope: spec.scope,
     });
     this.flows.set(flowId, { kind: 'pkce', provider, verifier, state, redirectUri, expiresAt });
+    // The provider sends the browser to the redirect URI: listen there, so the callback is
+    // caught in the service instead of dying on a closed port and being copied out by hand.
+    const listening = await this.callback.listen(this.listenPort ?? callbackPort(redirectUri));
+    if (listening) {
+      // OpenRouter echoes no state, so its callback is recognised by being the only one waiting.
+      this.callback.expect(state, (hit) => void this.landed(flowId, hit), !('state' in params));
+    }
     return {
       flowId,
       provider,
       url: withQuery(spec.authorizeUrl, params),
       needsCode: true,
+      auto: listening,
     };
   }
 
@@ -360,7 +382,7 @@ export class ProviderLogin {
    */
   async poll(flowId: string): Promise<LoginPollResult> {
     const flow = this.flows.get(flowId);
-    if (!flow) return { status: 'failed', error: 'this sign-in is no longer active — start again' };
+    if (!flow) return this.settledResult(flowId);
     if (this.now() >= flow.expiresAt) {
       this.flows.delete(flowId);
       return { status: 'failed', error: 'the sign-in timed out — start again' };
@@ -401,8 +423,11 @@ export class ProviderLogin {
     try {
       const tokens = await this.activate(flow.provider, issued);
       this.remember(flow.provider, tokens);
-      this.flows.delete(flowId);
-      return { status: 'done', provider: flow.provider, account: tokens.account };
+      return this.settle(flowId, {
+        status: 'done',
+        provider: flow.provider,
+        account: tokens.account,
+      });
     } catch (error) {
       this.flows.delete(flowId);
       return { status: 'failed', error: message(error) };
@@ -433,8 +458,11 @@ export class ProviderLogin {
           ? await this.exchangeOpenRouter(spec, flow, code)
           : await this.exchangeAnthropic(spec, flow, code);
       this.remember(flow.provider, tokens);
-      this.flows.delete(flowId);
-      return { status: 'done', provider: flow.provider, account: tokens.account };
+      return this.settle(flowId, {
+        status: 'done',
+        provider: flow.provider,
+        account: tokens.account,
+      });
     } catch (error) {
       // The flow stays alive: a bad paste is retryable with the same challenge.
       return { status: 'failed', error: message(error) };
@@ -442,6 +470,8 @@ export class ProviderLogin {
   }
 
   cancel(flowId: string): boolean {
+    const flow = this.flows.get(flowId);
+    if (flow?.kind === 'pkce') this.callback.forget(flow.state);
     return this.flows.delete(flowId);
   }
 
@@ -452,6 +482,45 @@ export class ProviderLogin {
   }
 
   /* ------------------------------------------------------------------- internals */
+
+  /**
+   * The browser came back: finish the sign-in that asked for it. What the exchange says is
+   * kept for the poll that is already running, so the settings page reports it either way.
+   */
+  private async landed(flowId: string, hit: LoginCallbackHit): Promise<void> {
+    if (hit.error) {
+      this.settle(flowId, {
+        status: 'failed',
+        error:
+          hit.error === 'access_denied'
+            ? 'the sign-in was cancelled in the browser'
+            : `${hit.error}${hit.errorDescription ? ` — ${hit.errorDescription}` : ''}`,
+      });
+      return;
+    }
+    if (!hit.code) return;
+    await this.complete(flowId, hit.code).catch(() => undefined);
+  }
+
+  /** End a flow and keep its outcome, so a poll that lands right after it still hears it. */
+  private settle(flowId: string, result: LoginPollResult): LoginPollResult {
+    const flow = this.flows.get(flowId);
+    if (flow?.kind === 'pkce') this.callback.forget(flow.state);
+    this.flows.delete(flowId);
+    const now = this.now();
+    for (const [id, done] of this.settled) {
+      if (now - done.at > FLOW_TTL_MS) this.settled.delete(id);
+    }
+    this.settled.set(flowId, { at: now, result });
+    return result;
+  }
+
+  /** The outcome of a flow that has ended, for as long as a poll could still be asking. */
+  private settledResult(flowId: string): LoginPollResult {
+    const done = this.settled.get(flowId);
+    if (done && this.now() - done.at <= FLOW_TTL_MS) return done.result;
+    return { status: 'failed', error: 'this sign-in is no longer active — start again' };
+  }
 
   private remember(provider: LoginProviderId, tokens: LoginTokens): void {
     this.tokens.set(provider, tokens);
