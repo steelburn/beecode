@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import type { FsFile, FsListing, McpListResult, McpRemoveResult, PluginInstallResult, SkillAuthorResult, SkillInstallResult, SkillListResult, SkillReadResult, WorkspaceState } from '../shared/protocol';
+import { SlateStore } from './slates';
 
 /** A real stdio MCP server with one read-only and one mutating tool. */
 const FAKE_MCP_SERVER = `
@@ -551,6 +552,21 @@ test('background service answers JSON-RPC over loopback HTTP', async () => {
     assert.equal(movedSnapshot.cwd, otherDir);
     const bogus = await rpc('session.setCwd', { sessionId: created.id, cwd: join(home, 'does-not-exist') });
     assert.ok(bogus.error, 'a missing working directory must be rejected');
+
+    // A slate lives in its session's folder, which is outside the workspace roots once the
+    // session moved there. Packaging and promoting must trust that folder the way the file
+    // tools already do, or the session could write its slate but never export it.
+    const relocated = await new SlateStore().create({
+      cwd: otherDir,
+      sessionId: created.id,
+      title: 'Relocated slate',
+      kind: 'markdown',
+      content: '# Relocated\n',
+    });
+    const packedAway = await rpc('slate.package', { sessionId: created.id, id: relocated.id });
+    assert.equal(packedAway.error, undefined, packedAway.error?.message);
+    const promotedAway = await rpc('slate.promote', { sessionId: created.id, id: relocated.id });
+    assert.equal(promotedAway.error, undefined, promotedAway.error?.message);
 
     // Forking branches the conversation: a new session carrying the parent's transcript,
     // titled after it and pointing back at it — which is what threads it under the parent.

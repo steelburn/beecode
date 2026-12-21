@@ -58,6 +58,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **Packaging or promoting a slate no longer fails with "is outside the workspace".** A slate
+  lives in its session's folder, and a session can be pinned to or moved into a folder of its
+  own (`session.setCwd`), so that folder is often not one of the configured workspace roots.
+  The file tools already trust the session folder, but the two slate RPCs checked only
+  `agent.workingDir` and `workspace.root` — so a session could write its slate and then never
+  export it: the archive was refused by the workspace-only file policy. `slate.package` and
+  `slate.promote` now evaluate against the session folder plus the workspace roots
+  (`slateRoots`, `src/service/service.ts`), and the service end-to-end test packages and promotes
+  a slate from a session moved out of the workspace.
 - **Transcript entries keep their height as a conversation grows.** The transcript is a flex
   column, so every message and tool card is a flex item — and a flex item shrinks once the list
   is taller than the viewport. `.tool-card` clips with `overflow: hidden`, which makes its

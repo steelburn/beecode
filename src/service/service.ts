@@ -1253,7 +1253,7 @@ export class BeeCodeService {
       case 'slate.promote': {
         const location = this.slateLocation(args);
         const appsRoot = this.slates.appsRoot(location.cwd);
-        const decision = this.policy.evaluateFile(appsRoot, true, this.workspaceRoots());
+        const decision = this.policy.evaluateFile(appsRoot, true, this.slateRoots(location));
         if (!decision.allowed) {
           throw new Error(decision.reason ?? `policy refuses to write ${appsRoot}`);
         }
@@ -1282,7 +1282,7 @@ export class BeeCodeService {
       case 'slate.package': {
         const location = this.slateLocation(args);
         const exportsRoot = this.slates.exportsRoot(location.cwd);
-        const decision = this.policy.evaluateFile(exportsRoot, true, this.workspaceRoots());
+        const decision = this.policy.evaluateFile(exportsRoot, true, this.slateRoots(location));
         if (!decision.allowed) {
           throw new Error(decision.reason ?? `policy refuses to write ${exportsRoot}`);
         }
@@ -2039,6 +2039,16 @@ export class BeeCodeService {
       .filter((root) => root.length > 0)
       .map((root) => resolve(root));
     return [...new Set(roots)];
+  }
+
+  /**
+   * Policy roots for a slate RPC: the workspace roots plus the session's own folder. A
+   * session may be moved into a folder of its own (session.setCwd), and the tool path
+   * already trusts that folder as a root — the RPC path has to agree, or a slate its own
+   * session writes fine through tools could not be promoted or packaged.
+   */
+  private slateRoots(location: SlateLocation): string[] {
+    return [location.cwd, ...this.workspaceRoots()];
   }
 
   /** True when `target` is one of the configured roots or lives below one of them. */
