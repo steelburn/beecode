@@ -8,6 +8,8 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-21
+
 ### Added
 
 - **Chat verbosity: Settings → Appearance decides how much the Chat tab paints.**
@@ -43,6 +45,14 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   message body was painted even when the step carried no text, so every tool card was
   preceded by an empty bordered row; the body now exists only when there is something to put
   in it, and an entry with nothing to show at all takes no room in the column.
+- **The Settings → Models preset card reads in order and no control overlaps another.** The
+  card laid its fields on `.settings-grid` — `repeat(auto-fit, minmax(150px, 1fr))` — which
+  in the settings body settles on four 150 px columns, and the Model field, a text input
+  beside the advertised-model dropdown, had room for neither: the typed name ran under the
+  select, and the Sign in and API key selects clipped their own text. The header is now a
+  strip of its own (default radio, name, preset id, Remove), the body a two-up
+  `.preset-grid` with the Model field across the full row, and the endpoint and key lines
+  sit under a divider at the foot of the card.
 
 ## [0.3.5] - 2026-12-21
 

@@ -119,11 +119,11 @@ Developer mode is on.
 
 ![The settings dialog on its General section: run setup again, the background service, and developer mode](docs/images/settings-dialog.png)
 
-![The Models section: a card per model, with the provider sign-in row and its API key field](docs/images/settings-models.png)
+![The Models section: a card per model — its name strip, then provider and Base URL above the model, its sign-in and its API key](docs/images/settings-models.png)
 
 | Control | Effect |
 | --- | --- |
-| Provider · Model · Base URL · API key env var · Context window | one card per model you add; **Base URL** is what points beeCode at a custom gateway (DeepSeek, OpenRouter, vLLM, Ollama, LM Studio) |
+| Provider · Base URL · Model · Sign in · API key · API key env var · Context window | one card per model you add; the **Model** row spans the card and pairs the model name with the dropdown of what the endpoint advertises; **Base URL** is what points beeCode at a custom gateway (DeepSeek, OpenRouter, vLLM, Ollama, LM Studio) |
 | **API key** (write-only) | paste the key to store it in `~/.beecode/secrets.json`; a blank field keeps the stored key, and the card shows whether one is set |
 | `default` radio | the model a new session starts with |
 | Add model / Remove | more models; removing the last one is allowed — the app then reads *No model — run setup* and stops before it sends a prompt |
