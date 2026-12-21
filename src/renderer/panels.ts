@@ -3294,19 +3294,24 @@ export function renderSettings(
           setNote('unsaved changes');
         });
 
+        // The model field pairs an override input with the advertised-model dropdown. In one
+        // column of the card grid the two controls collided, so it takes the whole row.
+        const modelField = settingsField('Model', picker.el);
+        modelField.classList.add('settings-field-wide');
+
         host.append(
           h(
             'div',
             { class: 'card' },
             h(
               'div',
-              { class: 'settings-row' },
+              { class: 'preset-head' },
               h('label', { class: 'settings-default' }, radio, h('span', { text: 'default' })),
               settingsInput(preset.label, (next) => {
                 preset.label = next;
                 setNote('unsaved changes');
-              }, 'Label'),
-              h('span', { class: 'sub mono', text: preset.id }),
+              }, 'Model name'),
+              h('span', { class: 'preset-id', text: preset.id, title: preset.id }),
               h('button', {
                 class: 'btn small danger',
                 type: 'button',
@@ -3324,9 +3329,8 @@ export function renderSettings(
             ),
             h(
               'div',
-              { class: 'settings-grid' },
+              { class: 'preset-grid preset-body' },
               settingsField('Provider', provider),
-              settingsField('Model', picker.el),
               settingsField(
                 'Base URL',
                 settingsInput(preset.baseUrl ?? '', (next) => {
@@ -3335,14 +3339,7 @@ export function renderSettings(
                   picker.schedule();
                 }, 'https://api.example.com/v1'),
               ),
-              settingsField(
-                'API key env var (optional)',
-                settingsInput(preset.apiKeyEnv ?? '', (next) => {
-                  preset.apiKeyEnv = next || undefined;
-                  setNote('unsaved changes');
-                  picker.schedule();
-                }, 'optional, e.g. OPENAI_API_KEY'),
-              ),
+              modelField,
               providerSignInRow(preset, {
                 field: settingsField,
                 callbacks: cb,
@@ -3377,20 +3374,33 @@ export function renderSettings(
                   },
                 }),
               ),
+              settingsField(
+                'API key env var',
+                settingsInput(preset.apiKeyEnv ?? '', (next) => {
+                  preset.apiKeyEnv = next || undefined;
+                  setNote('unsaved changes');
+                  picker.schedule();
+                }, 'optional, e.g. OPENAI_API_KEY'),
+                'Read from the environment at request time — never written to config.json.',
+              ),
               settingsField('Context window', contextWindow),
             ),
-            h('p', {
-              class: 'sub',
-              text: preset.baseUrl
-                ? `Endpoint: ${preset.baseUrl}`
-                : 'Endpoint: provider default. Set a Base URL for a custom or self-hosted gateway.',
-            }),
-            h('p', {
-              class: 'sub',
-              text: preset.hasKey
-                ? 'Key: stored — leave the field blank to keep it.'
-                : 'Key: not set — paste one above; a stored key wins over the env var and .env.llm API_KEY',
-            }),
+            h(
+              'div',
+              { class: 'preset-foot' },
+              h('p', {
+                class: 'sub',
+                text: preset.baseUrl
+                  ? `Endpoint: ${preset.baseUrl}`
+                  : 'Endpoint: provider default. Set a Base URL for a custom or self-hosted gateway.',
+              }),
+              h('p', {
+                class: 'sub',
+                text: preset.hasKey
+                  ? 'Key: stored — leave the field blank to keep it.'
+                  : 'Key: not set — paste one above; a stored key wins over the env var and .env.llm API_KEY',
+              }),
+            ),
           ),
         );
       });
