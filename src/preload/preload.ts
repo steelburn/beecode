@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { BrowserAnnotationEvent, BrowserState } from '../shared/browser';
 import type {
+  AttachmentImport,
   BeeCodeBridge,
   CopyIntoWorkspaceResult,
   FilePickerOptions,
@@ -56,6 +57,9 @@ const bridge: BeeCodeBridge = {
 
   copyIntoWorkspace: (paths: string[], targetDir?: string): Promise<CopyIntoWorkspaceResult> =>
     ipcRenderer.invoke('beecode:copy-to-workspace', { paths, targetDir }),
+
+  attachFiles: (paths: string[], readableRoots?: string[]): Promise<AttachmentImport> =>
+    ipcRenderer.invoke('beecode:attach-files', { paths, readableRoots }),
 
   revealPath: (path: string): Promise<void> => ipcRenderer.invoke('beecode:reveal-path', path),
 

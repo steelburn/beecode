@@ -82,6 +82,21 @@ export interface CopiedFile {
   from: string;
   /** Destination path relative to the workspace root. */
   to: string;
+  /** Set when an identical file was already in the target and no copy was made. */
+  reused?: boolean;
+}
+
+/**
+ * What an attach attempt resolved to: the paths the composer shows as chips, and what it
+ * had to do to make them readable.
+ */
+export interface AttachmentImport {
+  /** Paths to attach, in the order they came in — an outside file by its copy inside. */
+  attachments: string[];
+  /** Files brought into the workspace so the agent may read them. */
+  copied: { from: string; to: string; reused: boolean }[];
+  /** Paths left as they came, and why they may still be refused. */
+  problems: { path: string; error: string }[];
 }
 
 /** Best-effort result of copying dropped paths into the workspace. */
@@ -372,6 +387,12 @@ export interface BeeCodeBridge {
    * copy happens in the main process: the renderer has no file-system access.
    */
   copyIntoWorkspace(paths: string[], targetDir?: string): Promise<CopyIntoWorkspaceResult>;
+  /**
+   * Attach files to the prompt: an outside file is copied into the workspace first, so
+   * the turn does not open on a policy refusal. `readableRoots` are the extra places the
+   * agent may read anyway (knowledge shelves, the session folder).
+   */
+  attachFiles(paths: string[], readableRoots?: string[]): Promise<AttachmentImport>;
 
   /**
    * Absolute paths of the dropped files. `File.path` is gone from the renderer, so the

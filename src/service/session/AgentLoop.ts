@@ -118,6 +118,11 @@ export interface AgentLoopDeps {
   /** Read-only knowledge folders rendered for the prompt ('' when none is attached). */
   describeKnowledge: () => Promise<string>;
   requestApproval: (session: SessionState, request: Omit<ApprovalRequest, 'id' | 'sessionId' | 'requestedAt'>) => Promise<'allow' | 'allow-session' | 'deny'>;
+  /**
+   * Whether a file tool may read this path — the same gate the tools answer to, asked
+   * before the turn starts so an unreadable attachment can be named as one.
+   */
+  canReadFile: (path: string, session: SessionState) => boolean;
 }
 
 const MAX_TOOL_RESULT_CHARS = 24_000;
@@ -215,10 +220,26 @@ export function stepLimitNote(maxSteps: number): Omit<TranscriptEntry, 'id' | 'a
  * The prompt as the model sees it. Attachments are listed with their absolute path so a
  * file tool can read them; the transcript entry keeps the plain text plus the chip list,
  * so the UI never shows the instruction twice.
+ *
+ * An attachment the file policy will refuse is called out as such, together with the way
+ * through: copy it into the workspace and read the copy. Without that the model asks for
+ * the file, takes the refusal as a tool error and only then works out what to do — three
+ * steps and a red card in the transcript for what the composer usually prevents already.
  */
-export function promptWithAttachments(text: string, attachments: string[]): string {
+export function promptWithAttachments(
+  text: string,
+  attachments: string[],
+  unreadable: string[] = [],
+): string {
   if (!attachments.length) return text;
-  const list = attachments.map((path) => `- ${path}`).join(`\n`);
+  const blocked = new Set(unreadable);
+  const list = attachments
+    .map((path) =>
+      blocked.has(path)
+        ? `- ${path} (outside the workspace: the file policy refuses a direct read — copy it into the workspace first, then read the copy)`
+        : `- ${path}`,
+    )
+    .join(`\n`);
   return `${text}\n\nAttached files (absolute paths — read them with the file tools before you answer):\n${list}`;
 }
 
@@ -256,7 +277,7 @@ export class AgentLoop {
     this.deps.emit({ type: 'session.entry', payload: { sessionId: session.id, entry: { ...userEntry } } });
     session.messages.push({
       role: 'user',
-      content: promptWithAttachments(userText, attached),
+      content: promptWithAttachments(userText, attached, this.unreadableAttachments(session, attached)),
       ...(images.length ? { images } : {}),
     });
     this.setStatus(session, 'thinking');
@@ -687,6 +708,15 @@ this.emitFenceDelta(session, entry);
   }
 
   /**
+   * Attachments a file tool will be refused: everything outside the workspace, the session
+   * folder and the knowledge shelves. The prompt names them so the model copies them in
+   * instead of taking the refusal as its first instruction.
+   */
+  private unreadableAttachments(session: SessionState, attachments: string[]): string[] {
+    return attachments.filter((path) => !this.deps.canReadFile(path, session));
+  }
+
+  /**
    * Fold prompts the user sent mid-turn into the conversation before the next completion. Each
    * one is broadcast as a tagged user entry, so the transcript shows it arrived during the turn.
    */
@@ -703,7 +733,11 @@ this.emitFenceDelta(session, entry);
       this.deps.emit({ type: 'session.entry', payload: { sessionId: session.id, entry: { ...entry } } });
       session.messages.push({
         role: 'user',
-        content: promptWithAttachments(message.text, attached),
+        content: promptWithAttachments(
+          message.text,
+          attached,
+          this.unreadableAttachments(session, attached),
+        ),
         ...(message.images?.length ? { images: message.images } : {}),
       });
     }

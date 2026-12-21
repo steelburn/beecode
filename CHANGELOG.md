@@ -20,6 +20,18 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **A file attached from outside the workspace no longer arrives as an error first.** The file
+  tools may only read inside the workspace and the knowledge shelves, so a file picked from a
+  download folder was a refused read the moment the agent asked for it — a red tool card and
+  a round of recovery before anything useful happened. The composer now copies such a file
+  into the workspace at attach time and puts the copy on the chip (`importAttachments` in
+  `src/main/workspaceFiles.ts`, over `beecode:attach-files`), so the turn opens with the file
+  in reach; attaching the same file again reuses the copy that is already there instead of
+  writing `report (2).txt` beside it. A hint names what was copied, and an attach that could
+  not be copied — no workspace folder set, say — still goes through and says why the file may
+  not open. Where the composer cannot help, the prompt marks the unreadable attachment as
+  outside the workspace and says to copy it in, so the model no longer has to be refused to
+  find out.
 - **A step that only called tools no longer leaves an empty row in the transcript.** Its
   message body was painted even when the step carried no text, so every tool card was
   preceded by an empty bordered row; the body now exists only when there is something to put

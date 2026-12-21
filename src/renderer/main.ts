@@ -1,6 +1,7 @@
 import type { BrowserAnnotation } from '../shared/browserAnnotation';
 import { annotationsPromptText } from '../shared/browserAnnotation';
-import type { AppInfo, BeeCodeBridge, ServiceStatusPayload } from '../shared/bridge';
+import type { AppInfo, AttachmentImport, BeeCodeBridge, ServiceStatusPayload } from '../shared/bridge';
+import { attachmentLabel } from '../shared/attachmentPaths';
 import type { WhatsNewView } from '../shared/changelog';
 import { updateNotice, type UpdateDownloadState, type UpdateStatus } from '../shared/update';
 import { paintUpdateBadge, renderUpdateSection } from './updateBadge';
@@ -1486,12 +1487,6 @@ async function openSession(sessionId: string): Promise<void> {
   });
 }
 
-/** Absolute path → the label shown on a chip: the file name, unique enough in a row. */
-function attachmentLabel(path: string): string {
-  const parts = path.split(/[\\/]/).filter((part) => part.length > 0);
-  return parts.length ? (parts[parts.length - 1] as string) : path;
-}
-
 /** Add paths to the pending prompt, ignoring the ones already attached. */
 function setAttachments(paths: string[]): void {
   const seen = new Set<string>();
@@ -1796,18 +1791,61 @@ function clearMarks(): void {
   renderAttachments();
 }
 
-/** Attach the files of a drop/selection; nothing to do when the OS gave no paths. */
-function attachPaths(paths: string[]): void {
+/** Everywhere the agent may read a file as it stands: workspace, shelves, session folder. */
+function attachmentRoots(): string[] {
+  const roots: string[] = [];
+  const workspace = state.workspace;
+  if (workspace?.root?.trim()) roots.push(workspace.root);
+  for (const folder of workspace?.knowledge ?? []) if (folder.path?.trim()) roots.push(folder.path);
+  if (state.current?.cwd?.trim()) roots.push(state.current.cwd);
+  return roots;
+}
+
+/** What the attach had to do, in one line for the hint bar — empty when it did nothing. */
+function attachmentNote(result: AttachmentImport): string {
+  const names = (list: string[]) => list.map(attachmentLabel).join(', ');
+  const fresh = result.copied.filter((entry) => !entry.reused).map((entry) => entry.from);
+  const reused = result.copied.filter((entry) => entry.reused).map((entry) => entry.from);
+  const parts: string[] = [];
+  if (fresh.length) {
+    parts.push(`Copied into the workspace so beeCode can read ${fresh.length === 1 ? 'it' : 'them'}: ${names(fresh)}`);
+  }
+  if (reused.length) parts.push(`Using the copy already in the workspace: ${names(reused)}`);
+  if (result.problems.length) {
+    const why = result.problems[0]?.error ?? 'unknown error';
+    parts.push(`Left ${names(result.problems.map((problem) => problem.path))} where it is — beeCode may not be able to read it (${why})`);
+  }
+  return parts.length ? `${parts.join('. ')}.` : '';
+}
+
+/**
+ * Attach the files of a pick or a drop, making each one readable first.
+ *
+ * The agent only reads inside the workspace (plus the knowledge shelves), so a file
+ * picked from a download folder used to arrive as a refusal in the transcript — an error
+ * card the model then had to talk its way out of. The main process copies it in instead
+ * and the chip carries the copy, so the turn opens with the file in reach.
+ */
+async function attachPaths(paths: string[]): Promise<void> {
   if (!paths.length) {
     setHint('The dropped item did not resolve to a file path.');
     return;
   }
-  addAttachments(paths);
+  try {
+    const result = await api.attachFiles(paths, attachmentRoots());
+    addAttachments(result.attachments);
+    const note = attachmentNote(result);
+    if (note) setHint(note, result.problems.length && !result.copied.length ? 'warn' : 'info');
+  } catch (error) {
+    // The attach must not be lost because the copy was: hand the paths over as they came.
+    addAttachments(paths);
+    setHint(`Could not bring that file into the workspace: ${(error as Error).message}`, 'warn');
+  }
 }
 
 async function pickAttachments(): Promise<void> {
   const paths = await api.pickFiles({ title: 'Attach files to the prompt' });
-  attachPaths(paths);
+  await attachPaths(paths);
   els.input.focus();
 }
 
@@ -1862,7 +1900,7 @@ function bindDragAndDrop(): void {
     if (!paths.length) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest('.composer')) {
-      attachPaths(paths);
+      void attachPaths(paths);
       return;
     }
     // A drop on the file panel lands in the folder it shows; anywhere else, in the root.

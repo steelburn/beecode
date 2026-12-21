@@ -439,6 +439,10 @@ export class BeeCodeService {
       describeKnowledge: () => this.knowledgeSection(),
       describeMcp: () => this.mcp.describe(),
       requestApproval: (session, request) => this.sessions.requestApproval(session, request),
+      // The gate the file tools answer to, asked up front about the prompt's attachments:
+      // the session folder is vouched for per call here too, so the answer matches the tool's.
+      canReadFile: (path, session) =>
+        this.policy.evaluateFile(path, false, session.cwd ? [session.cwd] : []).allowed,
     });
 
     this.sessions = new SessionManager({

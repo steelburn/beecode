@@ -20,7 +20,7 @@ import type { ServiceSupervisor } from './serviceSupervisor';
 import type { WorkspaceTerminal } from './terminal';
 import { mayReveal, revealRoots } from './revealTargets';
 import { RunNotifier, type RunNotice } from './runNotify';
-import { copyIntoWorkspace } from './workspaceFiles';
+import { copyIntoWorkspace, importAttachments } from './workspaceFiles';
 import type { UpdateChecker } from './updateCheck';
 import type { UpdateDownloader } from './updateDownload';
 import type { WhatsNew } from './whatsNew';
@@ -465,6 +465,22 @@ export function pipeServiceEvents(deps: Omit<IpcDeps, 'slateLive' | 'onboarding'
     const failure = await shell.openPath(path);
     if (failure) throw new Error(failure);
   });
+
+  // Chat attachments: a file from outside the workspace is copied in here, so the turn
+  // opens with it in reach instead of on a policy refusal the model has to heal.
+  ipcMain.handle(
+    'beecode:attach-files',
+    async (_event, payload: { paths?: unknown; readableRoots?: unknown }) =>
+      importAttachments(
+        Array.isArray(payload?.paths)
+          ? payload.paths.filter((entry): entry is string => typeof entry === 'string')
+          : [],
+        root(),
+        Array.isArray(payload?.readableRoots)
+          ? payload.readableRoots.filter((entry): entry is string => typeof entry === 'string')
+          : [],
+      ),
+  );
 
   // Drag-and-drop of files onto the window: copied here, where the file system is.
   ipcMain.handle('beecode:copy-to-workspace', (_event, payload: { paths?: unknown; targetDir?: unknown }) =>
