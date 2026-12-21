@@ -8,6 +8,23 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Added
+
+- **Chat verbosity: Settings → Appearance decides how much the Chat tab paints.**
+  *Quiet* keeps the answers, the slates and the tool cards that failed and hides the rest,
+  *Normal* is the transcript as it was — every tool card collapsed to its one-line head —
+  and *Detailed* opens every card so the arguments and the result read in the flow. A press
+  repaints the transcript at once, and the choice is remembered per window beside the colour
+  scheme, so it stays a display preference and never reaches the service. Reply verbosity is
+  a separate setting in Configuration: this one changes what is shown, not what is written.
+
+### Fixed
+
+- **A step that only called tools no longer leaves an empty row in the transcript.** Its
+  message body was painted even when the step carried no text, so every tool card was
+  preceded by an empty bordered row; the body now exists only when there is something to put
+  in it, and an entry with nothing to show at all takes no room in the column.
+
 ## [0.3.5] - 2026-12-21
 
 ### Added

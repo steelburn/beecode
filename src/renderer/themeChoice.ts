@@ -7,6 +7,7 @@
  * schemes it can show and applies one, and the two callers only differ in what they paint
  * around the grid.
  */
+import { type ChatVerbosityControl, chatVerbosityPicker } from './chatVerbosity';
 import { clear, h } from './dom';
 
 /** One scheme as the app can show it: the stored choice, its name and its ◐ glyph. */
@@ -99,7 +100,11 @@ export function themeChoiceLabel(control: ThemeControl): string {
  * to judge one. The name is rewritten in place rather than by rebuilding the page, so a press
  * leaves the focus where it was.
  */
-export function renderAppearance(host: HTMLElement, control: ThemeControl): void {
+export function renderAppearance(
+  host: HTMLElement,
+  control: ThemeControl,
+  chat?: ChatVerbosityControl,
+): void {
   const inForce = h('p', { class: 'sub', id: 'theme-in-force' });
   const rename = (): void => {
     inForce.textContent = `In force: ${themeChoiceLabel(control)}`;
@@ -118,4 +123,6 @@ export function renderAppearance(host: HTMLElement, control: ThemeControl): void
   );
   clear(host);
   host.append(card);
+  // Chat verbosity is a display preference like the scheme itself: applied on press, no Save.
+  if (chat) host.append(chatVerbosityPicker(chat));
 }

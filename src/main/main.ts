@@ -1382,6 +1382,64 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           document.getElementById('close-settings')?.click();
           return out;
         })(),
+        // Chat verbosity is the transcript's own display knob and sits beside the colour scheme:
+        // pressing a level has to persist it and rebuild the transcript at once, and the probe
+        // puts back the level the window opened with.
+        chatVerbosity: await (async () => {
+          const nav = document.querySelector(
+            '#settings-nav .modal-nav-item[data-settings="appearance"]',
+          );
+          if (!nav) return { dialog: false };
+          nav.click();
+          const dialogOpen = await waitFor(
+            () => !document.getElementById('settings-modal')?.classList.contains('hidden'),
+          );
+          await waitFor(
+            () => document.querySelectorAll('#settings-body .chat-verbosity-option').length > 0,
+          );
+          // A repaint clears the column, so a node dropped in beforehand that is gone afterwards
+          // is proof the transcript was rebuilt rather than merely restyled.
+          const transcript = document.getElementById('transcript');
+          const sentinel = document.createElement('div');
+          sentinel.className = 'probe-sentinel';
+          transcript?.append(sentinel);
+          const options = () =>
+            Array.from(document.querySelectorAll('#settings-body .chat-verbosity-option'));
+          const active = () =>
+            document
+              .querySelector('#settings-body .chat-verbosity-option.active')
+              ?.getAttribute('data-chat-verbosity') ?? '';
+          const rows = options();
+          const before = active();
+          options()
+            .find((el) => el.getAttribute('data-chat-verbosity') !== before)
+            ?.click();
+          await waitFor(() => active() !== before, 2000);
+          const after = active();
+          const stored = localStorage.getItem('beecode.chatVerbosity');
+          const out = {
+            dialog: dialogOpen,
+            options: rows.length,
+            labelled: rows.every((el) => (el.textContent ?? '').trim().length > 0),
+            hinted: rows.every(
+              (el) => (el.querySelector('.chat-verbosity-hint')?.textContent ?? '').trim().length > 0,
+            ),
+            oneActive: rows.filter((el) => el.classList.contains('active')).length === 1,
+            current: before,
+            flipped: after !== '' && after !== before,
+            stored,
+            persisted: stored === after,
+            repainted: Boolean(transcript) && !sentinel.isConnected,
+          };
+          // Put the level the window opened with back, the way the scheme probe does.
+          options()
+            .find((el) => el.getAttribute('data-chat-verbosity') === before)
+            ?.click();
+          out.restored = active() === before;
+          sentinel.remove();
+          document.getElementById('close-settings')?.click();
+          return out;
+        })(),
         // The workspace model is written once (src/shared/workspaceGuide.ts) and printed in two
         // places; this is the Settings half — every entry listed, titled and described.
         workspaceGuide: await (async () => {

@@ -13,7 +13,15 @@ import {
   type GalleryListQuery,
 } from './galleryPanel';
 import { mediaToolchainProgress } from './mediaToolchainPanel';
+import {
+  type ChatVerbosity,
+  type ChatVerbosityControl,
+  readChatVerbosity,
+  toolCardVisible,
+  writeChatVerbosity,
+} from './chatVerbosity';
 import { buildToolResultCard } from './toolCard';
+import { entryNeedsBody } from './transcriptEntry';
 import { renderHelpCard } from './helpPanel';
 import {
   closeWhatsNew,
@@ -341,6 +349,11 @@ interface State {
   status: ServiceStatusPayload['supervisor'];
   health?: ServiceStatusPayload['health'];
   sessions: SessionSummary[];
+  /**
+   * How much of a turn the Chat tab paints: tool cards hidden, collapsed or already open.
+   * A window preference (localStorage), not a service config value.
+   */
+  chatVerbosity: ChatVerbosity;
   current?: SessionSnapshot;
   /** Goal + plan of the current session, mirrored from `session.goal` / `session.todos`. */
   goal?: SessionGoal;
@@ -437,6 +450,7 @@ const state: State = {
   // No sandboxed page is attached until the host says one is.
   slateLive: { visible: false },
   sessions: [],
+  chatVerbosity: readChatVerbosity(),
   entries: [],
   attachments: [],
   marks: [],
@@ -614,6 +628,19 @@ function bindTheme(): void {
  * the list the ◐ button cycles and applies a scheme with the same write, so a scheme picked in
  * the wizard, in Settings or by the button cannot be told apart afterwards.
  */
+/**
+ * The chat-verbosity control Settings → Appearance paints. Pressing a level remembers it and
+ * repaints the transcript at once — the same write-then-repaint the colour scheme does.
+ */
+const chatVerbosityControl: ChatVerbosityControl = {
+  current: () => state.chatVerbosity,
+  select: (level) => {
+    state.chatVerbosity = level;
+    writeChatVerbosity(level);
+    renderTranscript();
+  },
+};
+
 const themeControl: ThemeControl = {
   options: () =>
     themeChoices(themePalettes).map((choice) => ({
@@ -2989,7 +3016,15 @@ function upsertEntry(entry: TranscriptEntry): void {
 }
 
 function buildEntry(entry: TranscriptEntry): HTMLElement {
-  if (entry.role === 'tool') return buildToolCard(entry);
+  if (entry.role === 'tool') {
+    // Quiet keeps a row only for a call that failed: the answer alone would not say that
+    // something broke. A suppressed row still carries the entry's id, so a result that
+    // arrives later replaces it in place instead of landing at the end of the transcript.
+    if (!toolCardVisible(state.chatVerbosity, entry.failed)) {
+      return h('div', { class: 'suppressed', dataset: { entryId: entry.id } });
+    }
+    return buildToolCard(entry);
+  }
   const role = entry.role;
   const wrapper = h('div', { class: `msg ${role}`, dataset: { entryId: entry.id } });
   if (role !== 'assistant') {
@@ -2997,21 +3032,30 @@ function buildEntry(entry: TranscriptEntry): HTMLElement {
     if (entry.steering) label.append(h('span', { class: 'steer-tag', text: 'steered mid-turn' }));
     wrapper.append(label);
   }
-  const body = h('div', { class: 'body' });
-  if (role === 'assistant' || role === 'user') body.innerHTML = renderMarkdown(entry.text || '');
-  else body.textContent = entry.text;
+  // A step that only called tools carries no text, and an empty .body paints as an empty
+  // row of its own, so the body exists only when there is something to put in it.
+  const text = entry.text ?? '';
   for (const slate of entry.slates ?? []) wrapper.append(buildSlateCard(entry, slate));
-  wrapper.append(body);
+  if (entryNeedsBody(entry)) {
+    const body = h('div', { class: 'body' });
+    if (role === 'assistant' || role === 'user') body.innerHTML = renderMarkdown(text);
+    else body.textContent = text;
+    wrapper.append(body);
+  }
   if (entry.attachments?.length) wrapper.append(buildEntryAttachments(entry.attachments));
 
   if (entry.actions?.length) wrapper.append(buildEntryActions(entry.actions));
 
-  if (entry.toolCalls?.length) {
+  if (entry.toolCalls?.length && state.chatVerbosity !== 'quiet') {
     for (const call of entry.toolCalls) {
       wrapper.append(
         h(
           'details',
-          { class: 'tool-card', id: `pending-${call.id}` },
+          {
+            class: 'tool-card',
+            id: `pending-${call.id}`,
+            open: state.chatVerbosity === 'detailed',
+          },
           h(
             'summary',
             null,
@@ -3023,6 +3067,9 @@ function buildEntry(entry: TranscriptEntry): HTMLElement {
       );
     }
   }
+  // Nothing to show — no text, no slate, no attachment, no action (a quiet step whose tool
+  // cards are hidden, say): keep the node for the entry map, but out of the column.
+  if (!wrapper.childElementCount) wrapper.classList.add('empty-entry');
   return wrapper;
 }
 
@@ -3146,7 +3193,7 @@ function buildToolCard(entry: TranscriptEntry): HTMLElement {
   // module's business; the card itself is `toolCard.ts`, which also decides whether the
   // result earns a media preview.
   if (entry.slate && entry.failed !== true) return buildSlateCard(entry, entry.slate);
-  return buildToolResultCard(entry);
+  return buildToolResultCard(entry, state.chatVerbosity);
 }
 
 function appendDelta(entryId: string, text: string): void {
@@ -3759,7 +3806,7 @@ function renderPanels(): void {
   const renderSettingsSection = (): void => {
     const section = state.settings.section;
     if (section === 'appearance') {
-      renderAppearance(host, themeControl);
+      renderAppearance(host, themeControl, chatVerbosityControl);
       return;
     }
     if (section === 'voice') {

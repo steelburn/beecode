@@ -46,6 +46,11 @@
 .transcript > * { flex: 0 0 auto; }
 .msg { display: flex; flex-direction: column; gap: var(--space-6); max-width: 100%; }
 
+/* An entry with nothing to show — a step that only called tools, or a quiet step whose tool
+   cards are hidden — keeps its node (a late result replaces it in place) but takes no room
+   in the column, so it does not paint an empty row. */
+.msg.empty-entry, .suppressed { display: none; }
+
 .msg .role { font-size: var(--font-size-12); text-transform: uppercase; letter-spacing: .07em; color: var(--text-faint); }
 
 .msg .body {

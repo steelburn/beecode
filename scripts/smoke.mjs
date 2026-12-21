@@ -206,6 +206,20 @@ const appearanceOk =
 
 // The workspace guide is written once and printed in the wizard and in Settings → Workspace;
 // this is the Settings half, so a rewrite that drops a row or empties a description fails.
+// Chat verbosity is the transcript's own display knob and lives in the same section: pressing
+// a level has to persist it, rebuild the transcript and be restorable.
+const verbosity = report.dom?.chatVerbosity ?? {};
+const verbosityOk =
+  verbosity.dialog === true &&
+  (verbosity.options ?? 0) >= 3 &&
+  verbosity.labelled === true &&
+  verbosity.hinted === true &&
+  verbosity.oneActive === true &&
+  verbosity.flipped === true &&
+  verbosity.persisted === true &&
+  verbosity.repainted === true &&
+  verbosity.restored === true;
+
 const guide = report.dom?.workspaceGuide ?? {};
 const guideOk =
   guide.dialog === true &&
@@ -926,6 +940,7 @@ const ok =
   liveSlateOk &&
   toolsOk &&
   appearanceOk &&
+  verbosityOk &&
   guideOk &&
   permissionsOk &&
   integrationsOk &&
@@ -987,6 +1002,8 @@ if (!settingsOk)
 if (!toolsOk) console.error(`[smoke] tools section check failed: ${JSON.stringify(tools)}`);
 if (!appearanceOk)
   console.error(`[smoke] appearance section check failed: ${JSON.stringify(appearance)}`);
+if (!verbosityOk)
+  console.error(`[smoke] chat verbosity check failed: ${JSON.stringify(verbosity)}`);
 if (!guideOk)
   console.error(`[smoke] workspace guide check failed: ${JSON.stringify(guide)}`);
 if (!permissionsOk)

@@ -45,6 +45,12 @@ the wizard, in Settings or by the button is indistinguishable afterwards. The gr
 three modes plus the fifteen palettes; the wizard's summary page repeats the scheme it was
 given rather than asking again.
 
+Settings → Appearance hosts one more display preference that is not a colour: the **chat
+verbosity** picker (`src/renderer/chatVerbosity.ts`), which decides whether the Chat tab hides
+its tool cards, collapses them or opens them. It follows the scheme's pattern exactly — press
+a level, the transcript repaints, the choice is remembered in localStorage — and stays out of
+the service config, since nothing about it is the agent's business.
+
 Appearance never gates setup: `blockingReason()` in `src/shared/onboarding.ts` returns nothing
 for that step, so no paint choice can hold a profile back from finishing.
 

@@ -787,8 +787,8 @@ The sections are a list down the left side of the dialog, and each one is a page
 
 - **General** — the setup and service cards, the goal & to-do switch, slates and live
   pages, and developer mode.
-- **Appearance** — every colour scheme as a card you press, and the type a palette
-  recommends (see below).
+- **Appearance** — every colour scheme as a card you press, the type a palette recommends,
+  and the chat verbosity picker (see below).
 - **Models** — the provider, the endpoint, the model id and the saved presets.
 - **Workspace** — the folder in force with **Change…** and **Forget**, the recent folders,
   and how workspaces are managed.
@@ -820,6 +820,24 @@ A palette also names the faces it recommends (a \`fonts\` block writing \`--disp
 \`--sans\` and \`--mono\`), so Synthwave sets its headings in
 Space Grotesk and its body in DM Sans while Sepia reads as Newsreader with IBM Plex Mono.
 The fourteen families come with the app, so the type is right offline too.
+
+## Chat verbosity
+
+The **Chat verbosity** picker sits under the colour schemes in **Appearance**. It decides
+what the Chat tab paints, not how the assistant writes: how much detail the replies carry
+is the reply verbosity in Configuration (1 terse … 5 verbose), and the two are separate
+settings on purpose.
+
+| Level | What the transcript shows |
+| --- | --- |
+| **Quiet** | the answers, the slates and the tool cards that failed — nothing else |
+| **Normal** | every tool card, collapsed to its one-line head (the default) |
+| **Detailed** | every tool card already open, with its arguments and result |
+
+A press applies at once: the transcript behind the dialog repaints, the way a colour scheme
+does. Quiet still keeps a card whose call failed, because the answer alone would not say
+that something broke. The choice is remembered per window beside the colour scheme, so it
+is not part of the config file in **~/.beecode**.
 
 ## Where the files are
 

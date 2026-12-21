@@ -8,6 +8,7 @@
  */
 
 import type { TranscriptEntry } from '../shared/protocol';
+import { type ChatVerbosity, CHAT_VERBOSITY_DEFAULT, toolCardStartsOpen } from './chatVerbosity';
 import { formatJsonForDisplay, h } from './dom';
 import { toolMediaHtml } from './toolMedia';
 
@@ -15,8 +16,14 @@ import { toolMediaHtml } from './toolMedia';
  * The card a finished tool call renders as. `failed` cards keep their arguments in sight
  * and never show a preview: whatever the tool wrote is not to be trusted as a picture when
  * the call itself reported an error.
+ *
+ * `verbosity` decides only whether the card starts open: a preview, or the detailed chat
+ * verbosity, opens it; the reader can always fold it back.
  */
-export function buildToolResultCard(entry: TranscriptEntry): HTMLElement {
+export function buildToolResultCard(
+  entry: TranscriptEntry,
+  verbosity: ChatVerbosity = CHAT_VERBOSITY_DEFAULT,
+): HTMLElement {
   const failed = entry.failed === true;
   const result = entry.toolResult ?? entry.text;
   // A tool that wrote a picture, a clip or a recording named its file: show it in the card
@@ -28,7 +35,7 @@ export function buildToolResultCard(entry: TranscriptEntry): HTMLElement {
     {
       class: `tool-card${failed ? ' failed' : ''}`,
       dataset: { entryId: entry.id },
-      open: media !== undefined,
+      open: toolCardStartsOpen(verbosity, media !== undefined),
     },
     h(
       'summary',

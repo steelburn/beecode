@@ -131,6 +131,24 @@ test('a result naming no media file leaves the card as it was', () => {
   assert.equal((tbody.children[1] as FakeElement).textContent.includes('notes.txt'), true);
 });
 
+test('the detailed chat verbosity opens a card that carries no preview', () => {
+  const card = buildToolResultCard(
+    entryOf({ toolName: 'read_file', toolResult: JSON.stringify({ file: 'C:\\out\\notes.txt' }) }),
+    'detailed',
+  ) as unknown as FakeElement;
+
+  assert.equal(card.open, true, 'detailed means the arguments and result are in the flow');
+});
+
+test('the normal chat verbosity leaves a card without a preview closed', () => {
+  const card = buildToolResultCard(
+    entryOf({ toolName: 'read_file', toolResult: JSON.stringify({ file: 'C:\\out\\notes.txt' }) }),
+    'normal',
+  ) as unknown as FakeElement;
+
+  assert.equal(card.open, false);
+});
+
 test('a failed media tool shows its arguments and no preview', () => {
   const card = buildToolResultCard(
     entryOf({ failed: true, toolArgs: { prompt: 'a cat as a chicken' } }),
