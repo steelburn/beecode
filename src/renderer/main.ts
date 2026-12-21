@@ -13,6 +13,7 @@ import {
   type GalleryListQuery,
 } from './galleryPanel';
 import { mediaToolchainProgress } from './mediaToolchainPanel';
+import { buildToolResultCard } from './toolCard';
 import { renderHelpCard } from './helpPanel';
 import {
   closeWhatsNew,
@@ -3140,33 +3141,12 @@ async function applyStepLimit(
 }
 
 function buildToolCard(entry: TranscriptEntry): HTMLElement {
-  const failed = entry.failed === true;
   // A slate is a document, and a document belongs in a tab: the transcript keeps one line
-  // pointing at it instead of the body the model just wrote.
-  if (entry.slate && !failed) return buildSlateCard(entry, entry.slate);
-  const result = entry.toolResult ?? entry.text;
-  return h(
-    'details',
-    { class: `tool-card${failed ? ' failed' : ''}`, dataset: { entryId: entry.id } },
-    h(
-      'summary',
-      null,
-      h('span', { class: 'tname', text: entry.toolName ?? 'tool' }),
-      h('span', { class: 'tbadge', text: failed ? 'error' : 'done' }),
-    ),
-    h(
-      'div',
-      { class: 'tbody' },
-      ...(failed && entry.toolArgs
-        ? [
-            h('div', { class: 'label', text: 'call' }),
-            h('pre', { text: formatJsonForDisplay(JSON.stringify(entry.toolArgs), 2000) }),
-          ]
-        : []),
-      h('div', { class: 'label', text: 'result' }),
-      h('pre', { text: formatJsonForDisplay(result, 6000) }),
-    ),
-  );
+  // pointing at it instead of the body the model just wrote. Opening the tab is this
+  // module's business; the card itself is `toolCard.ts`, which also decides whether the
+  // result earns a media preview.
+  if (entry.slate && entry.failed !== true) return buildSlateCard(entry, entry.slate);
+  return buildToolResultCard(entry);
 }
 
 function appendDelta(entryId: string, text: string): void {

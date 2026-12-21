@@ -8,8 +8,17 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-21
+
 ### Added
 
+- **Generated media is shown in the transcript instead of only naming its file.** A
+  `media_image`, `media_video` or `media_speak` result was a JSON receipt with a path in
+  it, so a picture the assistant had just made was something to go and open. The tool card
+  now renders the picture, clip or recording in place — through the same
+  `app://beecode/file` route and allow-list the Media tab uses, with the card opened for it
+  and the result JSON kept underneath (`src/renderer/toolMedia.ts`, called while the card is
+  built in `src/renderer/toolCard.ts`).
 - **Provider sign-in callbacks are caught on the machine that started them.** OpenRouter and
   Claude redirect the browser to `http://127.0.0.1:<port>/callback`; the service now listens on
   that port while the flow is open, matches the callback to its flow by the `state` it echoes
@@ -32,6 +41,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **Transcript entries keep their height as a conversation grows.** The transcript is a flex
+  column, so every message and tool card is a flex item — and a flex item shrinks once the list
+  is taller than the viewport. `.tool-card` clips with `overflow: hidden`, which makes its
+  automatic minimum size zero: cards were squeezed below their own content instead of the
+  transcript scrolling, so the longer a conversation ran the thinner each entry got, and an
+  inline media preview collapsed into a 2px sliver. The entries are pinned with
+  `.transcript > * { flex: 0 0 auto }` (`src/renderer/styles/08-transcript.css`), and the smoke
+  check now appends twelve real cards to an overflowing transcript and asserts none of them is
+  shorter than its content (`colStress.cardsSqueezed`, `scripts/smoke.mjs`).
 - **OpenRouter sign-in finishes instead of failing with "Invalid code_challenge_method".**
   OpenRouter checks the PKCE method on the key exchange as well as on `/auth`, and the
   exchange sent only the code and its verifier, so a code the browser had just handed back was

@@ -21,6 +21,17 @@ renderer (sandboxed)  →  main (Node, full API)  →  service (child process, n
   the reader is at the bottom (24 px slack), a rebuild restores the previous `scrollTop`, and
   output that lands while they are up in the history raises a floating **New messages** pill
   instead of yanking the viewport. Sending a prompt re-arms following.
+* Transcript entries are **pinned to their natural height** (`.transcript > * { flex: 0 0 auto }`).
+  The column is a flex container, and a clipping entry such as `.tool-card` has an automatic
+  minimum size of 0, so without the pin a conversation taller than the viewport squeezed its
+  cards down to a couple of pixels instead of scrolling. `scripts/smoke.mjs` appends 12 real
+  cards to an overflowing transcript and fails when any of them loses height
+  (`colStress.cardsSqueezed === 0`).
+* A tool result that wrote media shows it **in its own card** instead of only naming the file:
+  `src/renderer/toolMedia.ts` turns a `media_image` / `media_video` / `media_speak` result into
+  a figure or player, and `src/renderer/toolCard.ts` builds the card around it, opened when it
+  carries a preview. The card builder is DOM driven only through a fake `document`, so
+  `toolCard.test.ts` and `toolMedia.test.ts` run the real path from plain node.
 * Charts are dependency-free: a ```chart fence carrying a small JSON spec (bar/line/pie,
   labels, one or more series) is drawn as inline SVG by `src/renderer/chart.ts`. The spec
   parser and the SVG builder are DOM-free, so `chart.test.ts` runs them in plain node.

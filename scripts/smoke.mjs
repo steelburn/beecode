@@ -904,7 +904,8 @@ const splitColumnOk =
   insideOk(colStress.goal) &&
   insideOk(colStress.composer) &&
   colStress.composerPinned === true &&
-  colStress.transcriptScrolls?.scroll === true;
+  colStress.transcriptScrolls?.scroll === true &&
+  colStress.cardsSqueezed === 0;
 
 const ok =
   report.serviceReady === true &&

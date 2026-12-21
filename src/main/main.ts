@@ -2298,6 +2298,24 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             })(),
             height: window.innerHeight,
           };
+          // The transcript is a flex column, so every entry is a flex item. .tool-card
+          // clips with overflow: hidden, which makes its automatic minimum size 0: without
+          // flex-shrink: 0 on the entries, a long conversation squeezed each card below its
+          // own content height and silently swallowed the inline media preview.
+          const probeCards = [];
+          for (let i = 0; i < 12; i += 1) {
+            const card = document.createElement('details');
+            card.className = 'tool-card';
+            card.open = true;
+            card.innerHTML = '<summary>probe_card</summary><div class="tbody"><div style="height:200px">probe body</div></div>';
+            transcriptEl?.append(card);
+            probeCards.push(card);
+          }
+          await settle();
+          out.colStress.cardHeight = Math.round(probeCards[0]?.getBoundingClientRect().height ?? -1);
+          out.colStress.cardsSqueezed = probeCards.filter((c) => c.getBoundingClientRect().height < 200).length;
+          for (const card of probeCards) card.remove();
+          await settle();
           filler.remove();
           if (goalSlot) goalSlot.innerHTML = '';
           await settle();

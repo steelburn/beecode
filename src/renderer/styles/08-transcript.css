@@ -38,6 +38,12 @@
   scroll-behavior: smooth;
 }
 
+/* The transcript is a flex column, so every entry is a flex item (default flex-shrink: 1).
+   Once the entries are taller than the viewport the browser squeezes them instead of
+   letting the list scroll: .tool-card clips with overflow: hidden, so its automatic
+   minimum size is 0 and the card silently truncates its own content — a media preview
+   shrinks away. Pin the entries to their natural height and let .transcript scroll. */
+.transcript > * { flex: 0 0 auto; }
 .msg { display: flex; flex-direction: column; gap: var(--space-6); max-width: 100%; }
 
 .msg .role { font-size: var(--font-size-12); text-transform: uppercase; letter-spacing: .07em; color: var(--text-faint); }
@@ -101,6 +107,15 @@
 }
 
 .tool-card .label { font-size: var(--font-size-12); text-transform: uppercase; letter-spacing: .07em; color: var(--text-faint); }
+
+/* A tool that generated a picture, a clip or a recording shows it where the card stands
+   instead of only the path it wrote (toolMedia.ts): the message's own media figure, with
+   the card as the frame so the figure brings none of its own. */
+.tool-card .tool-media { margin: 0; padding: 0; border: 0; background: none; }
+
+.tool-card .tool-media .media-img { max-height: 360px; }
+
+.tool-card .tool-media + .label { margin-top: var(--space-10); }
 
 /* A slate is a document with a tab of its own, so the transcript keeps one line: title,
    version, Open. The body never enters the chat. */

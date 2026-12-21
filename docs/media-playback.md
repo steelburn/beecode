@@ -18,7 +18,7 @@ matters when a capability should run on this machine rather than against a paid 
 
 ## Where media shows up
 
-Three surfaces, one player look (`src/renderer/styles/38-media.css`):
+Four surfaces, one player look (`src/renderer/styles/38-media.css`):
 
 1. **A fence in a message.** ```` ```audio ````, ```` ```mp3 ````, ```` ```video ````, ```` ```mp4 ````,
    ```` ```webm ```` … (`src/renderer/media.ts`). The body is either a path — served from the
@@ -34,6 +34,13 @@ Three surfaces, one player look (`src/renderer/styles/38-media.css`):
    to the width of its list (a container query, `src/renderer/styles/38-media.css`): past
    ~600px the three columns sit side by side, below it they stack — player, name and meta, buttons —
    so a narrow panel never squeezes the meta to a character per line.
+4. **A tool card that generated media.** `media_image`, `media_video` and `media_speak`
+   answer with the path of the file they wrote; the card shows the picture, the clip or the
+   recording where it stands instead of only that path (`src/renderer/toolMedia.ts`, called
+   by `src/renderer/toolCard.ts`, where the card itself is built). The
+   card opens itself when there is a preview, the figure is the same `media-block` a fence
+   renders, and the bytes stay on disk — the result JSON stays underneath. A path outside
+   the viewer roots fails to load and leaves that JSON standing.
 
 Nothing autoplays — a transcript with a dozen clips stays quiet — and every player is
 paused until the user clicks it.
