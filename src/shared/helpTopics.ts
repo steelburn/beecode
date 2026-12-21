@@ -830,13 +830,15 @@ settings on purpose.
 
 | Level | What the transcript shows |
 | --- | --- |
-| **Quiet** | the answers, the slates and the tool cards that failed — nothing else |
+| **Quiet** | the answers, the slates, the cards that failed and the ones that carry a media preview |
 | **Normal** | every tool card, collapsed to its one-line head (the default) |
 | **Detailed** | every tool card already open, with its arguments and result |
 
 A press applies at once: the transcript behind the dialog repaints, the way a colour scheme
 does. Quiet still keeps a card whose call failed, because the answer alone would not say
-that something broke. The choice is remembered per window beside the colour scheme, so it
+that something broke — and one that carries a media preview, since the picture, clip or
+recording it wrote is the answer itself, shown open and without the JSON receipt it
+replaces. The choice is remembered per window beside the colour scheme, so it
 is not part of the config file in **~/.beecode**.
 
 ## Where the files are

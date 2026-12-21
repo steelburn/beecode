@@ -11,7 +11,8 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 ### Added
 
 - **Chat verbosity: Settings → Appearance decides how much the Chat tab paints.**
-  *Quiet* keeps the answers, the slates and the tool cards that failed and hides the rest,
+  *Quiet* keeps the answers, the slates, the failed cards and any card that carries a media
+  preview, and hides the rest,
   *Normal* is the transcript as it was — every tool card collapsed to its one-line head —
   and *Detailed* opens every card so the arguments and the result read in the flow. A press
   repaints the transcript at once, and the choice is remembered per window beside the colour
@@ -20,6 +21,12 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **A quiet chat no longer swallows the media a tool just made.** *Quiet* verbosity hid every
+  tool card, and with them the picture, the clip or the recording a `media_image`,
+  `media_video` or `media_speak` call had just written — the answer was gone with nothing
+  left to click open. Quiet now keeps a card whose result carries a preview and shows it
+  open — the preview alone, without the JSON receipt it replaces — while a card without
+  one stays hidden as before.
 - **A file attached from outside the workspace no longer arrives as an error first.** The file
   tools may only read inside the workspace and the knowledge shelves, so a file picked from a
   download folder was a refused read the moment the agent asked for it — a red tool card and

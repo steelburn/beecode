@@ -62,10 +62,11 @@ test('a storage that throws leaves the default in force instead of breaking the 
   assert.doesNotThrow(() => writeChatVerbosity('detailed', hostile));
 });
 
-test('a quiet chat keeps only the tool card that failed', () => {
+test('a quiet chat keeps the failed card and the one carrying a preview', () => {
   assert.equal(toolCardVisible('quiet', false), false);
   assert.equal(toolCardVisible('quiet', undefined), false, 'a running call is not a failure yet');
   assert.equal(toolCardVisible('quiet', true), true);
+  assert.equal(toolCardVisible('quiet', false, true), true, 'a preview is the answer, not detail');
   assert.equal(toolCardVisible('normal', false), true);
   assert.equal(toolCardVisible('detailed', false), true);
 });
@@ -74,5 +75,5 @@ test('only the detailed chat opens cards without a preview', () => {
   assert.equal(toolCardStartsOpen('detailed', false), true);
   assert.equal(toolCardStartsOpen('normal', false), false);
   assert.equal(toolCardStartsOpen('normal', true), true, 'a preview is the answer, never hidden');
-  assert.equal(toolCardStartsOpen('quiet', true), false, 'a quiet chat shows no cards to open');
+  assert.equal(toolCardStartsOpen('quiet', true), true, 'the one card quiet keeps is the preview');
 });

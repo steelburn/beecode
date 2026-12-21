@@ -10,15 +10,16 @@
 import type { TranscriptEntry } from '../shared/protocol';
 import { type ChatVerbosity, CHAT_VERBOSITY_DEFAULT, toolCardStartsOpen } from './chatVerbosity';
 import { formatJsonForDisplay, h } from './dom';
-import { toolMediaHtml } from './toolMedia';
+import { toolMediaHtml, toolMediaOf } from './toolMedia';
 
 /**
  * The card a finished tool call renders as. `failed` cards keep their arguments in sight
  * and never show a preview: whatever the tool wrote is not to be trusted as a picture when
  * the call itself reported an error.
  *
- * `verbosity` decides only whether the card starts open: a preview, or the detailed chat
- * verbosity, opens it; the reader can always fold it back.
+ * `verbosity` decides whether the card starts open — a preview, or the detailed chat
+ * verbosity, opens it and the reader can always fold it back — and, in quiet, whether the
+ * JSON receipt behind a preview is painted at all.
  */
 export function buildToolResultCard(
   entry: TranscriptEntry,
@@ -53,8 +54,24 @@ export function buildToolResultCard(
             h('pre', { text: formatJsonForDisplay(JSON.stringify(entry.toolArgs), 2000) }),
           ]
         : []),
-      h('div', { class: 'label', text: 'result' }),
-      h('pre', { text: formatJsonForDisplay(result, 6000) }),
+      // Quiet shows a preview for the media a tool wrote and nothing else, so the JSON
+      // receipt naming the path — the thing the preview replaces — stays out of it.
+      ...(media !== undefined && verbosity === 'quiet'
+        ? []
+        : [
+            h('div', { class: 'label', text: 'result' }),
+            h('pre', { text: formatJsonForDisplay(result, 6000) }),
+          ]),
     ),
   );
+}
+
+/**
+ * Whether this tool entry's result names a file worth previewing, and the card therefore holds
+ * a picture, a clip or a recording. Quiet verbosity asks this so it keeps that card: the
+ * preview is the answer, not detail. A call that reported an error previews nothing.
+ */
+export function toolEntryHasMedia(entry: TranscriptEntry): boolean {
+  if (entry.failed === true) return false;
+  return toolMediaOf(entry.toolResult ?? entry.text) !== undefined;
 }

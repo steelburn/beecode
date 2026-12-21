@@ -21,7 +21,7 @@ import {
   toolCardVisible,
   writeChatVerbosity,
 } from './chatVerbosity';
-import { buildToolResultCard } from './toolCard';
+import { buildToolResultCard, toolEntryHasMedia } from './toolCard';
 import { entryNeedsBody } from './transcriptEntry';
 import { renderHelpCard } from './helpPanel';
 import {
@@ -3055,10 +3055,11 @@ function upsertEntry(entry: TranscriptEntry): void {
 
 function buildEntry(entry: TranscriptEntry): HTMLElement {
   if (entry.role === 'tool') {
-    // Quiet keeps a row only for a call that failed: the answer alone would not say that
-    // something broke. A suppressed row still carries the entry's id, so a result that
-    // arrives later replaces it in place instead of landing at the end of the transcript.
-    if (!toolCardVisible(state.chatVerbosity, entry.failed)) {
+    // Quiet keeps a row for a call that failed (the answer alone would not say that something
+    // broke) and for one whose result carries a media preview (the preview is the answer).
+    // A suppressed row still carries the entry's id, so a result that arrives later replaces
+    // it in place instead of landing at the end of the transcript.
+    if (!toolCardVisible(state.chatVerbosity, entry.failed, toolEntryHasMedia(entry))) {
       return h('div', { class: 'suppressed', dataset: { entryId: entry.id } });
     }
     return buildToolCard(entry);

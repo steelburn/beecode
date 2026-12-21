@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TranscriptEntry } from '../shared/protocol';
-import { buildToolResultCard } from './toolCard';
+import { buildToolResultCard, toolEntryHasMedia } from './toolCard';
 
 /**
  * The card a tool result renders as, exercised end to end: a `media_image` result in, a
@@ -159,4 +159,23 @@ test('a failed media tool shows its arguments and no preview', () => {
   const tbody = card.children[1] as FakeElement;
   assert.equal(childOf(tbody, 'tool-media'), undefined, 'an error card previews nothing');
   assert.match((tbody.children[1] as FakeElement).textContent, /a cat as a chicken/);
+});
+
+test('a quiet chat keeps the media card and shows its preview open', () => {
+  const card = buildToolResultCard(entryOf(), 'quiet') as unknown as FakeElement;
+
+  assert.equal(card.open, true, 'the preview is the answer, so quiet opens the card for it');
+  const tbody = card.children[1] as FakeElement;
+  assert.ok(childOf(tbody, 'tool-media'), 'quiet does not swallow what the tool just made');
+  assert.equal(tbody.children.length, 1, 'quiet shows the preview, not the JSON receipt behind it');
+});
+
+test('toolEntryHasMedia picks the entries quiet must keep', () => {
+  assert.equal(toolEntryHasMedia(entryOf()), true);
+  assert.equal(
+    toolEntryHasMedia(entryOf({ toolName: 'read_file', toolResult: JSON.stringify({ file: '/tmp/notes.txt' }) })),
+    false,
+    'a result naming no media file keeps no card in a quiet chat',
+  );
+  assert.equal(toolEntryHasMedia(entryOf({ failed: true })), false, 'a failed call previews nothing');
 });

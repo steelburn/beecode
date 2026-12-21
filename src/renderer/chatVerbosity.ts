@@ -72,22 +72,28 @@ export function writeChatVerbosity(
 }
 
 /**
- * Quiet hides a tool card unless the call failed: a failure is the one row worth keeping,
- * because the answer alone would not say that something broke.
+ * Quiet hides a tool card unless the call failed or the card carries a media preview: a
+ * failure is the one row worth keeping, because the answer alone would not say that something
+ * broke, and a preview is the answer itself rather than detail (see `toolMedia.ts`).
  */
-export function toolCardVisible(level: ChatVerbosity, failed: boolean | undefined): boolean {
-  return level !== 'quiet' || failed === true;
+export function toolCardVisible(
+  level: ChatVerbosity,
+  failed: boolean | undefined,
+  hasMedia: boolean | undefined = false,
+): boolean {
+  return level !== 'quiet' || failed === true || hasMedia === true;
 }
 
 /**
  * Detailed opens every card, normal opens only the ones that carry a preview (a media tool's
- * screenshot is the answer, not detail), and quiet never gets here with a card at all.
+ * screenshot is the answer, not detail), and quiet reaches here only for the card it keeps —
+ * the preview — so that one opens too.
  */
 export function toolCardStartsOpen(
   level: ChatVerbosity,
   hasPreview: boolean,
 ): boolean {
-  return level === 'detailed' || (level === 'normal' && hasPreview);
+  return hasPreview || level === 'detailed';
 }
 
 /** One button of the picker: the level, its name and the promise it makes. */
