@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -36,6 +36,8 @@ function body(chunks: Buffer[] = [BODY.subarray(0, 4), BODY.subarray(4, 9), BODY
 function setup(overrides: {
   open?: (url: string) => Promise<ReadableStream<Uint8Array> | null>;
   quitDelayMs?: number;
+  /** Set on Linux: the AppImage that is running, and so the file an update must replace. */
+  appImage?: () => string | undefined;
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'beecode-update-'));
   const states: UpdateDownloadState[] = [];
@@ -46,6 +48,7 @@ function setup(overrides: {
     dir: () => dir,
     open: overrides.open ?? (async () => body()),
     launch: (file) => launched.push(file),
+    appImage: overrides.appImage,
     quit: () => {
       quits += 1;
     },
@@ -163,6 +166,60 @@ test('a failed fetch is reported, and a retry after it is allowed', async () => 
   assert.equal(launched.length, 1);
 
   rmSync(dir, { recursive: true, force: true });
+});
+
+const appImage = (): { app: string; running: string } => {
+  const app = mkdtempSync(join(tmpdir(), 'beecode-appimage-'));
+  const running = join(app, 'beeCode-0.1.8.AppImage');
+  writeFileSync(running, 'the build that is running');
+  return { app, running };
+};
+
+const linuxRelease = (): UpdateRelease =>
+  release({
+    asset: { name: 'beeCode-0.1.9.AppImage', size: BODY.length, url: 'https://example.test/beeCode.AppImage' },
+  });
+
+test('on Linux the download takes the running AppImage’s place and is started instead', async () => {
+  const { app, running } = appImage();
+  const { dir, launched, downloader, quits } = setup({ appImage: () => running });
+
+  downloader.start(linuxRelease());
+  assert.equal(downloader.status().state, 'downloading');
+  await settle();
+
+  // The path the desktop starts now holds the new build, and that is what was launched.
+  assert.equal(readFileSync(running).toString(), BODY.toString());
+  assert.deepEqual(launched, [running]);
+  assert.equal(downloader.status().state, 'installing');
+  assert.equal(quits(), 1);
+  // The staging copy is gone: only the AppImage is left beside it.
+  assert.deepEqual(readdirSync(app), ['beeCode-0.1.8.AppImage']);
+
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(app, { recursive: true, force: true });
+});
+
+test('an AppImage that cannot be replaced is reported, and nothing is started', async () => {
+  const { app, running } = appImage();
+  // A directory in the AppImage's place: the rename cannot land on it.
+  rmSync(running);
+  mkdirSync(running);
+  const { dir, launched, downloader, quits } = setup({ appImage: () => running });
+
+  downloader.start(linuxRelease());
+  await settle();
+
+  const state = downloader.status();
+  assert.equal(state.state, 'error');
+  assert.match(state.state === 'error' ? state.message : '', /could not replace/);
+  assert.deepEqual(launched, []);
+  assert.equal(quits(), 0);
+  // The download is still on disk, named in the message, for installing by hand.
+  assert.ok(existsSync(join(dir, 'beeCode-0.1.9.AppImage')));
+
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(app, { recursive: true, force: true });
 });
 
 test('the app quits itself so the installer can replace it', async () => {

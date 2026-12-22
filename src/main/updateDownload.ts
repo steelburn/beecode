@@ -9,7 +9,7 @@
  * run, an installer that must be started exactly once — is testable without a window.
  */
 
-import { mkdir, open, rm, stat } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, open, rename, rm, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { formatUpdateSize, type UpdateAsset, type UpdateDownloadState, type UpdateRelease } from '../shared/update';
 
@@ -22,6 +22,11 @@ export interface UpdateDownloadOptions {
   open: OpenAsset;
   /** Start the downloaded installer. Detached in the app, a spy in a test. */
   launch: (file: string) => void;
+  /**
+   * The AppImage this copy was started from, when it was. Linux has no installer to run: the
+   * downloaded file takes that one's place and is started instead.
+   */
+  appImage?: () => string | undefined;
   /** Leave the app, so the installer is not fighting a running copy of itself. */
   quit: () => void;
   /** A release with no installer attached is opened in the browser instead. */
@@ -134,6 +139,8 @@ export class UpdateDownloader {
   }
 
   #launch(state: { state: 'ready'; version: string; file: string }): UpdateDownloadState {
+    const appImage = this.#options.appImage?.();
+    if (appImage) return this.#replaceAppImage(state, appImage);
     this.#set({ state: 'installing', version: state.version, file: state.file });
     try {
       this.#options.launch(state.file);
@@ -141,11 +148,47 @@ export class UpdateDownloader {
       this.#set({ state: 'error', version: state.version, message: describe(err) });
       return this.#state;
     }
-    // The app quits itself rather than waiting for the installer to insist: an NSIS wizard
-    // cannot replace a binary that is still running, and the person just asked to install.
+    this.#restart();
+    return this.#state;
+  }
+
+  /**
+   * Linux: the download *is* the app, so it takes the running AppImage's place and starts in
+   * its stead. Nothing is started until the swap has landed, so a folder that refuses the
+   * write leaves the running AppImage untouched and the download still on disk.
+   */
+  #replaceAppImage(
+    state: { state: 'ready'; version: string; file: string },
+    target: string,
+  ): UpdateDownloadState {
+    this.#set({ state: 'installing', version: state.version, file: state.file });
+    void (async () => {
+      try {
+        await swapAppImage(state.file, target);
+      } catch (err) {
+        this.#set({
+          state: 'error',
+          version: state.version,
+          message: `could not replace ${target}: ${describe(err)} — the download is at ${state.file}`,
+        });
+        return;
+      }
+      try {
+        this.#options.launch(target);
+      } catch (err) {
+        this.#set({ state: 'error', version: state.version, message: describe(err) });
+        return;
+      }
+      this.#restart();
+    })();
+    return this.#state;
+  }
+
+  // The app quits itself rather than waiting for the installer to insist: an NSIS wizard
+  // cannot replace a binary that is still running, and the person just asked to install.
+  #restart(): void {
     const timer = setTimeout(() => this.#options.quit(), this.#options.quitDelayMs ?? 800);
     timer.unref?.();
-    return this.#state;
   }
 
   #set(state: UpdateDownloadState): void {
@@ -166,6 +209,23 @@ async function alreadyThere(file: string, size: number): Promise<boolean> {
     return (await stat(file)).size === size;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Put the downloaded AppImage where the running one is. Staged in the target's own folder so
+ * the last step is a rename: the one write that cannot leave half an AppImage behind, and one
+ * that succeeds while the old file is still mounted and running.
+ */
+async function swapAppImage(source: string, target: string): Promise<void> {
+  const staged = `${target}.new`;
+  try {
+    await copyFile(source, staged);
+    await chmod(staged, 0o755);
+    await rename(staged, target);
+  } catch (err) {
+    await rm(staged, { force: true }).catch(() => undefined);
+    throw err;
   }
 }
 

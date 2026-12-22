@@ -35,7 +35,7 @@ export interface UpdateRelease {
   notes: string;
   url: string;
   publishedAt: string;
-  /** The Windows installer, when the release carries one. */
+  /** The installer for this platform — the Windows `.exe`, the Linux `.AppImage` — when there is one. */
   asset: UpdateAsset | null;
 }
 
@@ -137,15 +137,37 @@ export function isNewerVersion(latest: string, current: string): boolean {
   return compareVersions(latest, current) > 0;
 }
 
-function pickInstaller(assets: unknown): UpdateAsset | null {
-  if (!Array.isArray(assets)) return null;
-  const exes = assets.filter(
+/** What an install is on each platform: the asset suffix, and the name to prefer among them. */
+const INSTALLER_ASSET: Partial<Record<NodeJS.Platform, { suffix: string; prefer?: RegExp }>> = {
+  win32: { suffix: '.exe', prefer: /setup/i },
+  linux: { suffix: '.appimage' },
+};
+
+/**
+ * The platform a check is for. Read at call time and guarded: the renderer imports this
+ * module for its wording and has no `process` at all.
+ */
+function hostPlatform(): NodeJS.Platform {
+  return typeof process === 'undefined' ? 'win32' : process.platform;
+}
+
+/**
+ * The asset that installs on `platform` — the Windows `.exe`, the Linux `.AppImage` — or
+ * `null` when the release carries nothing this platform can install from, which leaves the
+ * release page in the browser as the only way to get it.
+ */
+function pickInstaller(assets: unknown, platform: NodeJS.Platform): UpdateAsset | null {
+  const wanted = INSTALLER_ASSET[platform];
+  if (!wanted || !Array.isArray(assets)) return null;
+  const files = assets.filter(
     (asset): asset is Record<string, unknown> =>
       !!asset && typeof asset === 'object' && typeof (asset as { name?: unknown }).name === 'string' &&
-      /\.exe$/i.test((asset as { name: string }).name),
+      (asset as { name: string }).name.toLowerCase().endsWith(wanted.suffix),
   );
   // An installer is the one named as such; a release may also carry debug tooling as `.exe`.
-  const chosen = exes.find((asset) => /setup/i.test(asset.name as string)) ?? exes[0];
+  const prefer = wanted.prefer;
+  const chosen =
+    (prefer ? files.find((asset) => prefer.test(asset.name as string)) : undefined) ?? files[0];
   if (!chosen) return null;
   const name = chosen.name as string;
   const size = typeof chosen.size === 'number' ? chosen.size : 0;
@@ -200,7 +222,10 @@ function lastLineBreak(text: string, floor: number, finished?: RegExp): string |
  * not something a user can be pointed at, and `releases/latest` may still surface one when
  * it is the only release in the repository.
  */
-export function readLatestRelease(payload: unknown): UpdateRelease | null {
+export function readLatestRelease(
+  payload: unknown,
+  platform: NodeJS.Platform = hostPlatform(),
+): UpdateRelease | null {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
   const raw = payload as Record<string, unknown>;
   if (raw.draft === true || raw.prerelease === true) return null;
@@ -216,7 +241,7 @@ export function readLatestRelease(payload: unknown): UpdateRelease | null {
     notes,
     url: typeof raw.html_url === 'string' && /^https:\/\//.test(raw.html_url) ? raw.html_url : RELEASES_PAGE_URL,
     publishedAt: typeof raw.published_at === 'string' ? raw.published_at : '',
-    asset: pickInstaller(raw.assets),
+    asset: pickInstaller(raw.assets, platform),
   };
 }
 
@@ -225,8 +250,9 @@ export function evaluateRelease(
   payload: unknown,
   currentVersion: string,
   checkedAt: number,
+  platform: NodeJS.Platform = hostPlatform(),
 ): UpdateStatus {
-  const release = readLatestRelease(payload);
+  const release = readLatestRelease(payload, platform);
   if (!release) {
     return {
       state: 'error',

@@ -33,6 +33,19 @@ const release = (overrides: Record<string, unknown> = {}): Record<string, unknow
   ...overrides,
 });
 
+test('the installer picked is the one this platform can install from', () => {
+  const assets = [
+    { name: 'beeCode Setup 0.1.4.exe', size: 126_900_581, browser_download_url: 'https://example.test/setup.exe' },
+    { name: 'beeCode-0.1.4.AppImage', size: 98_000_000, browser_download_url: 'https://example.test/beeCode.AppImage' },
+  ];
+  assert.equal(readLatestRelease(release({ assets }), 'win32')?.asset?.name, 'beeCode Setup 0.1.4.exe');
+  assert.equal(readLatestRelease(release({ assets }), 'linux')?.asset?.name, 'beeCode-0.1.4.AppImage');
+  // Nothing is published for macOS yet: no asset, so Download falls back to the release page.
+  assert.equal(readLatestRelease(release({ assets }), 'darwin')?.asset, null);
+  // A Windows-only release leaves Linux the release page, not an `.exe` it cannot run.
+  assert.equal(readLatestRelease(release(), 'linux')?.asset, null);
+});
+
 test('a version tag is read with or without the v and is normalised', () => {
   assert.deepEqual(parseVersion('v0.1.3'), { parts: [0, 1, 3], prerelease: '' });
   assert.deepEqual(parseVersion(' 0.1.3 '), { parts: [0, 1, 3], prerelease: '' });
@@ -68,7 +81,7 @@ test('the same or an older version is not an update', () => {
 });
 
 test('a release is read into the shape the UI renders, installer picked over side files', () => {
-  const read = readLatestRelease(release());
+  const read = readLatestRelease(release(), 'win32');
   assert.ok(read);
   assert.equal(read.version, '0.1.4');
   assert.equal(read.tag, 'v0.1.4');
@@ -117,7 +130,7 @@ test('an unreadable payload becomes an error status, never a fake update', () =>
 });
 
 test('the notice names the version and the installer size, and stays silent otherwise', () => {
-  const available = evaluateRelease(release(), '0.1.3', 1000);
+  const available = evaluateRelease(release(), '0.1.3', 1000, 'win32');
   assert.equal(updateNotice(available), 'beeCode 0.1.4 is available — download the 121.0 MB installer');
   assert.equal(updateBadgeLabel(available), '↑ 0.1.4');
   assert.equal(updateNotice({ state: 'idle' }), undefined);

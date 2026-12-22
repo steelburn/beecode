@@ -289,6 +289,9 @@ async function bootstrap(): Promise<void> {
       const child = spawn(file, [], { detached: true, stdio: 'ignore' });
       child.unref();
     },
+    // An AppImage update replaces the running file instead of running an installer; a run
+    // from an already-extracted folder (or a dev checkout) has no AppImage to replace.
+    appImage: () => process.env.APPIMAGE || undefined,
     quit: () => app.quit(),
     openExternal: (url) => void shell.openExternal(url),
     onChange: (state) => {
