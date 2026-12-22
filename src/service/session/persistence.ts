@@ -2,6 +2,11 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/p
 import { join } from 'node:path';
 import type { SessionSnapshot, SessionSummary } from '../../shared/protocol';
 import { paths } from '../../shared/tools';
+import {
+  SESSION_TITLE_MAX_CHARS,
+  legacyTitleFromPrompt,
+  titleFromPrompt,
+} from '../../shared/sessionTitle';
 import type { LlmMessage } from '../llm/types';
 import type { Logger } from '../logger';
 
@@ -25,6 +30,13 @@ const INDEX_FILE = '_index.json';
 
 /** Bump when the index shape changes; an older index is rebuilt from the transcripts. */
 const INDEX_VERSION = 1;
+
+/**
+ * Records the title cap the transcripts have last been brought up to, so the one-time re-clip
+ * runs once per cap instead of walking the whole history on every start. Deliberately not a
+ * `.json` name: the directory walk reads every `.json` in here as a transcript.
+ */
+const TITLE_MARKER = '_titles.meta';
 
 /** A cached summary plus the fingerprint of the file it was read from. */
 interface IndexEntry {
@@ -56,6 +68,12 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 
 function safeId(id: string): string {
   return id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80) || 'session';
+}
+
+/** The text of a transcript's first user message — the prompt that named the session. */
+function firstPromptText(messages: LlmMessage[] | undefined): string {
+  const first = messages?.find((message) => message.role === 'user');
+  return typeof first?.content === 'string' ? first.content : '';
 }
 
 /**
@@ -163,6 +181,60 @@ export class SessionStore {
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * Stamp `openedAt` on one transcript and return it. Written through `save()`, so the
+   * mtime-keyed summary cache and the sidecar index are refreshed with it; the file is left
+   * otherwise untouched. Unknown ids read as "nothing to stamp".
+   */
+  async touch(id: string, at = new Date().toISOString()): Promise<string | undefined> {
+    const record = await this.load(id);
+    if (!record) return undefined;
+    record.openedAt = at;
+    await this.save(record);
+    return at;
+  }
+
+  /**
+   * Extend the titles the old 60-character clip cut short.
+   *
+   * A title is its session's first prompt and that prompt is still in the transcript, so a title
+   * that is exactly what the old clip produced is derived again at the current cap. Anything
+   * else — a title the user renamed, a fork's — never matches and is left alone. Idempotent, and
+   * once per cap: the marker records the cap the history is at, so the next start costs a read.
+   */
+  async retitle(): Promise<number> {
+    const marker = await readFile(join(this.dir, TITLE_MARKER), 'utf8').catch(() => undefined);
+    if (marker) {
+      try {
+        const cap = (JSON.parse(marker) as { cap?: number }).cap ?? 0;
+        if (cap >= SESSION_TITLE_MAX_CHARS) return 0;
+      } catch {
+        // An unreadable marker reads as missing: the pass changes nothing it already changed.
+      }
+    }
+    const names = await readdir(this.dir).catch(() => [] as string[]);
+    const ids = names
+      .filter((name) => name.endsWith('.json') && name !== INDEX_FILE)
+      .map((name) => name.slice(0, -'.json'.length));
+    const extended = await mapLimit(ids, LIST_CONCURRENCY, async (id) => {
+      const record = await this.load(id).catch(() => undefined);
+      const prompt = record ? firstPromptText(record.messages) : '';
+      if (!record || !prompt || record.title !== legacyTitleFromPrompt(prompt)) return false;
+      const title = titleFromPrompt(prompt);
+      if (title === record.title) return false;
+      record.title = title;
+      await this.save(record);
+      return true;
+    });
+    await mkdir(this.dir, { recursive: true }).catch(() => undefined);
+    await writeFile(
+      join(this.dir, TITLE_MARKER),
+      JSON.stringify({ cap: SESSION_TITLE_MAX_CHARS }),
+      'utf8',
+    ).catch((error) => this.log.warn(`session.titles: ${(error as Error).message}`));
+    return extended.filter(Boolean).length;
   }
 
   /**

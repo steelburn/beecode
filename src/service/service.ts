@@ -40,6 +40,7 @@ import type {
   FsEntry,
   FsFile,
   FsListing,
+  ArchivedSession,
   SessionSummary,
   SlateRef,
   SlateSummary,
@@ -72,6 +73,9 @@ import { listLibrary, removeFromLibrary } from './media/library';
 import { installComponent, removeComponent, toolchainStates } from './media/toolchain';
 import type { MediaToolDeps } from './tools/media';
 import { SchedulerRunner } from './scheduler/runner';
+import { archiveSessions, listArchived, restoreSession } from './housekeeping/archive';
+import { HousekeepingRunner, HousekeepingStore, type HousekeepingFeed } from './housekeeping/runner';
+import { applyChange } from './housekeeping/rules';
 import { ScheduleStore } from './scheduler/store';
 import { BrowserController } from './browser/controller';
 import { DesktopController } from './desktop/controller';
@@ -104,6 +108,11 @@ import {
 import { listModels } from './llm/models';
 import { watchWorkspace, type WorkspaceWatch } from './fsWatch';
 import type { MemoryListing, ModelCatalog, ModelCatalogProvider } from '../shared/protocol';
+import type {
+  HousekeepingArchiveResult,
+  HousekeepingState,
+  TranscriptEntry,
+} from '../shared/protocol';
 import { resolveApiKey } from './llm/types';
 import { PolicyEngine } from './policy';
 import { AgentLoop } from './session/AgentLoop';
@@ -204,6 +213,11 @@ export class BeeCodeService {
   private scheduler!: ScheduleStore;
   /** The timer that turns a due schedule into a session. */
   private scheduleRunner!: SchedulerRunner;
+  /** The daily pass that turns the audit trail into recommendations (src/service/housekeeping). */
+  private housekeepingStore!: HousekeepingStore;
+  private housekeeping!: HousekeepingRunner;
+  /** `ranAt` of the report already written into its session, so a re-notify does not duplicate it. */
+  private housekeepingAnnotated?: string;
   private deps!: ToolDeps;
   private subagentRegistry!: ToolRegistry;
   /** One nested catalogue per granted capability set: the parent decides each child's rope. */
@@ -285,6 +299,30 @@ export class BeeCodeService {
       log: this.log,
       start: (schedule) => this.startScheduledSession(schedule),
       notify: (schedules) => this.emit({ type: 'scheduler.changed', payload: { schedules } }),
+    });
+    // Housekeeping has its own timer and its own report file and no chat involved: a pass
+    // reads the audit trail, the session index and the log, and proposes cleanups. Applying
+    // one goes through the same policy store the Settings page uses, so nothing the model
+    // wrote can become a policy on its own.
+    this.housekeepingStore = new HousekeepingStore();
+    this.housekeeping = new HousekeepingRunner({
+      store: this.housekeepingStore,
+      config: () => this.config.housekeeping,
+      log: this.log,
+      feed: () => this.housekeepingFeed(),
+      protect: () => this.housekeepingProtect(),
+      busy: () => this.housekeepingBusy(),
+      complete: (system, user) => this.housekeepingComplete(system, user),
+      startSession: (pass) => this.startHousekeepingSession(pass),
+      notify: (state) => {
+        this.annotateHousekeepingSession(state);
+        this.emit({ type: 'housekeeping.changed', payload: state });
+        // Opt-in and off by default: when it is on, a fresh report is acted on at once —
+        // still behind the same protect list the manual path uses.
+        if (this.config.housekeeping.autoArchive && state.report) {
+          void this.housekeepingArchive(state.report.archiveCandidates.map((row) => row.id));
+        }
+      },
     });
     // The two stores are the single source of truth for the goal and the plan. A write from
     // a tool, an RPC or a restore lands here, and the renderer panel and the persisted
@@ -504,15 +542,36 @@ export class BeeCodeService {
 
     // Timers start last: a due schedule opens a session of its own.
     this.scheduleRunner.start();
+    this.housekeeping.start();
 
     // Warm the newest transcripts so history and plans survive a restart. A missing, empty or
     // corrupt store restores nothing and never fails the startup. Not awaited: `open()` loads a
     // session from disk on first touch, so the walk over every file on disk is a cache fill,
     // not a precondition — and it is the second thing the window used to wait for.
-    void this.sessions
-      .restore()
-      .then((restored) => {
-        if (restored) this.log.info('sessions restored', { restored });
+    //
+    // Ahead of it, and for the same reason behind the ready gate, the titles the old 60-character
+    // clip cut are extended once per cap from the prompt every transcript still carries. That is
+    // a full parse of the history, so it is not awaited either; the marker makes every later
+    // start one small read. The pass ends by nudging the rail — its rows are listed from the
+    // index this has just rewritten, and without an event the window would keep showing the
+    // clipped titles until something else happened to send one.
+    void this.sessionStore
+      .retitle()
+      .catch((error) => {
+        this.log.warn('session retitle failed', { error: String(error) });
+        return 0;
+      })
+      .then((extended) => {
+        if (extended) this.log.info('session titles extended', { extended });
+        return this.sessions.restore().then(async (restored) => {
+          if (restored) this.log.info('sessions restored', { restored });
+          if (!extended) return;
+          const [newest] = await this.sessionStore.summaries();
+          // `snapshotOf`, not `open()`: opening stamps `openedAt`, and a background pass must not
+          // look like the user had clicked the session.
+          const snapshot = newest ? this.sessions.snapshotOf(newest.id) : undefined;
+          if (snapshot) this.emit({ type: 'session.snapshot', payload: snapshot });
+        });
       })
       .catch((error) => this.log.warn('session restore failed', { error: String(error) }));
 
@@ -936,6 +995,11 @@ export class BeeCodeService {
         // A history entry that is not in memory is loaded from disk on demand.
         return this.sessions.open(this.requireString(args, 'sessionId'));
 
+      case 'session.touch':
+        // `session.get` already stamps it, but the rail also marks a row the user merely
+        // hovered-open from a deep link; both paths land here.
+        return { openedAt: await this.sessions.touch(this.requireString(args, 'sessionId')) };
+
       case 'session.fork': {
         const forked = await this.sessions.fork(this.requireString(args, 'sessionId'), {
           title: typeof args.title === 'string' ? args.title : undefined,
@@ -1144,6 +1208,78 @@ export class BeeCodeService {
 
       case 'scheduler.run':
         return { sessionId: await this.scheduleRunner.runNow(this.requireString(args, 'id')) };
+
+      /* ---------------------------------------------------------- housekeeping */
+
+      case 'housekeeping.get':
+        // The panel always shows the file: a pass run from another process (a second
+        // service, or a CLI run) would otherwise stay invisible until the app restarts.
+        this.housekeepingStore.forget();
+        const state = await this.housekeepingStore.read();
+        return { ...state, archived: await this.housekeepingArchived() };
+
+      case 'housekeeping.run':
+        return this.housekeeping.run('manual');
+
+      case 'housekeeping.apply': {
+        const state = await this.housekeepingStore.read();
+        const report = state.report;
+        const suggestion = report?.suggestions.find((row) => row.id === this.requireString(args, 'id'));
+        if (!report || !suggestion) throw new Error('housekeeping.apply: that suggestion is gone');
+        if (!suggestion.change) {
+          return {
+            applied: false,
+            report,
+            reason: 'this one is advice — there is nothing in the policy to change',
+          };
+        }
+        const next = applyChange(this.policy.get(), suggestion.change);
+        this.policy.set(next.policy);
+        await this.policy.save(paths().policy);
+        await this.housekeeping.markApplied(suggestion.id);
+        this.audit.record({
+          action: 'housekeeping',
+          outcome: 'allowed',
+          target: suggestion.title,
+          detail: next.summary,
+        });
+        this.log.info(`housekeeping: applied "${suggestion.title}" — ${next.summary}`);
+        return { applied: true, report: (await this.housekeepingStore.read()).report ?? report };
+      }
+
+      case 'housekeeping.dismiss': {
+        const id = this.requireString(args, 'id');
+        await this.housekeeping.dismiss(id);
+        const state = await this.housekeepingStore.read();
+        if (!state.report) throw new Error('housekeeping.dismiss: no report yet');
+        return { dismissed: true, report: state.report };
+      }
+
+      case 'housekeeping.undismiss':
+        return this.housekeeping.undismiss(this.requireString(args, 'id'));
+
+      case 'housekeeping.archive': {
+        const state = await this.housekeepingStore.read();
+        const report = state.report;
+        if (!report) throw new Error('housekeeping.archive: no report yet');
+        const asked = Array.isArray(args.ids)
+          ? (args.ids as unknown[]).filter((id): id is string => typeof id === 'string')
+          : report.archiveCandidates.map((row) => row.id);
+        const result = await this.housekeepingArchive(asked);
+        const after = await this.housekeepingStore.read();
+        return { ...result, report: after.report ?? report };
+      }
+
+      case 'housekeeping.restore': {
+        const id = this.requireString(args, 'sessionId');
+        const restored = await restoreSession(id, paths().sessions);
+        if (restored) {
+          // Load it back so the rail shows it again, and so the panel is not waiting on a
+          // restart to see the file the archive just put back.
+          this.emit({ type: 'session.snapshot', payload: await this.sessions.open(id) });
+        }
+        return { restored };
+      }
 
       case 'mcp.list':
         return { servers: this.mcp.list() };
@@ -1904,6 +2040,191 @@ export class BeeCodeService {
     return this.audit.recent(50);
   }
 
+  /* ------------------------------------------------------------- housekeeping */
+
+  /**
+   * The telemetry one housekeeping pass reads. All of it is what the service already
+   * writes — the audit trail, the session index, the log — so a pass costs nothing until
+   * it is due, and no transcript is parsed into memory.
+   */
+  private async housekeepingFeed(): Promise<HousekeepingFeed> {
+    const p = paths();
+    const sizes: Record<string, number> = {};
+    for (const name of await readdir(p.sessions).catch(() => [] as string[])) {
+      if (!name.endsWith('.json')) continue;
+      const info = await stat(join(p.sessions, name)).catch(() => undefined);
+      if (info) sizes[name.slice(0, -'.json'.length)] = info.size;
+    }
+    return {
+      audit: await this.audit.recent(2000),
+      sessions: await this.sessionStore.summaries(),
+      sizes,
+      logText: await readFile(join(p.logs, 'service.log'), 'utf8').catch(() => ''),
+      policy: this.policy.get(),
+    };
+  }
+
+  /** Sessions the archive must leave alone: live ones, and ones still owing the user a step. */
+  private housekeepingProtect(): string[] {
+    const ids = new Set<string>();
+    for (const session of this.sessions?.list() ?? []) {
+      if (
+        session.status === 'thinking' ||
+        session.status === 'running-tool' ||
+        session.status === 'awaiting-approval'
+      ) {
+        ids.add(session.id);
+      }
+      if (this.todos.read(session.id).some((item) => item.status !== 'completed')) ids.add(session.id);
+    }
+    return [...ids];
+  }
+
+  /** True while a turn is in flight: housekeeping never competes with the user's chat. */
+  private housekeepingBusy(): boolean {
+    return (this.sessions?.list() ?? []).some(
+      (session) =>
+        session.status === 'thinking' ||
+        session.status === 'running-tool' ||
+        session.status === 'awaiting-approval',
+    );
+  }
+
+  /** The one model call a pass makes. Without a configured model the pass stays local. */
+  private async housekeepingComplete(system: string, user: string): Promise<string | undefined> {
+    const preset =
+      this.config.models.find((m) => m.id === this.config.defaultModelId) ?? this.config.models[0];
+    if (!preset) return undefined;
+    let text = '';
+    let reasoning = 0;
+    let finish = '';
+    for await (const chunk of streamChat({
+      preset,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ],
+      tools: [],
+      temperature: 0,
+      // A thinking model spends the budget on reasoning before it writes a word: at 1200 the
+      // reply was cut off with finish=length and no text at all (measured: 4244 chars of
+      // reasoning, textLen 0). 4000 lets the same prompt finish and emit its JSON.
+      maxTokens: 4000,
+    })) {
+      if (chunk.type === 'text') text += chunk.text;
+      else if (chunk.type === 'reasoning') reasoning += chunk.text.length;
+      else if (chunk.type === 'finish') finish = chunk.reason;
+    }
+    if (!text.trim()) {
+      throw new Error(
+        `the model wrote no text (finish=${finish || 'unknown'}, reasoning ${reasoning} chars)`,
+      );
+    }
+    return text.trim();
+  }
+
+  /**
+   * The session a pass is recorded under. It groups under "Background" in the rail, so the
+   * user can open it and read — or argue with — what the housekeeper concluded, without a
+   * background run ever touching a chat that is already open.
+   */
+  private startHousekeepingSession(pass: { suggestions: { title: string }[] }): Promise<string | undefined> {
+    try {
+      const session = this.sessions.create({
+        title: `Housekeeping — ${pass.suggestions.length} recommendation(s)`,
+        cwd: this.config.agent.workingDir,
+        origin: 'housekeeping',
+      });
+      return Promise.resolve(session.id);
+    } catch (error) {
+      this.log.warn(`housekeeping: no session for this pass: ${(error as Error).message}`);
+      return Promise.resolve(undefined);
+    }
+  }
+
+  /** Write the conclusion into the session the pass ran in — once per report. */
+  private annotateHousekeepingSession(state: HousekeepingState): void {
+    const report = state.report;
+    const id = report?.sessionId;
+    if (!report || !id || !this.sessions?.has(id)) return;
+    if (this.housekeepingAnnotated === report.ranAt) return;
+    this.housekeepingAnnotated = report.ranAt;
+    const text = [
+      `Housekeeping pass — ${report.signals.length} signal(s) over ${report.auditEntries} audit line(s).`,
+      ...report.suggestions.map((row, index) => `${index + 1}. ${row.title} — ${row.rationale}`),
+      report.archiveCandidates.length
+        ? `${report.archiveCandidates.length} session(s) nobody opened in a while are proposed for archive (${Math.round(report.archiveBytes / 1024)} kB).`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const session = this.sessions.get(id);
+    const at = new Date().toISOString();
+    const entry: TranscriptEntry = { id: `hk-${Date.now().toString(36)}`, role: 'assistant', text, at };
+    session.entries.push(entry);
+    session.messages.push({ role: 'assistant', content: text });
+    session.updatedAt = at;
+    this.emit({ type: 'session.entry', payload: { sessionId: id, entry } });
+    this.sessions.persistNow(id);
+  }
+
+  /**
+   * Move transcripts nobody opens into the month zip. The archive keeps a copy under
+   * `<home>/sessions/archive` and the session index is told the file is gone, so the rail
+   * stops listing it until the user restores it.
+   */
+  /**
+   * What the month-zips hold right now. Read on demand — the Housekeeping panel and the rail's
+   * session search both ask — because the zips are the only record and an index could drift.
+   */
+  private async housekeepingArchived(): Promise<ArchivedSession[]> {
+    return listArchived({ sessionsDir: paths().sessions, log: this.log });
+  }
+
+  private async housekeepingArchive(ids: string[]): Promise<HousekeepingArchiveResult> {
+    const p = paths();
+    const result = await archiveSessions({
+      sessionsDir: p.sessions,
+      home: p.home,
+      ids,
+      protect: this.housekeepingProtect(),
+      deleteAfterDays: this.config.housekeeping.deleteAfterDays,
+      log: this.log,
+    });
+    // Only the files that really left the folder are dropped from the index: a session the
+    // archive kept back (something still points at it) stays exactly where it was.
+    const gone = new Set<string>();
+    for (const id of ids) {
+      const still = await stat(join(p.sessions, `${id}.json`)).catch(() => undefined);
+      if (still) continue;
+      gone.add(id);
+      await this.sessionStore.delete(id);
+    }
+    const state = await this.housekeepingStore.read();
+    const report = state.report;
+    if (report && gone.size) {
+      const candidates = report.archiveCandidates.filter((row) => !gone.has(row.id));
+      await this.housekeepingStore.write({
+        ...state,
+        report: {
+          ...report,
+          archiveCandidates: candidates,
+          archiveBytes: candidates.reduce((total, row) => total + (row.bytes ?? 0), 0),
+        },
+      });
+    }
+    if (result.archived > 0) {
+      this.audit.record({
+        action: 'housekeeping',
+        outcome: 'allowed',
+        target: `archive ${result.archived} session(s)`,
+        detail: result.location,
+      });
+      this.log.info(`housekeeping: archived ${result.archived} session(s) into ${result.location}`);
+    }
+    return result;
+  }
+
   /**
    * A due schedule gets its own session: the user's chat is never touched, and the
    * transcript of the background run stays in the rail afterwards, named after the
@@ -1924,9 +2245,12 @@ export class BeeCodeService {
     for (const session of this.sessions.list()) {
       this.sessions.abort(session.id);
     }
+    this.scheduleRunner?.stop();
+    // A housekeeping pass writes into the app home. Stop it and wait BEFORE the flush, so its
+    // last write belongs to this shutdown instead of racing whoever removes the home next.
+    await this.housekeeping?.stop();
     // Flush the debounced transcript writes: a closed window must not lose the last turn.
     await this.sessions.flush();
-    this.scheduleRunner?.stop();
     this.workspaceWatch?.dispose();
     this.workspaceWatch = undefined;
     await this.desktop.driver.dispose?.();

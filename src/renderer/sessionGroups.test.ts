@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { SessionSummary } from '../shared/protocol';
 import {
+  BACKGROUND_GROUP_KEY,
   groupSessions,
+  isBackgroundSession,
   shortWorkspacePath,
   threadSessions,
   workspaceKey,
@@ -132,4 +134,42 @@ test('a folder longer than the budget still says which one it is', () => {
 test('an empty workspace has no path to shorten', () => {
   assert.equal(shortWorkspacePath(''), '');
   assert.equal(shortWorkspacePath('   '), '');
+});
+
+test('housekeeping runs share one Background group, below every workspace', () => {
+  const groups = groupSessions(
+    [
+      session('chat', 'D:\\work\\alpha', '2026-03-01T10:00:00.000Z'),
+      { ...session('hk', 'D:\\work\\alpha', '2026-04-01T10:00:00.000Z'), origin: 'housekeeping' as const },
+    ],
+    'd:/work/alpha/',
+  );
+  assert.deepEqual(
+    groups.map((group) => group.label),
+    ['alpha', 'Background'],
+  );
+  const background = groups[1];
+  // The run recorded the open workspace, and still is not part of it.
+  assert.equal(background.background, true);
+  assert.equal(background.current, false);
+  assert.equal(background.root, '');
+  assert.deepEqual(background.sessions.map((entry) => entry.id), ['hk']);
+  assert.deepEqual(groups[0].sessions.map((entry) => entry.id), ['chat']);
+});
+
+test('background runs from different workspaces are one group', () => {
+  const groups = groupSessions([
+    { ...session('one', 'D:\\work\\alpha', '2026-03-01T10:00:00.000Z'), origin: 'housekeeping' as const },
+    { ...session('two', 'D:\\work\\beta', '2026-04-01T10:00:00.000Z'), origin: 'housekeeping' as const },
+  ]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].label, 'Background');
+  assert.equal(groups[0].sessions.length, 2);
+});
+
+test('only a housekeeping origin counts as background', () => {
+  assert.equal(isBackgroundSession({ origin: 'housekeeping' }), true);
+  assert.equal(isBackgroundSession({ origin: 'chat' }), false);
+  assert.equal(isBackgroundSession({}), false);
+  assert.equal(BACKGROUND_GROUP_KEY.includes('background'), true);
 });

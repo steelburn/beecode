@@ -8,9 +8,11 @@ import type {
   SessionSnapshot,
   SessionSummary,
   PromptDelivery,
+  SessionOrigin,
   SubagentCapability,
 } from '../../shared/protocol';
 import type { PromptImage } from '../../shared/promptImages';
+import { titleFromPrompt } from '../../shared/sessionTitle';
 import type { Logger } from '../logger';
 import type { GoalStore, TodoStore } from '../stores';
 import { AgentLoop, snapshotSession, summarizeSession } from './AgentLoop';
@@ -63,6 +65,16 @@ export class SessionManager {
   }
 
   /**
+   * The snapshot of a session already in memory, without the `openedAt` stamp `open()` adds.
+   * For anything that has to tell the rail to re-read its rows without it looking like the user
+   * had clicked the session — a background pass must not reset the archive clock.
+   */
+  snapshotOf(id: string): SessionSnapshot | undefined {
+    const session = this.sessions.get(id);
+    return session ? this.snap(session) : undefined;
+  }
+
+  /**
    * Mirror a session to disk. Debounced: a streaming turn would otherwise write on
    * nearly every token. Subagent (nested) sessions are deliberately not persisted —
    * only the parent turn that spawned them is interesting history.
@@ -99,6 +111,8 @@ export class SessionManager {
       usage: record.usage ?? { inputTokens: 0, outputTokens: 0 },
       parentSessionId: record.parentSessionId,
       forkOf: record.forkOf,
+      origin: record.origin,
+      openedAt: record.openedAt,
       depth: 0,
       steering: [],
       autoApprovedTools: new Set(),
@@ -151,7 +165,34 @@ export class SessionManager {
         this.deps.todos.restore(record.id, record.todos);
       }
     }
+    // The user opened it: that is the signal the archive proposal is built on, so record it
+    // here rather than in the renderer. A failure to persist is never worth failing the open.
+    this.stampOpened(id);
     return this.snapshot(id);
+  }
+
+  /**
+   * Record that the user opened a session. A live session keeps the timestamp in memory (its
+   * own writer would otherwise overwrite the file with the copy it holds) and an inactive one
+   * is stamped on disk through the store. Returns the timestamp it settled on.
+   */
+  async touch(id: string): Promise<string> {
+    const live = this.sessions.get(id);
+    if (live) {
+      this.stampOpened(id);
+      return live.openedAt ?? new Date().toISOString();
+    }
+    const at = await this.deps.store?.touch(id);
+    if (!at) throw new Error(`session.touch: unknown session ${id}`);
+    return at;
+  }
+
+  /** Best-effort `openedAt` stamp for a live session (disk-only for a restored one). */
+  private stampOpened(id: string, at = new Date().toISOString()): void {
+    const session = this.sessions.get(id);
+    if (!session) return;
+    session.openedAt = at;
+    this.persist(session);
   }
 
   /** Write one session now: the goal/to-do stores changed it under the session. */
@@ -170,6 +211,8 @@ export class SessionManager {
     mode?: AgentMode;
     model?: string;
     parentSessionId?: string;
+    /** Set by the housekeeping runner so its runs group under "Background" in the rail. */
+    origin?: SessionOrigin;
     depth?: number;
     /** Tool groups the parent granted a nested session (see SUBAGENT_CAPABILITIES). */
     capabilities?: SubagentCapability[];
@@ -194,6 +237,7 @@ export class SessionManager {
       messages: [],
       usage: { inputTokens: 0, outputTokens: 0 },
       parentSessionId: opts.parentSessionId,
+      origin: opts.origin,
       depth: opts.depth ?? 0,
       forkOf: opts.forkOf,
       steering: [],
@@ -374,7 +418,7 @@ export class SessionManager {
       return { accepted: true, steered: true };
     }
     if (session.entries.length === 0) {
-      session.title = text.trim().slice(0, 60).replace(/\s+/g, ' ');
+      session.title = titleFromPrompt(text);
     }
     const previous = this.queue.get(id) ?? Promise.resolve();
     const next = previous

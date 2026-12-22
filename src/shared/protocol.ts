@@ -151,9 +151,17 @@ export interface ArchivedGoal {
   archivedAt: string;
 }
 
+/**
+ * Where a session came from. Anything that is not the user's own chat is grouped under
+ * "Background" in the rail, so a housekeeping run cannot push the conversations down.
+ */
+export type SessionOrigin = 'chat' | 'housekeeping';
+
 export interface SessionSummary {
   id: string;
   title: string;
+  /** What started this session; absent reads as a chat the user opened. */
+  origin?: SessionOrigin;
   cwd: string;
   /**
    * Slates this session can open — its own drafts plus the workspace apps. The session rail
@@ -177,6 +185,12 @@ export interface SessionSummary {
   status: SessionStatus;
   createdAt: string;
   updatedAt: string;
+  /**
+   * Last time the user actually opened this transcript. `updatedAt` cannot answer that — a
+   * background turn or a scheduled prompt moves it too. Absent means it was never recorded
+   * (transcripts written before the field existed), so readers fall back to `updatedAt`.
+   */
+  openedAt?: string;
   messageCount: number;
   parentSessionId?: string;
   /**
@@ -426,11 +440,215 @@ export interface AuditEntry {
     | 'slate-live'
     | 'memory-write'
     | 'memory-delete'
-    | 'memory-link';
+    | 'memory-link'
+    | 'housekeeping';
   app?: string;
   target?: string;
   outcome: 'allowed' | 'denied' | 'approved' | 'denied-by-user' | 'cancelled' | 'failed';
   detail?: string;
+}
+
+/* -------------------------------------------------------------- housekeeping */
+
+/**
+ * What a housekeeping run looks at. Each kind maps to a different recommendation, and the
+ * signal is always a *count* taken from the audit trail — never a guess — so the panel can
+ * show the user the lines it is talking about.
+ */
+export type HousekeepingSignalKind =
+  | 'workaround'
+  | 'policy-denied'
+  | 'failing-target'
+  | 'always-approved'
+  | 'stale-allow'
+  | 'log-noise';
+
+/** One audit line (or log line) behind a signal — the evidence the panel expands. */
+export interface HousekeepingEvidence {
+  at: string;
+  sessionId?: string;
+  tool?: string;
+  action?: string;
+  target?: string;
+  outcome?: string;
+  detail?: string;
+}
+
+export interface HousekeepingSignal {
+  /** Stable for the same (kind, tool, action, target): a rerun reuses it. */
+  id: string;
+  kind: HousekeepingSignalKind;
+  /** The deterministic sentence the collector wrote; the model may rephrase it. */
+  summary: string;
+  count: number;
+  /** Distinct sessions the signal was seen in. */
+  sessionCount: number;
+  firstSeen: string;
+  lastSeen: string;
+  tool?: string;
+  action?: string;
+  target?: string;
+  /** The tool that did the job after the refusal — the workaround itself. */
+  substitute?: string;
+  /**
+   * Refusals only: the prefix that permits every variant of the command family (`curl `).
+   * A refusal is never one audit line but the family of lines that hit the same guard, so
+   * the recommendation is the wildcard entry — not the single command that happened to be
+   * refused, which would be a one-off allowance the user has to repeat tomorrow.
+   */
+  prefix?: string;
+  /** Refusals only: how many different command lines the family aggregates. */
+  variants?: number;
+  /** Refusals only: why the policy said no — only `prefix` can be fixed by an allow entry. */
+  refusal?: 'prefix' | 'blocked' | 'other';
+  evidence: HousekeepingEvidence[];
+}
+
+/**
+ * The policy edits housekeeping may ever propose. The list is closed and every value in it
+ * is copied verbatim out of a signal by `rules.ts`; the model only chooses which of them to
+ * surface and how to word them, so a hallucinated entry can never reach `policy.json`.
+ */
+export type HousekeepingChange =
+  | { kind: 'allow-command'; command: string }
+  | { kind: 'allow-app-action'; app: string; action: DesktopAction }
+  | { kind: 'allow-host'; host: string }
+  | { kind: 'auto-approve-app'; app: string }
+  | { kind: 'remove-command'; command: string }
+  | { kind: 'remove-app-rule'; app: string }
+  | { kind: 'remove-host'; host: string };
+
+export interface HousekeepingSuggestion {
+  /** Hash of the change it carries — stable across runs, and the key dismissals use. */
+  id: string;
+  /** Signals that put this forward, so the panel can show the evidence behind it. */
+  signals: string[];
+  /** Absent for a suggestion that is prose only (a log-noise note, say). */
+  change?: HousekeepingChange;
+  title: string;
+  rationale: string;
+  firstSeen: string;
+  lastSeen: string;
+  /** Set when a run raised this again after the user dismissed it. */
+  reappeared?: boolean;
+  /** True when the model wrote the text — false for the rules-only fallback. */
+  written: boolean;
+}
+
+/** A session that has not been touched for a while — one archive candidate. */
+export interface HousekeepingSessionRow {
+  id: string;
+  title: string;
+  workspace?: string;
+  createdAt: string;
+  updatedAt: string;
+  /** Last time the user actually opened it; absent means never since this field existed. */
+  openedAt?: string;
+  /** Days since the last sign of life (`openedAt` when known, else `updatedAt`). */
+  idleDays: number;
+  messages: number;
+  bytes?: number;
+}
+
+/** What one housekeeping run concluded. Stored whole, so the panel is a pure render. */
+export interface HousekeepingReport {
+  ranAt: string;
+  /** The span of audit lines the run looked at. */
+  windowStart: string;
+  windowEnd: string;
+  auditEntries: number;
+  signals: HousekeepingSignal[];
+  suggestions: HousekeepingSuggestion[];
+  /** Suggestions the user already applied, kept so the panel can show the outcome. */
+  applied: HousekeepingSuggestion[];
+  /**
+   * Suggestions dismissed twice — no longer proposed, but kept so the panel can offer a way
+   * back to one of them. Optional: reports written before the field existed have none.
+   */
+  buried?: HousekeepingSuggestion[];
+  /** Sessions past `archiveAfterDays`, newest first — the archive proposal. */
+  archiveCandidates: HousekeepingSessionRow[];
+  /** Bytes those candidates occupy today. */
+  archiveBytes: number;
+  /** True when the run had no model (local-only, or no key) and the rules wrote the prose. */
+  localOnly: boolean;
+  /** The housekeeping session this run ran in, when there was one. */
+  sessionId?: string;
+  /** Why the run was skipped or degraded, shown in the panel. */
+  note?: string;
+}
+
+/** A suggestion the user dismissed. Twice means it stops coming back. */
+export interface HousekeepingDismissal {
+  id: string;
+  at: string;
+  count: number;
+}
+
+/**
+ * One transcript that has left `<home>/sessions` for the month-zip cold store.
+ *
+ * Deliberately small: a search row and a restore button need no transcript, so the file stays
+ * inside the zip and is read back by `restoreSession` alone.
+ */
+export interface ArchivedSession {
+  id: string;
+  title: string;
+  origin?: SessionOrigin;
+  /** Workspace root it belonged to, when the session recorded one. */
+  workspace?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  /** The `YYYY-MM` zip holding it — its archive date, to the month. */
+  archivedAt: string;
+  messageCount?: number;
+  bytes: number;
+}
+
+/** The persisted runner state: when it last ran, what it last said, what was dismissed. */
+export interface HousekeepingState {
+  lastRunAt?: string;
+  nextRunAt?: string;
+  /** Last audit timestamp folded into a report — the cursor that makes a no-op run free. */
+  cursor?: string;
+  report?: HousekeepingReport;
+  /**
+   * What the month-zips hold, read on demand by `housekeeping.get`. Never persisted: the zips
+   * are the only record, so the state file cannot drift away from them.
+   */
+  archived?: ArchivedSession[];
+  dismissals: HousekeepingDismissal[];
+  /** Suggestions already applied, so a later run does not raise them again. */
+  applied: string[];
+}
+
+export interface HousekeepingConfig {
+  /** Master switch: off means no timer, no runs, no report. */
+  enabled: boolean;
+  /** How often the runner wakes, in hours. */
+  intervalHours: number;
+  /** Skip a due run while a session is streaming — housekeeping never competes with the user. */
+  runWhenIdle: boolean;
+  /** Let the configured model phrase and rank the findings. Off = rules only, offline. */
+  useModel: boolean;
+  /** Sessions untouched for this long are proposed for archiving. */
+  archiveAfterDays: number;
+  /** Archived sessions older than this are dropped for good. */
+  deleteAfterDays: number;
+  /** Archive without asking. Off by default: housekeeping proposes, the user decides. */
+  autoArchive: boolean;
+}
+
+/** Outcome of an archive pass. */
+export interface HousekeepingArchiveResult {
+  archived: number;
+  bytes: number;
+  /** Sessions kept back because something still points at them. */
+  kept: number;
+  /** Archive entries dropped by the retention horizon. */
+  deleted: number;
+  /** Where the archive landed, relative to the beeCode home. */
+  location: string;
 }
 
 /* ------------------------------------------------------------------- config */
@@ -1126,6 +1344,8 @@ export interface BeeCodeConfig {
   /** Durable agent memory (docs/notestore.md). */
   memory: MemoryConfig;
   plugins: PluginsConfig;
+  /** Independent telemetry review and session retention (docs/housekeeping.md). */
+  housekeeping: HousekeepingConfig;
   /** Experimental media pipeline — ASR, TTS, image and video (docs/experimental-media.md). */
   media: MediaConfig;
   workspace: WorkspaceConfig;
@@ -1892,6 +2112,11 @@ export interface RpcRequests {
   };
   'session.get': { params: { sessionId: string }; result: SessionSnapshot };
   /**
+   * Record that the user opened a session. The only honest signal for "sessions the user
+   * does not open anymore" — housekeeping's archive proposals are built on it.
+   */
+  'session.touch': { params: { sessionId: string }; result: { openedAt: string } };
+  /**
    * Branch a session: a new session seeded with a copy of its transcript and titled after
    * it. The result carries `forkOf`, which threads it under the parent in the rail.
    */
@@ -1961,6 +2186,28 @@ export interface RpcRequests {
     result: { schedule: Schedule; schedules: Schedule[] };
   };
   'scheduler.remove': { params: { id: string }; result: { schedules: Schedule[] } };
+  /** The last housekeeping report, plus when it will run next. */
+  'housekeeping.get': { params: Record<string, never>; result: HousekeepingState };
+  /** Run the housekeeping pass now, regardless of the timer. */
+  'housekeeping.run': { params: { local?: boolean }; result: HousekeepingState };
+  /** Apply one recommendation through the normal policy path. */
+  'housekeeping.apply': {
+    params: { id: string };
+    result: { applied: boolean; report: HousekeepingReport; reason?: string };
+  };
+  'housekeeping.dismiss': {
+    params: { id: string };
+    result: { dismissed: boolean; report: HousekeepingReport };
+  };
+  /** Undo a dismissal: the count goes back to zero and a buried row returns to the list. */
+  'housekeeping.undismiss': { params: { id: string }; result: HousekeepingState };
+  /** Archive the sessions the report proposed (or a subset of them). */
+  'housekeeping.archive': {
+    params: { ids?: string[] };
+    result: HousekeepingArchiveResult & { report: HousekeepingReport };
+  };
+  /** Restore one archived session from the zip. */
+  'housekeeping.restore': { params: { sessionId: string }; result: { restored: boolean } };
   'scheduler.run': { params: { id: string }; result: { sessionId: string } };
 
   'slate.list': { params: { cwd?: string; sessionId?: string }; result: { slates: SlateSummary[] } };
@@ -2128,6 +2375,7 @@ export type ServiceEvent =
   | { type: 'session.goal'; payload: { sessionId: string; goal?: SessionGoal; archived?: ArchivedGoal[] } }
   | { type: 'session.todos'; payload: { sessionId: string; todos: TodoItem[] } }
   | { type: 'scheduler.changed'; payload: { schedules: Schedule[] } }
+  | { type: 'housekeeping.changed'; payload: HousekeepingState }
   /**
    * The MCP servers finished connecting after the service was already up, so the tools they
    * bring are in the registry now — the renderer refreshes its server and tool lists.

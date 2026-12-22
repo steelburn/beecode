@@ -1,0 +1,254 @@
+/* 39-housekeeping.css — layer: components
+   The Housekeeping panel. The card, button and hint primitives it draws on live in the
+   shell files; this module only carries what is specific to a recommendation row: the
+   header sentence, the evidence block that opens under it and the archive list with its
+   two-step confirm.
+*/
+
+.hk-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+  min-width: 0;
+}
+
+/* A card is a flex child of the panel: without min-width:0 its min-content width (one
+   nowrap meta line, one long title) pushes the card wider than the panel and the body
+   grows a horizontal scrollbar. */
+.hk-panel > * {
+  min-width: 0;
+}
+
+/* The second-strike warning: quiet, but on a row the reader has already said no to. */
+.hk-reappeared {
+  color: var(--warning, var(--text-dim));
+}
+
+.hk-buried-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.hk-buried-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.hk-buried-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+}
+
+.hk-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.hk-title {
+  font-size: var(--font-size-15);
+  color: var(--text);
+}
+
+.hk-meta,
+.hk-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  align-items: center;
+  font-size: var(--font-size-12);
+  color: var(--text-dim);
+}
+
+.hk-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  align-items: center;
+}
+
+.hk-cadence {
+  font-size: var(--font-size-12);
+  color: var(--text);
+  background: var(--bg-menu);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-5);
+  padding: var(--space-3) var(--space-6);
+}
+
+/* A switch is a label with a checkbox in it — the checkbox keeps working for the keyboard. */
+.hk-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  font-size: var(--font-size-12);
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+/* One recommendation: header, rationale, then the buttons that decide it. */
+.hk-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.hk-tag {
+  display: inline-block;
+  padding: 1px var(--space-6);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-10);
+  font-size: var(--font-size-12);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.hk-rationale {
+  margin: var(--space-6) 0 0;
+  color: var(--text-dim);
+  font-size: var(--font-size-13);
+  line-height: 1.45;
+}
+
+.hk-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+  margin-top: var(--space-8);
+}
+
+/* The evidence: what the audit log actually said, so an apply is never a leap of faith. */
+.hk-details {
+  margin-top: var(--space-8);
+  font-size: var(--font-size-12);
+  color: var(--text-dim);
+}
+
+.hk-details > summary {
+  cursor: pointer;
+  color: var(--text-faint);
+}
+
+.hk-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-top: var(--space-6);
+  padding: var(--space-8);
+  background: var(--bg-code);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-6);
+}
+
+.hk-evidence-line {
+  color: var(--text-dim);
+  font-size: var(--font-size-12);
+}
+
+.hk-evidence-raw {
+  color: var(--text-faint);
+  font-size: var(--font-size-12);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* The archive list: one tick row per candidate, then the confirm box under it. */
+.hk-archive-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  margin-top: var(--space-8);
+}
+
+.hk-archive-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-8);
+  font-size: var(--font-size-12);
+  color: var(--text);
+}
+
+/* Title and meta are stacked inside the label so the title keeps the row width. As one
+   line the label was as wide as the untruncated title and pushed the meta out of the
+   card. */
+.hk-archive-row .hk-switch {
+  flex: 1;
+  min-width: 0;
+  align-items: flex-start;
+}
+
+.hk-archive-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.hk-archive-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hk-archive-meta {
+  color: var(--text-faint);
+  font-size: var(--font-size-12);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------- archived */
+
+.hk-archived-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.hk-archived-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.hk-archived-row .btn {
+  flex: none;
+}
+
+.hk-archived-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.hk-archived-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hk-archived-meta {
+  color: var(--text-dim);
+  font-size: var(--font-size-12);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

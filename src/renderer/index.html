@@ -38,6 +38,18 @@
           </div>
           <button id="new-session" class="btn ghost small" title="New session — hold for another workspace, or just start typing (Ctrl+N)">＋</button>
         </div>
+        <div class="rail-search-row">
+          <input
+            id="session-search"
+            class="rail-search"
+            type="search"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Search sessions…"
+            title="Search every session, archived ones included"
+            aria-label="Search sessions"
+          />
+        </div>
         <div class="rail-section-label">Sessions</div>
         <div class="session-list" id="session-list"></div>
         <div class="rail-foot">
@@ -232,6 +244,7 @@
           <button class="tab" data-panel="slates" role="tab">Slates</button>
           <button class="tab" data-panel="explorer" role="tab">Files</button>
           <button class="tab" data-panel="media" role="tab" title="Generated audio, video and images">Media</button>
+          <button class="tab" data-panel="housekeeping" role="tab" title="What the background pass recommends, and the sessions it would archive">Housekeeping</button>
           <!-- Unpinned, the panel floats over the workspace and slides away when the user
                clicks outside it; pinned, it owns a grid column (renderer/columns.ts). -->
           <button type="button" class="panel-pin" id="panel-pin" aria-pressed="true"

@@ -52,3 +52,6 @@
 
 /* Playback surfaces: the message players, the document pane's and the Media tab. */
 @import url("./styles/38-media.css") layer(components);
+
+/* Background housekeeping: the recommendation rows and the archive list. */
+@import url("./styles/39-housekeeping.css") layer(components);

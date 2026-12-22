@@ -9,6 +9,7 @@ import type {
   ToolCallRecord,
   BeeCodeConfig,
   SlateRef,
+  SessionOrigin,
   SubagentCapability,
 } from '../../shared/protocol';
 import type { ToolContext, ToolDefinition, ToolResult } from '../../shared/tools';
@@ -58,6 +59,13 @@ export interface SessionState {
    * session's working directory; which workspace it belongs to does not change.
    */
   workspace?: string;
+  /**
+   * What started the session. Absent reads as the user's own chat; housekeeping sets its own
+   * runs to `housekeeping` so the rail can group them under "Background".
+   */
+  origin?: SessionOrigin;
+  /** Last time the user opened this transcript; see `SessionSummary.openedAt`. */
+  openedAt?: string;
   /**
    * Prompts the user submitted while this turn was running. The loop folds them into the next
    * step instead of waiting for the turn to end; anything still here when the turn finishes is
@@ -765,6 +773,7 @@ export function summarizeSession(session: SessionState): SessionSummary {
   return {
     id: session.id,
     title: session.title,
+    ...(session.origin ? { origin: session.origin } : {}),
     cwd: session.cwd,
     workspace: session.workspace ?? session.cwd,
     mode: session.mode,
@@ -773,6 +782,7 @@ export function summarizeSession(session: SessionState): SessionSummary {
     status: session.status,
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
+    ...(session.openedAt ? { openedAt: session.openedAt } : {}),
     messageCount: session.entries.filter((e) => e.role === 'user' || e.role === 'assistant').length,
     parentSessionId: session.parentSessionId,
     forkOf: session.forkOf,

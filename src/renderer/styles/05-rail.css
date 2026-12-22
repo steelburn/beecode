@@ -170,3 +170,44 @@
 .dot.starting, .dot.restarting { background: var(--amber); }
 
 .dot.failed, .dot.stopped { background: var(--red); }
+
+/* -------------------------------------------------------- session search */
+
+.rail-search-row {
+  padding: 0 10px 8px;
+}
+
+.rail-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.rail-search::placeholder {
+  color: var(--text-faint);
+}
+
+.rail-search:focus-visible {
+  outline: none;
+  border-color: var(--accent, var(--line));
+}
+
+/* A hit in the archive is not a session the rail is listing right now: dim it and let the meta
+   line say where it went, so the row cannot be read as a live one. */
+.session-item.archived {
+  opacity: 0.72;
+}
+
+.session-item.archived:hover {
+  opacity: 1;
+}
+
+.session-item.archived .s-meta {
+  font-style: italic;
+}

@@ -175,9 +175,9 @@ const settingsOk =
   (generalSwitches.saveButtons ?? 0) >= 2;
 
 const panelTabsOk =
-  panelTabs.count === 5 &&
+  panelTabs.count === 6 &&
   JSON.stringify(panelTabs.panels) ===
-    JSON.stringify(['subagents', 'activity', 'slates', 'explorer', 'media']) &&
+    JSON.stringify(['subagents', 'activity', 'slates', 'explorer', 'media', 'housekeeping']) &&
   panelTabs.dialog === true &&
   panelTabs.drawer === true;
 

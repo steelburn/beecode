@@ -53,6 +53,7 @@ import type {
   Schedule,
   ScheduleInput,
   SessionGoal,
+  ArchivedSession,
   SessionSnapshot,
   SessionStatus,
   SessionSummary,
@@ -140,9 +141,11 @@ import {
 } from './theme';
 import { themeChoices, type ThemePalette } from '../shared/themePalette';
 import type { FsChange, MediaLibraryEntry, MediaLibraryState, ModelCatalog } from '../shared/protocol';
+import type { HousekeepingConfig, HousekeepingState } from '../shared/protocol';
 import { mountMainArea, releaseAutoLive, type MainArea } from './mainArea';
 import { agentRevealSplits, browserNeedsTab, initSplit, type MainAreaMode, type Split } from './split';
 import {
+  BACKGROUND_GROUP_KEY,
   groupSessions,
   shortWorkspacePath,
   threadSessions,
@@ -161,6 +164,8 @@ import {
 } from './docTabs';
 import type { TerminalState } from '../shared/terminal';
 import { renderTerminal } from './terminal';
+import { renderHousekeeping, type HousekeepingCallbacks } from './housekeepingPanel';
+import { archivedRowMeta, normalizeQuery, searchArchived, searchSessions } from './sessionSearch';
 import type { FileView } from './preview';
 import {
   clearAgentsDraft,
@@ -324,7 +329,7 @@ window.addEventListener('unhandledrejection', (event) => rendererErrors.push(Str
  * it did, and the workspace files it can reach. Everything app-wide — models, integrations,
  * scheduled runs — lives in the settings dialog, and the shell in the bottom drawer.
  */
-type PanelTab = 'subagents' | 'activity' | 'explorer' | 'slates' | 'media';
+type PanelTab = 'subagents' | 'activity' | 'explorer' | 'slates' | 'media' | 'housekeeping';
 
 /**
  * Settings dialog sections. The first group used to be a panel tab of its own; General then
@@ -443,6 +448,10 @@ interface State {
   /** Set when `slate.list` failed, so the gallery can say why it is empty. */
   slateError?: string;
   panel: PanelTab;
+  /** The housekeeping pass: its last report, and the one-line status the panel shows. */
+  housekeeping?: HousekeepingState;
+  housekeepingRunning?: boolean;
+  housekeepingHint?: { text: string; tone: 'ok' | 'error' };
   /** App-wide configuration: it opens over the session instead of taking a panel tab. */
   settings: { open: boolean; section: SettingsSection };
   /** What the main process last read about published installers. */
@@ -504,6 +513,7 @@ const state: State = {
 const els = {
   app: document.getElementById('app') as HTMLElement,
   sessionList: document.getElementById('session-list') as HTMLElement,
+  sessionSearch: document.getElementById('session-search') as HTMLInputElement,
   transcript: document.getElementById('transcript') as HTMLElement,
   tailPill: document.getElementById('tail-pill') as HTMLButtonElement,
   chatCol: document.getElementById('chat-col') as HTMLElement,
@@ -999,10 +1009,11 @@ async function readAll(): Promise<void> {
 
 /** The panel half of the bulk load (see `readAll`): everything a usable window does not need. */
 async function loadPanels(): Promise<void> {
-  const [audit, subagents, schedules, agents, tools, mcp, skills, plugins, wallet] = await Promise.all([
+  const [audit, subagents, schedules, housekeeping, agents, tools, mcp, skills, plugins, wallet] = await Promise.all([
     api.invoke('audit.list', { limit: 80 }),
     api.invoke('subagent.list', {}),
     api.invoke('scheduler.list', {}),
+    api.invoke('housekeeping.get', {}),
     api.invoke('agents.list', {}),
     api.invoke('tools.list', {}),
     api.invoke('mcp.list', {}),
@@ -1011,6 +1022,7 @@ async function loadPanels(): Promise<void> {
     api.invoke('wallet.list', {}),
   ]);
   state.audit = audit;
+  state.housekeeping = housekeeping;
   state.subagents = subagents;
   state.schedules = schedules.schedules;
   state.agents = agents;
@@ -1079,6 +1091,19 @@ function bindUi(): void {
   bindPaste();
 
   els.input.addEventListener('input', fitInput);
+
+  // The rail's search. It asks the same question of both halves of the store — the sessions in
+  // the rail and the ones housekeeping zipped away — and clears back to the plain list.
+  els.sessionSearch.addEventListener('input', () => {
+    sessionQuery = els.sessionSearch.value;
+    renderSessions();
+  });
+  els.sessionSearch.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !els.sessionSearch.value) return;
+    els.sessionSearch.value = '';
+    sessionQuery = '';
+    renderSessions();
+  });
 
   // The placeholder wraps with the box width, so refit when the chat column changes width
   // (window resize, side panel, split view). The column is observed, not the composer: the
@@ -1501,6 +1526,10 @@ async function openSession(sessionId: string): Promise<void> {
   const snapshot = await api.invoke('session.get', { sessionId });
   // Opening a session is what clears its "new output" flag; its transcript is re-read whole.
   state.unread.delete(sessionId);
+  // The same click is the only honest "the user still wants this one" signal housekeeping
+  // has, so it stamps openedAt. Best-effort: a session that vanished between the list and
+  // the click must not break the open.
+  void api.invoke('session.touch', { sessionId }).catch(() => undefined);
   state.statuses[sessionId] = snapshot.status;
   state.current = snapshot;
   state.lastCwd = snapshot.cwd;
@@ -2922,7 +2951,11 @@ function sessionItem(session: SessionSummary, depth = 0): HTMLElement {
       on: { click: () => void openSession(session.id) },
       title: session.cwd,
     },
-    h('div', { class: 's-title', text: session.parentSessionId ? `↳ ${session.title}` : session.title }),
+    h('div', {
+      class: 's-title',
+      text: session.parentSessionId ? `↳ ${session.title}` : session.title,
+      title: session.parentSessionId ? `↳ ${session.title}` : session.title,
+    }),
     // A background session keeps working while another one is on screen; this badge is
     // the only signal in the list that it is still running (and that there is new output).
     live === 'idle' && !unread && !slates && !tabs
@@ -2999,15 +3032,86 @@ function sessionItem(session: SessionSummary, depth = 0): HTMLElement {
  * the others stay collapsed — a session from another project is one click away but never in
  * the way of the work in front of you.
  */
+/** What the rail's search box currently holds; empty means the plain workspace rollup. */
+let sessionQuery = '';
+
+/**
+ * The rail's answer to a search: two flat groups, live matches then archived ones.
+ *
+ * The workspace rollup is dropped while a query is up — a match must never sit inside a
+ * collapsed group — and an archived hit is a session row that restores on click, because the
+ * zip is the only copy and the row is the only way back to it.
+ */
+function renderSessionSearch(query: string): void {
+  const live = searchSessions(state.sessions, query);
+  const stored = searchArchived(state.housekeeping?.archived ?? [], query);
+  if (!live.length && !stored.length) {
+    els.sessionList.append(h('div', { class: 'empty', text: `No session matches "${query}"` }));
+    return;
+  }
+  if (live.length) {
+    els.sessionList.append(
+      h('div', { class: 'rail-section-label', text: `Sessions (${live.length})` }),
+    );
+    for (const session of live) els.sessionList.append(sessionItem(session));
+  }
+  if (stored.length) {
+    els.sessionList.append(
+      h('div', { class: 'rail-section-label', text: `Archived (${stored.length})` }),
+    );
+    for (const row of stored) els.sessionList.append(archivedSessionItem(row));
+  }
+}
+
+/** One archived hit: click restores the transcript and opens it. */
+function archivedSessionItem(row: ArchivedSession): HTMLElement {
+  const item = h('div', {
+    class: 'session-item archived',
+    title: `${row.title || row.id} — archived in ${row.archivedAt}. Click to restore and open.`,
+    on: { click: () => void restoreArchivedSession(row.id) },
+  });
+  item.append(h('span', { class: 's-title', text: row.title || row.id }));
+  item.append(h('div', { class: 's-meta', text: archivedRowMeta(row) }));
+  return item;
+}
+
+/** Undo the archive for one transcript, then open it as if it had never left the rail. */
+async function restoreArchivedSession(id: string): Promise<void> {
+  try {
+    const result = await api.invoke('housekeeping.restore', { sessionId: id });
+    if (!result.restored) {
+      notify({
+        title: 'Nothing to restore',
+        body: 'The archive no longer holds that session — it may have been purged.',
+        level: 'warn',
+      });
+      return;
+    }
+    state.sessions = await api.invoke('session.list', {});
+    state.housekeeping = await api.invoke('housekeeping.get', {});
+    sessionQuery = '';
+    els.sessionSearch.value = '';
+    renderSessions();
+    await openSession(id);
+  } catch (error) {
+    notify({ title: 'Restore failed', body: (error as Error).message, level: 'error' });
+  }
+}
+
 function renderSessions(currentRoot: string | undefined = state.workspace?.root): void {
   clear(els.sessionList);
+  const query = normalizeQuery(sessionQuery);
+  if (query) {
+    renderSessionSearch(query);
+    return;
+  }
   if (!state.sessions.length) {
     els.sessionList.append(h('div', { class: 'empty', text: 'No sessions yet' }));
     return;
   }
   const collapsed = collapsedGroups();
   for (const group of groupSessions(state.sessions, currentRoot)) {
-    const key = workspaceKey(group.root);
+    const key = group.background ? BACKGROUND_GROUP_KEY : workspaceKey(group.root);
     const isCollapsed = collapsed[key] ?? !group.current;
     const busy = group.sessions.filter(
       (session) => (state.statuses[session.id] ?? session.status) !== 'idle',
@@ -3907,6 +4011,90 @@ function loginCallbacks() {
   };
 }
 
+/** The Housekeeping panel's model: the stored report plus the cadence from the config. */
+function housekeepingModel(): {
+  state?: HousekeepingState;
+  config?: HousekeepingConfig;
+  running?: boolean;
+  hint?: { text: string; tone: 'ok' | 'error' };
+} {
+  return {
+    state: state.housekeeping,
+    config: state.config?.housekeeping,
+    running: state.housekeepingRunning,
+    hint: state.housekeepingHint,
+  };
+}
+
+/**
+ * One housekeeping action: it calls the RPC, then re-reads `housekeeping.get` so the panel
+ * shows what the service actually stored instead of what the renderer hoped for.
+ */
+async function housekeepingAct(action: () => Promise<string | undefined>): Promise<void> {
+  state.housekeepingRunning = true;
+  if (state.panel === 'housekeeping') renderPanels();
+  try {
+    const note = await action();
+    state.housekeeping = await api.invoke('housekeeping.get', {});
+    state.housekeepingHint = note ? { text: note, tone: 'ok' } : undefined;
+  } catch (error) {
+    state.housekeepingHint = { text: (error as Error).message, tone: 'error' };
+  } finally {
+    state.housekeepingRunning = false;
+    if (state.panel === 'housekeeping') renderPanels();
+  }
+}
+
+const housekeepingCallbacks: HousekeepingCallbacks = {
+  run: () =>
+    void housekeepingAct(async () => {
+      await api.invoke('housekeeping.run', {});
+      return 'Pass finished.';
+    }),
+  apply: (id) =>
+    void housekeepingAct(async () => {
+      const result = await api.invoke('housekeeping.apply', { id });
+      return result.applied ? 'Done — the policy now says this.' : (result.reason ?? 'Nothing to apply.');
+    }),
+  dismiss: (id) => {
+    const again = state.housekeeping?.report?.suggestions.find((row) => row.id === id)?.reappeared;
+    void housekeepingAct(async () => {
+      await api.invoke('housekeeping.dismiss', { id });
+      return again
+        ? 'Dismissed again — it stops coming back now. Undo it under "Dismissed twice".'
+        : 'Dismissed. Once more and it stops coming back.';
+    });
+  },
+  undismiss: (id) =>
+    void housekeepingAct(async () => {
+      await api.invoke('housekeeping.undismiss', { id });
+      return 'Dismissals cleared — it is back on the list.';
+    }),
+  restore: (id) =>
+    void housekeepingAct(async () => {
+      const result = await api.invoke('housekeeping.restore', { sessionId: id });
+      if (!result.restored) return 'Nothing to restore — the archive no longer holds it.';
+      // The restored transcript has to reappear in the rail, not only in the archive card.
+      state.sessions = await api.invoke('session.list', {});
+      return 'Restored — it is back in the rail.';
+    }),
+  archive: (ids) =>
+    void housekeepingAct(async () => {
+      const result = await api.invoke('housekeeping.archive', { ids });
+      return result.archived ? `Archived ${result.archived} session(s) into ${result.location}.` : 'Nothing was archived.';
+    }),
+  setConfig: (patch) =>
+    void housekeepingAct(async () => {
+      const config = state.config;
+      if (!config) return 'The config is not loaded yet.';
+      state.config = await api.saveConfig({
+        ...config,
+        housekeeping: { ...config.housekeeping, ...patch },
+      });
+      return 'Saved.';
+    }),
+};
+
 function renderPanels(): void {
   const callbacks = {
     savePolicy,
@@ -4274,6 +4462,7 @@ function renderPanels(): void {
     renderSlates(host, state.slates, state.slateError, { ...callbacks, ...explorerCallbacks });
   }
   else if (state.panel === 'media') renderMediaLibrary(host, state.media, mediaCallbacks);
+  else if (state.panel === 'housekeeping') renderHousekeeping(host, housekeepingModel(), housekeepingCallbacks);
   else renderActivity(host, state.audit, callbacks);
   applySlatePulse();
 }

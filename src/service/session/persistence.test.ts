@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { legacyTitleFromPrompt, titleFromPrompt } from '../../shared/sessionTitle';
 import type { Logger } from '../logger';
 import { SessionStore, type PersistedSession } from './persistence';
 
@@ -14,7 +15,13 @@ const silent: Logger = {
 };
 
 /** A transcript with the bits the store cares about; the shapes are cast, this is about files. */
-function record(id: string, title: string, updatedAt: string, workspace?: string): PersistedSession {
+function record(
+  id: string,
+  title: string,
+  updatedAt: string,
+  workspace?: string,
+  prompt = 'hello',
+): PersistedSession {
   return {
     schemaVersion: 1,
     id,
@@ -28,7 +35,7 @@ function record(id: string, title: string, updatedAt: string, workspace?: string
     updatedAt,
     messageCount: 2,
     entries: [{ kind: 'text', text: 'hello' }],
-    messages: [{ role: 'user', content: 'hello' }],
+    messages: [{ role: 'user', content: prompt }],
   } as unknown as PersistedSession;
 }
 
@@ -138,4 +145,56 @@ test('a corrupt index is ignored and rebuilt from the transcripts', async () => 
   };
   assert.equal(written.version, 1);
   assert.equal(written.entries?.a?.summary?.title, 'Alpha');
+});
+
+test('touch stamps openedAt on the transcript and on its summary', async () => {
+  const dir = await box();
+  const store = new SessionStore(silent, dir);
+  await store.save(record('a', 'Alpha', '2024-01-01T10:00:00.000Z'));
+  assert.equal((await store.summaries())[0]?.openedAt, undefined);
+
+  const at = '2024-03-03T08:00:00.000Z';
+  assert.equal(await store.touch('a', at), at);
+
+  assert.equal((await store.summaries())[0]?.openedAt, at);
+  const onDisk = JSON.parse(await readFile(join(dir, 'a.json'), 'utf8')) as {
+    openedAt?: string;
+    entries?: unknown[];
+  };
+  assert.equal(onDisk.openedAt, at);
+  // The conversation it carries is still there: touch rewrites, it does not truncate.
+  assert.equal(onDisk.entries?.length, 1);
+
+  assert.equal(await store.touch('nope', at), undefined);
+});
+
+test('retitle extends the titles the old clip cut and leaves a renamed one alone', async () => {
+  const dir = await box();
+  const store = new SessionStore(silent, dir);
+  const prompt =
+    'research the top ten counters on Bursa Malaysia by volume, compare their dividends, write the table to a file and summarise it in three bullets';
+  assert.ok(prompt.length > 120, 'the fixture has to be longer than the cap');
+
+  await store.save(
+    record('clipped', legacyTitleFromPrompt(prompt), '2024-01-01T10:00:00.000Z', undefined, prompt),
+  );
+  await store.save(
+    record('renamed', 'My own name', '2024-02-01T10:00:00.000Z', undefined, prompt),
+  );
+  await store.save(
+    record('tiny', 'hello', '2024-03-01T10:00:00.000Z'),
+  );
+
+  assert.equal(await store.retitle(), 1, 'only the clipped title is re-derived');
+  const titles = Object.fromEntries(
+    (await store.summaries()).map((summary) => [summary.id, summary.title]),
+  );
+  assert.equal(titles.clipped, titleFromPrompt(prompt));
+  assert.ok(titles.clipped.length > 60, 'the new title is longer than the old cap');
+  assert.ok(prompt.startsWith(titles.clipped), 'it is still a prefix of the prompt');
+  assert.equal(titles.renamed, 'My own name');
+  assert.equal(titles.tiny, 'hello');
+
+  // The marker makes the next start cheap: nothing is read, nothing changes.
+  assert.equal(await store.retitle(), 0);
 });

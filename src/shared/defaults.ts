@@ -12,6 +12,7 @@ import type {
   MediaConfig,
   ModelPreset,
   PluginsConfig,
+  HousekeepingConfig,
   PolicyDocument,
   SkillsConfig,
   ToolsConfig,
@@ -80,6 +81,17 @@ export function defaultConfig(): BeeCodeConfig {
       legacy: false,
     },
     plugins: { enabled: true, allowExternal: true, dirs: [], disabled: [] },
+    // Housekeeping is an independent daily review of the audit trail and the session store.
+    // It only ever *proposes*: nothing is archived or allowed without the user's click.
+    housekeeping: {
+      enabled: true,
+      intervalHours: 24,
+      runWhenIdle: true,
+      useModel: true,
+      archiveAfterDays: 30,
+      deleteAfterDays: 180,
+      autoArchive: false,
+    },
     agent: {
       defaultMode: 'ask',
       maxSteps: 24,
@@ -465,6 +477,7 @@ export function normalizeConfig(
     mcpServers: normalizeMcpServers(input.mcpServers),
     browser: normalizeBrowser(input.browser, fallback.browser),
     skills: normalizeSkills(input.skills, fallback.skills),
+    housekeeping: normalizeHousekeeping(input.housekeeping, fallback.housekeeping),
     agent: {
       ...fallback.agent,
       ...input.agent,
@@ -474,6 +487,38 @@ export function normalizeConfig(
       workingDir:
         (input.agent?.workingDir ?? '').trim() || workspace.root || fallback.agent.workingDir,
     },
+  };
+}
+
+/**
+ * Folds the housekeeping block and clamps it. A hand-edited config must not be able to make
+ * the runner spin (one-hour floor) or to archive a session the user opened this morning, so
+ * the numbers are bounded here rather than trusted at the point of use.
+ */
+function normalizeHousekeeping(
+  input: HousekeepingConfig | undefined,
+  fallback: HousekeepingConfig,
+): HousekeepingConfig {
+  const merged = { ...fallback, ...(input ?? {}) };
+  const hours = Number(merged.intervalHours);
+  const archive = Number(merged.archiveAfterDays);
+  const del = Number(merged.deleteAfterDays);
+  const archiveDays = Number.isFinite(archive)
+    ? Math.min(3650, Math.max(1, Math.round(archive)))
+    : fallback.archiveAfterDays;
+  return {
+    enabled: merged.enabled !== false,
+    intervalHours: Number.isFinite(hours)
+      ? Math.min(24 * 30, Math.max(1, Math.round(hours)))
+      : fallback.intervalHours,
+    runWhenIdle: merged.runWhenIdle !== false,
+    useModel: merged.useModel !== false,
+    archiveAfterDays: archiveDays,
+    // Never below the archive threshold: the purge would drop what the archive just wrote.
+    deleteAfterDays: Number.isFinite(del)
+      ? Math.max(archiveDays + 1, Math.min(3650, Math.round(del)))
+      : fallback.deleteAfterDays,
+    autoArchive: merged.autoArchive === true,
   };
 }
 

@@ -20,6 +20,32 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   so a vision model sees the screenshot without spending a tool call on it, and it rides the chip
   row with a thumbnail exactly like a marked area of a page. Text still pastes into the box.
 
+- **Housekeeping runs on its own and turns the audit log into allow-list advice.** A
+  background pass — once a day by default, the cadence set in its panel — reads the audit log,
+  the session transcripts, `service.log` and the live policy, and looks for the patterns that
+  cost the user time: a command the policy refused that was then worked around with another
+  tool, a target that keeps failing, an allow-list entry nothing has touched in 90 days.
+  Refusals are counted per command family, never per audit line, so a single refusal is not a
+  recommendation: the family has to repeat, and the edit it proposes is the family's prefix
+  (`copy `, `curl `) rather than the one refused line, which is what the allow-list's prefix
+  match actually needs. Each recommendation carries the audit lines behind it and Apply /
+  Dismiss buttons, and nothing is applied without the user. Signals reach the model only as a
+  bounded, redacted digest (6000 characters, secrets masked, command lines clipped to 150
+  characters) and only when "Let the model phrase" is on — the local rules produce the same
+  recommendations without it. A suggestion dismissed once returns flagged, dismissed twice
+  moves to "Dismissed twice", where it can be undone.
+- **Old sessions are archived instead of accumulating.** The Housekeeping panel proposes the
+  sessions idle past the retention horizon (30 days by default), zips them into
+  `sessions/archive/YYYY-MM.zip` and takes them out of the rail — nothing is deleted. Archived
+  sessions are listed under **Archived** with a Restore button and appear in the rail search,
+  where clicking one restores and opens it. A session that is streaming or has an open to-do is
+  never proposed. Auto-archiving is an opt-in switch; the default is propose-only.
+- **The rail can search sessions.** A search box above the session list matches title, workspace
+  and id, and — while a query is typed — flattens the workspace rollup into `Sessions (n)` plus
+  `Archived (n)`, so a session that was archived is still findable.
+- **Housekeeping's own session is hidden under "Background"** in the rail instead of sitting
+  among the user's sessions.
+
 ### Changed
 
 - **A launch now explains itself instead of opening on a blank window.** The window painted an
@@ -48,6 +74,13 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   user did open stay open across Settings openings. `src/renderer/panels.ts`,
   `src/renderer/styles/13-panel.css`.
 
+- **Session titles are 120 characters instead of 60.** Clipping at 60 landed in the middle of
+  a sentence for most prompts — 49 of 81 transcripts in a real history had a title of exactly
+  60 characters — and the title is the only text the rail's search can match on, so truncated
+  titles made sessions hard to find. The cap now lives in `src/shared/sessionTitle.ts`, and the
+  index heals itself once: sessions whose title is still the 60-character clip are re-derived
+  from their stored prompt (`persistence.ts`).
+
 ### Fixed
 
 - **The app is usable about two seconds after launch instead of ten or more.** Four things sat
@@ -69,6 +102,13 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   naming the tool in flight and counting the seconds once the wait is worth counting.
   `src/renderer/turnActivity.ts` owns the wording; the ticking clock is a separate `aria-hidden`
   span, so a screen reader hears the step once instead of the counter every second.
+
+- **The Housekeeping panel no longer jumps to the top** when an archive box is ticked or a
+  recommendation is applied. The panel was rendering its own `.panel-body` inside the panel's
+  real one, so the inner div — recreated on every render — was the actual scroll container.
+- **Long titles no longer spill out of the Housekeeping cards**, which also removed the
+  horizontal scrollbar under the panel: the archive rows now stack the title over its metadata,
+  giving the ellipsis the full width of the row.
 
 ## [0.3.6] - 2026-12-21
 

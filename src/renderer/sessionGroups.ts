@@ -20,8 +20,18 @@ export interface SessionGroup {
   detail: string;
   /** True for the workspace the app currently has open. */
   current: boolean;
+  /** True for the group of runs the app started itself — no workspace, always last. */
+  background: boolean;
   /** The group's sessions, in the order they came in (newest first). */
   sessions: SessionSummary[];
+}
+
+/** Group key for the app's own runs. A NUL prefix cannot collide with a real workspace path. */
+export const BACKGROUND_GROUP_KEY = '\u0000background';
+
+/** True when the session was started by the app rather than by the user's chat. */
+export function isBackgroundSession(session: Pick<SessionSummary, 'origin'>): boolean {
+  return session.origin === 'housekeeping';
 }
 
 /** The workspace a session belongs to: its own root, else its working directory. */
@@ -67,23 +77,36 @@ export function shortWorkspacePath(root: string, max = 52): string {
 /**
  * Sessions rolled up per workspace: the open workspace first, then the rest by recency. A
  * session with no workspace is kept in its own group rather than dropped — it is still a
- * conversation the user may want to reopen.
+ * conversation the user may want to reopen. Runs the app started on its own (housekeeping)
+ * leave their workspace and share one 'Background' group at the bottom, so a background
+ * pass can never push a conversation down the rail.
  */
 export function groupSessions(sessions: SessionSummary[], currentRoot?: string): SessionGroup[] {
   const currentKey = workspaceKey((currentRoot ?? '').trim());
   const groups = new Map<string, SessionGroup>();
   for (const session of sessions) {
-    const root = workspaceOf(session);
-    const key = workspaceKey(root);
+    const background = isBackgroundSession(session);
+    const root = background ? '' : workspaceOf(session);
+    const key = background ? BACKGROUND_GROUP_KEY : workspaceKey(root);
     let group = groups.get(key);
     if (!group) {
-      group = {
-        root,
-        label: workspaceLabel(root) || 'No workspace',
-        detail: root || 'Sessions that were never bound to a folder',
-        current: key === currentKey && key !== '',
-        sessions: [],
-      };
+      group = background
+        ? {
+            root: '',
+            label: 'Background',
+            detail: 'Passes beeCode runs on its own — housekeeping reports and archives',
+            current: false,
+            background: true,
+            sessions: [],
+          }
+        : {
+            root,
+            label: workspaceLabel(root) || 'No workspace',
+            detail: root || 'Sessions that were never bound to a folder',
+            current: key === currentKey && key !== '',
+            background: false,
+            sessions: [],
+          };
       groups.set(key, group);
     }
     group.sessions.push(session);
@@ -92,6 +115,8 @@ export function groupSessions(sessions: SessionSummary[], currentRoot?: string):
     group.sessions.reduce((newest, session) => (session.updatedAt > newest ? session.updatedAt : newest), '');
   return [...groups.values()].sort((left, right) => {
     if (left.current !== right.current) return left.current ? -1 : 1;
+    // Background runs sit below every workspace: they are not the user's own work.
+    if (left.background !== right.background) return left.background ? 1 : -1;
     return latest(right).localeCompare(latest(left));
   });
 }
