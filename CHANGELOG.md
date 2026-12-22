@@ -31,6 +31,8 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   transcript) instead of parsing every transcript, and the skill scan runs on a timer 2.5 s after
   boot. The renderer paints the rail and opens a session from the cheap half of its bulk load,
   leaving the panel furniture (`loadPanels()`) to fill in behind the first usable frame.
+  The budget the launch is held to, the deferrals that keep it, and how to measure a launch
+  are written down in [docs/startup-performance.md](docs/startup-performance.md).
 - **The chat no longer looks dead while a turn runs.** A long tool call, or a long think between
   two of them, put nothing on screen until the answer landed — a tool card only reports a call
   after the fact, and *quiet* hides the cards altogether. The chat now carries one live line

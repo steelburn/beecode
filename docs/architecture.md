@@ -78,6 +78,13 @@ Two transports consume the same `handle(method, params)`:
 * **HTTP + SSE** (`transports/http.ts`) — `POST /rpc`, `GET /events`, `GET /health`;
   bound to `127.0.0.1`, bearer token, cross-origin requests refused.
 
+## Startup budget
+
+A launch is held to a budget: the window has to be usable about two seconds after it
+paints, and everything the user cannot see yet is deferred behind the first usable frame.
+What may be awaited before the ready gate, what is deferred and how the UI learns it
+landed, and how to measure a launch: [./startup-performance.md](./startup-performance.md).
+
 ## The agentic loop
 
 `AgentLoop.run(session, text)`:

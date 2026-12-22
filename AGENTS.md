@@ -63,6 +63,11 @@ If Electron starts as plain Node, `ELECTRON_RUN_AS_NODE` is leaking from the she
   `escapeHtml`/`renderMarkdown` (`src/renderer/dom.ts`).
 - **No secrets on disk.** API keys come from env vars named in the model preset
   (`apiKeyEnv`); `~/.beecode/config.json` never stores keys.
+- **A launch is usable in about two seconds.** The window paints content, the session rail
+  and an enabled composer before anything the user cannot see yet is loaded: nothing deferred
+  may be awaited at the service's ready gate, and no `spawnSync` on a request path. The
+  budget, the deferral table and the measuring recipe:
+  [docs/startup-performance.md](docs/startup-performance.md).
 - Files in this repo are **LF**; `edit_file` multi-line `oldText` therefore uses `\n`.
 
 ## Where things live
