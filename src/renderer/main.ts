@@ -19,8 +19,10 @@ import {
   type ChatVerbosityControl,
   readChatVerbosity,
   toolCardVisible,
+  turnActivityVisible,
   writeChatVerbosity,
 } from './chatVerbosity';
+import { turnActivityClock, turnActivityLabel } from './turnActivity';
 import { buildToolResultCard, toolEntryHasMedia } from './toolCard';
 import { entryNeedsBody } from './transcriptEntry';
 import { renderHelpCard } from './helpPanel';
@@ -355,6 +357,10 @@ interface State {
    * A window preference (localStorage), not a service config value.
    */
   chatVerbosity: ChatVerbosity;
+  /** When the running turn started, so the live activity strip can count the seconds. */
+  busySince?: number;
+  /** The tool the running turn is inside — the strip's name for what is taking the time. */
+  turnTool?: string;
   current?: SessionSnapshot;
   /** Goal + plan of the current session, mirrored from `session.goal` / `session.todos`. */
   goal?: SessionGoal;
@@ -516,6 +522,9 @@ const els = {
   send: document.getElementById('send') as HTMLButtonElement,
   stop: document.getElementById('stop') as HTMLButtonElement,
   hint: document.getElementById('composer-hint') as HTMLElement,
+  turnActivity: document.getElementById('turn-activity') as HTMLElement,
+  turnActivityLabel: document.getElementById('turn-activity-label') as HTMLElement,
+  turnActivityClock: document.getElementById('turn-activity-clock') as HTMLElement,
   attach: document.getElementById('attach') as HTMLButtonElement,
   composerExt: document.getElementById('composer-ext') as HTMLButtonElement,
   mic: document.getElementById('mic') as HTMLButtonElement,
@@ -639,6 +648,7 @@ const chatVerbosityControl: ChatVerbosityControl = {
     state.chatVerbosity = level;
     writeChatVerbosity(level);
     renderTranscript();
+    renderTurnActivity();
   },
 };
 
@@ -2943,6 +2953,43 @@ function renderBusy(): void {
       : 'Steer the running turn…  (Enter to steer, Ctrl+Enter to queue, Esc to stop)'
     : 'Describe what to do on the desktop…  (Enter to send, Shift+Enter for a new line)';
   fitInput();
+  renderTurnActivity();
+}
+
+/**
+ * The one-line "what the turn is doing" strip above the composer.
+ *
+ * `quiet` verbosity hides the tool cards, so without this a long tool call — or a long think
+ * between two of them — leaves the chat looking idle, with nothing to show the work is still
+ * moving. The label is repainted from the session status; the seconds are the only thing that
+ * ticks, so the timer runs only while the strip is on screen.
+ */
+let activityTimer: number | undefined;
+/** Session the clock belongs to: a turn's seconds must not carry over into another session. */
+let activitySession: string | undefined;
+function renderTurnActivity(): void {
+  const sessionId = state.current?.id;
+  if (sessionId !== activitySession) {
+    activitySession = sessionId;
+    state.busySince = undefined;
+  }
+  const busy = sessionBusy();
+  if (!busy) state.busySince = undefined;
+  else if (state.busySince === undefined) state.busySince = Date.now();
+  const shown = busy && turnActivityVisible(state.chatVerbosity);
+  const label = shown ? turnActivityLabel(state.current?.status, state.turnTool) : '';
+  const clock = shown ? turnActivityClock(Date.now() - (state.busySince ?? 0)) : '';
+  // The label is a live region, so it is written only when the words change: re-setting the
+  // same text would make a screen reader say it again. The ticking clock is a separate span.
+  if (els.turnActivityLabel.textContent !== label) els.turnActivityLabel.textContent = label;
+  els.turnActivityClock.textContent = clock;
+  els.turnActivity.classList.toggle('hidden', label === '');
+  if (label !== '' && activityTimer === undefined) {
+    activityTimer = window.setInterval(renderTurnActivity, 1000);
+  } else if (label === '' && activityTimer !== undefined) {
+    window.clearInterval(activityTimer);
+    activityTimer = undefined;
+  }
 }
 
 function renderTranscript(scroll = true): void {
@@ -3032,6 +3079,9 @@ function appendEntryElement(entry: TranscriptEntry): void {
 
 function upsertEntry(entry: TranscriptEntry): void {
   rememberEntry(entry);
+  // The strip names the call now in flight: quiet hides the card that would have named it.
+  if (entry.toolCalls?.length) state.turnTool = entry.toolCalls[entry.toolCalls.length - 1]!.name;
+  renderTurnActivity();
   const existing = entryNodes.get(entry.id);
   if (existing) {
     const rebuilt = buildEntry(entry);

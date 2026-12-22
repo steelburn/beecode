@@ -123,6 +123,15 @@
             <!-- Goal + to-do plan, hidden while the feature is off or nothing is planned. -->
             <div class="goal-slot" id="goal-slot"></div>
 
+            <!-- What a running turn is doing right now: the tool cards say this at normal and
+                 detailed verbosity, but quiet hides them, so the turn needs this one line. -->
+            <div class="turn-activity hidden" id="turn-activity">
+              <!-- The label is the live region; the clock beside it changes every second and is
+                   kept out of the announcement on purpose. -->
+              <span class="turn-activity-label" id="turn-activity-label" role="status" aria-live="polite"></span>
+              <span class="turn-activity-clock" id="turn-activity-clock" aria-hidden="true"></span>
+            </div>
+
             <form class="composer" id="composer">
               <!-- Attachments chips: filled by the renderer, one row per attached file. -->
               <div class="composer-attachments hidden" id="composer-attachments"></div>

@@ -107,3 +107,31 @@
 
 /* The edge handles are 18px wide, so their chevron gets a slightly smaller box. */
 .col-reveal svg { width: 13px; height: 13px; display: block; }
+
+/* -------------------------------------------------- turn activity (quiet verbosity)
+   The live line a running turn paints where the tool cards would have been. It sits directly
+   above the composer, so the bottom of the chat is one block: what is happening, then where
+   the next message goes. */
+.turn-activity {
+  display: flex; align-items: center; gap: var(--space-6);
+  padding: 0 var(--space-16) var(--space-2);
+  font-size: var(--font-size-12); color: var(--text-faint);
+}
+
+/* Tabular digits and no wrap: the counter grows without nudging the label sideways. */
+.turn-activity-clock { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* The dot is the whole point of the strip: it moves while the turn does. */
+.turn-activity::before {
+  content: ''; width: 6px; height: 6px; flex: none; border-radius: 999px;
+  background: var(--link); animation: turn-activity-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes turn-activity-pulse {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turn-activity::before { animation: none; }
+}

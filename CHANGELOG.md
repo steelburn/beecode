@@ -8,6 +8,16 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Fixed
+
+- **Quiet verbosity no longer leaves the chat looking dead while a turn runs.** *Quiet* hides the
+  tool cards — that is what makes it quiet — so a long tool call, or a long think between two of
+  them, put nothing on screen until the answer landed. The chat now carries one live line above
+  the composer for the whole turn (`Running read_file… · 12s`), naming the tool in flight and
+  counting the seconds once the wait is worth counting. `src/renderer/turnActivity.ts` owns the
+  wording; the ticking clock is a separate `aria-hidden` span, so a screen reader hears the step
+  once instead of the counter every second.
+
 ## [0.3.6] - 2026-12-21
 
 ### Added
