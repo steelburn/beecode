@@ -121,6 +121,12 @@ export interface AgentLoopDeps {
   listAgents: () => import('../../shared/protocol').AgentInfo[];
   /** Skill catalogue for the current working directory, rendered for the prompt. */
   listSkills: (cwd: string) => Promise<string>;
+  /**
+   * Prepare the working directory the prompt is about to name: today, the `.beecode/tmp/`
+   * scratch folder the SCRATCH FILES block points the model at. Awaited so the folder is
+   * there before the first tool call, and best-effort so a read-only workspace still runs.
+   */
+  prepareWorkspace: (cwd: string) => Promise<void>;
   /** MCP server catalogue, rendered for the prompt. */
   describeMcp: () => string;
   /** Read-only knowledge folders rendered for the prompt ('' when none is attached). */
@@ -307,6 +313,8 @@ export class AgentLoop {
 
         const tools = this.deps.tools(session);
         const schemas: LlmToolSchema[] = tools.schemas();
+        // The prompt tells the model where scratch output goes, so the folder is created first.
+        await this.deps.prepareWorkspace(session.cwd);
         const system = buildSystemPrompt({
           mode: session.mode,
           verbosity: config.agent.verbosity,

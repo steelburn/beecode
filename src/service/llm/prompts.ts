@@ -5,6 +5,7 @@ import {
   type SubagentCapability,
 } from '../../shared/protocol';
 import { verbosityDirective } from '../../shared/verbosity';
+import { SCRATCH_RELATIVE } from '../scratch';
 
 export interface PromptContext {
   mode: AgentMode;
@@ -97,6 +98,17 @@ export function buildSystemPrompt(ctx: PromptContext): string {
     '',
     'WORKING DIRECTORY',
     ctx.cwd,
+    '',
+    'SCRATCH FILES',
+    `Disposable output goes in ${SCRATCH_RELATIVE}/ inside the working directory — never at the`,
+    'root of the workspace, beside the user\'s own source. That means every script you write to get',
+    'something done, plus logs, screenshots, downloads, extracted archives and probe output:',
+    'anything regenerable. The folder is git-ignored along with the rest of `.beecode/`, so a file',
+    'left there cannot turn up in the user\'s next commit.',
+    'A file the user asked for is not scratch — write that where they asked for it, and leave their',
+    'tree otherwise as it was. Name a scratch file after what it is for (`probe-download.mjs`, not',
+    '`test2.mjs`), and delete it once it has served its purpose; keep only what the user may want to',
+    'read again, still under that folder.',
     '',
     'SUBAGENTS',
     ctx.subagents.some((a) => a.available)

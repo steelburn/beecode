@@ -100,6 +100,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   (live proof-of-behaviour probes) and `scripts/verify/` (checks against a built or shipped
   artifact, or the live model), leaving the npm-called scripts at the top. `dist/` and
   `release/` keep their names, which electron-builder and the docs assume.
+- **Throwaway output in a session now goes to `.beecode/tmp/` instead of the workspace root.**
+  An agent writing a patch script, a log or a screenshot dropped it beside the user's own
+  source, so a workspace it had worked in for a few sessions read as a list of half-finished
+  scripts. The system prompt now carries a `SCRATCH FILES` block naming the folder for anything
+  regenerable — probe scripts, logs, screenshots, downloads, extracted archives — while a file
+  the user asked for is still written where they asked for it. `ensureScratchDir`
+  (`src/service/scratch.ts`) creates the folder as the turn starts, together with the
+  `.beecode/.gitignore` the in-repo notes already relied on, so nothing left there can reach the
+  user's next commit. A `.gitignore` the user wrote is never replaced.
 
 ### Fixed
 

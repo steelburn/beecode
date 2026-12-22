@@ -115,6 +115,7 @@ import type {
 } from '../shared/protocol';
 import { resolveApiKey } from './llm/types';
 import { PolicyEngine } from './policy';
+import { ensureScratchDir } from './scratch';
 import { AgentLoop } from './session/AgentLoop';
 import { SessionManager } from './session/SessionManager';
 import { SessionStore } from './session/persistence';
@@ -520,6 +521,7 @@ export class BeeCodeService {
       describePolicy: () => this.policy.describeAllowedApps(),
       listAgents: () => this.subagents.availableAgents(),
       listSkills: (cwd) => this.skillSection(cwd),
+      prepareWorkspace: (cwd) => ensureScratchDir(cwd),
       describeKnowledge: () => this.knowledgeSection(),
       describeMcp: () => this.mcp.describe(),
       requestApproval: (session, request) => this.sessions.requestApproval(session, request),

@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { paths } from '../../shared/tools';
+import { ensureStateIgnored } from '../scratch';
 import { parseNote, readList, readScalar, serializeNote } from './parse';
 import type { NoteValue } from './parse';
 import {
@@ -259,15 +260,8 @@ export class NoteStore {
     const key = resolve(cwd).toLowerCase();
     if (this.ignored.has(key)) return;
     this.ignored.add(key);
-    const file = join(cwd, '.beecode', '.gitignore');
-    try {
-      await stat(file);
-      return; // the user's own ignore rules win
-    } catch {
-      // absent — write the `*` rule below
-    }
-    await mkdir(join(cwd, '.beecode'), { recursive: true }).catch(() => undefined);
-    await writeFile(file, '*\n', 'utf8').catch(() => undefined);
+    // One rule for the whole `.beecode/` folder: notes, scratch and slate state alike.
+    await ensureStateIgnored(cwd);
   }
 
   /**

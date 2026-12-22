@@ -377,6 +377,29 @@ loop with no usable model. The normalised config becomes the live one immediatel
 selection for the next session, `agent.workingDir` (falling back to `workspace.root`) as the
 filesystem policy root — so no service restart is needed.
 
+## Inside the user's workspace
+
+The session works in the user's own folder, so the app claims exactly one directory there
+for its own state — and the agent's throwaway output goes there rather than beside the
+user's source:
+
+| Path | Contents |
+| --- | --- |
+| `<cwd>/.beecode/tmp/` | **scratch** — every script the agent wrote to get something done, plus logs, screenshots, downloads, extracted archives; safe to delete at any time |
+| `<cwd>/.beecode/slates/` | page drafts, per session ([slates.md](slates.md)) |
+| `<cwd>/.beecode/apps/` | promoted slates — the workspace's apps |
+| `<cwd>/.beecode/exports/` | app exports |
+| `<cwd>/.beecode/skills/` | workspace skills ([mcp-and-skills.md](mcp-and-skills.md)) |
+| `<cwd>/.beecode/memory/notes/` | in-repo notes, when `memory.inRepo` is set ([notestore.md](notestore.md)) |
+| `<cwd>/.beecode/.gitignore` | `*` — so none of the above reaches the user's next commit |
+
+`ensureScratchDir` (`src/service/scratch.ts`) creates the scratch folder and that ignore
+rule for the working directory a turn is about to run in, and the system prompt's `SCRATCH
+FILES` block names the folder so the model writes there instead of the workspace root. A
+`.gitignore` the user wrote is never replaced — their rules win, even when that leaves the
+folder visible to git. Nothing in `.beecode/` is a deliverable: a file the user asked for is
+written where they asked for it.
+
 ## Failure behaviour
 
 * Service crash → supervisor restarts it; the UI shows `restarting` and reconnects.
