@@ -99,6 +99,20 @@ when `license.redistributable` is true; anything copyleft or patent-encumbered i
 `src/shared/mediaToolchain.test.ts` pins the same rule from the other side: every component
 marked `bundled` must declare `redistributable: true`.
 
+### One asset per platform
+
+Each release row names the platform, the architecture, the archive's `format` and the
+SHA-256 the download is held to; `releaseFor()` picks the row for the running machine.
+Windows assets are `zip`; the Linux ones are `tar.gz` (whisper.cpp, piper) or `tar.xz`
+(ffmpeg). `installComponent` reads a zip in-process (`readZip`), and hands a tarball to the
+host `tar` — Node carries neither a tar reader nor an xz decoder. Either way the execute bit
+is set on the resolved binary afterwards: no archive format keeps one on the way in, and Unix
+will not start a binary that lacks it.
+
+`scripts/fetch-media.mjs` and `scripts/fetch-python.mjs` both vendor for the host they run
+on, so the same checkout produces the Windows payload on Windows and the Linux payload (glibc
+x86_64 CPython from python-build-standalone, `whisper-bin-ubuntu-x64`) inside WSL.
+
 ### Resolving without the network
 
 `toolchainState(component)` looks in `<bundled roots>` → `~/.beecode/toolchain` → `PATH` and

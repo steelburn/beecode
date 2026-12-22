@@ -42,12 +42,23 @@ const BUNDLED = [
     id: 'whisper',
     folder: 'whisper',
     binaries: ['whisper-cli.exe', 'whisper-cli', 'main.exe', 'main'],
-    url: 'https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.6/whisper-bin-x64.zip',
-    // Pinned to the v1.7.6 asset: the build refuses a download whose SHA-256 differs, so a
-    // truncated or swapped asset cannot reach resources/media. An empty hash would mean
-    // "accept unverified", as a first-run install does.
-    sha256: '0d2eca299c248f965bd0341bcb219db4b433c7f0c0ce2200d4df85765e8156a9',
-    minBytes: 3_000_000,
+    // One asset per platform: v1.7.6 is the Windows zip, and the Linux build comes from the
+    // `b`-tag releases, which are the ones that publish whisper-bin-ubuntu-x64.tar.gz.
+    assets: {
+      win32: {
+        url: 'https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.6/whisper-bin-x64.zip',
+        // Pinned to the v1.7.6 asset: the build refuses a download whose SHA-256 differs, so a
+        // truncated or swapped asset cannot reach resources/media. An empty hash would mean
+        // "accept unverified", as a first-run install does.
+        sha256: '0d2eca299c248f965bd0341bcb219db4b433c7f0c0ce2200d4df85765e8156a9',
+        minBytes: 3_000_000,
+      },
+      linux: {
+        url: 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-ubuntu-x64.tar.gz',
+        sha256: 'a6199027fe5b4239c84171d2bca4c0ff44ec86a515494d5a39b237b212d429bd',
+        minBytes: 9_000_000,
+      },
+    },
   },
 ];
 
@@ -85,7 +96,7 @@ function manifestBlock(id) {
  * piper to `first-run` in the manifest is a legal statement, and the script must not
  * contradict it by shipping the binary anyway.
  */
-function assertBundled(component) {
+function assertBundled(component, asset) {
   const block = manifestBlock(component.id);
   if (!/delivery:\s*'bundled'/.test(block)) {
     throw new Error(
@@ -93,8 +104,8 @@ function assertBundled(component) {
         'inside the installer (see src/shared/mediaToolchain.ts)',
     );
   }
-  if (!readFileSync(manifest, 'utf8').includes(component.url)) {
-    throw new Error(`${component.id}: ${component.url} is not the URL the manifest lists`);
+  if (!readFileSync(manifest, 'utf8').includes(asset.url)) {
+    throw new Error(`${component.id}: ${asset.url} is not the URL the manifest lists`);
   }
 }
 
@@ -147,24 +158,30 @@ function vendored(component) {
 }
 
 async function vendor(component) {
-  assertBundled(component);
+  const asset = component.assets[process.platform];
+  if (!asset) {
+    log(`${component.id}: no bundled build for ${process.platform} — nothing to vendor`);
+    return;
+  }
+  assertBundled(component, asset);
   const dir = join(targetDir, component.folder);
   if (!force && vendored(component)) {
     log(`${component.id}: already vendored (${dir})`);
     return;
   }
 
-  const archive = join(cacheDir, `media-${component.id}.zip`);
+  const suffix = asset.url.endsWith('.tar.gz') ? '.tar.gz' : '.zip';
+  const archive = join(cacheDir, `media-${component.id}-${process.platform}${suffix}`);
   if (force || !existsSync(archive)) {
-    log(`${component.id}: downloading ${component.url}`);
-    const bytes = await download(component.url, archive);
-    if (bytes.length < component.minBytes) {
+    log(`${component.id}: downloading ${asset.url}`);
+    const bytes = await download(asset.url, archive);
+    if (bytes.length < asset.minBytes) {
       rmSync(archive, { force: true });
       throw new Error(`${component.id}: download is only ${bytes.length} bytes — not the release`);
     }
-    if (component.sha256) {
+    if (asset.sha256) {
       const digest = createHash('sha256').update(bytes).digest('hex');
-      if (digest !== component.sha256) {
+      if (digest !== asset.sha256) {
         rmSync(archive, { force: true });
         throw new Error(`${component.id}: SHA-256 mismatch (got ${digest})`);
       }
@@ -186,7 +203,7 @@ async function vendor(component) {
     // Only replace the target once the archive has proved it contains the binary.
     clearComponent(component);
     mkdirSync(dir, { recursive: true });
-    cpSync(source, dir, { recursive: true });
+    cpSync(source, dir, { recursive: true, verbatimSymlinks: true });
     const bytes = dirBytes(dir);
     log(`${component.id}: vendored ${Math.round(bytes / (1024 * 1024))} MB into ${dir}`);
   } finally {

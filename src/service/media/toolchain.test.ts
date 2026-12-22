@@ -1,5 +1,15 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -163,6 +173,46 @@ test('an archive wrapped in a folder of its own is unwrapped into the component 
       assert.equal(toolchainState(piper).executable, join(componentDir(piper), 'piper'));
     } finally {
       stub.restore();
+    }
+  });
+});
+
+test('a tarball release is unpacked the same way a zip is', async () => {
+  await withHomes(async () => {
+    const piper = toolchainComponent('piper');
+    assert.ok(piper);
+    const release = releaseFor(piper);
+    assert.ok(release);
+    // Linux ships tarballs where Windows ships zips, and the reader follows the manifest — so
+    // this exercises the tar branch on a machine whose own asset is a zip.
+    const source = mkdtempSync(join(tmpdir(), 'beecode-tar-src-'));
+    mkdirSync(join(source, 'piper', 'espeak-ng-data'), { recursive: true });
+    writeFileSync(join(source, 'piper', 'piper'), '#!/bin/sh\n');
+    writeFileSync(join(source, 'piper', 'espeak-ng-data', 'af_dict'), 'dict');
+    const packed = join(source, 'release.tar.gz');
+    const tar = spawnSync('tar', ['-czf', packed, '-C', source, 'piper'], { encoding: 'utf8' });
+    assert.equal(tar.status, 0, tar.stderr);
+    const archive = readFileSync(packed);
+    rmSync(source, { recursive: true, force: true });
+
+    const format = release.format;
+    (release as { format: string }).format = 'tar.gz';
+    const stub = stubFetch(archive);
+    try {
+      fakeWeights('piper');
+      const result = await installComponent('piper');
+      assert.equal(result.ok, true, result.error);
+      const installed = join(componentDir(piper), 'piper');
+      assert.equal(existsSync(installed), true);
+      assert.equal(existsSync(join(installed, 'piper')), false);
+      assert.equal(existsSync(join(componentDir(piper), 'espeak-ng-data', 'af_dict')), true);
+      assert.equal(readFileSync(installed, 'utf8'), '#!/bin/sh\n');
+      // Unix will not launch a binary with no execute bit, and neither archive format keeps
+      // one on the way in — the installer has to set it.
+      if (process.platform !== 'win32') assert.equal(statSync(installed).mode & 0o111, 0o111);
+    } finally {
+      stub.restore();
+      (release as { format: string }).format = format;
     }
   });
 });

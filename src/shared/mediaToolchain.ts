@@ -23,13 +23,18 @@ export type ToolchainDelivery = 'bundled' | 'first-run';
 /** What a component is needed for. */
 export type ToolchainPurpose = 'asr' | 'tts' | 'playback';
 
+/** How a release archive is packed. Zip is unpacked in-process; tar needs the host `tar`. */
+export type ToolchainArchive = 'zip' | 'tar.gz' | 'tar.xz';
+
 /** One downloadable archive for a platform. */
 export interface ToolchainRelease {
   /** Platform the asset is built for (`win32`, `linux`, `darwin`). */
-  platform: NodeJS.Platform | 'any';
+  platform: NodeJS.Platform;
   /** Architecture, when the asset is not universal. */
   arch?: 'x64' | 'arm64';
   url: string;
+  /** How the archive is packed — the installer picks its unpacker from this. */
+  format: ToolchainArchive;
   /** Size of the archive in bytes — the cap a download is held to. */
   bytes: number;
   /**
@@ -129,14 +134,20 @@ export const TOOLCHAIN_COMPONENTS: ReadonlyArray<ToolchainComponent> = [
         platform: 'win32',
         arch: 'x64',
         url: 'https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.6/whisper-bin-x64.zip',
+        format: 'zip',
         bytes: 3_675_974,
         sha256: '0d2eca299c248f965bd0341bcb219db4b433c7f0c0ce2200d4df85765e8156a9',
       },
       {
-        platform: 'any',
-        url: 'https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.6/whisper-bin-x64.zip',
-        bytes: 3_675_974,
-        sha256: '0d2eca299c248f965bd0341bcb219db4b433c7f0c0ce2200d4df85765e8156a9',
+        // The v1.7.6 release publishes no Linux asset. The `b`-tag builds do, and b5907 is the
+        // newest one that carries whisper-bin-ubuntu-x64.tar.gz — the same binary the Windows
+        // zip holds, built for glibc x86_64 with its shared libraries beside it.
+        platform: 'linux',
+        arch: 'x64',
+        url: 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-ubuntu-x64.tar.gz',
+        format: 'tar.gz',
+        bytes: 10_413_708,
+        sha256: 'a6199027fe5b4239c84171d2bca4c0ff44ec86a515494d5a39b237b212d429bd',
       },
     ],
   },
@@ -180,14 +191,18 @@ export const TOOLCHAIN_COMPONENTS: ReadonlyArray<ToolchainComponent> = [
         platform: 'win32',
         arch: 'x64',
         url: 'https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip',
+        format: 'zip',
         bytes: 30_000_000,
         sha256: '',
       },
       {
-        platform: 'any',
-        url: 'https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip',
-        bytes: 30_000_000,
-        sha256: '',
+        // v1.2.0 is the release that carries a Linux build; the Windows zip above is older.
+        platform: 'linux',
+        arch: 'x64',
+        url: 'https://github.com/rhasspy/piper/releases/download/v1.2.0/piper_amd64.tar.gz',
+        format: 'tar.gz',
+        bytes: 25_916_047,
+        sha256: '467c17935d2a22dcce9dc9e08ba07485e29be813097e7cf08c5627aa09d32e42',
       },
     ],
   },
@@ -214,13 +229,18 @@ export const TOOLCHAIN_COMPONENTS: ReadonlyArray<ToolchainComponent> = [
         platform: 'win32',
         arch: 'x64',
         url: 'https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip',
+        format: 'zip',
         bytes: 90_000_000,
         sha256: '',
       },
       {
-        platform: 'any',
-        url: 'https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip',
-        bytes: 90_000_000,
+        // BtbN's lgpl variant: the licence above promises "no GPL parts", and this is the build
+        // that keeps that promise. The asset is a rolling `latest`, so it carries no hash.
+        platform: 'linux',
+        arch: 'x64',
+        url: 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-linux64-lgpl-8.1.tar.xz',
+        format: 'tar.xz',
+        bytes: 60_000_000,
         sha256: '',
       },
     ],
@@ -264,7 +284,8 @@ export function componentsFor(purpose: ToolchainPurpose): ToolchainComponent[] {
 
 /**
  * The release asset for this machine: the exact platform+arch match first, then a
- * platform-only match, then the `any` row. Undefined when the component ships nothing here.
+ * platform-only match. Undefined when the component ships nothing here — which is the honest
+ * answer for a platform the upstream project does not publish a build for.
  */
 export function releaseFor(
   component: ToolchainComponent,
@@ -273,9 +294,7 @@ export function releaseFor(
 ): ToolchainRelease | undefined {
   const exact = component.releases.find((r) => r.platform === platform && r.arch === arch);
   if (exact) return exact;
-  const byPlatform = component.releases.find((r) => r.platform === platform && !r.arch);
-  if (byPlatform) return byPlatform;
-  return component.releases.find((r) => r.platform === 'any');
+  return component.releases.find((r) => r.platform === platform && !r.arch);
 }
 
 /** True when the archive is pinned to a hash, so an install can be verified. */

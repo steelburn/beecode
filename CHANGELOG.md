@@ -46,6 +46,17 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 - **Housekeeping's own session is hidden under "Background"** in the rail instead of sitting
   among the user's sessions.
 
+- **beeCode builds and runs on Linux.** `fetch-python.mjs` fetched CPython for Windows only and
+  the media manifest listed `win32` assets alone, so an AppImage built from this tree carried a
+  `python.exe` and a `whisper-cli.exe`: it started, and every Python-backed feature and the
+  voice stack were dead on arrival. Both fetchers now follow the host — python-build-standalone's
+  `install_only_stripped` tarball for glibc x86_64, whisper.cpp's `whisper-bin-ubuntu-x64` from
+  the `b5907` build — the manifest carries a `format` per release plus Linux rows for whisper,
+  piper and ffmpeg, and `installComponent` unpacks a tarball through the host `tar` and sets the
+  execute bit the archive never carries. `npx electron-builder --linux AppImage` on this tree
+  produces an AppImage whose bundled `python3 -m pip` and `whisper-cli` both run; the Windows
+  payload is unchanged.
+
 ### Changed
 
 - **A launch now explains itself instead of opening on a blank window.** The window painted an

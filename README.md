@@ -494,6 +494,10 @@ bootstraps pip offline) and `Lib\site-packages\pip`. Two details keep that hones
 bundled `pip` (a stale `pip 24.0` did exactly that), and `python`/`pip` on the default shell
 allow-list, so the runtime the app just installed never has to be whitelisted by hand.
 
+The payload follows the host: `fetch-python.mjs` fetches python.org's NuGet package on Windows
+and python-build-standalone's `install_only_stripped` tarball on Linux (glibc x86_64, layout
+`bin/python3` + `lib/`), so running it on Linux never drops a `python.exe` into the build.
+
 * `pythonRuntime()` prefers the bundled interpreter and falls back to an OS install
   (`BEECODE_PYTHON_HOME` overrides the bundled location). `pythonSummary()` puts the result
   in the system prompt, so the agent plans around a missing runtime instead of guessing.
@@ -601,8 +605,9 @@ src/
 | `npm test` | policy, desktop-controller and end-to-end service tests |
 | `npm run smoke` | boots the real app in `--smoke` mode and asserts the UI reached the service |
 | `npm run check` | typecheck + test + build + smoke |
-| `npm run dist` | NSIS installer in `release/` via electron-builder |
-| `npm run python:fetch` | vendors the bundled Python runtime into `resources/python` (also runs before `npm run dist` / `npm run package`) |
+| `npm run dist` | NSIS installer in `release/` via electron-builder (on Linux: `npx electron-builder --linux AppImage`) |
+| `npm run python:fetch` | vendors the bundled Python runtime into `resources/python` for the host platform (also runs before `npm run dist` / `npm run package`) |
+| `npm run media:fetch` | vendors the bundled media toolchain (whisper.cpp) into `resources/media` for the host platform |
 | `npm run docs:screenshots` | boots the app, drives the internal browser, opens the settings dialog, the terminal drawer and the setup wizard's last pages, and regenerates `docs/images/*.png` |
 | `npm run verify:driver` | drives the real Windows driver against Calculator — UI Automation, coordinate clicks, resize |
 | `npm run verify:llm` | round-trips the `.env.llm` endpoint through the agent loop |
@@ -610,6 +615,10 @@ src/
 
 ## Status and limits
 
+* The package is per host: Windows gets the NSIS installer, Linux an AppImage
+  (`npx electron-builder --linux AppImage`, built in WSL). The vendored payload follows the
+  host as well — an AppImage carries `python3` and `whisper-cli`, never the Windows binaries —
+  so build it on Linux rather than cross-packaging from Windows.
 * beeCode's own desktop driver is **Windows-only** (User32 + UI Automation through
   PowerShell). An installed [`cua-driver`](https://github.com/trycua/cua) covers the other
   platforms — set **Settings → Desktop → Driver** to `cua` and the same `desktop_*` tools go

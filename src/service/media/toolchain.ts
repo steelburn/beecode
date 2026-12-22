@@ -1,6 +1,18 @@
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import {
   TOOLCHAIN_COMPONENTS,
@@ -9,6 +21,7 @@ import {
   releaseFor,
   releaseIsPinned,
   toolchainComponent,
+  type ToolchainArchive,
   type ToolchainComponent,
 } from '../../shared/mediaToolchain';
 import { beeCodeHome } from '../../shared/tools';
@@ -239,9 +252,9 @@ const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 /**
  * Install one component into `~/.beecode/toolchain/<folder>`.
  *
- * The archive is a ZIP of a release build, so every entry keeps its relative path and
- * nothing is allowed to escape the component folder — a `../` entry is a failed install, not
- * a file written elsewhere. `onProgress` is called as the bytes arrive; the caller decides
+ * The archive is a ZIP or a tarball of a release build, so every entry keeps its relative
+ * path and nothing is allowed to escape the component folder — a `../` entry is a failed
+ * install, not a file written elsewhere. `onProgress` is called as the bytes arrive; the caller decides
  * how to surface it.
  */
 export async function installComponent(
@@ -312,7 +325,7 @@ export async function installComponent(
     }
 
     onProgress({ id, stage: 'extract', received: archive.length, total: release.bytes });
-    const files = writeEntries(component, readZip(archive));
+    const files = writeEntries(component, readArchive(archive, release.format));
     const weights = await installModels(component, onProgress);
     if (!weights.ok) {
       throw new Error(weights.error ?? 'the model weights failed to download');
@@ -412,7 +425,63 @@ function writeEntries(
     writeFileSync(file.target, file.data);
   }
   const executable = binaryIn(root, component);
+  // Neither a zip nor a tarball keeps the execute bit on the way in, and Unix will not start
+  // a binary without one — the file the component is launched through is marked executable.
+  if (executable && process.platform !== 'win32') chmodSync(executable, 0o755);
   return { count: files.length, executable };
+}
+
+/** Unpack a release archive, whichever way the manifest says it is packed. */
+function readArchive(
+  archive: Buffer,
+  format: ToolchainArchive,
+): Array<{ name: string; data: Buffer }> {
+  return format === 'zip' ? readZip(archive) : readTar(archive);
+}
+
+/**
+ * Read a `.tar.gz` / `.tar.xz` release into memory, as the same entries `readZip` gives.
+ *
+ * Node carries neither a tar reader nor an xz decoder, so the host `tar` (Linux, macOS, and
+ * the one in Windows since 1803) unpacks into a scratch folder and the files are read back
+ * out of it. Symbolic links are skipped: a release uses them for library aliases, and copying
+ * the target into their place would duplicate megabytes to say nothing new.
+ */
+function readTar(archive: Buffer): Array<{ name: string; data: Buffer }> {
+  const scratch = mkdtempSync(join(tmpdir(), 'beecode-tar-'));
+  try {
+    const file = join(scratch, 'archive');
+    writeFileSync(file, archive);
+    const root = join(scratch, 'out');
+    mkdirSync(root, { recursive: true });
+    const result = spawnSync('tar', ['-xf', file, '-C', root], { encoding: 'utf8' });
+    if (result.error) {
+      throw new Error(`the host tar is needed to unpack this release: ${result.error.message}`);
+    }
+    if (result.status !== 0) {
+      const detail = (result.stderr || '').trim() || `exit ${result.status}`;
+      throw new Error(`tar could not unpack the release archive: ${detail}`);
+    }
+    return walkEntries(root);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/** Every regular file under `dir`, named relative to it with forward slashes. */
+function walkEntries(dir: string, sub = ''): Array<{ name: string; data: Buffer }> {
+  const entries: Array<{ name: string; data: Buffer }> = [];
+  for (const item of readdirSync(join(dir, sub), { withFileTypes: true })) {
+    const name = sub ? `${sub}/${item.name}` : item.name;
+    if (item.isSymbolicLink()) continue;
+    if (item.isDirectory()) {
+      entries.push(...walkEntries(dir, name));
+      continue;
+    }
+    if (!item.isFile()) continue;
+    entries.push({ name, data: readFileSync(join(dir, name)) });
+  }
+  return entries;
 }
 
 /** Delete an installed component, so the next install starts from nothing. */
