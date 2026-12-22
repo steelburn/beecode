@@ -21,6 +21,7 @@ import type { WorkspaceTerminal } from './terminal';
 import { mayReveal, revealRoots } from './revealTargets';
 import { RunNotifier, type RunNotice } from './runNotify';
 import { copyIntoWorkspace, importAttachments } from './workspaceFiles';
+import { coercePastedFiles, savePastedFiles } from './pastedFiles';
 import type { UpdateChecker } from './updateCheck';
 import type { UpdateDownloader } from './updateDownload';
 import type { WhatsNew } from './whatsNew';
@@ -480,6 +481,12 @@ export function pipeServiceEvents(deps: Omit<IpcDeps, 'slateLive' | 'onboarding'
           ? payload.readableRoots.filter((entry): entry is string => typeof entry === 'string')
           : [],
       ),
+  );
+
+  // A paste of bytes (a screenshot has no path): written to a scratch folder here, so the
+  // renderer can then attach it the same way a picked or dropped file is attached.
+  ipcMain.handle('beecode:save-pasted-files', (_event, payload: unknown) =>
+    savePastedFiles(coercePastedFiles(payload)),
   );
 
   // Drag-and-drop of files onto the window: copied here, where the file system is.

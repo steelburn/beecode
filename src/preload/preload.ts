@@ -5,6 +5,7 @@ import type {
   BeeCodeBridge,
   CopyIntoWorkspaceResult,
   FilePickerOptions,
+  PastedFile,
   ServiceStatusPayload,
 } from '../shared/bridge';
 import type { TerminalState } from '../shared/terminal';
@@ -60,6 +61,11 @@ const bridge: BeeCodeBridge = {
 
   attachFiles: (paths: string[], readableRoots?: string[]): Promise<AttachmentImport> =>
     ipcRenderer.invoke('beecode:attach-files', { paths, readableRoots }),
+
+  // Bytes the clipboard carried instead of a path: the main process owns the file system,
+  // so it is the side that writes them down.
+  savePastedFiles: (files: PastedFile[]): Promise<string[]> =>
+    ipcRenderer.invoke('beecode:save-pasted-files', files),
 
   revealPath: (path: string): Promise<void> => ipcRenderer.invoke('beecode:reveal-path', path),
 

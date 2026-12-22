@@ -8,6 +8,18 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Added
+
+- **Files and images can be pasted straight into the chat.** Dropping a file on the composer
+  attached it, while the clipboard — the way a screenshot actually arrives — did nothing: a
+  picture copied from a screen or a browser carries no path, only bytes, and the renderer cannot
+  write a file. A paste now works either way. A file copied in Explorer keeps its path; bytes go
+  to a scratch folder through the main process (`src/main/pastedFiles.ts`) and are imported like
+  any other attachment, so the copy into the workspace and the transcript chips are the ones a
+  drop already produces. A pasted picture also keeps its pixels (`src/renderer/pasteFiles.ts`),
+  so a vision model sees the screenshot without spending a tool call on it, and it rides the chip
+  row with a thumbnail exactly like a marked area of a page. Text still pastes into the box.
+
 ### Changed
 
 - **A launch now explains itself instead of opening on a blank window.** The window painted an

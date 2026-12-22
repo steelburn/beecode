@@ -1,6 +1,8 @@
 import type { BrowserAnnotation } from '../shared/browserAnnotation';
 import { annotationsPromptText } from '../shared/browserAnnotation';
 import type { AppInfo, AttachmentImport, BeeCodeBridge, ServiceStatusPayload } from '../shared/bridge';
+import { clipboardFiles, partitionAttached, pastedPictures, splitPastedFiles } from './pasteFiles';
+import type { PastedImage } from './pasteFiles';
 import { attachmentLabel } from '../shared/attachmentPaths';
 import type { WhatsNewView } from '../shared/changelog';
 import { updateNotice, type UpdateDownloadState, type UpdateStatus } from '../shared/update';
@@ -379,6 +381,11 @@ interface State {
    * so the picture travels with the words instead of only a file path going to the model.
    */
   marks: BrowserAnnotation[];
+  /**
+   * Pictures pasted into the composer: the same bargain as a mark — the pixels go to the
+   * model and the file they were saved as goes with them.
+   */
+  pastes: PastedImage[];
   approval?: ApprovalRequest;
   /** Pending `ask_user` question, shown above the composer until answered. */
   question?: PendingQuestion;
@@ -461,6 +468,7 @@ const state: State = {
   entries: [],
   attachments: [],
   marks: [],
+  pastes: [],
   todos: [],
   archived: [],
   audit: [],
@@ -1062,6 +1070,7 @@ function bindUi(): void {
   els.converse.addEventListener('click', () => toggleConversation());
   els.voicePick.addEventListener('change', () => pickVoice(els.voicePick.value));
   bindDragAndDrop();
+  bindPaste();
 
   els.input.addEventListener('input', fitInput);
 
@@ -1777,9 +1786,31 @@ function renderAttachments(): void {
   clear(els.attachments);
   els.attachments.classList.toggle(
     'hidden',
-    state.attachments.length === 0 && state.marks.length === 0,
+    state.attachments.length === 0 && state.marks.length === 0 && state.pastes.length === 0,
   );
-  // Marked areas first: they carry a thumbnail, so they read as the message being built.
+  // A pasted picture reads as itself: its thumbnail, then the file it was saved as.
+  for (const paste of state.pastes) {
+    const chip = h('span', { class: 'attachment-chip', title: paste.path });
+    chip.append(
+      h('img', {
+        class: 'attachment-thumb',
+        src: `data:${paste.image.mime};base64,${paste.image.data}`,
+        alt: paste.name,
+      }),
+    );
+    chip.append(h('span', { class: 'attachment-name', text: paste.name }));
+    chip.append(
+      h('button', {
+        class: 'attachment-remove',
+        text: '✕',
+        type: 'button',
+        'aria-label': `Remove ${paste.name}`,
+        on: { click: () => removePaste(paste) },
+      }),
+    );
+    els.attachments.append(chip);
+  }
+  // Marked areas next: they carry a thumbnail too, so they read as the message being built.
   for (const mark of state.marks) {
     const size = `${Math.round(mark.rect.width)}×${Math.round(mark.rect.height)}`;
     const label =
@@ -1839,6 +1870,19 @@ function addMarks(annotations: BrowserAnnotation[]): void {
   renderAttachments();
   els.input.focus();
   setHint('Marked area added — add a note or press Enter to send it.');
+}
+
+/** Drop one pasted picture from the next prompt; its file goes with it. */
+function removePaste(paste: PastedImage): void {
+  state.pastes = state.pastes.filter((entry) => entry !== paste);
+  renderAttachments();
+}
+
+/** Drop every pasted picture — the prompt is going out without them. */
+function clearPastes(): void {
+  if (!state.pastes.length) return;
+  state.pastes = [];
+  renderAttachments();
 }
 
 /** Drop one marked area from the next prompt; the cropped picture goes with it. */
@@ -1909,6 +1953,67 @@ async function pickAttachments(): Promise<void> {
   const paths = await api.pickFiles({ title: 'Attach files to the prompt' });
   await attachPaths(paths);
   els.input.focus();
+}
+
+/* --------------------------------------------------------------- paste */
+
+/**
+ * Attach what the clipboard holds. A file copied in Explorer still knows its path; a
+ * screenshot is bytes and no path at all, so the main process writes them into a scratch
+ * folder first and the import takes it from there — the same route a drop travels.
+ */
+async function attachPastedFiles(clipboard: File[]): Promise<void> {
+  try {
+    const split = await splitPastedFiles(clipboard, (files) => api.pathsForFiles(files));
+    const written = split.bytes.length ? await api.savePastedFiles(split.bytes) : [];
+    const paths = [...split.paths, ...written];
+    if (!paths.length) {
+      setHint('That paste carried no file beeCode could read.');
+      return;
+    }
+    let attached = paths;
+    try {
+      const result = await api.attachFiles(paths, attachmentRoots());
+      attached = result.attachments;
+      const note = attachmentNote(result);
+      if (note) setHint(note, result.problems.length && !result.copied.length ? 'warn' : 'info');
+    } catch {
+      // The attach must not be lost because the copy was: what was pasted goes in as it is.
+    }
+    // A pasted picture brings its pixels; everything else is only a file.
+    const { pastes, plain } = partitionAttached(
+      paths,
+      attached,
+      pastedPictures(written, split.pictures),
+      attachmentLabel,
+    );
+    addAttachments(plain);
+    if (pastes.length) {
+      state.pastes = [...state.pastes, ...pastes];
+      renderAttachments();
+      setHint(
+        `${state.pastes.length} picture${state.pastes.length === 1 ? '' : 's'} pasted — Send to hand it to the agent.`,
+      );
+    }
+  } catch (error) {
+    setHint(`Could not attach the pasted file: ${(error as Error).message}`, 'error');
+  }
+}
+
+/**
+ * Pasting into the composer, the way dropping onto it already works: files and images on
+ * the clipboard become attachments. Text keeps the box's own paste.
+ */
+function bindPaste(): void {
+  window.addEventListener('paste', (event) => {
+    const files = clipboardFiles(event.clipboardData);
+    if (!files.length) return;
+    // Another field pastes its own text (a search box, the wallet key): leave it alone.
+    const target = event.target;
+    if (target instanceof HTMLElement && target !== els.input && target.closest('input, textarea')) return;
+    event.preventDefault();
+    void attachPastedFiles(files);
+  });
 }
 
 /* ------------------------------------------------------- drag and drop */
@@ -2252,11 +2357,16 @@ function speakLastReply(): void {
 async function sendPrompt(delivery: 'auto' | 'queue' = 'auto', suffix = ''): Promise<void> {
   const text = els.input.value.trim();
   const marks = [...state.marks];
-  // A mark is both a file (so the chip row and the file tools can point at it) and the
-  // pixels themselves (so a vision model does not have to spend a tool call on it).
-  const images = marks.flatMap((mark) => (mark.image ? [mark.image] : []));
+  const pastes = [...state.pastes];
+  // A mark and a pasted picture are both a file (the chip row and the file tools can point
+  // at it) and the pixels themselves (so a vision model need not spend a tool call on it).
+  const images = [
+    ...pastes.map((paste) => paste.image),
+    ...marks.flatMap((mark) => (mark.image ? [mark.image] : [])),
+  ];
   const attachments = [
     ...state.attachments,
+    ...pastes.map((paste) => paste.path),
     ...marks.flatMap((mark) => (mark.path ? [mark.path] : [])),
   ];
   // An attachment on its own is a valid prompt ("here is the file, look at it").
@@ -2288,6 +2398,7 @@ async function sendPrompt(delivery: 'auto' | 'queue' = 'auto', suffix = ''): Pro
   const userAttachments = [...state.attachments];
   setAttachments([]);
   clearMarks();
+  clearPastes();
   const wasBusy = sessionBusy();
   try {
     const result = await api.invoke('session.prompt', {
@@ -2302,8 +2413,9 @@ async function sendPrompt(delivery: 'auto' | 'queue' = 'auto', suffix = ''): Pro
     if (result.steered) setHint('Steering the running turn — it reaches the agent at its next step.');
     else if (wasBusy) setHint('Queued — this message starts a turn of its own afterwards.');
   } catch (err) {
-    // Nothing was accepted: put the chips and the marks back so nothing is redone.
+    // Nothing was accepted: put the chips, the pastes and the marks back so nothing is redone.
     setAttachments(userAttachments);
+    state.pastes = pastes;
     state.marks = marks;
     renderAttachments();
     setHint(`could not send: ${(err as Error).message}`);

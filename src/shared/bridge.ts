@@ -99,6 +99,20 @@ export interface AttachmentImport {
   problems: { path: string; error: string }[];
 }
 
+/**
+ * A file the clipboard carried as bytes rather than as a path — a screenshot, or an image
+ * copied out of a browser. The renderer reads the bytes; the main process is what puts them
+ * on disk, because it is the side with a file system.
+ */
+export interface PastedFile {
+  /** The name the clipboard gave it, if any — a screenshot often has none. */
+  name: string;
+  /** Wire mime of the bytes (`image/png`), which decides the extension when there is no name. */
+  mime: string;
+  /** Raw base64, no `data:` prefix — the same shape `PromptImage` uses. */
+  base64: string;
+}
+
 /** Best-effort result of copying dropped paths into the workspace. */
 export interface CopyIntoWorkspaceResult {
   copied: CopiedFile[];
@@ -399,6 +413,12 @@ export interface BeeCodeBridge {
    * preload resolves the paths with `webUtils.getPathForFile`.
    */
   pathsForFiles(files: File[]): string[];
+
+  /**
+   * Write pasted bytes — a screenshot has no path at all — into a scratch folder and answer
+   * with the paths they landed on, ready for `attachFiles`. Nothing is attached yet.
+   */
+  savePastedFiles(files: PastedFile[]): Promise<string[]>;
 
   /**
    * Show a workspace path in the OS file manager: a folder opens there, a file is revealed
