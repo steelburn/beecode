@@ -859,6 +859,12 @@ async function boot(): Promise<void> {
   });
   await api.appInfo().then((info) => {
     state.info = info;
+    // The version rides in the title bar: Chromium adopts the document title over the
+    // BrowserWindow's own, so it is written here too. The rail's brand line shows it in-app —
+    // the title bar is only as visible as the window chrome around the app.
+    document.title = info.version ? `beeCode ${info.version}` : 'beeCode';
+    const chip = document.getElementById('app-version');
+    if (chip) chip.textContent = `v${info.version}`;
   });
   await pollService();
 }

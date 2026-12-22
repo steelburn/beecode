@@ -45,6 +45,9 @@
 
 .brand-sub { font-size: var(--font-size-12); color: var(--text-faint); }
 
+/* The version the title bar carries, beside the name so it reads at a glance. */
+.brand-version { margin-left: var(--space-6); font-family: var(--mono); font-size: var(--font-size-12); font-weight: 400; color: var(--text-faint); }
+
 .rail-section-label {
   padding: var(--space-6) var(--space-14);
   font-size: var(--font-size-12);

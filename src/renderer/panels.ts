@@ -556,6 +556,10 @@ const TOOL_GROUP_LABELS: Record<ToolInfo['group'], string> = {
   plugins: 'Plugins',
 };
 
+/** The tool groups the user opened. Module-level so closing and reopening Settings keeps
+ * the shape the user left the list in; a filter's own opening is never recorded here. */
+const openToolGroups = new Set<string>();
+
 /**
  * Settings → Tools: the per-tool switches. This is the only place a tool can be taken out
  * of the model's catalogue; `tools.list` keeps reporting switched-off tools so they can be
@@ -573,7 +577,7 @@ export function renderTools(
 
   const summary = h('p', { class: 'sub', text: '' });
   const note = h('p', { class: 'sub', text: '' });
-  const list = h('div', {});
+  const list = h('div', { class: 'tool-groups' });
   const filter = h('input', { class: 'settings-input', type: 'search', placeholder: 'Filter tools…' });
   filter.addEventListener('input', () => {
     query = filter.value;
@@ -598,11 +602,11 @@ export function renderTools(
   /** Recount after a toggle without rebuilding the list, so the row keeps its focus. */
   const refreshCounts = (): void => {
     summary.textContent = summaryText(tools.filter((tool) => !off.has(tool.name)).length);
-    for (const [group, header] of groupHeaders) {
+    for (const [group, pill] of groupHeaders) {
       const inGroup = tools.filter((tool) => tool.group === group);
       const groupOn = inGroup.filter((tool) => !off.has(tool.name)).length;
-      const label = TOOL_GROUP_LABELS[group as ToolInfo['group']];
-      header.textContent = `${label} · ${groupOn}/${inGroup.length}`;
+      pill.textContent = `${groupOn}/${inGroup.length}`;
+      pill.classList.toggle('tool-group-pill-off', groupOn === 0);
     }
   };
 
@@ -637,11 +641,29 @@ export function renderTools(
       const inGroup = visible.filter((tool) => tool.group === group);
       if (inGroup.length === 0) continue;
       const groupOn = inGroup.filter((tool) => !off.has(tool.name)).length;
-      const header = h('h4', {
-        text: `${TOOL_GROUP_LABELS[group]} · ${groupOn}/${inGroup.length}`,
+      const pill = h('span', {
+        class: `tool-group-pill${groupOn === 0 ? ' tool-group-pill-off' : ''}`,
+        text: `${groupOn}/${inGroup.length}`,
       });
-      groupHeaders.set(group, header);
-      const card = h('div', { class: 'card' }, header);
+      groupHeaders.set(group, pill);
+      // A filter opens every group that still has a match, so the hit is on screen at once.
+      const autoOpen = needle.length > 0;
+      const card = h(
+        'details',
+        { class: 'card tool-group', open: autoOpen || openToolGroups.has(group) },
+        h(
+          'summary',
+          { class: 'tool-group-head', title: 'Click to show or hide these tools' },
+          h('h4', { text: TOOL_GROUP_LABELS[group] }),
+          pill,
+        ),
+      );
+      // A group the filter opened is not a choice the user made, so it is not remembered.
+      card.addEventListener('toggle', () => {
+        if (autoOpen) return;
+        if (card.open) openToolGroups.add(group);
+        else openToolGroups.delete(group);
+      });
       for (const tool of inGroup) {
         const box = h('input', { type: 'checkbox' });
         box.checked = !off.has(tool.name);
@@ -661,13 +683,33 @@ export function renderTools(
     }
   }
 
+  const setAll = (open: boolean): void => {
+    for (const group of TOOL_GROUP_ORDER) {
+      if (open) openToolGroups.add(group);
+      else openToolGroups.delete(group);
+    }
+    render();
+  };
+  const expandAll = h('button', {
+    class: 'btn ghost',
+    text: 'Expand all',
+    title: 'Show every group of tools',
+    on: { click: () => setAll(true) },
+  });
+  const collapseAll = h('button', {
+    class: 'btn ghost',
+    text: 'Collapse all',
+    title: 'Hide every group of tools',
+    on: { click: () => setAll(false) },
+  });
+
   host.append(
     h(
       'div',
       { class: 'card' },
       h('h4', { text: 'Tools' }),
       summary,
-      filter,
+      h('div', { class: 'tool-group-controls' }, filter, expandAll, collapseAll),
       note,
     ),
     list,

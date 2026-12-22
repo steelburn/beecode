@@ -30,6 +30,9 @@ if (!existsSync(exe)) {
   process.exit(1);
 }
 
+// The version the app has to name in its title bar: the manifest the build stamped.
+const packageVersion = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
+
 const env = { ...process.env };
 for (const key of [
   'ELECTRON_RUN_AS_NODE',
@@ -188,7 +191,17 @@ const toolsOk =
   tools.rows === tools.checkboxes &&
   tools.described === true &&
   tools.on > 0 &&
-  tools.on <= tools.rows;
+  tools.on <= tools.rows &&
+  // Groups are collapsible and start closed, so the section opens as a row of headings.
+  tools.groups > 1 &&
+  tools.closed === tools.groups &&
+  tools.opensOnClick === true;
+
+// The running build is named in the title bar and beside the brand name.
+const version = report.dom?.version ?? {};
+const versionOk =
+  version.documentTitle === `beeCode ${packageVersion}` &&
+  version.chip === `v${packageVersion}`;
 
 // The colour scheme is offered in Settings → Appearance as well as in the wizard, and both
 // write the same choice: pressing an option has to repaint the window and move the ◐ button.
@@ -938,6 +951,7 @@ const ok =
   settingsOk &&
   slatesOk &&
   liveSlateOk &&
+  versionOk &&
   toolsOk &&
   appearanceOk &&
   verbosityOk &&
@@ -999,6 +1013,7 @@ if (!panelTabsOk)
 if (!markdownOk) console.error(`[smoke] markdown/chart render check failed: ${JSON.stringify(rendered)}`);
 if (!settingsOk)
   console.error(`[smoke] settings switch check failed: ${JSON.stringify(settings)}`);
+if (!versionOk) console.error(`[smoke] title-bar version check failed: ${JSON.stringify(version)}`);
 if (!toolsOk) console.error(`[smoke] tools section check failed: ${JSON.stringify(tools)}`);
 if (!appearanceOk)
   console.error(`[smoke] appearance section check failed: ${JSON.stringify(appearance)}`);

@@ -539,7 +539,8 @@ function createWindow(): void {
     // surface, it does not need to be in the user's way.
     ...(isSmoke ? { x: SMOKE_ORIGIN, y: SMOKE_ORIGIN, skipTaskbar: true } : {}),
     backgroundColor: windowTheme.background,
-    title: 'beeCode',
+    // The version rides in the title bar, so a bug report can name the build on screen.
+    title: `beeCode ${app.getVersion()}`,
     autoHideMenuBar: true,
     icon: iconPath(),
     webPreferences: {
@@ -917,6 +918,11 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
         rail: window.__renderRailSample ? window.__renderRailSample() : { missing: true },
         status: document.getElementById('service-text')?.textContent ?? '',
         title: document.getElementById('session-title')?.textContent ?? '',
+        // The build is named in the title bar, and beside the brand name in the rail.
+        version: {
+          documentTitle: document.title,
+          chip: document.getElementById('app-version')?.textContent ?? '',
+        },
         composer: Boolean(document.getElementById('input')),
         // The chat controls are meant to be icons floating inside the input box: a text
         // label or a stray empty hint row quietly gives the space back to the layout.
@@ -1329,6 +1335,17 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             checkboxes: boxes.length,
             on: boxes.filter((box) => box.checked).length,
             described: rows.every((row) => (row.querySelector('.sub')?.textContent ?? '').trim().length > 0),
+            // The catalogue is grouped into collapsible cards: every group starts closed and a
+            // summary click opens it. The probe opens the first one to prove the toggle works.
+            groups: body.querySelectorAll('details.tool-group').length,
+            closed: body.querySelectorAll('details.tool-group:not([open])').length,
+            opensOnClick: (() => {
+              const summary = body.querySelector('details.tool-group > summary');
+              const group = summary?.parentElement;
+              if (!summary || !group) return false;
+              summary.click();
+              return group.hasAttribute('open');
+            })(),
             summary: (body.querySelector('.card .sub')?.textContent ?? '').slice(0, 140),
             headings: Array.from(body.querySelectorAll('h4')).map((n) => (n.textContent ?? '').trim()),
           };

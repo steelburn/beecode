@@ -86,6 +86,40 @@
 
 .card .tool-switch.tool-switch-picker select { grid-column: 2; justify-self: start; width: auto; }
 
+/* Settings → Tools: one collapsible card per group. The <summary> is the group's own header
+   row — chevron, label and the on/total pill on one line — so a closed group reads as a
+   compact heading instead of a hundred checkboxes. The card's padding moves to the summary
+   and to the rows, which sit flush against its edges. */
+
+.card.tool-group { padding: 0; overflow: hidden; }
+
+/* The groups stack with air between them, so a closed row is not glued to its neighbour. */
+.tool-groups { display: flex; flex-direction: column; gap: var(--space-8); }
+
+.tool-group-head { display: flex; align-items: center; gap: var(--space-8); padding: var(--space-10) var(--space-12); cursor: pointer; list-style: none; user-select: none; }
+
+.tool-group-head::-webkit-details-marker { display: none; }
+
+.tool-group-head:hover { background: var(--bg-hover); }
+
+.tool-group-head::before { content: ''; flex: 0 0 auto; width: 0; height: 0; border-left: 5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; opacity: .55; transition: transform .12s ease; }
+
+.tool-group[open] > .tool-group-head::before { transform: rotate(90deg); }
+
+.tool-group-head h4 { margin: 0; }
+
+.tool-group[open] > .tool-group-head { border-bottom: 1px solid var(--line); }
+
+.card.tool-group .tool-switch { padding: var(--space-5) var(--space-12); }
+
+.tool-group-pill { margin-left: auto; font-family: var(--mono); font-size: var(--font-size-12); color: var(--text-faint); }
+
+.tool-group-pill-off { color: var(--amber); }
+
+.tool-group-controls { display: flex; align-items: center; gap: var(--space-8); }
+
+.tool-group-controls .settings-input { flex: 1; min-width: 0; }
+
 .app-rule { border: 1px solid var(--line-soft); border-radius: var(--radius-8); padding: var(--space-10); margin-bottom: var(--space-8); background: var(--bg-sunken); }
 
 .app-rule .head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-8); margin-bottom: var(--space-6); }

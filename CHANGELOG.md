@@ -31,6 +31,23 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   the phase from the supervisor state plus one timeout verdict, so the verdict cannot outlive
   the watch that produced it and a service that comes back clears the failure copy.
 
+- **The title bar names the running build.** The window title read *beeCode* and nothing else, so
+  a bug report could not say which version it came from without opening Settings. The version now
+  rides in the window title (`beeCode 0.3.6`), which the renderer writes through
+  `document.title` as well as the `BrowserWindow` option because Chromium adopts the page
+  title once the document loads; the same string sits beside the brand name in the rail, so it is
+  visible without hunting for the window chrome. `scripts/smoke.mjs` asserts both, against the
+  version in `package.json`.
+
+- **Settings → Tools is a list of collapsible groups instead of one long scroll.** The section
+  drew every group's switches at once — twelve cards and close to a hundred checkboxes — so
+  finding one switch meant scrolling past the rest. Each group is now a `<details>` card that
+  starts closed, headed by its label and an *on/total* pill that turns amber when the whole group
+  is off, with *Expand all* / *Collapse all* beside the filter. Typing in the filter still opens
+  every group that has a match, without recording that as the user's own choice, and the groups a
+  user did open stay open across Settings openings. `src/renderer/panels.ts`,
+  `src/renderer/styles/13-panel.css`.
+
 ### Fixed
 
 - **The app is usable about two seconds after launch instead of ten or more.** Four things sat
