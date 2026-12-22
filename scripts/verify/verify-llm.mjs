@@ -2,7 +2,7 @@
  * Live end-to-end check of the model endpoint, through the real background service and the
  * real agent loop (no mocks, no stubs).
  *
- *   npm run build && node scripts/verify-llm.mjs
+ *   npm run build && node scripts/verify/verify-llm.mjs
  *
  * The service reads .env.llm (API_KEY / URL / MODEL — see .env.llm.example) and republishes
  * the key to BEECODE_LLM_API_KEY, so nothing secret reaches argv or the report file.
@@ -13,10 +13,10 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { join } from 'node:path';
+import { root, distTestDir } from '../paths.mjs';
 
-const root = process.cwd();
 const serviceJs = join(root, 'dist', 'service.js');
-const reportDir = join(root, 'dist-test');
+const reportDir = distTestDir;
 const startedAt = Date.now();
 
 const steps = [];
@@ -237,7 +237,7 @@ try {
 
   const failed = steps.filter((s) => !s.ok);
   console.log(
-    `\n${failed.length === 0 ? 'PASS' : 'FAIL'} — ${steps.length - failed.length}/${steps.length} checks; report in dist-test/verify-llm-report.json`,
+    `\n${failed.length === 0 ? 'PASS' : 'FAIL'} — ${steps.length - failed.length}/${steps.length} checks; report in .local/dist-test/verify-llm-report.json`,
   );
   finish(failed.length === 0 ? 0 : 1, { reply });
 } catch (err) {

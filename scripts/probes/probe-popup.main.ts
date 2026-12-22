@@ -1,5 +1,5 @@
 /**
- * Probe (run by `scripts/probe-popup.mjs`): does the dock's user-gesture `window.open`
+ * Probe (run by `scripts/probes/probe-popup.mjs`): does the dock's user-gesture `window.open`
  * passthrough really turn a popup into a download?
  *
  * The window-open policy in `host.ts` denied every popup, which is why a "Download document"

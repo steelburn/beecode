@@ -274,7 +274,7 @@ if (process.platform === 'win32') {
       );
       let report = null;
       try {
-        report = JSON.parse(readFileSync(join(userData, 'dist-test', 'smoke-report.json'), 'utf8'));
+        report = JSON.parse(readFileSync(join(userData, '.local', 'dist-test', 'smoke-report.json'), 'utf8'));
       } catch {
         report = null;
       }

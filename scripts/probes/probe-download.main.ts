@@ -1,5 +1,5 @@
 /**
- * Probe (run by `scripts/probe-download.mjs`): does a page download in the sandboxed
+ * Probe (run by `scripts/probes/probe-download.mjs`): does a page download in the sandboxed
  * browser session really land in `<workspace>/Downloads`, and where exactly?
  *
  * Three runs in one process, each against its own workspace (and therefore its own cookie

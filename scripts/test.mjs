@@ -3,17 +3,16 @@
 import * as esbuild from 'esbuild';
 import { readdir, rm } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
-import { dirname, join, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, relative, resolve } from 'node:path';
+import { root, distTestDir } from './paths.mjs';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const outDir = resolve(root, 'dist-test');
+const outDir = distTestDir;
 const only = process.argv.slice(2).filter((a) => !a.startsWith('-'));
 
 async function findTests(dir) {
   const found = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
-    if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === 'dist-test') continue;
+    if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.local') continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) found.push(...(await findTests(full)));
     else if (/\.test\.ts$/.test(entry.name)) found.push(full);

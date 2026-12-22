@@ -91,6 +91,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   titles made sessions hard to find. The cap now lives in `src/shared/sessionTitle.ts`, and the
   index heals itself once: sessions whose title is still the 60-character clip are re-derived
   from their stored prompt (`persistence.ts`).
+- **The workspace root is source-only again: generated output now lives under `.local/`.** A
+  test run, a smoke run and a packaging run each dropped their own directory at the top level
+  (`dist-test/`, `release-local/`, `app-out.log` / `app-err.log`), so the root read as a list of
+  build debris. All of it now goes to one gitignored `.local/` — `dist-test/` (bundles, reports,
+  throwaway Electron profiles), `logs/`, `release-local/` — with the paths defined once in
+  `scripts/paths.mjs`. The one-off harnesses moved out of `scripts/` into `scripts/probes/`
+  (live proof-of-behaviour probes) and `scripts/verify/` (checks against a built or shipped
+  artifact, or the live model), leaving the npm-called scripts at the top. `dist/` and
+  `release/` keep their names, which electron-builder and the docs assume.
 
 ### Fixed
 

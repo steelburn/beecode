@@ -5,10 +5,9 @@
 // a private --user-data-dir. The capture itself lives in src/main/docsCapture.ts.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, resolve } from 'node:path';
+import { root, distTestDir } from './paths.mjs';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = resolve(root, 'docs', 'images');
 const reportPath = join(outDir, 'capture-report.json');
 
@@ -45,7 +44,7 @@ for (const key of [
 
 rmSync(reportPath, { force: true });
 
-const userDataDir = join(root, 'dist-test', 'docs-user-data');
+const userDataDir = join(distTestDir, 'docs-user-data');
 const result = spawnSync(exe, ['.', `--capture-docs=${outDir}`, `--user-data-dir=${userDataDir}`], {
   encoding: 'utf8',
   env,

@@ -1,15 +1,14 @@
-// Bundles scripts/verify-driver.ts with esbuild and runs it with plain node,
+// Bundles scripts/verify/verify-driver.ts with esbuild and runs it with plain node,
 // so the live desktop check needs no extra tooling.
 import * as esbuild from 'esbuild';
 import { spawnSync } from 'node:child_process';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { root, distTestDir } from '../paths.mjs';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const outfile = join(root, 'dist-test', 'verify-driver.cjs');
+const outfile = join(distTestDir, 'verify-driver.cjs');
 
 await esbuild.build({
-  entryPoints: [join(root, 'scripts', 'verify-driver.ts')],
+  entryPoints: [join(root, 'scripts', 'verify', 'verify-driver.ts')],
   outfile,
   bundle: true,
   platform: 'node',

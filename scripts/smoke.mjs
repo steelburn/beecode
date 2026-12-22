@@ -13,10 +13,9 @@
 // an Electron process (and whatever it put on screen) behind for the user to clean up.
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { root, distTestDir } from './paths.mjs';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const exe = join(
   root,
   'node_modules',
@@ -44,8 +43,8 @@ for (const key of [
   delete env[key];
 }
 
-const userDataDir = join(root, 'dist-test', 'smoke-user-data');
-const reportPath = join(root, 'dist-test', 'smoke-report.json');
+const userDataDir = join(distTestDir, 'smoke-user-data');
+const reportPath = join(distTestDir, 'smoke-report.json');
 rmSync(reportPath, { force: true });
 // A profile left over from the last run carries its localStorage with it, so a display
 // preference one run wrote can silently decide what the next one boots into. The checks below

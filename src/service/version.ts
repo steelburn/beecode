@@ -7,7 +7,7 @@ let cached: string | undefined;
  * The application version, read from the nearest `package.json` that names this app.
  *
  * The service bundle runs from `dist/` in a checkout and from inside `app.asar` when packaged,
- * while the test runner bundles the sources into `dist-test/`, so the lookup walks up instead
+ * while the test runner bundles the sources into `.local/dist-test/`, so the lookup walks up instead
  * of assuming one layout. `package.json` stays the only place the version is written down.
  */
 export function serviceVersion(): string {

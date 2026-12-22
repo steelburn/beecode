@@ -1,5 +1,5 @@
 /**
- * Probe (run by `scripts/probe-slate-reopen.mjs`): does a live slate page come back after it
+ * Probe (run by `scripts/probes/probe-slate-reopen.mjs`): does a live slate page come back after it
  * was put away?
  *
  * Behind it is a report: "Run v1 in the Slates tab, the app shows; switch to Chat, switch

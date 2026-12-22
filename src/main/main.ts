@@ -3678,7 +3678,7 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
   // A GUI-subsystem process on Windows may have no console attached, in which case
   // process.stdout.write goes nowhere. The report is therefore also written to disk so
   // `npm run smoke` can always show it.
-  const reportPath = join(process.cwd(), 'dist-test', 'smoke-report.json');
+  const reportPath = join(process.cwd(), '.local', 'dist-test', 'smoke-report.json');
   await mkdir(dirname(reportPath), { recursive: true });
   await writeFile(reportPath, `${JSON.stringify(result, null, 2)}\n`, 'utf8');
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);

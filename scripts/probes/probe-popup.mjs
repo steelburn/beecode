@@ -5,11 +5,10 @@
 // VS Code's compile cache makes Chromium children abort inside V8.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { build } from 'esbuild';
+import { root, distTestDir } from '../paths.mjs';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const exe = join(
   root,
   'node_modules',
@@ -22,9 +21,9 @@ if (!existsSync(exe)) {
   process.exit(1);
 }
 
-const outDir = join(root, 'dist-test', 'probe-popup');
+const outDir = join(distTestDir, 'probe-popup');
 const bundle = join(outDir, 'main.cjs');
-const workspace = join(root, 'dist-test', 'probe-popup-workspace');
+const workspace = join(distTestDir, 'probe-popup-workspace');
 const reportPath = join(outDir, 'report.json');
 mkdirSync(outDir, { recursive: true });
 rmSync(workspace, { recursive: true, force: true });
@@ -32,7 +31,7 @@ mkdirSync(workspace, { recursive: true });
 rmSync(reportPath, { force: true });
 
 await build({
-  entryPoints: [join(root, 'scripts', 'probe-popup.main.ts')],
+  entryPoints: [join(root, 'scripts', 'probes', 'probe-popup.main.ts')],
   outfile: bundle,
   bundle: true,
   platform: 'node',
@@ -59,7 +58,7 @@ const child = spawn(
     bundle,
     `--workspace=${workspace}`,
     `--report=${reportPath}`,
-    `--user-data-dir=${join(root, 'dist-test', 'probe-popup-user-data')}`,
+    `--user-data-dir=${join(distTestDir, 'probe-popup-user-data')}`,
   ],
   { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
 );

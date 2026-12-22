@@ -5,11 +5,10 @@
 // VS Code's compile cache makes Chromium children abort inside V8.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { build } from 'esbuild';
+import { root, distTestDir } from '../paths.mjs';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const exe = join(
   root,
   'node_modules',
@@ -22,14 +21,14 @@ if (!existsSync(exe)) {
   process.exit(1);
 }
 
-const outDir = join(root, 'dist-test', 'probe-slate-reopen');
+const outDir = join(distTestDir, 'probe-slate-reopen');
 const bundle = join(outDir, 'main.cjs');
 const reportPath = join(outDir, 'report.json');
 mkdirSync(outDir, { recursive: true });
 rmSync(reportPath, { force: true });
 
 await build({
-  entryPoints: [join(root, 'scripts', 'probe-slate-reopen.main.ts')],
+  entryPoints: [join(root, 'scripts', 'probes', 'probe-slate-reopen.main.ts')],
   outfile: bundle,
   bundle: true,
   platform: 'node',
@@ -50,7 +49,7 @@ for (const key of [
   delete env[key];
 }
 
-const userData = join(root, 'dist-test', 'probe-slate-reopen-user-data');
+const userData = join(distTestDir, 'probe-slate-reopen-user-data');
 rmSync(userData, { recursive: true, force: true });
 
 const child = spawn(exe, [bundle, `--report=${reportPath}`, `--user-data-dir=${userData}`], {

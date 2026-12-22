@@ -45,7 +45,7 @@ async function main(): Promise<void> {
   if (!calc) {
     report.error = 'Calculator did not appear — is this an interactive desktop session?';
     // Persisted so a truncated console can still be inspected afterwards.
-  writeFileSync('dist-test/verify-driver-report.json', JSON.stringify(report, null, 2));
+  writeFileSync('.local/dist-test/verify-driver-report.json', JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report, null, 2));
     process.exit(1);
   }
@@ -185,7 +185,7 @@ async function main(): Promise<void> {
     : 'each click was refused or had no observable effect — Windows denies foreground activation to a background process (focus lock), and a coordinate click is refused unless the pixel hit-tests to the permitted app; run this on an attended desktop with the app visible';
   report.pass = invoked;
 
-  writeFileSync('dist-test/verify-driver-report.json', JSON.stringify(report, null, 2));
+  writeFileSync('.local/dist-test/verify-driver-report.json', JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report, null, 2));
   process.exit(report.pass ? 0 : 2);
 }

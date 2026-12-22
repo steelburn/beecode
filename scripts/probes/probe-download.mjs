@@ -5,11 +5,10 @@
 // VS Code's compile cache makes Chromium children abort inside V8.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { build } from 'esbuild';
+import { root, distTestDir } from '../paths.mjs';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const exe = join(
   root,
   'node_modules',
@@ -22,10 +21,10 @@ if (!existsSync(exe)) {
   process.exit(1);
 }
 
-const outDir = join(root, 'dist-test', 'probe-download');
+const outDir = join(distTestDir, 'probe-download');
 const bundle = join(outDir, 'main.cjs');
-const workspace = join(root, 'dist-test', 'probe-workspace');
-const workspaceTwo = join(root, 'dist-test', 'probe-workspace-2');
+const workspace = join(distTestDir, 'probe-workspace');
+const workspaceTwo = join(distTestDir, 'probe-workspace-2');
 const reportPath = join(outDir, 'report.json');
 mkdirSync(outDir, { recursive: true });
 for (const dir of [workspace, workspaceTwo]) {
@@ -35,7 +34,7 @@ for (const dir of [workspace, workspaceTwo]) {
 rmSync(reportPath, { force: true });
 
 await build({
-  entryPoints: [join(root, 'scripts', 'probe-download.main.ts')],
+  entryPoints: [join(root, 'scripts', 'probes', 'probe-download.main.ts')],
   outfile: bundle,
   bundle: true,
   platform: 'node',
@@ -58,7 +57,7 @@ for (const key of [
 
 const child = spawn(
   exe,
-  [bundle, `--workspace=${workspace}`, `--workspace2=${workspaceTwo}`, `--report=${reportPath}`, `--user-data-dir=${join(root, 'dist-test', 'probe-user-data')}`],
+  [bundle, `--workspace=${workspace}`, `--workspace2=${workspaceTwo}`, `--report=${reportPath}`, `--user-data-dir=${join(distTestDir, 'probe-user-data')}`],
   { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
 );
 let output = '';

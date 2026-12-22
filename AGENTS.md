@@ -53,6 +53,20 @@ _…digest cut at 600 characters._
 > Full map: `.ado-code/understanding/repo.md` — read the line ranges you need instead of copying it here.
 <!-- ado-code:managed-end -->
 
+## Workspace Layout
+- Generated output never lands at the workspace root. One gitignored scratch root holds all of
+  it: `.local/dist-test/` (test bundles, smoke/probe/driver reports, throwaway Electron
+  profiles), `.local/logs/` (`app-out.log` / `app-err.log` from a local run) and
+  `.local/release-local/` (scratch packaging, so `release/` stays untouched). The paths are
+  defined once in `scripts/paths.mjs` — import them instead of re-deriving a path by hand.
+- `dist/` (build) and `release/` (packaged installers) are the only generated directories kept
+  in place: electron-builder, `package.json`'s `main` and the docs all assume those names.
+- Scripts the npm scripts run sit at the top of `scripts/`. One-off harnesses are grouped:
+  `scripts/probes/` (live proof-of-behaviour probes, each a `.main.ts` plus a `.mjs` runner that
+  bundles and launches it) and `scripts/verify/` (checks against a built or shipped artifact, or
+  the live model endpoint).
+- Do not write a scratch file to the workspace root — add a subdirectory under `.local/`.
+
 ## Conventions
 - Follow existing code patterns in the project
 - Run tests before committing
