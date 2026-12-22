@@ -620,10 +620,15 @@ src/
   host as well — an AppImage carries `python3` and `whisper-cli`, never the Windows binaries —
   so build it on Linux rather than cross-packaging from Windows.
 * beeCode's own desktop driver is **Windows-only** (User32 + UI Automation through
-  PowerShell). An installed [`cua-driver`](https://github.com/trycua/cua) covers the other
-  platforms — set **Settings → Desktop → Driver** to `cua` and the same `desktop_*` tools go
-  through it, under the same policy and approvals. With neither driver the service falls back
-  to the mock one, so the app still runs and is testable.
+  PowerShell). [`cua-driver`](https://github.com/trycua/cua) covers the other platforms, and
+  **Settings → Desktop → Cua driver** manages it: *Use the CUA driver* installs it when it is
+  missing, switches the driver to `cua` and takes effect at once — no restart — while the
+  same card updates, reinstalls or removes it and prints what the installer says. The
+  `desktop_*` tools then go through it under the same policy and approvals, driven through
+  the four tools 0.84 publishes (`apps`, `computer`, `browser`, `recording`) and started with
+  `mcp --foreground` so typing and clicks actually reach the app. A `desktop`
+  block edited straight into `config.json` is picked up without a restart too. With neither
+  driver the service falls back to the mock one, so the app still runs and is testable.
 * UI Automation is not available for every app (Electron/Chromium apps expose a reduced
   tree) — use `desktop_screenshot` with a vision model in that case.
 * The 50 most recently used sessions stay live in memory; each transcript is also persisted

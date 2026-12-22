@@ -40,6 +40,7 @@ import type {
   WalletTestResult,
 } from '../shared/protocol';
 import { MODE_LABELS } from '../shared/modes';
+import { cuaDriverCard, type CuaDriverCallbacks } from './cuaDriverCard';
 import { VERBOSITY_MAX, VERBOSITY_MIN, clampVerbosity, verbosityLabel } from '../shared/verbosity';
 import {
   DESKTOP_ACTIONS,
@@ -56,7 +57,7 @@ import { modelPicker, type ModelProbe } from './modelField';
 import { LOCAL_MEDIA_PRESET } from '../shared/mediaToolchain';
 import { mediaToolchainCard, type MediaToolchainCallbacks } from './mediaToolchainPanel';
 
-export interface PanelCallbacks extends MediaToolchainCallbacks {
+export interface PanelCallbacks extends MediaToolchainCallbacks, CuaDriverCallbacks {
   savePolicy(next: PolicyDocument): Promise<void>;
   /** Safe Wallet: save, forget or try one stored credential (see walletPanel.ts). */
   saveWallet?(input: WalletEntryInput): Promise<void>;
@@ -3103,12 +3104,26 @@ function renderConfigCards(
     devToolsButton,
   );
 
+  // The cua driver is the one desktop driver that has to be installed before it can be
+  // chosen, so its card carries both halves: the install, update, reinstall and remove that
+  // upstream's installer runs, and a switch that saves itself — one click, no restart.
+  const cuaCard = cuaDriverCard({
+    ...cb,
+    cuaDriverCurrent: () => draft.desktop.driver,
+    cuaDriverUse: async () => {
+      draft.desktop.driver = 'cua';
+      draft.desktop.enabled = true;
+      await cb.saveConfig?.({ ...draft });
+    },
+  });
+
   // One Settings page per group: the same cards, only the ones the page owns.
   const cards: Array<[ConfigTab, HTMLElement]> = [
     ['agents', agentCard],
     ['general', setupCard],
     ['general', serviceCard],
     ['desktop', desktopCard],
+    ['desktop', cuaCard],
     ['desktop', browserCard],
     ['agents', subagentCard],
     ['general', developerCard],

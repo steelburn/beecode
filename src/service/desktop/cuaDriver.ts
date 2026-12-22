@@ -5,32 +5,47 @@
  * controller fell back to `MockDriver`, so the whole `desktop_*` tool family could only
  * pretend. [trycua/cua](https://github.com/trycua/cua) ships a driver that does the same job
  * on all three platforms, and — usefully — exposes it over MCP (`cua-driver mcp`), which this
- * adapter speaks through the same `McpClient` the MCP tool layer already uses.
+ * adapter speaks through the same `McpClient` beeCode already uses for other MCP servers.
  *
- * Nothing here is privileged: beeCode keeps the outer ring. The controller still resolves the
- * target window, asks the `PolicyEngine` whether that executable may take this action, keeps
- * the approval previews and writes the audit log. Only the last hop — "deliver a click to this
- * window" — leaves the process.
+ * **The surface this speaks is the 0.84 one** (`apps` + `computer`), verified against the
+ * binary rather than the README:
  *
- * Three things differ from `WindowsDriver` and are reported rather than hidden:
+ * - `apps {}` lists the apps that own visible windows (frontmost first);
+ * - `apps {"select": pid}` points `computer` at one of them, `apps {"launch": "name"}` starts
+ *   (and selects) an app;
+ * - `computer {}` observes the selected app: the ids, titles and bounds of all its windows, a
+ *   screenshot, and the accessibility rows of the frontmost one;
+ * - `computer {"view": n, "actions": [...]}` performs input and answers with a fresh view.
  *
- *  - **Focus.** cua-driver has no activation tool: it delivers input to a window in the
- *    background. `capabilities.activate` is false, so `focus` is refused instead of reported
- *    as a change that never happened.
- *  - **Close / launch.** There is no such tool over MCP either; both throw a clear
- *    `CuaCapabilityError` naming what was looked for.
- *  - **Verification.** A mutation is reported from cua-driver's own `ActionResult`
- *    (`effect`, `route`), not from a text read-back: `verified` is `effect === 'confirmed'`.
+ * Three rules of that surface shape everything below:
  *
- * The tool names below were read from cua-driver's published contract manifest
- * (`libs/cua-driver/contract/manifest.json`, 28 tools) — the aliases exist because a driver
- * build may name the same capability slightly differently, and a build that exposes none of
- * them is reported as a capability gap instead of a mysterious failure.
+ * 1. **Windows belong to a selection.** Only one app is selected at a time, so a handle is
+ *    `cua:<pid>:<window_id>` and every call re-selects the owning app when it is not current —
+ *    which is also why a list of windows costs one observe per app.
+ * 2. **A view is single use.** Input must carry the view id from the last observation, and the
+ *    answer to any call carries a new one; the adapter therefore keeps the newest view as its
+ *    state, and re-observes once when the driver reports the view went stale.
+ * 3. **Rows, not tokens.** Controls are addressed by the row number printed in the view, so
+ *    beeCode's `ElementSelector` is resolved against the parsed rows.
+ * 4. **The window table comes once per selection.** `computer {}` prints the `Windows: {...}`
+ *    line on the first observe after a selection and omits it on every later view of the same
+ *    app, so the adapter keeps that table per app — without it a handle could no longer be
+ *    resolved to a title and bounds as soon as a second view arrives.
+ *
+ * 5. **Input goes in through the foreground.** The client starts `cua-driver mcp --foreground`,
+ *    which is what lets `computer` move the real pointer and take focus; without the flag a
+ *    `shortcut` answers `background_unavailable` and only the navigation keys can be sent.
+ *
+ * What 0.84 cannot do, and therefore what this adapter refuses with a `CuaCapabilityError`:
+ * raise a window (the surface has no focus action, and selecting an app does not raise it),
+ * resize a window, pass a command line to `launch`, and any key beyond the fourteen navigation
+ * keys or the four shortcuts the surface publishes.
  */
-import { readFile } from 'node:fs/promises';
+
 import type { McpServerConfig } from '../../shared/protocol';
 import type { Logger } from '../logger';
 import { McpClient, type McpCallResult } from '../mcp/client';
+import { parseJsonOutput, runPowerShell } from './powershell';
 import { TEXT_PREFIX_LIMIT } from './types';
 import type {
   DesktopDriver,
@@ -45,7 +60,26 @@ import type {
   WindowInfo,
 } from './types';
 
-/** A driver-side failure (the child never started, or the tool answered `isError`). */
+/** The two tools of the 0.84 surface this adapter is built on. */
+const APPS = 'apps';
+const COMPUTER = 'computer';
+
+/** App and window lists are re-read at most this often; an observe costs a screenshot. */
+const LIST_TTL_MS = 3_000;
+
+/** How many apps `foregroundWindow` observes before giving up on finding a previewable one. */
+const FOREGROUND_ATTEMPTS = 3;
+
+/** A roll of the driver's own words for "that view is gone" — worth exactly one retry. */
+const STALE_VIEW = /stale|missing view|no such view|unknown view|expired/i;
+
+/**
+ * 0.84 refuses an action whose window shifted under it ("Stopped before action 1: pixels changed")
+ * and hands back a fresh view with the refusal — the same one retry a stale view gets.
+ */
+const SHIFTED_VIEW = /pixels changed|screen changed/i;
+
+/** The driver is reachable but the call did not do what was asked. */
 export class CuaDriverError extends Error {
   constructor(message: string) {
     super(message);
@@ -53,19 +87,10 @@ export class CuaDriverError extends Error {
   }
 }
 
-/** The driver is running but does not expose the tool this call needs. */
+/** The connected driver does not publish what this call needs. */
 export class CuaCapabilityError extends CuaDriverError {
-  constructor(
-    readonly capability: string,
-    looked: string[],
-    private readonly offered: string[],
-    version: string,
-  ) {
-    super(
-      `cua-driver${version ? ` ${version}` : ''} has no "${capability}" tool: looked for ` +
-        `${looked.map((name) => `\`${name}\``).join(', ')} — it offers ` +
-        `${offered.length ? offered.slice(0, 24).join(', ') : '(nothing)'}`,
-    );
+  constructor(capability: string, detail: string, version = '') {
+    super(`cua-driver${version ? ` ${version}` : ''} cannot ${capability}: ${detail}`);
     this.name = 'CuaCapabilityError';
   }
 }
@@ -74,8 +99,8 @@ export class CuaCapabilityError extends CuaDriverError {
  * The slice of `McpClient` this adapter uses.
  *
  * Production passes nothing and `open()` spawns `cua-driver` itself; a test hands in an object
- * with these five members, which keeps the adapter's own logic (tool aliases, structured
- * payloads, refusals) testable without a 20 MB binary on the machine.
+ * with these five members, which keeps the adapter's own logic (view bookkeeping, row parsing,
+ * refusals) testable without a 20 MB binary on the machine.
  */
 export interface CuaMcpClient {
   readonly info: { version?: string };
@@ -88,7 +113,7 @@ export interface CuaMcpClient {
 export interface CuaDriverOptions {
   /** Executable on PATH (or an absolute path). `cua-driver` by default. */
   command?: string;
-  /** Arguments for the MCP endpoint. `['mcp']` by default — `cua-driver mcp`. */
+  /** Arguments for the MCP endpoint. `['mcp', '--foreground']` by default — see the header. */
   args?: string[];
   env?: Record<string, string>;
   timeoutMs?: number;
@@ -105,96 +130,6 @@ const SILENT_LOG: Logger = {
   error: () => undefined,
 };
 
-/** What the adapter can ask for, independent of what the driver calls it. */
-export type CuaCapability =
-  | 'listWindows'
-  | 'getWindowState'
-  | 'listApps'
-  | 'getScreenSize'
-  | 'click'
-  | 'typeText'
-  | 'pressKey'
-  | 'hotkey'
-  | 'scroll'
-  | 'drag'
-  | 'moveCursor'
-  | 'setWindowFrame';
-
-/**
- * Capability → the tool names a cua-driver build has used for it. The first name is the one
- * in the 0.28 manifest; the rest are spelling variants an older or refactored build may use.
- */
-const TOOL_ALIASES: Record<CuaCapability, string[]> = {
-  listWindows: ['list_windows', 'windows_list', 'get_windows'],
-  getWindowState: ['get_window_state', 'window_state'],
-  listApps: ['list_apps', 'get_apps'],
-  getScreenSize: ['get_screen_size'],
-  click: ['click', 'mouse_click'],
-  typeText: ['type_text', 'type', 'write_text'],
-  pressKey: ['press_key', 'key_press', 'key'],
-  hotkey: ['hotkey', 'hot_key', 'key_combo'],
-  scroll: ['scroll'],
-  drag: ['drag'],
-  moveCursor: ['move_cursor', 'move_mouse'],
-  setWindowFrame: ['set_window_frame', 'resize_window'],
-};
-
-/** Tools the adapter needs but which no driver build exposes — named so the error can say so. */
-const UNSUPPORTED: Record<'activate' | 'closeWindow' | 'launch', string[]> = {
-  activate: ['activate_window', 'focus_window', 'activate_app'],
-  closeWindow: ['close_window', 'quit_app'],
-  launch: ['launch_app', 'open_app'],
-};
-
-/** One row of `list_windows`. */
-interface CuaWindow {
-  window_id: number | string;
-  pid: number;
-  app_name?: string;
-  title?: string;
-  bounds?: WindowBounds;
-  is_on_screen?: boolean;
-  minimized?: boolean | null;
-  z_index?: number | null;
-  on_current_space?: boolean | null;
-  kind?: string | null;
-}
-
-interface CuaElement {
-  element_index?: number;
-  element_token?: string;
-  role?: string;
-  label?: string;
-  name?: string;
-  value?: string;
-  automation_id?: string | null;
-  enabled?: boolean;
-  depth?: number;
-  actions?: string[];
-  frame?: { x?: number; y?: number; w?: number; h?: number; width?: number; height?: number };
-}
-
-interface CuaWindowState {
-  elements?: CuaElement[];
-  element_count?: number;
-  truncated?: boolean;
-  observations_truncated?: boolean;
-  screenshot_file_path?: string | null;
-  screenshot_width?: number | null;
-  screenshot_height?: number | null;
-  window_title?: string | null;
-  app_name?: string | null;
-}
-
-/** `ActionResult`, as cua-driver's contract describes it. */
-interface CuaActionResult {
-  effect?: string;
-  route?: string;
-  delivery?: { mode?: string; delivered_count?: number | null } | null;
-  summary?: string | null;
-  escalation?: unknown;
-}
-
 /** A handle is `cua:<pid>:<window_id>` — the two facts every cua-driver call needs. */
 export function cuaHandle(pid: number, windowId: number | string): string {
   return `cua:${pid}:${windowId}`;
@@ -206,31 +141,432 @@ export function parseCuaHandle(handle: string): { pid: number; windowId: string 
   return { pid: Number(match[1]), windowId: match[2] };
 }
 
+/* ------------------------------------------------------------------ the surface */
+
+/** One entry of the `apps {}` list. */
+interface CuaApp {
+  app: string;
+  pid: number;
+  title: string;
+  /** How many windows the driver says this app owns. */
+  windows: number;
+}
+
+/** One window of the selected app, as the `Windows: {...}` line reports it. */
+interface CuaWindowRef {
+  id: string;
+  title: string;
+  bounds?: WindowBounds;
+}
+
+/** One accessibility row of a view. */
+/** The row that holds a document's text, as opposed to a control that merely has a label. */
+function isEditorRow(row: CuaRow | undefined): boolean {
+  return row !== undefined && /^(document|edit)$/i.test(row.role);
+}
+
+/**
+ * The row `readText` reads when no selector is given. A Document/Edit row wins even when it is
+ * empty — otherwise an empty editor falls through to the title bar and reports the window title.
+ */
+function textRow(rows: CuaRow[]): CuaRow | undefined {
+  return (
+    rows.find(isEditorRow) ??
+    rows.find((candidate) => candidate.value !== undefined) ??
+    rows[0]
+  );
+}
+
+interface CuaRow {
+  /** The number input is addressed by. */
+  row: number;
+  depth: number;
+  role: string;
+  name: string;
+  value?: string;
+  /** The driver's own element id, when the row carries one. */
+  id: string;
+  /** What the driver says it can do here — `set_value`, `text`, `scroll`, `select`. */
+  actions: string[];
+  disabled: boolean;
+}
+
+/** Everything one `computer` answer says about the selected app. */
+interface CuaSnapshot {
+  pid: number;
+  /** The single-use view id the next action must carry. */
+  view?: number;
+  windowId?: string;
+  windows: CuaWindowRef[];
+  rows: CuaRow[];
+  screenshot?: { mimeType: string; data: string };
+  text: string;
+}
+
+/* -------------------------------------------------------------------- parsing */
+
+function parseApps(text: string): CuaApp[] {
+  const start = text.indexOf('[');
+  const end = text.lastIndexOf(']');
+  if (start === -1 || end <= start) return [];
+  try {
+    const parsed: unknown = JSON.parse(text.slice(start, end + 1));
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((entry): entry is CuaApp => typeof (entry as CuaApp | undefined)?.pid === 'number')
+      .map((entry) => ({
+        app: String(entry.app ?? ''),
+        pid: entry.pid,
+        title: String(entry.title ?? ''),
+        windows: Number(entry.windows ?? 0),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+const WINDOWS_LINE = /Windows:\s*(\{[^\n]*\})/;
+
+function parseWindows(text: string): CuaWindowRef[] {
+  const match = WINDOWS_LINE.exec(text);
+  if (!match) return [];
+  try {
+    const table = JSON.parse(match[1]) as Record<
+      string,
+      { title?: string; bounds?: Partial<WindowBounds> }
+    >;
+    return Object.entries(table).map(([id, raw]) => ({
+      id,
+      title: String(raw?.title ?? ''),
+      bounds: raw?.bounds
+        ? {
+            x: Number(raw.bounds.x ?? 0),
+            y: Number(raw.bounds.y ?? 0),
+            width: Number(raw.bounds.width ?? 0),
+            height: Number(raw.bounds.height ?? 0),
+          }
+        : undefined,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/** A node starts at the beginning of a line with `- `, an optional `[n]` and its role. */
+const NODE_START = /(^|\n)([ \t]*)- (?:\[(\d+)\]\s+)?([A-Za-z][A-Za-z0-9_]*)/g;
+
+const VALUE_ATTR = /\bvalue="((?:[^"\\]|\\.)*)"/s;
+const ACTIONS_ATTR = /actions=\[([^\]]*)\]/;
+const ID_ATTR = /\bid=([^\s\]]+)/;
+const QUOTED = /^"((?:[^"\\]|\\.)*)"/s;
+
+/**
+ * Read the numbered rows out of a view.
+ *
+ * The rows are prose, not JSON: `- [12] TabItem "name" [selected=false actions=[select]]`. A
+ * name may contain a newline (a Notepad document's text does), so a node's name is read as a
+ * quoted string and only the attributes after it are matched by pattern. The window root and
+ * the tab strip carry no `[n]` — they are context, not targets.
+ */
+function parseRows(text: string): CuaRow[] {
+  const nodes: Array<{ at: number; after: number; indent: number; row?: number; role: string }> = [];
+  NODE_START.lastIndex = 0;
+  for (let match = NODE_START.exec(text); match; match = NODE_START.exec(text)) {
+    nodes.push({
+      at: match.index,
+      after: match.index + match[0].length,
+      indent: match[2].length,
+      row: match[3] === undefined ? undefined : Number(match[3]),
+      role: match[4],
+    });
+  }
+  const rows: CuaRow[] = [];
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    if (node.row === undefined) continue;
+    const tail = text.slice(node.after, i + 1 < nodes.length ? nodes[i + 1].at : text.length);
+    const quoted = QUOTED.exec(tail.replace(/^[ \t]+/, ''));
+    const name = quoted ? unescape(quoted[1]) : '';
+    const rest = quoted ? tail.replace(/^([ \t]+)/, '').slice(quoted[0].length) : tail;
+    const value = VALUE_ATTR.exec(rest);
+    rows.push({
+      row: node.row,
+      depth: Math.max(1, Math.round(node.indent / 2)),
+      role: node.role,
+      name,
+      value: value ? unescape(value[1]) : undefined,
+      id: ID_ATTR.exec(rest)?.[1] ?? '',
+      actions: (ACTIONS_ATTR.exec(rest)?.[1] ?? '')
+        .split(',')
+        .map((action) => action.trim())
+        .filter(Boolean),
+      disabled: /\bdisabled\b/.test(rest),
+    });
+  }
+  return rows;
+}
+
+function unescape(raw: string): string {
+  return raw.replace(/\\(["\\])/g, '$1');
+}
+
+function parseSnapshot(pid: number, res: McpCallResult): CuaSnapshot {
+  const text = res.text ?? '';
+  const live = (res.meta?.['ai.cua/live'] ?? {}) as {
+    view?: number | null;
+    window?: number | string | null;
+  };
+  const printed = /Current view (\d+)\D+window (\S+)/.exec(text);
+  const view = typeof live.view === 'number' ? live.view : printed ? Number(printed[1]) : undefined;
+  const windowId =
+    live.window !== undefined && live.window !== null ? String(live.window) : printed?.[2];
+  const image = (res.blocks ?? []).find((block) => block.type === 'image' && block.data);
+  return {
+    pid,
+    view,
+    windowId,
+    windows: parseWindows(text),
+    rows: parseRows(text),
+    screenshot: image?.data ? { mimeType: image.mimeType ?? 'image/png', data: image.data } : undefined,
+    text,
+  };
+}
+
+/* ------------------------------------------------------------------- mapping */
+
+function toWindowInfo(
+  app: CuaApp | undefined,
+  ref: CuaWindowRef,
+  snapshot: CuaSnapshot,
+  frontmostApp: boolean,
+): WindowInfo {
+  const pid = app?.pid ?? snapshot.pid;
+  return {
+    handle: cuaHandle(pid, ref.id),
+    title: ref.title || app?.title || '',
+    processId: pid,
+    exe: app?.app,
+    className: '',
+    isForeground: frontmostApp && ref.id === snapshot.windowId,
+    isVisible: true,
+    isMinimized: false,
+    isCloaked: false,
+    isOffscreen: false,
+    virtualDesktop: 'unknown',
+    bounds: ref.bounds,
+  };
+}
+
+function toUiNode(row: CuaRow): UiNode {
+  const text = row.value ?? row.name;
+  return {
+    index: row.row,
+    depth: row.depth,
+    name: row.name,
+    controlType: row.role,
+    automationId: row.id,
+    className: '',
+    enabled: !row.disabled,
+    isOffscreen: false,
+    patterns: row.actions,
+    value: row.value,
+    text,
+    textLength: text.length,
+    textTruncated: false,
+  };
+}
+
+/** The row a beeCode selector points at — the same precedence the Windows driver applies. */
+function findRow(rows: CuaRow[], selector: ElementSelector): CuaRow | undefined {
+  let candidates = rows;
+  if (selector.controlType) {
+    const wanted = selector.controlType.toLowerCase();
+    candidates = candidates.filter((row) => row.role.toLowerCase() === wanted);
+  }
+  if (selector.automationId) {
+    candidates = candidates.filter((row) => row.id === selector.automationId);
+  }
+  if (selector.name) {
+    const wanted = selector.name.trim().toLowerCase();
+    const exact = candidates.filter((row) => row.name.trim().toLowerCase() === wanted);
+    candidates = exact.length
+      ? exact
+      : candidates.filter((row) => row.name.toLowerCase().includes(wanted));
+  }
+  return candidates[selector.index ?? 0];
+}
+
+function selectorLabel(selector: ElementSelector): string {
+  const parts: string[] = [];
+  if (selector.controlType) parts.push(selector.controlType);
+  if (selector.name) parts.push(`"${selector.name}"`);
+  if (selector.automationId) parts.push(`#${selector.automationId}`);
+  if (selector.index !== undefined) parts.push(`#${selector.index}`);
+  return parts.join(' ') || 'the default row';
+}
+
+/** The navigation keys of the 0.84 `key` action — no function keys, no modifiers. */
+const KEY_ACTIONS: Record<string, string> = {
+  enter: 'enter',
+  tab: 'tab',
+  escape: 'escape',
+  space: 'space',
+  backspace: 'backspace',
+  delete: 'delete',
+  home: 'home',
+  end: 'end',
+  pageup: 'pageup',
+  pagedown: 'pagedown',
+  up: 'up',
+  down: 'down',
+  left: 'left',
+  right: 'right',
+};
+
+/** beeCode's spelling of a key → the name the driver publishes for it. */
+const KEY_ALIASES: Record<string, string> = {
+  esc: 'escape',
+  return: 'enter',
+  bs: 'backspace',
+  del: 'delete',
+  page_up: 'pageup',
+  page_down: 'pagedown',
+  pgup: 'pageup',
+  pgdn: 'pagedown',
+};
+
+/** The shortcuts of the 0.84 `shortcut` action, spelled the way beeCode spells them. */
+const SHORTCUTS: Record<string, string> = {
+  'ctrl+a': 'select_all',
+  'ctrl+s': 'save',
+  'ctrl+z': 'undo',
+  'ctrl+f': 'find',
+};
+
+  /**
+   * A screen point in the coordinates 0.84's `click: {point}` speaks: pixels of the current view
+   * image, measured from the window's top-left corner. The tool layer works in absolute screen
+   * coordinates — the same space as `UiNode.bounds` — so the window's origin is subtracted and
+   * the frame scaled back to the window's bounds (a capture can be a pixel or two narrower than
+   * the frame it came from). Undefined when the point misses the window altogether.
+   */
+function framePoint(
+  snapshot: CuaSnapshot,
+  x: number,
+  y: number,
+): { x: number; y: number } | undefined {
+  const rect = snapshot.windows.find((candidate) => candidate.id === snapshot.windowId)?.bounds;
+  const frame = snapshot.screenshot ? pngSize(snapshot.screenshot.data) : undefined;
+  if (!rect || !frame || !rect.width || !rect.height) return undefined;
+  const px = ((x - rect.x) * frame.width) / rect.width;
+  const py = ((y - rect.y) * frame.height) / rect.height;
+  if (px < 0 || py < 0 || px >= frame.width || py >= frame.height) return undefined;
+  return { x: Math.round(px), y: Math.round(py) };
+}
+
+function keyAction(
+  chord: { modifiers: string[]; key: string },
+  version: string,
+): Record<string, unknown> {
+  const key = chord.key.toLowerCase();
+  if (chord.modifiers.length === 0) {
+    const name = KEY_ACTIONS[KEY_ALIASES[key] ?? key];
+    if (!name) {
+      throw new CuaCapabilityError(
+        `press "${chord.key}"`,
+        `0.84 knows the navigation keys only (${[...new Set(Object.values(KEY_ACTIONS))].join(', ')}) — function keys are not on its surface`,
+        version,
+      );
+    }
+    return { key: name };
+  }
+  const combo = [...chord.modifiers.map((modifier) => modifier.toLowerCase()).sort(), KEY_ALIASES[key] ?? key].join('+');
+  const shortcut = SHORTCUTS[combo];
+  if (!shortcut) {
+    throw new CuaCapabilityError(
+      `send ${combo}`,
+      `0.84 publishes ${Object.keys(SHORTCUTS).join(', ')} only`,
+      version,
+    );
+  }
+  return { shortcut };
+}
+
+/** `C:\Windows\notepad.exe` → `notepad`: `apps {"launch": ...}` takes an app name. */
+function appName(exePath: string): string {
+  const base = exePath.replace(/\\/g, '/').split('/').pop() ?? exePath;
+  return base.replace(/\.exe$/i, '');
+}
+
+/** Width and height straight out of the PNG header, so a screenshot needs no bounds. */
+function pngSize(data: string): { width: number; height: number } | undefined {
+  let head: Buffer;
+  try {
+    head = Buffer.from(data.slice(0, 64), 'base64');
+  } catch {
+    return undefined;
+  }
+  if (head.length < 24 || head.readUInt32BE(0) !== 0x89504e47) return undefined;
+  return { width: head.readUInt32BE(16), height: head.readUInt32BE(20) };
+}
+
+/* -------------------------------------------------------------------- driver */
+
 export class CuaDriver implements DesktopDriver {
   readonly name = 'cua';
-  /** See the header: cua-driver delivers input in the background and cannot raise a window. */
+  /** See the header: input goes in through the foreground, but the surface cannot raise a window. */
   readonly capabilities = { activate: false };
 
   private client?: CuaMcpClient;
   private starting?: Promise<CuaMcpClient>;
-  private tools = new Map<string, string>();
+  private tools = new Set<string>();
   private version = '';
+
+  /** The app `computer` is pointed at; the surface selects one app at a time. */
+  private selected?: number;
+  /** The newest view — single use, so it doubles as the parsed row cache. */
+  private view?: CuaSnapshot;
+  /**
+   * 0.84 prints the `Windows: {...}` table only on the first observe of a selection and omits
+   * it on every later view of that app. The table is kept per app so a window can still be
+   * resolved by id once that first view is gone.
+   */
+  private windowTables = new Map<number, CuaWindowRef[]>();
+  /** Frame-hosted (UWP) windows: handle → the app process behind the host. */
+  private hosted = new Map<string, { pid: number; exe: string }>();
+  private appsCache?: { at: number; apps: CuaApp[] };
+  private windowsCache?: { at: number; windows: WindowInfo[] };
+  private filteredCache = new Map<string, { at: number; windows: WindowInfo[] }>();
 
   constructor(private readonly options: CuaDriverOptions = {}) {}
 
-  /** What the driver reported about itself — for the log line and a readiness probe. */
-  get info(): { version: string; tools: string[] } {
-    return { version: this.version, tools: [...this.tools.values()] };
+  /** Stop the child. The next call starts a new one. */
+  async dispose(): Promise<void> {
+    const client = this.client;
+    this.client = undefined;
+    this.starting = undefined;
+    this.tools = new Set();
+    this.selected = undefined;
+    this.view = undefined;
+    this.appsCache = undefined;
+    this.windowsCache = undefined;
+    this.windowTables.clear();
+    this.filteredCache.clear();
+    await client?.close().catch(() => undefined);
   }
 
-  /* ------------------------------------------------------------- connection */
+  /* -------------------------------------------------------------- connection */
+
+  private log(): Logger {
+    return this.options.log ?? SILENT_LOG;
+  }
 
   private serverConfig(): McpServerConfig {
     return {
       enabled: true,
       transport: 'stdio',
       command: this.options.command ?? 'cua-driver',
-      args: this.options.args ?? ['mcp'],
+      args: this.options.args ?? ['mcp', '--foreground'],
       env: this.options.env,
       timeoutMs: this.options.timeoutMs ?? 30_000,
     };
@@ -249,216 +585,301 @@ export class CuaDriver implements DesktopDriver {
 
   private async open(): Promise<CuaMcpClient> {
     const client: CuaMcpClient =
-      this.options.client ?? new McpClient('cua-driver', this.serverConfig(), this.options.log ?? SILENT_LOG);
+      this.options.client ?? new McpClient('cua-driver', this.serverConfig(), this.log());
     await client.connect();
-    try {
-      const listed = await client.listTools();
-      this.tools = new Map(listed.map((tool) => [tool.name, tool.name]));
-      this.version = client.info.version ?? '';
-    } catch (err) {
-      await client.close().catch(() => undefined);
-      throw err;
-    }
     this.client = client;
-    this.options.log?.info?.('cua-driver connected', {
-      version: this.version,
-      tools: this.tools.size,
-    });
+    this.version = client.info?.version ?? '';
+    const listed = await client.listTools();
+    this.tools = new Set(listed.map((tool) => tool.name));
+    this.log().info('cua-driver connected', { version: this.version, tools: this.tools.size });
     return client;
   }
 
-  /** Stop the child. The next call starts a new one. */
-  async dispose(): Promise<void> {
-    const client = this.client;
-    this.client = undefined;
-    this.starting = undefined;
-    this.tools = new Map();
-    await client?.close().catch(() => undefined);
-  }
-
-  /* ---------------------------------------------------------------- calling */
-
-  private toolName(capability: CuaCapability): string {
-    const aliases = TOOL_ALIASES[capability];
-    const found = aliases.find((alias) => this.tools.has(alias));
-    if (found) return found;
-    throw new CuaCapabilityError(capability, aliases, [...this.tools.keys()], this.version);
-  }
-
-  private unsupported(kind: keyof typeof UNSUPPORTED): never {
-    const offered = [...this.tools.keys()];
-    const message = new CuaCapabilityError(kind, UNSUPPORTED[kind], offered, this.version).message;
-    const why =
-      kind === 'activate'
-        ? ' — it delivers input to a window in the background, so there is no focus to change'
-        : '';
-    throw new CuaDriverError(`${message}${why}`);
-  }
-
-  private async call<T>(capability: CuaCapability, args: Record<string, unknown>): Promise<T> {
+  /** Fail with the tool list when the driver predates the surface this adapter speaks. */
+  private async call(tool: string, args: Record<string, unknown>): Promise<McpCallResult> {
     const client = await this.ensure();
-    const tool = this.toolName(capability);
-    const result = await client.callTool(tool, args);
-    if (result.isError) {
-      throw new CuaDriverError(`cua-driver ${tool} failed: ${result.text.slice(0, 400)}`);
+    const missing = [APPS, COMPUTER].filter((name) => !this.tools.has(name));
+    if (missing.length) {
+      throw new CuaCapabilityError(
+        `use the desktop`,
+        `it publishes ${[...this.tools].join(', ') || 'no tools'} — this adapter speaks the ` +
+          `0.84 surface (${APPS} + ${COMPUTER}); reinstall the driver from Settings → Desktop`,
+        this.version,
+      );
     }
-    // cua-driver's own text is diagnostic, not a parsing API: the contract is the structured
-    // payload. JSON in the text is only accepted as a fallback for a build without it.
-    const structured = result.structured;
-    if (structured && typeof structured === 'object') return structured as T;
-    try {
-      return JSON.parse(result.text) as T;
-    } catch {
-      throw new CuaDriverError(`cua-driver ${tool} returned no structured content`);
-    }
-  }
-
-  private async windows(): Promise<CuaWindow[]> {
-    const state = await this.call<{ windows?: CuaWindow[] }>('listWindows', {});
-    return Array.isArray(state.windows) ? state.windows : [];
-  }
-
-  private async require(handle: string): Promise<{ window: WindowInfo; target: CuaWindow }> {
-    const parsed = parseCuaHandle(handle);
-    if (!parsed) throw new CuaDriverError(`"${handle}" is not a cua-driver window handle`);
-    const windows = await this.windows();
-    const target = windows.find(
-      (candidate) => String(candidate.window_id) === parsed.windowId && candidate.pid === parsed.pid,
-    );
-    if (!target) throw new CuaDriverError(`window ${handle} is gone — re-list the windows`);
-    return { window: toWindowInfo(target, frontOf(windows)), target };
-  }
-
-  /** The `target` every action tool takes. */
-  private static pointer(target: CuaWindow): Record<string, unknown> {
-    return { kind: 'window', pid: target.pid, window_id: target.window_id };
-  }
-
-  /* -------------------------------------------------------------- discovery */
-
-  async listWindows(): Promise<WindowInfo[]> {
-    const windows = await this.windows();
-    const front = frontOf(windows);
-    return windows.map((window) => toWindowInfo(window, front));
-  }
-
-  async foregroundWindow(): Promise<WindowInfo | undefined> {
-    const windows = await this.listWindows();
-    return windows.find((window) => window.isForeground);
-  }
-
-  async resolveWindow(handle: string): Promise<WindowInfo | undefined> {
-    const parsed = parseCuaHandle(handle);
-    if (!parsed) return undefined;
-    const windows = await this.windows();
-    const target = windows.find(
-      (candidate) => String(candidate.window_id) === parsed.windowId && candidate.pid === parsed.pid,
-    );
-    return target ? toWindowInfo(target, frontOf(windows)) : undefined;
-  }
-
-  /**
-   * cua-driver cannot raise a window, so this returns the window as it is. `capabilities` says
-   * so and the controller refuses `focus` — the other callers (invoke, setValue) only need the
-   * live window back.
-   */
-  async activate(handle: string): Promise<WindowInfo> {
-    const { window } = await this.require(handle);
-    return window;
-  }
-
-  async close(handle: string): Promise<void> {
-    void handle;
-    this.unsupported('closeWindow');
+    return client.callTool(tool, args);
   }
 
   /* ------------------------------------------------------------ observation */
 
-  private async state(
-    target: CuaWindow,
-    options: { tree?: boolean; screenshot?: boolean; maxDepth?: number; maxElements?: number } = {},
-  ): Promise<CuaWindowState> {
-    const args: Record<string, unknown> = {
-      pid: target.pid,
-      window_id: target.window_id,
-      include_accessibility_tree: options.tree === true,
-      include_screenshot: options.screenshot === true,
-    };
-    if (options.tree) {
-      if (options.maxDepth !== undefined) args.max_depth = options.maxDepth;
-      if (options.maxElements !== undefined) args.max_elements = options.maxElements;
+  private async appList(force = false): Promise<CuaApp[]> {
+    if (!force && this.appsCache && Date.now() - this.appsCache.at < LIST_TTL_MS) {
+      return this.appsCache.apps;
     }
-    return this.call<CuaWindowState>('getWindowState', args);
+    const res = await this.call(APPS, {});
+    if (res.isError) throw new CuaDriverError(res.text.trim() || 'cua-driver could not list apps');
+    const apps = parseApps(res.text);
+    this.appsCache = { at: Date.now(), apps };
+    return apps;
+  }
+
+  private async selectApp(pid: number): Promise<void> {
+    if (this.selected === pid) return;
+    const res = await this.call(APPS, { select: pid });
+    if (res.isError) {
+      throw new CuaDriverError(res.text.trim() || `cua-driver could not select pid ${pid}`);
+    }
+    this.selected = pid;
+    this.view = undefined;
+  }
+
+  /** Observe the selected app — its window list, the frontmost view, a screenshot. */
+  private async observe(pid: number, windowId?: string): Promise<CuaSnapshot> {
+    const args: Record<string, unknown> = {};
+    const id = windowId === undefined ? NaN : Number(windowId);
+    if (Number.isFinite(id)) args.window = id;
+    const res = await this.call(COMPUTER, args);
+    if (res.isError) {
+      throw new CuaDriverError(res.text.trim() || 'cua-driver could not observe the window');
+    }
+    return this.adopt(pid, res);
+  }
+
+  /** Parse an answer and make its view the current one. */
+  private adopt(pid: number, res: McpCallResult): CuaSnapshot {
+    const snapshot = parseSnapshot(pid, res);
+    if (snapshot.windows.length > 0) {
+      this.windowTables.set(pid, snapshot.windows);
+    } else {
+      const table = this.windowTables.get(pid);
+      if (table) snapshot.windows = table;
+    }
+    if (snapshot.view !== undefined) {
+      this.view = snapshot;
+      this.selected = pid;
+    }
+    return snapshot;
+  }
+
+  /**
+   * Packaged (UWP) windows are hosted by `ApplicationFrameHost.exe`, so the `apps` entry names
+   * the host and every app rule for them fails on the image. The frame's child window belongs
+   * to the real app — the same hop the Windows driver makes — so identity is read once per
+   * window, cached, and substituted before the policy ever sees it.
+   */
+  private async identify(windows: WindowInfo[]): Promise<WindowInfo[]> {
+    if (process.platform !== 'win32') return windows;
+    for (const window of windows) {
+      if (!/^applicationframehost\.exe$/i.test(window.exe ?? '')) continue;
+      const real = await this.hostedApp(window.handle);
+      if (!real) continue;
+      window.processId = real.pid;
+      window.exe = real.exe;
+    }
+    return windows;
+  }
+
+  /** HWND → the process of its child window: the app inside the frame host. Windows only. */
+  private async hostedApp(handle: string): Promise<{ pid: number; exe: string } | undefined> {
+    const known = this.hosted.get(handle);
+    if (known) return known;
+    const parsed = parseCuaHandle(handle);
+    if (!parsed || !/^\d+$/.test(parsed.windowId)) return undefined;
+    try {
+      const script = [
+        '$h = [IntPtr]' + parsed.windowId,
+        '$child = [BeeNative]::ChildPid($h)',
+        '$procId = if ($child -ne 0) { [int]$child } else { [int][BeeNative]::PidOf($h) }',
+        '$p = Get-Process -Id $procId -ErrorAction SilentlyContinue',
+        "$exe = if ($p) { $p.ProcessName + '.exe' } else { '' }",
+        '[pscustomobject]@{ pid = $procId; exe = $exe } | ConvertTo-Json -Compress',
+      ].join('\n');
+      const found = parseJsonOutput<{ pid: number; exe: string }>(
+        await runPowerShell(script, { timeoutMs: 15_000 }),
+      );
+      if (!found?.pid || !found.exe) return undefined;
+      const real = { pid: Number(found.pid), exe: String(found.exe) };
+      this.hosted.set(handle, real);
+      return real;
+    } catch (error) {
+      this.log().debug('cua-driver: could not resolve the app behind a frame host', error);
+      return undefined;
+    }
+  }
+
+  private async observeApp(pid: number): Promise<CuaSnapshot> {
+    await this.selectApp(pid);
+    return this.observe(pid);
+  }
+
+  /** The view that addresses this handle, observing again when it is not current. */
+  private async viewFor(handle: string): Promise<CuaSnapshot> {
+    const parsed = parseCuaHandle(handle);
+    if (!parsed) throw new CuaDriverError(`"${handle}" is not a cua-driver window handle`);
+    await this.selectApp(parsed.pid);
+    if (this.view && this.view.pid === parsed.pid && this.view.windowId === parsed.windowId) {
+      return this.view;
+    }
+    return this.observe(parsed.pid, parsed.windowId);
+  }
+
+  private windowFor(handle: string, snapshot: CuaSnapshot): WindowInfo {
+    const parsed = parseCuaHandle(handle);
+    const app = this.appsCache?.apps.find((entry) => entry.pid === snapshot.pid);
+    const ref = snapshot.windows.find((entry) => entry.id === parsed?.windowId) ?? {
+      id: parsed?.windowId ?? '',
+      title: app?.title ?? '',
+    };
+    return toWindowInfo(app, ref, snapshot, false);
+  }
+
+  /* ---------------------------------------------------------- the driver API */
+
+  /**
+   * Listing windows costs one `computer` observe per app — 0.7 to 4 seconds each, because an
+   * observe captures a screenshot — so a caller that names the executables it cares about is
+   * answered from those apps alone.
+   */
+  async listWindows(filter?: { exe?: string[] }): Promise<WindowInfo[]> {
+    const wanted = (filter?.exe ?? []).map((exe) => exe.toLowerCase()).sort();
+    if (!wanted.length) {
+      if (this.windowsCache && Date.now() - this.windowsCache.at < LIST_TTL_MS) {
+        return this.windowsCache.windows;
+      }
+      const windows = await this.observeApps(await this.appList(true));
+      this.windowsCache = { at: Date.now(), windows };
+      return windows;
+    }
+    const key = wanted.join(',');
+    const cached = this.filteredCache.get(key);
+    if (cached && Date.now() - cached.at < LIST_TTL_MS) return cached.windows;
+    // `identify` renames a frame-hosted window to the app inside it, so the filter has to look
+    // at the frame hosts too — filtering on the app list alone never matches Store apps.
+    const apps = await this.appList();
+    const matching = apps.filter((app) => wanted.includes(app.app.toLowerCase()));
+    const windows = await this.observeApps(matching);
+    const missing = wanted.filter((exe) => !windows.some((w) => (w.exe ?? '').toLowerCase() === exe));
+    if (missing.length) {
+      const frames = apps.filter((app) => /^applicationframehost\.exe$/i.test(app.app));
+      const hosted = await this.observeApps(frames);
+      windows.push(...hosted.filter((w) => missing.includes((w.exe ?? '').toLowerCase())));
+    }
+    this.filteredCache.set(key, { at: Date.now(), windows });
+    return windows;
+  }
+
+  /** Observe each app in turn — the only way 0.84 hands out window ids. */
+  private async observeApps(apps: CuaApp[]): Promise<WindowInfo[]> {
+    const windows: WindowInfo[] = [];
+    for (const app of apps) {
+      if (!(app.windows > 0)) continue;
+      let snapshot: CuaSnapshot;
+      try {
+        snapshot = await this.observeApp(app.pid);
+      } catch {
+        continue; // an app that will not answer must not sink the whole list
+      }
+      for (const ref of snapshot.windows) {
+        windows.push(toWindowInfo(app, ref, snapshot, app.pid === apps[0]?.pid));
+      }
+    }
+    return this.identify(windows);
+  }
+
+  /**
+   * The frontmost app is not always one the driver can preview — a service window answers
+   * "preview unavailable" — so the next app down the list is the best answer available.
+   */
+  async foregroundWindow(): Promise<WindowInfo | undefined> {
+    const apps = await this.appList();
+    for (const app of apps.slice(0, FOREGROUND_ATTEMPTS)) {
+      let snapshot: CuaSnapshot;
+      try {
+        snapshot = await this.observeApp(app.pid);
+      } catch (error) {
+        if (!(error instanceof CuaDriverError)) throw error;
+        continue;
+      }
+      const ref = snapshot.windows.find((entry) => entry.id === snapshot.windowId) ?? snapshot.windows[0];
+      if (ref) {
+        const [window] = await this.identify([
+          toWindowInfo(app, ref, snapshot, app.pid === apps[0]?.pid),
+        ]);
+        return window;
+      }
+    }
+    return undefined;
+  }
+
+  /** A handle already names its app, so this observes that one app instead of all of them. */
+  async resolveWindow(handle: string): Promise<WindowInfo | undefined> {
+    const parsed = parseCuaHandle(handle);
+    if (!parsed) return undefined;
+    const cached = this.windowsCache?.windows.find((window) => window.handle === handle);
+    if (cached) return cached;
+    const apps = await this.appList();
+    const app = apps.find((entry) => entry.pid === parsed.pid);
+    if (!app) return undefined;
+    try {
+      const snapshot = await this.observeApp(app.pid);
+      const ref = snapshot.windows.find((entry) => entry.id === parsed.windowId);
+      if (!ref) return undefined;
+      const [window] = await this.identify([
+        toWindowInfo(app, ref, snapshot, app.pid === apps[0]?.pid),
+      ]);
+      return window;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Never — see the header. The controller refuses `focus` before it gets here. */
+  async activate(_handle: string): Promise<WindowInfo> {
+    throw new CuaCapabilityError(
+      'focus a window',
+      'it delivers input into a window in the background, so there is no focus to change',
+      this.version,
+    );
+  }
+
+  /**
+   * 0.84 publishes no window-management tool, so closing means pressing the window's own Close
+   * button — a real click on a row the driver lists, not an OS-level close.
+   */
+  async close(handle: string): Promise<void> {
+    const snapshot = await this.viewFor(handle);
+    const buttons = snapshot.rows.filter((candidate) => /^button$/i.test(candidate.role));
+    // A dialog has no Close button of its own: its Cancel button, then the escape key, are the
+    // two ways out the surface does publish.
+    const row =
+      buttons.find((candidate) => /^close$/i.test(candidate.name.trim())) ??
+      buttons.find((candidate) => /^cancel$/i.test(candidate.name.trim()));
+    const actions = row ? [{ click: { row: row.row } }] : [{ key: 'escape' }];
+    const result = await this.act(handle, actions, row ? 'close' : 'close with escape');
+    if (!result.ok) throw new CuaDriverError(result.detail);
   }
 
   async uiTree(handle: string, maxDepth: number, maxNodes: number): Promise<UiTreeResult> {
-    const { window, target } = await this.require(handle);
-    const state = await this.state(target, {
-      tree: true,
-      maxDepth: Math.max(1, maxDepth),
-      maxElements: Math.max(1, maxNodes),
-    });
-    const nodes: UiNode[] = (state.elements ?? []).map((element, index) => toUiNode(element, index));
-    return {
-      window,
-      nodes,
-      truncated: state.truncated === true || state.observations_truncated === true,
-      expanded: nodes.length,
-    };
-  }
-
-  async readText(handle: string, selector?: ElementSelector): Promise<TextReadback> {
-    const { target } = await this.require(handle);
-    const state = await this.state(target, { tree: true });
-    const element = pickElement(state.elements ?? [], selector);
-    const text = (element?.value ?? element?.label ?? '').toString();
-    const clipped = text.length > TEXT_PREFIX_LIMIT;
-    return {
-      handle,
-      controlType: element?.role ?? '',
-      automationId: element?.automation_id ?? undefined,
-      name: element?.label ?? element?.name ?? undefined,
-      text: clipped ? text.slice(0, TEXT_PREFIX_LIMIT) : text,
-      length: text.length,
-      truncated: clipped,
-      // There is no text-pattern read-back to distinguish; the tree's own value is the text.
-      source: 'value',
-    };
-  }
-
-  async screenshot(handle: string): Promise<ScreenshotResult> {
-    const { target } = await this.require(handle);
-    const state = await this.state(target, { screenshot: true });
-    const file = state.screenshot_file_path;
-    if (!file) {
-      throw new CuaDriverError(
-        'cua-driver answered get_window_state without a screenshot_file_path — capture needs a build that writes the frame to disk',
-      );
+    const snapshot = await this.viewFor(handle);
+    const nodes: UiNode[] = [];
+    for (const row of snapshot.rows) {
+      if (row.depth > maxDepth) continue;
+      if (nodes.length >= maxNodes) break;
+      nodes.push(toUiNode(row));
     }
-    const png = (await readFile(file)).toString('base64');
     return {
-      png,
-      width: Number(state.screenshot_width ?? 0),
-      height: Number(state.screenshot_height ?? 0),
-      source: 'window',
-      handle,
+      window: this.windowFor(handle, snapshot),
+      nodes,
+      truncated: snapshot.rows.length > nodes.length,
+      expanded: 0,
     };
   }
-
-  /* --------------------------------------------------------------- mutation */
 
   async invoke(handle: string, selector: ElementSelector): Promise<{ ok: boolean; detail: string }> {
-    const { target } = await this.require(handle);
-    const state = await this.state(target, { tree: true });
-    const element = pickElement(state.elements ?? [], selector);
-    if (!element?.element_token) {
-      return { ok: false, detail: `no element matched ${selectorLabel(selector)}` };
-    }
-    const result = await this.call<CuaActionResult>('click', {
-      target: CuaDriver.pointer(target),
-      element_token: element.element_token,
-    });
-    return { ok: succeeded(result), detail: actionDetail(result, `click on ${selectorLabel(selector)}`) };
+    const snapshot = await this.viewFor(handle);
+    const row = findRow(snapshot.rows, selector);
+    if (!row) return { ok: false, detail: `no row matched ${selectorLabel(selector)}` };
+    return this.act(handle, [{ click: { row: row.row } }], `click on ${selectorLabel(selector)}`);
   }
 
   async setValue(
@@ -466,196 +887,173 @@ export class CuaDriver implements DesktopDriver {
     selector: ElementSelector,
     value: string,
   ): Promise<{ ok: boolean; detail: string }> {
-    const { target } = await this.require(handle);
-    const state = await this.state(target, { tree: true });
-    const element = pickElement(state.elements ?? [], selector);
-    if (!element?.element_token) {
-      return { ok: false, detail: `no element matched ${selectorLabel(selector)}` };
-    }
-    const result = await this.call<CuaActionResult>('typeText', {
-      target: CuaDriver.pointer(target),
-      element_token: element.element_token,
-      text: value,
-      clear: true,
-    });
-    return { ok: succeeded(result), detail: actionDetail(result, `set ${selectorLabel(selector)}`) };
+    const snapshot = await this.viewFor(handle);
+    const row = findRow(snapshot.rows, selector);
+    if (!row) return { ok: false, detail: `no row matched ${selectorLabel(selector)}` };
+    return this.act(
+      handle,
+      [{ set: { row: row.row, value } }],
+      `set ${selectorLabel(selector)} to ${value.length} characters`,
+    );
+  }
+
+  async readText(handle: string, selector?: ElementSelector): Promise<TextReadback> {
+    const snapshot = await this.viewFor(handle);
+    const row = selector ? findRow(snapshot.rows, selector) : textRow(snapshot.rows);
+    // An empty Document row carries no value, so naming it would report the control, not its text.
+    const text = isEditorRow(row) ? (row?.value ?? '') : (row?.value ?? row?.name ?? '');
+    const truncated = text.length > TEXT_PREFIX_LIMIT;
+    return {
+      handle,
+      controlType: row?.role ?? '',
+      automationId: row?.id || undefined,
+      name: row?.name,
+      text: truncated ? text.slice(0, TEXT_PREFIX_LIMIT) : text,
+      length: text.length,
+      truncated,
+      source: 'value',
+    };
   }
 
   async typeText(handle: string, text: string): Promise<TypeResult> {
-    const { target } = await this.require(handle);
-    const result = await this.call<CuaActionResult>('typeText', {
-      target: CuaDriver.pointer(target),
-      text,
-    });
-    return {
-      typed: text.length,
-      appended: false,
-      verified: result.effect === 'confirmed',
-      delta: undefined,
-      lengthBefore: undefined,
-      lengthAfter: undefined,
-    };
+    // 0.84 answers an empty `insert` with "empty insertion" and no view; there is nothing to send.
+    if (!text) return { typed: 0, appended: false, verified: true };
+    const result = await this.act(handle, [{ insert: text }], `insert ${text.length} characters`);
+    if (!result.ok) throw new CuaDriverError(result.detail);
+    return { typed: text.length, appended: false, verified: true };
   }
 
   async sendKeys(handle: string, keys: string): Promise<TypeResult> {
-    const { target } = await this.require(handle);
-    const chord = parseSendKeys(keys);
-    if (!chord.length) throw new CuaDriverError(`"${keys}" is not a SendKeys chord`);
-    let confirmed = true;
-    for (const step of chord) {
-      const result = step.modifiers.length
-        ? await this.call<CuaActionResult>('hotkey', {
-            target: CuaDriver.pointer(target),
-            keys: [...step.modifiers, step.key],
-          })
-        : await this.call<CuaActionResult>('pressKey', {
-            target: CuaDriver.pointer(target),
-            key: step.key,
-          });
-      confirmed = confirmed && result.effect === 'confirmed';
-    }
-    return {
-      typed: chord.length,
-      appended: false,
-      verified: confirmed,
-      delta: undefined,
-      lengthBefore: undefined,
-      lengthAfter: undefined,
-    };
+    const chords = parseSendKeys(keys);
+    if (!chords.length) throw new CuaDriverError('no keys given');
+    const actions = chords.map((chord) => keyAction(chord, this.version));
+    const result = await this.act(handle, actions, `keys ${keys}`);
+    if (!result.ok) throw new CuaDriverError(result.detail);
+    return { typed: 0, appended: false, verified: true };
   }
 
+  /**
+   * A screen point → the frame point 0.84's `click` speaks. The tool layer works in absolute
+   * screen coordinates, so the window origin comes off here and the frame's own pixels are the
+   * target; a point outside the window is refused here with the rect it missed.
+   */
   async click(handle: string, x: number, y: number): Promise<{ x: number; y: number }> {
-    const { target } = await this.require(handle);
-    const result = await this.call<CuaActionResult>('click', {
-      target: CuaDriver.pointer(target),
-      x,
-      y,
-    });
-    if (!succeeded(result)) throw new CuaDriverError(actionDetail(result, `click at ${x},${y}`));
+    const snapshot = await this.viewFor(handle);
+    const point = framePoint(snapshot, x, y);
+    if (!point) {
+      const rect = snapshot.windows.find((candidate) => candidate.id === snapshot.windowId)?.bounds;
+      throw new CuaDriverError(
+        `${x},${y} is outside the window — click takes absolute screen coordinates` +
+          (rect ? ` inside ${rect.x},${rect.y}–${rect.x + rect.width},${rect.y + rect.height}` : ''),
+      );
+    }
+    const result = await this.act(
+      handle,
+      [{ click: { point: [point.x, point.y] } }],
+      `click at ${x},${y}`,
+    );
+    if (!result.ok) throw new CuaDriverError(result.detail);
     return { x, y };
   }
 
-  async resize(handle: string, width: number, height: number): Promise<{ width: number; height: number }> {
-    const { target } = await this.require(handle);
-    const bounds = target.bounds ?? { x: 0, y: 0, width, height };
-    await this.call<unknown>('setWindowFrame', {
-      pid: target.pid,
-      window_id: target.window_id,
-      x: bounds.x,
-      y: bounds.y,
-      width,
-      height,
-    });
-    return { width, height };
+  async resize(
+    _handle: string,
+    _width: number,
+    _height: number,
+  ): Promise<{ width: number; height: number }> {
+    throw new CuaCapabilityError(
+      'resize a window',
+      '0.84 publishes no window-management tool (apps + computer only)',
+      this.version,
+    );
   }
 
-  async launch(exePath: string, args: string[], cwd?: string): Promise<LaunchResult> {
-    void exePath;
-    void args;
-    void cwd;
-    this.unsupported('launch');
+  async screenshot(handle: string): Promise<ScreenshotResult> {
+    const snapshot = await this.viewFor(handle);
+    const shot = snapshot.screenshot ?? (await this.observe(snapshot.pid, snapshot.windowId)).screenshot;
+    if (!shot?.data) throw new CuaDriverError('cua-driver returned no screenshot');
+    const size = pngSize(shot.data) ?? snapshot.windows.find((w) => w.id === snapshot.windowId)?.bounds;
+    return {
+      png: shot.data,
+      width: size?.width ?? 0,
+      height: size?.height ?? 0,
+      source: 'window',
+      handle,
+    };
   }
-}
 
-/* ------------------------------------------------------------------ mapping */
-
-function frontOf(windows: CuaWindow[]): CuaWindow | undefined {
-  // cua-driver reports stacking order, not a focus bit: the front-most window on this space is
-  // the closest thing to a foreground window. An unknown z-index forfeits the guess.
-  let best: CuaWindow | undefined;
-  for (const window of windows) {
-    if (window.on_current_space === false || window.minimized === true) continue;
-    if (typeof window.z_index !== 'number') continue;
-    if (!best || window.z_index > (best.z_index ?? Number.NEGATIVE_INFINITY)) best = window;
+  async launch(exePath: string, args: string[], _cwd?: string): Promise<LaunchResult> {
+    if (args.length) {
+      throw new CuaCapabilityError(
+        'launch with arguments',
+        '0.84 starts an app by name and cannot pass a command line',
+        this.version,
+      );
+    }
+    const name = appName(exePath);
+    const res = await this.call(APPS, { launch: name });
+    if (res.isError) {
+      throw new CuaDriverError(res.text.trim() || `cua-driver could not launch ${name}`);
+    }
+    this.appsCache = undefined;
+    this.windowsCache = undefined;
+    this.selected = undefined;
+    this.view = undefined;
+    const pid = Number(/pid (\d+)/i.exec(res.text)?.[1]);
+    const apps = await this.appList(true);
+    const app = Number.isFinite(pid)
+      ? apps.find((entry) => entry.pid === pid)
+      : apps.find(
+          (entry) =>
+            entry.app.toLowerCase() === name.toLowerCase() ||
+            entry.app.toLowerCase() === `${name.toLowerCase()}.exe`,
+        );
+    const snapshot = app ? await this.observeApp(app.pid) : undefined;
+    const ref = snapshot?.windows.find((entry) => entry.id === snapshot.windowId) ?? snapshot?.windows[0];
+    const window = app && snapshot && ref ? toWindowInfo(app, ref, snapshot, false) : undefined;
+    return {
+      window,
+      windowCreated: window !== undefined,
+      tabAdded: false,
+      detail: res.text.trim() || `launched ${name}`,
+    };
   }
-  return best;
-}
 
-function toWindowInfo(window: CuaWindow, front: CuaWindow | undefined): WindowInfo {
-  const bounds = window.bounds;
-  const minimized = window.minimized === true;
-  const onScreen = window.is_on_screen !== false;
-  return {
-    handle: cuaHandle(window.pid, window.window_id),
-    title: window.title ?? '',
-    processId: window.pid ?? 0,
-    // cua-driver names the application, not the executable path: `Calculator`, not
-    // `CalculatorApp.exe`. A policy rule matched on `exe` therefore needs the app name.
-    exe: window.app_name ?? '',
-    className: window.kind ?? '',
-    isForeground: front !== undefined && front === window,
-    isVisible: onScreen && !minimized,
-    isMinimized: minimized,
-    isCloaked: false,
-    isOffscreen: !onScreen,
-    virtualDesktop: window.on_current_space === false ? 'other' : onScreen ? 'current' : 'unknown',
-    bounds: bounds ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } : undefined,
-  };
-}
+  /* ------------------------------------------------------------------ input */
 
-function toUiNode(element: CuaElement, index: number): UiNode {
-  const frame = element.frame;
-  return {
-    index: element.element_index ?? index,
-    depth: element.depth ?? 0,
-    name: (element.label ?? element.name ?? '').trim(),
-    controlType: element.role ?? '',
-    automationId: element.automation_id ?? '',
-    // cua-driver's tree carries no class name; empty means "the driver does not say".
-    className: '',
-    enabled: element.enabled !== false,
-    isOffscreen: false,
-    patterns: Array.isArray(element.actions) ? element.actions : [],
-    value: element.value ?? undefined,
-    bounds: frame
-      ? {
-          x: frame.x ?? 0,
-          y: frame.y ?? 0,
-          width: frame.w ?? frame.width ?? 0,
-          height: frame.h ?? frame.height ?? 0,
-        }
-      : undefined,
-  };
-}
-
-/** The same selector semantics the Windows driver applies to its UI Automation nodes. */
-function pickElement(elements: CuaElement[], selector?: ElementSelector): CuaElement | undefined {
-  if (!selector || Object.values(selector).every((value) => value === undefined)) return elements[0];
-  const matches = elements.filter((element) => {
-    if (selector.automationId && (element.automation_id ?? '') !== selector.automationId) return false;
-    if (selector.name && !(element.label ?? element.name ?? '').includes(selector.name)) return false;
-    if (selector.controlType && (element.role ?? '') !== selector.controlType) return false;
-    return true;
-  });
-  if (selector.index !== undefined) return matches[selector.index];
-  return matches[0];
-}
-
-function selectorLabel(selector: ElementSelector | undefined): string {
-  const parts = Object.entries(selector ?? {})
-    .filter(([, value]) => value !== undefined)
-    .map(([key, value]) => `${key}=${String(value)}`);
-  return parts.length ? parts.join(' ') : 'the first element';
-}
-
-function succeeded(result: CuaActionResult): boolean {
-  return result.effect !== 'refused' && result.effect !== 'suspected_noop';
-}
-
-function actionDetail(result: CuaActionResult, what: string): string {
-  const parts = [`${what}: effect ${result.effect ?? 'unknown'}`];
-  if (result.route) parts.push(`route ${result.route}`);
-  if (result.delivery?.mode) parts.push(`delivery ${result.delivery.mode}`);
-  if (result.summary) parts.push(result.summary);
-  return parts.join(' — ');
+  /**
+   * One batch of actions. The view is single use, so the answer's view becomes the current one
+   * and a "stale view" refusal earns exactly one refresh — the driver hands back a fresh view
+   * with that refusal.
+   */
+  private async act(
+    handle: string,
+    actions: unknown[],
+    what: string,
+  ): Promise<{ ok: boolean; detail: string }> {
+    const parsed = parseCuaHandle(handle);
+    if (!parsed) throw new CuaDriverError(`"${handle}" is not a cua-driver window handle`);
+    for (let attempt = 0; ; attempt += 1) {
+      const snapshot = await this.viewFor(handle);
+      if (snapshot.view === undefined) {
+        return { ok: false, detail: 'cua-driver answered without a view to act on' };
+      }
+      const res = await this.call(COMPUTER, { view: snapshot.view, actions });
+      const next = this.adopt(parsed.pid, res);
+      const message = (res.text ?? '').trim();
+      if (res.isError && attempt === 0 && (STALE_VIEW.test(message) || SHIFTED_VIEW.test(message))) {
+        continue;
+      }
+      if (res.isError) return { ok: false, detail: message || `cua-driver refused to ${what}` };
+      return { ok: true, detail: next.view === undefined ? what : `${what} — view ${next.view}` };
+    }
+  }
 }
 
 /**
- * Turn a SendKeys chord (`^s`, `{ENTER}`, `%{TAB}`) into cua-driver's key steps.
- *
- * SendKeys is what the desktop tools already take (`desktop_keys`), so the translation belongs
- * here rather than in the tool schema. A chord with modifiers becomes one `hotkey`; a run of
- * plain keys becomes one `press_key` each, in order.
+ * Parse SendKeys-style chords (`"^s"`, `"ENTER"`, `"^+{TAB}"`) into modifier lists and key
+ * names. The Windows driver gets the string verbatim; cua-driver needs it broken down, because
+ * a key and a modifier chord are two different actions on its surface.
  */
 export function parseSendKeys(keys: string): Array<{ modifiers: string[]; key: string }> {
   const modifiers: string[] = [];

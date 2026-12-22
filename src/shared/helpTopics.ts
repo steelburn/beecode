@@ -283,9 +283,19 @@ call gated by your policy and an approval.
 - **beeCode's own driver.** On Windows it drives UI Automation. It cannot run anywhere
   else, so on macOS and Linux that tool family could only pretend.
 - **An external cua-driver.** [trycua/cua](https://github.com/trycua/cua) ships a
-  driver for all three platforms that speaks MCP over stdio. Install it, then set
-  **Settings → Desktop → Driver** to \`cua\` and the \`desktop_*\` tools are handed to it:
-  same tool names, same policy, same approvals. Or add \`cua-driver mcp\` as an MCP
+  driver for all three platforms that speaks MCP over stdio. One click gets you there:
+  **Settings → Desktop → Cua driver → Use the CUA driver** runs the official installer if
+  the binary is missing, sets the driver to \`cua\` and takes effect at once — no restart,
+  and the \`desktop_*\` tools already in the list follow the switch without being rebuilt.
+  A \`desktop\` block edited straight into \`config.json\` is adopted the same way.
+  The same card updates, reinstalls or removes it and prints what the installer says; the
+  \`desktop_*\` tools are then handed to it under the same policy and approvals. Expect a
+  narrower surface than the Windows driver: it cannot raise, resize or launch a program with
+  arguments, function keys and most chords are refused, and those calls answer with what the
+  driver does offer. Reading and typing work, and a Store app is still attributed to the app
+  itself — a Calculator window belongs to \`CalculatorApp.exe\`, not to the frame host that
+  draws it, so its rule applies. Or add
+  \`cua-driver mcp\` as an MCP
   server — the gallery has an entry for it — and the agent gets that server's own
   tools instead.
 

@@ -1267,6 +1267,59 @@ export interface MediaLibraryState {
   roots: string[];
 }
 
+/**
+ * The operations Settings offers for the external `cua-driver`. Upstream's installer is
+ * idempotent, so `install`, `update` and `reinstall` all run the same command — they differ
+ * only in what the card shows the user — and `remove` runs its uninstaller.
+ */
+export type CuaDriverOperation = 'install' | 'update' | 'reinstall' | 'remove';
+
+/**
+ * What this machine has of the external `cua-driver` the `cua` desktop driver hands its
+ * calls to (service/desktop/cuaRuntime.ts). Offline: no field here costs a network round trip.
+ */
+export interface CuaDriverStatus {
+  /** True when an executable was found — `path` says which. */
+  installed: boolean;
+  /** Absolute path of the executable that will be started, when one was found. */
+  path?: string;
+  /** Version it reported; absent when it would not say. */
+  version?: string;
+  /** True when beeCode can run the official installer here (bash + curl, or PowerShell). */
+  canManage: boolean;
+  /** True while an operation is running. */
+  busy: boolean;
+  running?: CuaDriverOperation;
+  /** Where the official installer puts the executable on this platform. */
+  installDir: string;
+  /** The one-liner upstream prints, for a terminal install. */
+  installCommand: string;
+  /** One line Settings can show as-is. */
+  summary: string;
+}
+
+/** One output line of a running install, update, reinstall or remove. */
+export interface CuaDriverProgress {
+  operation: CuaDriverOperation;
+  line: string;
+}
+
+/**
+ * What an operation left behind: the state the machine reached, and the last lines that led
+ * there. `ok` is false when the script failed *or* when it exited 0 without reaching the state
+ * it claims — a reinstall over a download that never arrived.
+ */
+export interface CuaDriverOperationResult {
+  operation: CuaDriverOperation;
+  ok: boolean;
+  /** What the machine has now — the status after the run. */
+  status: CuaDriverStatus;
+  /** The last lines the installer or uninstaller printed. */
+  output?: string[];
+  /** Why it failed: a non-zero exit, or a script that did not reach the state it claims. */
+  error?: string;
+}
+
 /** One local toolchain component as Settings shows it. */
 export interface MediaToolchainState {
   id: string;
@@ -2328,6 +2381,13 @@ export interface RpcRequests {
   };
   /** Drop an installed component, so the next install starts from nothing. */
   'media.toolchain.remove': { params: { id: string }; result: { removed: boolean } };
+  // The external `cua-driver` behind the `cua` desktop driver: what is installed, and the
+  // install / update / reinstall / remove Settings offers for it.
+  'desktop.cua': { params: Record<string, never>; result: CuaDriverStatus };
+  'desktop.cua.run': {
+    params: { operation: CuaDriverOperation };
+    result: CuaDriverOperationResult;
+  };
 }
 
 export type RpcMethod = keyof RpcRequests;
@@ -2350,6 +2410,7 @@ export type ServiceEvent =
   | { type: 'gallery.progress'; payload: GalleryProgress }
   /** A first-run toolchain install is under way (docs/media-playback.md). */
   | { type: 'media.toolchain.progress'; payload: MediaToolchainProgress }
+  | { type: 'desktop.cua.progress'; payload: CuaDriverProgress }
   | { type: 'fs.changed'; payload: FsChange }
   | { type: 'session.status'; payload: { sessionId: string; status: SessionStatus } }
   | { type: 'session.entry'; payload: { sessionId: string; entry: TranscriptEntry } }

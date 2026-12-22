@@ -28,6 +28,24 @@ export interface McpCallResult {
    * this, so a caller that needs the contract payload (the cua-driver adapter) reads it here.
    */
   structured?: unknown;
+  /**
+   * The content blocks as the server sent them. `text` drops everything that is not text, so
+   * an image block — a cua-driver screenshot — is only reachable here.
+   */
+  blocks?: McpContentBlock[];
+  /**
+   * The JSON-RPC `result._meta` object. cua-driver reports the id of the view it just handed
+   * out there, which is metadata rather than part of the answer the model should read.
+   */
+  meta?: Record<string, unknown>;
+}
+
+/** One entry of a `tools/call` result's `content` array. */
+export interface McpContentBlock {
+  type: string;
+  text?: string;
+  data?: string;
+  mimeType?: string;
 }
 
 interface McpToolPage {
@@ -145,14 +163,17 @@ export class McpClient {
 
   async callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<McpCallResult> {
     const result = await this.request<{
-      content?: unknown[];
+      content?: McpContentBlock[];
       structuredContent?: unknown;
       isError?: boolean;
+      _meta?: Record<string, unknown>;
     }>('tools/call', { name, arguments: args ?? {} }, signal);
     return {
       text: flattenContent(result),
       structured: result?.structuredContent,
       isError: result?.isError === true,
+      blocks: Array.isArray(result?.content) ? result.content : undefined,
+      meta: result?._meta,
     };
   }
 

@@ -8,6 +8,7 @@ import { AuditLog } from '../audit';
 import { PolicyEngine } from '../policy';
 import { DesktopController, DesktopDeniedError } from './controller';
 import { MockDriver } from './mockDriver';
+import type { CuaMcpClient } from './cuaDriver';
 
 async function harness() {
   const dir = await mkdtemp(join(tmpdir(), 'beecode-desktop-'));
@@ -175,5 +176,73 @@ test('resizing clamps to the supported range and reports the applied size', asyn
     assert.ok(entries.some((e) => e.action === 'resize' && e.outcome === 'allowed'));
   } finally {
     await cleanup();
+  }
+});
+
+/**
+ * cua-driver delivers input into a window in the background, so it reports
+ * `capabilities.activate === false` and has no focus to change. The controller used to call
+ * `activate` before every mutation, which made invoke/setValue fail on exactly the driver that
+ * never needs it.
+ */
+test('a driver that cannot raise a window still invokes and sets values', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'beecode-desktop-'));
+  const audit = new AuditLog(join(dir, 'audit.jsonl'));
+  const policy = new PolicyEngine(defaultPolicy(), [dir]);
+  const actions: Array<Record<string, unknown>> = [];
+  const viewText = (view: number): string => {
+    const windows = { '100': { title: 'notes - Notepad', bounds: { x: 0, y: 0, width: 800, height: 600 } } };
+    return [
+      'Showing the frontmost window of this app.',
+      `Windows: ${JSON.stringify(windows)}`,
+      `Current view ${view} · window 100`,
+      '- Window "notes - Notepad"',
+      '  - [0] Document "Text editor" [value="hello"] actions=[set_value,text]',
+      '  - [1] Button "Save" actions=[select]',
+    ].join('\n');
+  };
+  const client: CuaMcpClient = {
+    info: { version: '0.84.1' },
+    connect: async () => undefined,
+    listTools: async () => [{ name: 'apps' }, { name: 'computer' }],
+    close: async () => undefined,
+    callTool: async (name, args) => {
+      if (name === 'apps' && typeof args.select === 'number') {
+        return { text: `Selected pid ${args.select}.`, isError: false };
+      }
+      if (name === 'apps') {
+        const apps = [{ app: 'Notepad.exe', pid: 42, title: 'notes - Notepad', windows: 1 }];
+        return { text: `Apps with visible windows, frontmost first: ${JSON.stringify(apps)}.`, isError: false };
+      }
+      // An action answers with a receipt and a fresh view, exactly like the real driver.
+      if (Array.isArray(args.actions)) {
+        actions.push(args);
+        return {
+          text: viewText(2),
+          isError: false,
+          meta: { 'ai.cua/live': { view: 2, window: 100 } },
+        };
+      }
+      return { text: viewText(1), isError: false, meta: { 'ai.cua/live': { view: 1, window: 100 } } };
+    },
+  };
+  const controller = new DesktopController(policy, audit, {
+    allowInput: true,
+    driver: 'cua',
+    cuaDriver: { client },
+  });
+  try {
+    const invoked = await controller.invoke({ app: 'notepad' }, { controlType: 'Button', name: 'Save' });
+    assert.equal(invoked.window.handle, 'cua:42:100');
+    assert.deepEqual(actions.at(-1)?.actions, [{ click: { row: 1 } }]);
+
+    const set = await controller.setValue({ app: 'notepad' }, { controlType: 'Document' }, 'goodbye');
+    assert.equal(set.window.handle, 'cua:42:100');
+    assert.deepEqual(actions.at(-1)?.actions, [{ set: { row: 0, value: 'goodbye' } }]);
+
+    const entries = await audit.recent(10);
+    assert.ok(entries.some((e) => e.action === 'invoke' && e.outcome === 'allowed'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

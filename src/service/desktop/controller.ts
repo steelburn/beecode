@@ -54,6 +54,15 @@ export interface DesktopControllerOptions {
   onAudit?: (entry: AuditEntry) => void;
 }
 
+/** The driver a config asks for — the one place that maps a config value to an implementation. */
+function createDriver(options: DesktopControllerOptions): DesktopDriver {
+  return options.driver === 'cua'
+    ? new CuaDriver(options.cuaDriver)
+    : options.driver === 'mock' || process.platform !== 'win32'
+      ? new MockDriver()
+      : new WindowsDriver();
+}
+
 /**
  * The only door between the agent and the operating system's UI.
  *
@@ -63,29 +72,53 @@ export interface DesktopControllerOptions {
  * and turned into a structured tool result by the tool layer.
  */
 export class DesktopController {
-  readonly driver: DesktopDriver;
+  private current: DesktopDriver;
 
   constructor(
     private readonly policy: PolicyEngine,
     private readonly audit: AuditLog,
-    private readonly options: DesktopControllerOptions,
+    private options: DesktopControllerOptions,
   ) {
-    this.driver =
-      options.driver === 'cua'
-        ? new CuaDriver(options.cuaDriver)
-        : options.driver === 'mock' || process.platform !== 'win32'
-          ? new MockDriver()
-          : new WindowsDriver();
+    this.current = createDriver(options);
   }
 
+  /** The driver answering right now; `useDriver` swaps it without replacing the controller. */
+  get driver(): DesktopDriver {
+    return this.current;
+  }
+
+  /** The name `service.health` reports — it follows `useDriver` straight away. */
   get driverName(): string {
-    return this.driver.name;
+    return this.current.name;
+  }
+
+  /**
+   * Switch drivers in place.
+   *
+   * The controller object is what the tool registry, the plugin host and `ToolDeps` capture, so
+   * rebuilding the controller left every already-registered `desktop_*` tool calling the old
+   * driver: Settings reported `cua` while the tools still drove Windows. Only the driver inside
+   * is replaced. The previous driver is disposed — the CUA adapter holds an MCP connection to a
+   * spawned `cua-driver`, which has to be released before that binary is replaced or removed —
+   * and the remembered handles are dropped, since they belong to the driver that produced them.
+   */
+  async useDriver(options: DesktopControllerOptions): Promise<void> {
+    const previous = this.current;
+    this.options = options;
+    this.current = createDriver(options);
+    this.bound.clear();
+    await previous.dispose?.();
   }
 
   /* ------------------------------------------------------------- discovery */
 
   async listWindows(filter?: { app?: string; permittedOnly?: boolean }): Promise<WindowSummary[]> {
-    const windows = await this.driver.listWindows();
+    const rule = filter?.app
+      ? this.policy
+          .get()
+          .allowedApps.find((entry) => entry.id.toLowerCase() === filter.app!.toLowerCase())
+      : undefined;
+    const windows = await this.driver.listWindows(rule ? { exe: rule.exe } : undefined);
     const summaries: WindowSummary[] = windows.map((w) => {
       const rule = w.exe ? this.policy.findAppByExe(w.exe) : undefined;
       return {
@@ -222,10 +255,20 @@ export class DesktopController {
       this.driver.uiTree(w.handle, maxDepth, maxNodes),
     );
   }
+  /**
+   * The window a mutation should address. A driver that cannot raise a window — cua-driver
+   * delivers input in the background — needs no activation, so the resolved window already is
+   * the live one; every other driver is activated first and answers with its settled identity.
+   */
+  private async liveWindow(w: WindowInfo): Promise<WindowInfo> {
+    if (this.driver.capabilities?.activate === false) return w;
+    return this.driver.activate(w.handle);
+  }
+
   async invoke(target: Target, selector: ElementSelector): Promise<{ window: WindowInfo; detail: string }> {
     this.requireInput(target);
     return this.windowAction('invoke', target, async (w) => {
-      const live = await this.driver.activate(w.handle);
+      const live = await this.liveWindow(w);
       const res = await this.driver.invoke(live.handle, selector);
       if (!res.ok) {
         // A pattern that did not fire is a failed call, not a success with a note.
@@ -241,7 +284,7 @@ export class DesktopController {
   ): Promise<{ window: WindowInfo; detail: string }> {
     this.requireInput(target);
     return this.windowAction('invoke', target, async (w) => {
-      const live = await this.driver.activate(w.handle);
+      const live = await this.liveWindow(w);
       const res = await this.driver.setValue(live.handle, selector, value);
       if (!res.ok) {
         throw new DesktopError(`set_value failed on "${live.title}" [${live.handle}]: ${res.detail}`);
@@ -368,15 +411,19 @@ export class DesktopController {
       this.bound.delete(rule.id);
     }
 
-    const windows = await this.driver.listWindows();
+    // The rule names the executables it covers, which is all an expensive driver needs to be
+    // told — the alternative is observing every running app for a window list.
+    const windows = await this.driver.listWindows({ exe: rule.exe });
     const matches = windows.filter((w) => this.matchesRule(w, rule));
     const titled = rule.windowTitlePattern
       ? matches.filter((w) => new RegExp(rule.windowTitlePattern!, 'i').test(w.title))
       : matches;
     if (!titled.length) {
+      // Nothing matched: read the whole list so the error can name what IS running.
+      const seen = windows.length ? windows : await this.driver.listWindows().catch(() => []);
       throw new DesktopError(
         `"${target.app}" is not running — launch it with desktop_launch first (windows seen: ${
-          windows.length ? windows.map((w) => w.exe).join(', ') : 'none'
+          seen.length ? seen.map((w) => w.exe).join(', ') : 'none'
         })`,
       );
     }

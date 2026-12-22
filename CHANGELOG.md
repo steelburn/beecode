@@ -10,6 +10,21 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **The CUA desktop driver is one click away, and it manages its own install.** The `cua`
+  driver hands every `desktop_*` call to an external `cua-driver` binary, so picking it while
+  the binary was missing only made the tools fail a call later, and picking it after a manual
+  install still waited for a restart. **Settings → Desktop → Cua driver** now shows the
+  version it found and offers *Use the CUA driver*: it installs the binary if it is absent,
+  switches the driver on the spot — no restart, and the `desktop_*` tools already registered
+  follow it, because the driver is swapped inside the live controller instead of replacing it
+  (a new controller left those tools driving the previous driver). The same
+  card installs, updates, reinstalls and removes the driver through upstream's own installer
+  and uninstaller (beeCode writes neither) and paints their output line by line; a run that
+  exits 0 without changing the machine is reported as a failure, and a `cua-driver` the
+  adapter cannot find now says how to install it instead of echoing a spawn error. A
+  `desktop` block written straight into `config.json` — a hand edit, or another tool
+  rewriting the file — is adopted by a file watch instead of waiting for the next start, so
+  both routes to the switch are live.
 - **Files and images can be pasted straight into the chat.** Dropping a file on the composer
   attached it, while the clipboard — the way a screenshot actually arrives — did nothing: a
   picture copied from a screen or a browser carries no path, only bytes, and the renderer cannot
@@ -112,6 +127,36 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **The CUA adapter speaks the surface `cua-driver` 0.84 actually publishes.** It was written
+  against the 0.28 manifest (`list_windows`, `get_window_state`, `click`, …) while the
+  installer ships 0.84.1, which exposes four tools — `apps`, `computer`, `browser`,
+  `recording` — so picking the CUA driver made every `desktop_*` call raise "has no
+  `listWindows` tool". The adapter now selects an app with `apps {select: pid}`, observes it
+  with `computer {}`, reads the controls off the numbered view it prints and acts with one
+  batched `computer {actions: [...]}` carrying the single-use view id the driver hands out
+  — which is why `McpCallResult` now keeps the content `blocks` and `_meta`: the screenshot
+  and that id are not text. Two habits of the driver are handled where they bite: the
+  `Windows: {...}` table is printed on the first observe of a selection only, so it is kept
+  per app (without it a handle could no longer be resolved to a title and bounds once a
+  second view arrived), and an app that cannot be captured answers `preview unavailable`,
+  so `foregroundWindow()` walks past it to the next app and `listWindows()` skips it. What
+  the surface lacks — focus, resize, launching with arguments, function keys, chords beyond
+  `ctrl+a`/`s`/`z`/`f` — is refused with a capability error instead of a failed spawn.
+  Input only reaches an app because the client starts `cua-driver mcp --foreground`: without
+  the flag the driver acknowledges a batch and moves nothing. The actions themselves are
+  0.84's shapes — `{insert: "text"}` for typing (an empty insert is skipped, the driver calls
+  it an "empty insertion" and answers no view), `{key: "enter"}` and `{shortcut: "save"}` as
+  plain strings rather than maps — and `{click: {point}}` is in view pixels counted from the
+  window, so a screen point is translated to the window origin and a point outside it refused
+  with the rectangle it missed. `close` presses the Close button, falls back to the dialog's
+  Cancel button and then to Escape, so a modal can be dismissed. A Store app is reached
+  through its frame host: `ApplicationFrameHost.exe` names neither the app nor its policy
+  rule, so the frame's child process is read once per window and substituted — which is what
+  makes Calculator match a `calculator` rule and answer `listWindows({exe})`. Two refusals
+  are absorbed rather than surfaced: a view that went stale and a window that shifted under
+  the driver ("pixels changed") each earn one retry with the fresh view the refusal hands
+  back, and `readText` of an empty editor reports an empty Document row instead of the
+  window title it used to fall back to.
 - **The app is usable about two seconds after launch instead of ten or more.** Four things sat
   in front of the first usable frame. `agents.list` probed the CLI-agent catalogue with a
   blocking `spawnSync` per command — 9.4 s on this machine, with every other request of the

@@ -340,6 +340,10 @@ Details and configuration: [mcp-and-skills.md](./mcp-and-skills.md).
 **First Run Wizard** (`src/renderer/onboardingWizard.ts`) and the **Settings** dialog
 (`src/renderer/panels.ts`). Both edit a draft and both go through `normalizeConfig` on the
 way in, so a config written by an older version cannot leave a field missing or out of range.
+A third, read-only path exists for the `desktop` block: `src/service/configWatch.ts` watches
+the file and the service rebuilds its desktop controller when `desktop` differs from the one
+in force, so a `desktop.driver` set by hand (or by another tool) applies without a restart.
+Nothing else in the document is taken from the file — the next save writes this copy back.
 
 * **Reply verbosity** — `agent.verbosity` on a five-point scale (1 terse … 5 verbose, default
   3). `src/shared/verbosity.ts` owns the scale, its labels and its prompt wording, so the

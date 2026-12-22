@@ -158,7 +158,14 @@ export interface DesktopDriver {
   readonly capabilities?: { activate: boolean };
   /** Release whatever the driver holds (a child process, a socket). Called on shutdown. */
   dispose?(): Promise<void>;
-  listWindows(): Promise<WindowInfo[]>;
+  /**
+   * The windows the driver can see. The optional filter is a hint: a driver whose enumeration
+   * is expensive (cua-driver observes one app per list, and an observe costs a screenshot)
+   * answers it by looking only at the executables named. A frame-hosted window (Calculator
+   * behind ApplicationFrameHost) matches by the hosted app's image, not the frame's, so the
+   * filter finds it by the name the user knows. Every other driver ignores the hint.
+   */
+  listWindows(filter?: { exe?: string[] }): Promise<WindowInfo[]>;
   foregroundWindow(): Promise<WindowInfo | undefined>;
   /** Exact lookup by handle. Returns undefined when the handle is gone — never another window. */
   resolveWindow(handle: string): Promise<WindowInfo | undefined>;

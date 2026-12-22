@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
-import type { FsFile, FsListing, McpListResult, McpRemoveResult, PluginInstallResult, SkillAuthorResult, SkillInstallResult, SkillListResult, SkillReadResult, WorkspaceState } from '../shared/protocol';
+import type { ToolContext } from '../shared/tools';
+import type { ToolRegistry } from './tools/registry';
+import type { CuaDriverStatus, FsFile, FsListing, McpListResult, McpRemoveResult, PluginInstallResult, SkillAuthorResult, SkillInstallResult, SkillListResult, SkillReadResult, WorkspaceState } from '../shared/protocol';
 import { SlateStore } from './slates';
 
 /** A real stdio MCP server with one read-only and one mutating tool. */
@@ -1025,6 +1027,172 @@ test('signing in with Microsoft unblocks a pasted SharePoint URL — a list is r
     assert.equal(outcome.files, 1);
     assert.ok(graphCalls >= 3, 'the mirror walked Graph with the token the sign-in obtained');
     assert.match(await readFile(join(home, 'library', 'policy.md'), 'utf8'), /Every change needs a review/);
+  } finally {
+    await service.shutdown();
+    if (previousHome === undefined) delete process.env.BEECODE_HOME;
+    else process.env.BEECODE_HOME = previousHome;
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Run one desktop tool the way the agent does — through the registry, so a test can see which
+ * driver the *registered* tool ends up calling rather than what the service reports.
+ */
+async function callDesktopTool(
+  service: { handle(method: string, params?: Record<string, unknown>): Promise<unknown> },
+  workspace: string,
+  name: string,
+): Promise<Record<string, unknown>> {
+  const registry = (service as unknown as { registry: ToolRegistry }).registry;
+  const result = await registry.execute(
+    name,
+    {},
+    {
+      sessionId: 's_desktop_switch',
+      cwd: workspace,
+      mode: 'act',
+      workspaceRoots: [workspace],
+      signal: new AbortController().signal,
+      depth: 0,
+    } satisfies ToolContext,
+  );
+  const payload = JSON.parse(result.content) as Record<string, unknown>;
+  assert.equal(payload.error, undefined, `${name} answered: ${result.content}`);
+  return payload;
+}
+
+test('the desktop driver switches to cua through config.set, and the binary is managed over RPC', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'beecode-cua-'));
+  const workspace = join(home, 'work');
+  await mkdir(workspace, { recursive: true });
+  await writeFile(
+    join(home, 'config.json'),
+    JSON.stringify({
+      version: 1,
+      defaultModelId: 'claude-sonnet',
+      desktop: { enabled: true, driver: 'mock', allowInput: true },
+      agent: { defaultMode: 'ask', maxSteps: 4, autoApproveTools: [], workingDir: workspace },
+    }),
+    'utf8',
+  );
+
+  const previousHome = process.env.BEECODE_HOME;
+  process.env.BEECODE_HOME = home;
+  const { BeeCodeService } = await import('./service');
+  const service = await BeeCodeService.create({ transport: 'http', version: 'test', workspace });
+
+  try {
+    // What Settings → Desktop opens on: the state of the external binary, read offline. This
+    // suite never runs an installer — the operations are asserted at the boundary only.
+    const status = (await service.handle('desktop.cua', {})) as CuaDriverStatus;
+    assert.equal(typeof status.installed, 'boolean', 'installed is a plain yes/no');
+    assert.equal(typeof status.canManage, 'boolean', 'the card needs to know if it may offer a run');
+    assert.equal(status.busy, false, 'nothing is running yet');
+    assert.equal(status.running, undefined);
+    assert.ok(status.installDir.length > 0, 'the status names the folder the installer writes to');
+    assert.match(status.installCommand, /cua\.ai\/driver/, "the fallback is upstream's own one-liner");
+    assert.ok(status.summary.length > 0, 'the card has a sentence to show');
+    if (status.installed) assert.ok(status.path, 'an installed status names the executable');
+
+    // An operation nobody offers is refused at the boundary — it never reaches an installer.
+    await assert.rejects(
+      () => service.handle('desktop.cua.run', { operation: 'frobnicate' }),
+      /unknown operation "frobnicate"/,
+    );
+
+    const before = (await service.handle('service.health', {})) as { desktopDriver: string };
+    assert.equal(before.desktopDriver, 'mock', 'the config starts on the mock driver');
+
+    // The point of the card: one save switches the driver. config.set swaps the driver inside
+    // the controller the tools already hold, so the next desktop_* call starts cua-driver — no
+    // restart.
+    const config = (await service.handle('config.get', {})) as Record<string, unknown> & {
+      desktop: Record<string, unknown>;
+    };
+    await service.handle('config.set', {
+      config: { ...config, desktop: { ...config.desktop, driver: 'cua' } },
+    });
+
+    const switched = (await service.handle('service.health', {})) as { desktopDriver: string };
+    assert.equal(switched.desktopDriver, 'cua', 'the driver changed without a restart');
+
+    // service.health is not the thing the agent calls. The registry captured the controller
+    // when it was built, so a switch has to reach the desktop_* tools that are already
+    // registered — the bug was Settings reporting `cua` while those tools still drove Windows.
+    const listed = await callDesktopTool(service, workspace, 'desktop_list_apps');
+    assert.equal(listed.driver, 'cua', 'the registered desktop_* tools follow the switch');
+
+    // And back again: a save must not leave the previous controller claiming to be current.
+    await service.handle('config.set', {
+      config: { ...config, desktop: { ...config.desktop, driver: 'mock' } },
+    });
+    const restored = (await service.handle('service.health', {})) as { desktopDriver: string };
+    assert.equal(restored.desktopDriver, 'mock', 'switching away from cua is just as immediate');
+    const relisted = await callDesktopTool(service, workspace, 'desktop_list_apps');
+    assert.equal(relisted.driver, 'mock', 'and the tools follow that switch too');
+
+    // The status is still readable with the driver back on mock.
+    const after = (await service.handle('desktop.cua', {})) as CuaDriverStatus;
+    assert.equal(after.busy, false, 'a finished run never leaves the card locked');
+  } finally {
+    await service.shutdown();
+    if (previousHome === undefined) delete process.env.BEECODE_HOME;
+    else process.env.BEECODE_HOME = previousHome;
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('a desktop block written straight into config.json is adopted without a restart', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'beecode-configedit-'));
+  const workspace = join(home, 'work');
+  await mkdir(workspace, { recursive: true });
+  const configFile = join(home, 'config.json');
+  const doc = {
+    version: 1,
+    defaultModelId: 'claude-sonnet',
+    desktop: { enabled: true, driver: 'mock', allowInput: true },
+    agent: { defaultMode: 'ask', maxSteps: 4, autoApproveTools: [], workingDir: workspace },
+  };
+  await writeFile(configFile, JSON.stringify(doc), 'utf8');
+
+  const previousHome = process.env.BEECODE_HOME;
+  process.env.BEECODE_HOME = home;
+  const { BeeCodeService } = await import('./service');
+  const service = await BeeCodeService.create({ transport: 'http', version: 'test', workspace });
+
+  try {
+    const before = (await service.handle('service.health', {})) as { desktopDriver: string };
+    assert.equal(before.desktopDriver, 'mock', 'the config starts on the mock driver');
+
+    // What a hand edit — or another tool rewriting the file — does: no RPC is sent. Before the
+    // watch this looked applied (the file said cua) while the controller kept the mock driver
+    // until the next start. The desktop block is the one part of the file adopted here.
+    await writeFile(
+      configFile,
+      JSON.stringify({ ...doc, desktop: { ...doc.desktop, driver: 'cua' } }),
+      'utf8',
+    );
+
+    const adopted = await eventually(
+      async () => (await service.handle('service.health', {})) as { desktopDriver: string },
+      (health) => health.desktopDriver === 'cua',
+      4000,
+    );
+    assert.equal(adopted.desktopDriver, 'cua', 'the edit rebuilt the controller in place');
+
+    // The adopted block is the config of record now: reading it back must not show the old one.
+    const current = (await service.handle('config.get', {})) as {
+      desktop: { driver: string };
+    };
+    assert.equal(current.desktop.driver, 'cua');
+
+    // A save from Settings still wins afterwards, so the watch did not take the driver over.
+    await service.handle('config.set', {
+      config: { ...(await service.handle('config.get', {})) as object, desktop: { ...current.desktop, driver: 'mock' } },
+    });
+    const restored = (await service.handle('service.health', {})) as { desktopDriver: string };
+    assert.equal(restored.desktopDriver, 'mock');
   } finally {
     await service.shutdown();
     if (previousHome === undefined) delete process.env.BEECODE_HOME;

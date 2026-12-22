@@ -129,3 +129,27 @@ textarea.settings-input { resize: vertical; min-height: 88px; }
 .agent-detail .mono { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .agent-detail .badge { margin-right: 0; }
+
+/* ------------------------------------------------------- cua driver card */
+/* Settings → Desktop: the external `cua-driver` the `cua` driver hands its calls to. The row
+   above runs the installer; what it prints lands here, capped so a long unpack cannot push the
+   rest of Settings off screen. `.card .sub` (13-panel) already styles the text — this only
+   overrides the parts that make it read as program output. */
+.card .cua-driver-output {
+  margin: var(--space-8) 0 0;
+  padding: var(--space-8);
+  max-height: 132px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-sunken);
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: var(--font-size-12);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Nothing to show until the first line arrives — an empty box would just be noise. */
+.card .cua-driver-output:empty { display: none; }

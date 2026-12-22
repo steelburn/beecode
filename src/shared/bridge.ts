@@ -245,6 +245,12 @@ export const RENDERER_METHODS: RpcMethod[] = [
   'media.toolchain.remove',
   'media.transcribe',
   'media.speak',
+  // The external `cua-driver` behind the `cua` desktop driver: the status Settings shows and
+  // the install / update / reinstall / remove that upstream's installer runs — the output of
+  // which streams to that card on `desktop.cua.progress`
+  // (service/desktop/cuaRuntime.ts).
+  'desktop.cua',
+  'desktop.cua.run',
 ];
 
 /**

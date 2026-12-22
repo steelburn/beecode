@@ -21,6 +21,7 @@ import {
 } from '../shared/protocol';
 import type {
   BeeCodeConfig,
+  DesktopConfig,
   LlmPortalStatus,
   Schedule,
   ScheduleInput,
@@ -49,6 +50,9 @@ import type {
   McpSnippetResult,
   McpVerifyResult,
   MediaVoiceState,
+  CuaDriverOperation,
+  CuaDriverOperationResult,
+  CuaDriverStatus,
 } from '../shared/protocol';
 import type { HostCall } from '../shared/browser';
 import { paths } from '../shared/tools';
@@ -78,7 +82,8 @@ import { HousekeepingRunner, HousekeepingStore, type HousekeepingFeed } from './
 import { applyChange } from './housekeeping/rules';
 import { ScheduleStore } from './scheduler/store';
 import { BrowserController } from './browser/controller';
-import { DesktopController } from './desktop/controller';
+import { DesktopController, type DesktopControllerOptions } from './desktop/controller';
+import { CuaRuntime } from './desktop/cuaRuntime';
 import { McpManager } from './mcp/manager';
 import { convertOffice, officeFormat, type OfficeFormat } from './preview/office';
 import { SkillStore } from './skills/store';
@@ -107,6 +112,7 @@ import {
 } from './llm/portal';
 import { listModels } from './llm/models';
 import { watchWorkspace, type WorkspaceWatch } from './fsWatch';
+import { watchConfigFile } from './configWatch';
 import type { MemoryListing, ModelCatalog, ModelCatalogProvider } from '../shared/protocol';
 import type {
   HousekeepingArchiveResult,
@@ -190,6 +196,11 @@ export class BeeCodeService {
   private audit!: AuditLog;
   private policy!: PolicyEngine;
   private desktop!: DesktopController;
+  /**
+   * The external `cua-driver` the `cua` desktop driver hands its calls to: what this machine
+   * has, and the install / update / reinstall / remove Settings offers for it.
+   */
+  private readonly cua = new CuaRuntime();
   private browser!: BrowserController;
   /** Bound by the transport: the desktop app can host a browser, HTTP cannot. */
   private hostCall?: HostCall;
@@ -232,6 +243,8 @@ export class BeeCodeService {
    * event as a description: it re-lists what it shows and repaints only on a real change.
    */
   private workspaceWatch?: WorkspaceWatch;
+  /** Disposer for the config-file watch (see watchConfigEdits). */
+  private configWatch?: () => void;
 
   private readonly secrets = installSecrets();
 
@@ -372,12 +385,8 @@ export class BeeCodeService {
       onActivity: (entry) => this.emit({ type: 'desktop.activity', payload: entry }),
     });
 
-    this.desktop = new DesktopController(this.policy, this.audit, {
-      allowInput: this.config.desktop.allowInput,
-      driver: this.deviceDriver(),
-      cuaDriver: { log: this.log },
-      onAudit: (entry) => this.emit({ type: 'desktop.activity', payload: entry }),
-    });
+    this.desktop = this.buildDesktop();
+    this.watchConfigEdits();
 
     this.subagents = new SubagentRunner({
       config: () => this.config.subagents,
@@ -849,9 +858,106 @@ export class BeeCodeService {
     const configured = this.config.desktop.driver;
     if (configured === 'cua') return 'cua';
     if (configured === 'windows' && process.platform !== 'win32') {
-      return findExecutable('cua-driver') ? 'cua' : 'mock';
+      return this.cua.executable() ? 'cua' : 'mock';
     }
     return configured;
+  }
+
+  /**
+   * The desktop controller for the config in force, built with the driver the config names.
+   * Called from the constructor and again whenever the driver changes, so the controller the
+   * next `desktop_*` call reaches is always the one the config in force asks for.
+   */
+  private buildDesktop(): DesktopController {
+    return new DesktopController(this.policy, this.audit, this.desktopOptions());
+  }
+
+  /** The controller options for the config in force — re-read on every driver switch. */
+  private desktopOptions(): DesktopControllerOptions {
+    return {
+      allowInput: this.config.desktop.allowInput,
+      driver: this.deviceDriver(),
+      // The absolute path when there is one: a GUI session's PATH rarely reaches the
+      // installer's directory (~/.local/bin on macOS and Linux).
+      cuaDriver: { command: this.cua.command(), log: this.log },
+      onAudit: (entry) => this.emit({ type: 'desktop.activity', payload: entry }),
+    };
+  }
+
+  /**
+   * Switch the live driver to the one the config now asks for.
+   *
+   * The driver is swapped *inside* the existing controller: the tool registry captures the
+   * controller object once, so replacing the controller left every registered `desktop_*` tool
+   * driving the previous driver — Settings said `cua` while the tools still drove Windows. The
+   * old driver is disposed by `useDriver`, which also releases the `cua-driver` binary an
+   * install, update or remove is about to replace.
+   */
+  private async rebuildDesktop(): Promise<void> {
+    try {
+      await this.desktop.useDriver(this.desktopOptions());
+    } catch (error) {
+      this.log.warn('desktop driver did not shut down cleanly', { error: String(error) });
+    }
+    this.emit({ type: 'service.health', payload: this.health() });
+  }
+
+  /**
+   * Notice a `desktop` block written into `config.json` by something other than
+   * `config.set` — a hand edit, or another tool rewriting the file.
+   *
+   * Only the desktop block is adopted: the rest of the document may be stale against the
+   * running service, and the next save writes this copy back anyway. Without the watch a
+   * hand-edited `desktop.driver` looked applied — the file said `cua` — while the controller
+   * kept the driver it was built with until the next start. Adopting it rebuilds the
+   * controller in place, exactly like a save from Settings does.
+   */
+  private watchConfigEdits(): void {
+    this.configWatch = watchConfigFile<Partial<BeeCodeConfig>>(
+      paths().config,
+      (raw) => this.adoptDesktopEdit(raw),
+      (message) => this.log.info(message),
+    );
+  }
+
+  private async adoptDesktopEdit(raw: Partial<BeeCodeConfig>): Promise<void> {
+    if (this.stopping) return;
+    const incoming = (raw as { desktop?: Partial<DesktopConfig> }).desktop;
+    if (!incoming || typeof incoming !== 'object') return;
+    // A hand edit usually sets one key ("driver": "cua") and leaves the rest out, so the block
+    // is merged over the one in force rather than taken as the whole desktop config.
+    const merged = { ...this.config.desktop, ...incoming };
+    const next = normalizeConfig({ ...this.config, desktop: merged }).desktop;
+    if (JSON.stringify(next) === JSON.stringify(this.config.desktop)) return;
+    this.config = { ...this.config, desktop: next };
+    this.log.info(`config.json edited on disk — desktop settings adopted (driver: ${next.driver})`);
+    await this.rebuildDesktop();
+    this.emit({ type: 'service.health', payload: this.health() });
+  }
+
+  /* ------------------------------------------------ external cua-driver (Settings → Desktop) */
+
+  /** What this machine has of `cua-driver`. Offline: safe to ask on every render. */
+  cuaStatus(): CuaDriverStatus {
+    return this.cua.status();
+  }
+
+  /**
+   * Run one installer operation, then rebuild the controller so a freshly installed driver is
+   * the one the next `desktop_*` call starts — and a removed one is no longer claimed.
+   *
+   * The controller is rebuilt before the script runs too: the driver in use holds the very
+   * executable the installer replaces, and Windows will not replace a file that is mapped.
+   */
+  async cuaRun(
+    operation: CuaDriverOperation,
+    onProgress: (line: string) => void,
+  ): Promise<CuaDriverOperationResult> {
+    // The running driver holds the very binary the installer replaces.
+    await this.rebuildDesktop();
+    const result = await this.cua.operate(operation, (progress) => onProgress(progress.line));
+    await this.rebuildDesktop();
+    return result;
   }
 
   /** The window the user is looking at — used only when the caller named no target. */
@@ -1847,6 +1953,7 @@ export class BeeCodeService {
         const previousMcp = JSON.stringify(this.config.mcpServers ?? {});
         const previousPlugins = JSON.stringify(this.config.plugins ?? {});
         const previousGoalTodo = this.config.features.goalTodo;
+        const previousDesktop = JSON.stringify(this.config.desktop);
         const previousTools = JSON.stringify(this.config.tools);
         // The experimental media tools exist only while the feature flag, a capability and its
         // preset agree, so a save that flips any of those has to rebuild too.
@@ -1880,6 +1987,9 @@ export class BeeCodeService {
           await this.plugins.reload();
           this.rebuildRegistries();
         }
+        // A different driver (or turning desktop control on/off) is a different controller:
+        // switching to the CUA driver must not need a restart to take effect.
+        if (previousDesktop !== JSON.stringify(this.config.desktop)) await this.rebuildDesktop();
         // Turning the goal/to-do surface (or a single tool) off removes it from the
         // schema: the registry is rebuilt so the model cannot plan into a UI that is
         // not there. rebuildRegistries() re-reads both switches from config.
@@ -1920,6 +2030,18 @@ export class BeeCodeService {
       case 'memory.reveal':
         return this.revealMemory(args);
 
+      /** What this machine has of the external `cua-driver` (desktop/cuaRuntime.ts). */
+      case 'desktop.cua':
+        return this.cuaStatus();
+      case 'desktop.cua.run': {
+        const operation = this.requireString(args, 'operation') as CuaDriverOperation;
+        if (!['install', 'update', 'reinstall', 'remove'].includes(operation)) {
+          throw new Error(`desktop.cua.run: unknown operation "${operation}"`);
+        }
+        return this.cuaRun(operation, (line) =>
+          this.emit({ type: 'desktop.cua.progress', payload: { operation, line } }),
+        );
+      }
       /** Keep a note a subagent staged: it becomes a real note, the proposal is dropped. */
       case 'memory.acceptProposal':
         return this.acceptMemoryProposal(args);
@@ -2255,6 +2377,8 @@ export class BeeCodeService {
     await this.sessions.flush();
     this.workspaceWatch?.dispose();
     this.workspaceWatch = undefined;
+    this.configWatch?.();
+    this.configWatch = undefined;
     await this.desktop.driver.dispose?.();
     await this.mcp.stop();
     await this.audit.flush();

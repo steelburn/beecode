@@ -17,6 +17,8 @@ import {
   type GalleryListQuery,
 } from './galleryPanel';
 import { mediaToolchainProgress } from './mediaToolchainPanel';
+import { cuaDriverProgress } from './cuaDriverCard';
+import type { CuaDriverOperation } from '../shared/protocol';
 import {
   type ChatVerbosity,
   type ChatVerbosityControl,
@@ -2527,6 +2529,11 @@ function handleEvent(event: import('../shared/protocol').ServiceEvent): void {
       // Same idea: the Settings card that started the first-run install paints the bar.
       mediaToolchainProgress(event.payload);
       break;
+
+    case 'desktop.cua.progress':
+      // Settings → Desktop → Cua driver: the installer's output, line by line.
+      cuaDriverProgress(event.payload);
+      break;
     case 'session.snapshot':
       void api.invoke('session.list', {}).then((sessions) => {
         state.sessions = sessions;
@@ -4120,6 +4127,13 @@ function renderPanels(): void {
     mediaToolchain: () => api.invoke('media.toolchain', {}).then((state) => state.components),
     mediaToolchainInstall: (id: string) => api.invoke('media.toolchain.install', { id }),
     mediaToolchainRemove: (id: string) => api.invoke('media.toolchain.remove', { id }),
+    /**
+     * Settings → Desktop → Cua driver: the external binary the `cua` driver hands its calls
+     * to. Status is offline; the operations run upstream's installer from a click.
+     */
+    cuaDriver: () => api.invoke('desktop.cua', {}),
+    cuaDriverRun: (operation: CuaDriverOperation) =>
+      api.invoke('desktop.cua.run', { operation }),
     portalSync: async (input: { email?: string; origin?: string; password?: string }) => {
       const status = await api.invoke('portal.sync', input);
       state.config = await api.invoke('config.get', {});
