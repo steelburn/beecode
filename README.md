@@ -160,20 +160,28 @@ beeCode checks `releases/latest` on GitHub at start and every six hours; a newer
 published version shows as a clickable badge at the foot of the rail and as a **Download
 x.y.z** button at the bottom of this dialog. Clicking the badge opens the release notes of
 the version that is waiting instead of downloading at once, and **See complete changelog**
-widens that to the whole log. On the first launch after an install or an update the same
+widens that to the whole log. The version this build is running is always on view: the
+window title carries it and a chip sits beside the beeCode name at the head of the rail. On
+the first launch after an install or an update the same
 dialog appears by itself with the sections newer than the version this install last ran (a
 first install gets its own release alone) — once per version, since the acknowledged version
 is kept in `ui-state.json` rather than in `config.json`. **Check now** repeats the check on
 demand.
 
-Downloading is the app's own job, not the browser's. **Download** streams the published
-installer into `<userData>/updates` in the background — the rest of the app stays usable and
-the badge and this row count the percentage up while it runs — then starts the installer and
-quits, since an installer cannot replace the copy of itself that is still running. An
-installer that already landed is not fetched twice, a download that stops short is discarded
-and offered again, and the check itself stays read-only: no telemetry, and nothing is
-installed without that click. If GitHub cannot be reached the notice says so (and keeps any
-update it already found) rather than claiming you are up to date.
+Downloading is the app's own job, not the browser's. **Download** streams the asset this
+platform installs from — the `.exe` on Windows, the `.AppImage` on Linux — into
+`<userData>/updates` in the background: the rest of the app stays usable and the badge and
+this row count the percentage up while it runs. On Windows the installer is then started and
+the app quits, since an installer cannot replace the copy of itself that is still running. On
+Linux the AppImage *is* the app, so the download is staged in the running one's folder,
+renamed over it — the one write that cannot leave half a binary behind — and started in its
+place; a folder that refuses that write leaves the running AppImage untouched and says where
+the download is. An installer that already landed is not fetched twice, a download that stops
+short is discarded and offered again, and the check itself stays read-only: no telemetry, and
+nothing is installed without that click. If GitHub cannot be reached the notice says so (and
+keeps any update it already found) rather than claiming you are up to date. A platform the
+release publishes nothing for — macOS, so far — gets the release page in the browser instead,
+since there is no asset to fetch.
 
 ### The LLM access portal
 
@@ -261,6 +269,12 @@ the file; `fs_redact_image` does the same to a PNG that is already on disk, writ
 `mutating`, because a capture writes a file: plan mode refuses them instead of filling the
 screenshots folder while it only plans.
 
+Attachments reach the composer three ways: the attach button, a file dropped on it, and a
+paste. A file copied in Explorer still knows where it lives, so it is attached where it
+already is; a picture copied from a screen or a browser is only bytes, and the renderer has
+no file system to put them on, so the main process writes them to a scratch file under the
+temporary directory first and the result is imported like any other attachment.
+
 ### Switching tools off
 
 The **Tools** section lists every registered tool — grouped by subsystem, with its description
@@ -270,7 +284,10 @@ is filtered out of the schemas the model receives, and calling it by name return
 `tool "<name>" is switched off` instead of running. The switches are `config.tools.disabled`
 in `~/.beecode/config.json`, they apply to subagents too, and they are independent of the
 approval axis: `agent.autoApproveTools` and the policy decide whether a call needs a click,
-never whether the tool exists.
+never whether the tool exists. Each group reads as a collapsible card that starts closed,
+with **Expand all** / **Collapse all** beside the filter, and a group holding a switched-off
+tool wears an amber pill with the count — so a filter that hides rows cannot hide a tool
+that is off.
 
 Every one of those is gated. See [docs/desktop-permissions.md](docs/desktop-permissions.md)
 for the policy, and [docs/windows-driver.md](docs/windows-driver.md) for how the driver
@@ -615,10 +632,12 @@ src/
 
 ## Status and limits
 
-* The package is per host: Windows gets the NSIS installer, Linux an AppImage
-  (`npx electron-builder --linux AppImage`, built in WSL). The vendored payload follows the
-  host as well — an AppImage carries `python3` and `whisper-cli`, never the Windows binaries —
-  so build it on Linux rather than cross-packaging from Windows.
+* Each package is built on its own host: Windows gets the NSIS installer, Linux an AppImage
+  (`npx electron-builder --linux AppImage`, built in WSL). **Every release from 0.3.6 ships
+  both** — `beeCode.Setup.<version>.exe` and `beeCode-<version>.AppImage` — where earlier
+  releases carried the installer alone. The vendored payload follows the host as well — an
+  AppImage carries `python3` and `whisper-cli`, never the Windows binaries — so build it on
+  Linux rather than cross-packaging from Windows.
 * beeCode's own desktop driver is **Windows-only** (User32 + UI Automation through
   PowerShell). [`cua-driver`](https://github.com/trycua/cua) covers the other platforms, and
   **Settings → Desktop → Cua driver** manages it: *Use the CUA driver* installs it when it is

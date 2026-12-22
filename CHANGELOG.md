@@ -8,7 +8,37 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-23
+
 ### Added
+
+- **Every release now publishes a Linux AppImage beside the Windows installer, and
+  beeCode updates from it.** Until this version a release carried
+  `beeCode.Setup.<version>.exe` alone, so a Linux user had to build the AppImage
+  themselves to get the app at all. The same tag now ships both artifacts, each built on
+  its own host.
+
+- **Update checks follow the platform they run on.** The installer pick was written for a
+  Windows-only release: it took the `.exe` asset and nothing else, so on Linux **Download**
+  would have fetched an installer the machine cannot run. It now picks the asset this
+  platform installs from — the `.exe` on Windows, the `.AppImage` on Linux — and returns
+  nothing for a platform the release publishes nothing for, which leaves the release page in
+  the browser as the way to get it.
+
+- **On Linux an update replaces the AppImage instead of running an installer.** The
+  downloaded AppImage is staged in the running one's folder and renamed over it — the one
+  write that cannot leave half a binary behind, and one that works while the old file is
+  still mounted — then started in its place. A folder that refuses the write leaves the
+  running AppImage untouched and says where the download is.
+
+- **Chat verbosity: Settings → Appearance decides how much the Chat tab paints.**
+  *Quiet* keeps the answers, the slates, the failed cards and any card that carries a media
+  preview, and hides the rest,
+  *Normal* is the transcript as it was — every tool card collapsed to its one-line head —
+  and *Detailed* opens every card so the arguments and the result read in the flow. A press
+  repaints the transcript at once, and the choice is remembered per window beside the colour
+  scheme, so it stays a display preference and never reaches the service. Reply verbosity is
+  a separate setting in Configuration: this one changes what is shown, not what is written.
 
 - **The CUA desktop driver is one click away, and it manages its own install.** The `cua`
   driver hands every `desktop_*` call to an external `cua-driver` binary, so picking it while
@@ -25,6 +55,7 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   `desktop` block written straight into `config.json` — a hand edit, or another tool
   rewriting the file — is adopted by a file watch instead of waiting for the next start, so
   both routes to the switch are live.
+
 - **Files and images can be pasted straight into the chat.** Dropping a file on the composer
   attached it, while the clipboard — the way a screenshot actually arrives — did nothing: a
   picture copied from a screen or a browser carries no path, only bytes, and the renderer cannot
@@ -49,15 +80,18 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   characters) and only when "Let the model phrase" is on — the local rules produce the same
   recommendations without it. A suggestion dismissed once returns flagged, dismissed twice
   moves to "Dismissed twice", where it can be undone.
+
 - **Old sessions are archived instead of accumulating.** The Housekeeping panel proposes the
   sessions idle past the retention horizon (30 days by default), zips them into
   `sessions/archive/YYYY-MM.zip` and takes them out of the rail — nothing is deleted. Archived
   sessions are listed under **Archived** with a Restore button and appear in the rail search,
   where clicking one restores and opens it. A session that is streaming or has an open to-do is
   never proposed. Auto-archiving is an opt-in switch; the default is propose-only.
+
 - **The rail can search sessions.** A search box above the session list matches title, workspace
   and id, and — while a query is typed — flattens the workspace rollup into `Sessions (n)` plus
   `Archived (n)`, so a session that was archived is still findable.
+
 - **Housekeeping's own session is hidden under "Background"** in the rail instead of sitting
   among the user's sessions.
 
@@ -106,6 +140,7 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   titles made sessions hard to find. The cap now lives in `src/shared/sessionTitle.ts`, and the
   index heals itself once: sessions whose title is still the 60-character clip are re-derived
   from their stored prompt (`persistence.ts`).
+
 - **The workspace root is source-only again: generated output now lives under `.local/`.** A
   test run, a smoke run and a packaging run each dropped their own directory at the top level
   (`dist-test/`, `release-local/`, `app-out.log` / `app-err.log`), so the root read as a list of
@@ -115,6 +150,7 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   (live proof-of-behaviour probes) and `scripts/verify/` (checks against a built or shipped
   artifact, or the live model), leaving the npm-called scripts at the top. `dist/` and
   `release/` keep their names, which electron-builder and the docs assume.
+
 - **Throwaway output in a session now goes to `.beecode/tmp/` instead of the workspace root.**
   An agent writing a patch script, a log or a screenshot dropped it beside the user's own
   source, so a workspace it had worked in for a few sessions read as a list of half-finished
@@ -126,6 +162,40 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   user's next commit. A `.gitignore` the user wrote is never replaced.
 
 ### Fixed
+
+- **A quiet chat no longer swallows the media a tool just made.** *Quiet* verbosity hid every
+  tool card, and with them the picture, the clip or the recording a `media_image`,
+  `media_video` or `media_speak` call had just written — the answer was gone with nothing
+  left to click open. Quiet now keeps a card whose result carries a preview and shows it
+  open — the preview alone, without the JSON receipt it replaces — while a card without
+  one stays hidden as before.
+
+- **A file attached from outside the workspace no longer arrives as an error first.** The file
+  tools may only read inside the workspace and the knowledge shelves, so a file picked from a
+  download folder was a refused read the moment the agent asked for it — a red tool card and
+  a round of recovery before anything useful happened. The composer now copies such a file
+  into the workspace at attach time and puts the copy on the chip (`importAttachments` in
+  `src/main/workspaceFiles.ts`, over `beecode:attach-files`), so the turn opens with the file
+  in reach; attaching the same file again reuses the copy that is already there instead of
+  writing `report (2).txt` beside it. A hint names what was copied, and an attach that could
+  not be copied — no workspace folder set, say — still goes through and says why the file may
+  not open. Where the composer cannot help, the prompt marks the unreadable attachment as
+  outside the workspace and says to copy it in, so the model no longer has to be refused to
+  find out.
+
+- **A step that only called tools no longer leaves an empty row in the transcript.** Its
+  message body was painted even when the step carried no text, so every tool card was
+  preceded by an empty bordered row; the body now exists only when there is something to put
+  in it, and an entry with nothing to show at all takes no room in the column.
+
+- **The Settings → Models preset card reads in order and no control overlaps another.** The
+  card laid its fields on `.settings-grid` — `repeat(auto-fit, minmax(150px, 1fr))` — which
+  in the settings body settles on four 150 px columns, and the Model field, a text input
+  beside the advertised-model dropdown, had room for neither: the typed name ran under the
+  select, and the Sign in and API key selects clipped their own text. The header is now a
+  strip of its own (default radio, name, preset id, Remove), the body a two-up
+  `.preset-grid` with the Model field across the full row, and the endpoint and key lines
+  sit under a divider at the foot of the card.
 
 - **The CUA adapter speaks the surface `cua-driver` 0.84 actually publishes.** It was written
   against the 0.28 manifest (`list_windows`, `get_window_state`, `click`, …) while the
@@ -157,6 +227,7 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   the driver ("pixels changed") each earn one retry with the fresh view the refusal hands
   back, and `readText` of an empty editor reports an empty Document row instead of the
   window title it used to fall back to.
+
 - **The app is usable about two seconds after launch instead of ten or more.** Four things sat
   in front of the first usable frame. `agents.list` probed the CLI-agent catalogue with a
   blocking `spawnSync` per command — 9.4 s on this machine, with every other request of the
@@ -169,6 +240,7 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   leaving the panel furniture (`loadPanels()`) to fill in behind the first usable frame.
   The budget the launch is held to, the deferrals that keep it, and how to measure a launch
   are written down in [docs/startup-performance.md](docs/startup-performance.md).
+
 - **The chat no longer looks dead while a turn runs.** A long tool call, or a long think between
   two of them, put nothing on screen until the answer landed — a tool card only reports a call
   after the fact, and *quiet* hides the cards altogether. The chat now carries one live line
@@ -180,55 +252,10 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 - **The Housekeeping panel no longer jumps to the top** when an archive box is ticked or a
   recommendation is applied. The panel was rendering its own `.panel-body` inside the panel's
   real one, so the inner div — recreated on every render — was the actual scroll container.
+
 - **Long titles no longer spill out of the Housekeeping cards**, which also removed the
   horizontal scrollbar under the panel: the archive rows now stack the title over its metadata,
   giving the ellipsis the full width of the row.
-
-## [0.3.6] - 2026-12-21
-
-### Added
-
-- **Chat verbosity: Settings → Appearance decides how much the Chat tab paints.**
-  *Quiet* keeps the answers, the slates, the failed cards and any card that carries a media
-  preview, and hides the rest,
-  *Normal* is the transcript as it was — every tool card collapsed to its one-line head —
-  and *Detailed* opens every card so the arguments and the result read in the flow. A press
-  repaints the transcript at once, and the choice is remembered per window beside the colour
-  scheme, so it stays a display preference and never reaches the service. Reply verbosity is
-  a separate setting in Configuration: this one changes what is shown, not what is written.
-
-### Fixed
-
-- **A quiet chat no longer swallows the media a tool just made.** *Quiet* verbosity hid every
-  tool card, and with them the picture, the clip or the recording a `media_image`,
-  `media_video` or `media_speak` call had just written — the answer was gone with nothing
-  left to click open. Quiet now keeps a card whose result carries a preview and shows it
-  open — the preview alone, without the JSON receipt it replaces — while a card without
-  one stays hidden as before.
-- **A file attached from outside the workspace no longer arrives as an error first.** The file
-  tools may only read inside the workspace and the knowledge shelves, so a file picked from a
-  download folder was a refused read the moment the agent asked for it — a red tool card and
-  a round of recovery before anything useful happened. The composer now copies such a file
-  into the workspace at attach time and puts the copy on the chip (`importAttachments` in
-  `src/main/workspaceFiles.ts`, over `beecode:attach-files`), so the turn opens with the file
-  in reach; attaching the same file again reuses the copy that is already there instead of
-  writing `report (2).txt` beside it. A hint names what was copied, and an attach that could
-  not be copied — no workspace folder set, say — still goes through and says why the file may
-  not open. Where the composer cannot help, the prompt marks the unreadable attachment as
-  outside the workspace and says to copy it in, so the model no longer has to be refused to
-  find out.
-- **A step that only called tools no longer leaves an empty row in the transcript.** Its
-  message body was painted even when the step carried no text, so every tool card was
-  preceded by an empty bordered row; the body now exists only when there is something to put
-  in it, and an entry with nothing to show at all takes no room in the column.
-- **The Settings → Models preset card reads in order and no control overlaps another.** The
-  card laid its fields on `.settings-grid` — `repeat(auto-fit, minmax(150px, 1fr))` — which
-  in the settings body settles on four 150 px columns, and the Model field, a text input
-  beside the advertised-model dropdown, had room for neither: the typed name ran under the
-  select, and the Sign in and API key selects clipped their own text. The header is now a
-  strip of its own (default radio, name, preset id, Remove), the body a two-up
-  `.preset-grid` with the Model field across the full row, and the endpoint and key lines
-  sit under a divider at the foot of the card.
 
 ## [0.3.5] - 2026-12-21
 
