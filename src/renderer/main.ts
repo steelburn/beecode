@@ -19,7 +19,6 @@ import {
   type ChatVerbosityControl,
   readChatVerbosity,
   toolCardVisible,
-  turnActivityVisible,
   writeChatVerbosity,
 } from './chatVerbosity';
 import { turnActivityClock, turnActivityLabel } from './turnActivity';
@@ -2959,10 +2958,11 @@ function renderBusy(): void {
 /**
  * The one-line "what the turn is doing" strip above the composer.
  *
- * `quiet` verbosity hides the tool cards, so without this a long tool call — or a long think
- * between two of them — leaves the chat looking idle, with nothing to show the work is still
- * moving. The label is repainted from the session status; the seconds are the only thing that
- * ticks, so the timer runs only while the strip is on screen.
+ * It runs at every verbosity, not only where the cards are hidden: a tool card reports a call
+ * that already happened, so a long tool call — or a long think between two of them — still
+ * needs a line that says the turn is moving. The label is repainted from the session status;
+ * the seconds are the only thing that ticks, so the timer runs only while the strip is on
+ * screen.
  */
 let activityTimer: number | undefined;
 /** Session the clock belongs to: a turn's seconds must not carry over into another session. */
@@ -2976,7 +2976,7 @@ function renderTurnActivity(): void {
   const busy = sessionBusy();
   if (!busy) state.busySince = undefined;
   else if (state.busySince === undefined) state.busySince = Date.now();
-  const shown = busy && turnActivityVisible(state.chatVerbosity);
+  const shown = busy;
   const label = shown ? turnActivityLabel(state.current?.status, state.turnTool) : '';
   const clock = shown ? turnActivityClock(Date.now() - (state.busySince ?? 0)) : '';
   // The label is a live region, so it is written only when the words change: re-setting the
@@ -3079,7 +3079,7 @@ function appendEntryElement(entry: TranscriptEntry): void {
 
 function upsertEntry(entry: TranscriptEntry): void {
   rememberEntry(entry);
-  // The strip names the call now in flight: quiet hides the card that would have named it.
+  // The strip names the call now in flight, whichever verbosity paints the cards.
   if (entry.toolCalls?.length) state.turnTool = entry.toolCalls[entry.toolCalls.length - 1]!.name;
   renderTurnActivity();
   const existing = entryNodes.get(entry.id);

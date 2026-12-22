@@ -48,14 +48,13 @@ given rather than asking again.
 Settings → Appearance hosts one more display preference that is not a colour: the **chat
 verbosity** picker (`src/renderer/chatVerbosity.ts`), which decides whether the Chat tab hides
 its tool cards, collapses them or opens them (quiet still keeps a card that failed and one
-that carries a media preview — the preview is the answer, not detail). For the same reason a
-running turn paints one live line above the composer in place of the cards quiet hid, naming the
-tool in flight and counting the seconds (`src/renderer/turnActivity.ts`): the cards were what
-said the turn was moving, and hiding them must not leave the chat looking idle. It follows the
-scheme's
-pattern exactly — press
-a level, the transcript repaints, the choice is remembered in localStorage — and stays out of
-the service config, since nothing about it is the agent's business.
+that carries a media preview — the preview is the answer, not detail). A running turn also
+paints one live line above the composer, at every verbosity, naming the tool in flight and
+counting the seconds (`src/renderer/turnActivity.ts`): a tool card reports a call that already
+happened, so a long tool call or a long think between two of them still needs something that
+says the turn is moving. It follows the scheme's pattern exactly — press a level, the
+transcript repaints, the choice is remembered in localStorage — and stays out of the service
+config, since nothing about it is the agent's business.
 
 Appearance never gates setup: `blockingReason()` in `src/shared/onboarding.ts` returns nothing
 for that step, so no paint choice can hold a profile back from finishing.

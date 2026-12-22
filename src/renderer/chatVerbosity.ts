@@ -96,15 +96,6 @@ export function toolCardStartsOpen(
   return hasPreview || level === 'detailed';
 }
 
-/**
- * Quiet is the level that needs another live signal: it hides the tool cards, so a long tool
- * call would leave the chat looking idle. The other two levels show what is running in the
- * cards themselves, and the turn-activity strip stays out of their way.
- */
-export function turnActivityVisible(level: ChatVerbosity): boolean {
-  return level === 'quiet';
-}
-
 /** One button of the picker: the level, its name and the promise it makes. */
 export interface ChatVerbosityControl {
   current(): ChatVerbosity;

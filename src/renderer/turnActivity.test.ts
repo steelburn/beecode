@@ -55,3 +55,15 @@ test('only the label is announced: the ticking clock is hidden from a screen rea
   assert.match(HTML, /id="turn-activity-label"[^>]*role="status"[^>]*aria-live="polite"/);
   assert.match(HTML, /id="turn-activity-clock"[^>]*aria-hidden="true"/);
 });
+
+test('the strip shows at every verbosity, not only where the cards are hidden', () => {
+  const start = MAIN.indexOf('function renderTurnActivity(');
+  assert.ok(start >= 0, 'main.ts defines renderTurnActivity');
+  const rest = MAIN.slice(start);
+  const end = rest.search(/\r?\n\}/);
+  assert.ok(end > 0, 'the function ends at column 0');
+  assert.ok(
+    !rest.slice(0, end).includes('chatVerbosity'),
+    'renderTurnActivity does not gate the strip on the chat verbosity',
+  );
+});

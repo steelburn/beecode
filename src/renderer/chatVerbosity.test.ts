@@ -8,7 +8,6 @@ import {
   readChatVerbosity,
   toolCardStartsOpen,
   toolCardVisible,
-  turnActivityVisible,
   writeChatVerbosity,
 } from './chatVerbosity';
 
@@ -77,10 +76,4 @@ test('only the detailed chat opens cards without a preview', () => {
   assert.equal(toolCardStartsOpen('normal', false), false);
   assert.equal(toolCardStartsOpen('normal', true), true, 'a preview is the answer, never hidden');
   assert.equal(toolCardStartsOpen('quiet', true), true, 'the one card quiet keeps is the preview');
-});
-
-test('quiet is the level that needs the live strip, because it hides the tool cards', () => {
-  assert.equal(turnActivityVisible('quiet'), true);
-  assert.equal(turnActivityVisible('normal'), false, 'the cards already say what is running');
-  assert.equal(turnActivityVisible('detailed'), false);
 });

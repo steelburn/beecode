@@ -108,10 +108,10 @@
 /* The edge handles are 18px wide, so their chevron gets a slightly smaller box. */
 .col-reveal svg { width: 13px; height: 13px; display: block; }
 
-/* -------------------------------------------------- turn activity (quiet verbosity)
-   The live line a running turn paints where the tool cards would have been. It sits directly
-   above the composer, so the bottom of the chat is one block: what is happening, then where
-   the next message goes. */
+/* -------------------------------------------------- turn activity (every verbosity)
+   The live line a running turn paints above the composer, whether or not the tool cards are
+   on screen. It sits directly above the composer, so the bottom of the chat is one block:
+   what is happening, then where the next message goes. */
 .turn-activity {
   display: flex; align-items: center; gap: var(--space-6);
   padding: 0 var(--space-16) var(--space-2);
