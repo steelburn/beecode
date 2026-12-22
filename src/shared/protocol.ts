@@ -2128,6 +2128,16 @@ export type ServiceEvent =
   | { type: 'session.goal'; payload: { sessionId: string; goal?: SessionGoal; archived?: ArchivedGoal[] } }
   | { type: 'session.todos'; payload: { sessionId: string; todos: TodoItem[] } }
   | { type: 'scheduler.changed'; payload: { schedules: Schedule[] } }
+  /**
+   * The MCP servers finished connecting after the service was already up, so the tools they
+   * bring are in the registry now — the renderer refreshes its server and tool lists.
+   */
+  | { type: 'mcp.changed'; payload: McpListResult }
+  /**
+   * The PATH probe for the external CLI agents finished behind the ready gate, so
+   * `agents.list` (answered instantly from the cache) can now report real versions.
+   */
+  | { type: 'agents.changed'; payload: { agents: AgentInfo[] } }
   | { type: 'desktop.activity'; payload: AuditEntry }
   | { type: 'service.health'; payload: ServiceHealth }
   /** The workspace (root, recents, knowledge folders) changed — repaint the panels. */

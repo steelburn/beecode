@@ -8,8 +8,29 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Changed
+
+- **A launch now explains itself instead of opening on a blank window.** The window painted an
+  empty transcript and a dead composer while the agent service booted, which reads as a broken
+  app rather than a starting one. It now shows a boot card naming the step in flight
+  (*Starting the agent service…*, then *Opening your workspace…*), a session rail that says it
+  is loading, and a composer whose placeholder carries the same sentence; a service that fails
+  to start names the failure and is retried with a press. `src/renderer/bootPhase.ts` derives
+  the phase from the supervisor state plus one timeout verdict, so the verdict cannot outlive
+  the watch that produced it and a service that comes back clears the failure copy.
+
 ### Fixed
 
+- **The app is usable about two seconds after launch instead of ten or more.** Four things sat
+  in front of the first usable frame. `agents.list` probed the CLI-agent catalogue with a
+  blocking `spawnSync` per command — 9.4 s on this machine, with every other request of the
+  boot fan-out queued behind it — and now answers from cache while the probe runs asynchronously
+  behind the ready gate, announcing `agents.changed` when it lands. The MCP servers connect and
+  the sessions restore after the gate instead of before it (`mcp.changed`), `session.list`
+  reads a metadata sidecar (`_index.json`, validated by size and mtime and healed from the
+  transcript) instead of parsing every transcript, and the skill scan runs on a timer 2.5 s after
+  boot. The renderer paints the rail and opens a session from the cheap half of its bulk load,
+  leaving the panel furniture (`loadPanels()`) to fill in behind the first usable frame.
 - **The chat no longer looks dead while a turn runs.** A long tool call, or a long think between
   two of them, put nothing on screen until the answer landed — a tool card only reports a call
   after the fact, and *quiet* hides the cards altogether. The chat now carries one live line

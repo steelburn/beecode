@@ -227,6 +227,13 @@ async function bootstrap(): Promise<void> {
   });
   serveSlateLive(slateLiveHost);
 
+  // The service's child process, Node boot and registry build are the long pole of a launch,
+  // and none of the host wiring below — the update checker, the download store, the tray, the
+  // window — needs it to be un-spawned. Kicked off here; awaited once the window exists.
+  const serviceBoot = supervisor.start();
+  // The await is further down: a rejection in between must not surface as unhandled.
+  void serviceBoot.catch(() => {});
+
   // One checker per run. It holds the status the badge renders and answers a repeated
   // question from what it last read; the request itself goes out over Electron's own network
   // stack, so a system proxy is honoured and the renderer needs no `connect-src`.
@@ -351,7 +358,9 @@ async function bootstrap(): Promise<void> {
 
   // The background service starts independently of the window — closing the UI keeps
   // the agent runtime alive so long-running tasks and subagents are not interrupted.
-  const ok = await supervisor.start();
+  // Awaited, not re-started: `start()` spawns a fresh child on every call, so the boot
+  // kicked off at the top of bootstrap is the one this gate waits on.
+  const ok = await serviceBoot;
   if (ok) await refreshBrowserConfig();
   if (!ok) console.error('[main] agent service failed to start — see ~/.beecode/logs/service.log');
 

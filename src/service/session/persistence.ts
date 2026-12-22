@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SessionSnapshot, SessionSummary } from '../../shared/protocol';
 import { paths } from '../../shared/tools';
@@ -15,6 +15,43 @@ export interface PersistedSession extends SessionSnapshot {
   messages?: LlmMessage[];
   /** Workspace root the session belongs to (used to filter the history). */
   workspace?: string;
+}
+
+/** How many transcripts the directory walk keeps in flight. */
+const LIST_CONCURRENCY = 8;
+
+/** Sidecar file, beside the transcripts, holding one summary line per session. */
+const INDEX_FILE = '_index.json';
+
+/** Bump when the index shape changes; an older index is rebuilt from the transcripts. */
+const INDEX_VERSION = 1;
+
+/** A cached summary plus the fingerprint of the file it was read from. */
+interface IndexEntry {
+  mtimeMs: number;
+  size: number;
+  summary: SessionSummary;
+}
+
+/** What the rail needs about a transcript — everything except the conversation it carries. */
+function summarize(record: PersistedSession): SessionSummary {
+  const { entries, messages, todos, archivedGoals, ...summary } = record;
+  void entries;
+  void messages;
+  void todos;
+  void archivedGoals;
+  return summary as unknown as SessionSummary;
+}
+
+/** Map with a concurrency cap, keeping the input order. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (let i = next++; i < items.length; i = next++) results[i] = await fn(items[i]!);
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }
 
 function safeId(id: string): string {
@@ -39,11 +76,27 @@ export class SessionStore {
    * a write drops the cache and the next caller rebuilds it.
    */
   private index?: PersistedSession[];
+  /** The walk in flight, so the startup restore and the first `session.list` share one pass. */
+  private scanning?: Promise<PersistedSession[]>;
+  /** Bumped by every write: a scan that raced one must not seed the cache. */
+  private generation = 0;
+  /** Summaries keyed by session id, each validated against its file's size and mtime. */
+  private meta?: Map<string, IndexEntry>;
+  /** The index read in flight, shared by everyone who asks while it loads. */
+  private metaLoading?: Promise<Map<string, IndexEntry>>;
+  /** Pending write of the sidecar index. */
+  private metaTimer?: NodeJS.Timeout;
 
   constructor(
     private log: Logger,
     private dir: string = paths().sessions,
   ) {}
+
+  /** Forget the parsed directory: the next `list()` reads it again. */
+  private dropIndex(): void {
+    this.index = undefined;
+    this.generation += 1;
+  }
 
   private file(id: string): string {
     return join(this.dir, `${safeId(id)}.json`);
@@ -59,7 +112,8 @@ export class SessionStore {
         const tmp = `${path}.tmp`;
         await writeFile(tmp, body, 'utf8');
         await rename(tmp, path);
-        this.index = undefined;
+        this.dropIndex();
+        await this.touchMeta(record, path);
       } catch (error) {
         this.log.warn(`session.persist: ${record.id}: ${(error as Error).message}`);
       }
@@ -91,6 +145,11 @@ export class SessionStore {
     const queued = [...this.pending.values()];
     this.pending.clear();
     await Promise.all([...queued.map((record) => this.save(record)), ...this.writes.values()]);
+    if (this.metaTimer) {
+      clearTimeout(this.metaTimer);
+      this.metaTimer = undefined;
+    }
+    await this.writeMeta();
   }
 
   async load(id: string): Promise<PersistedSession | undefined> {
@@ -106,40 +165,186 @@ export class SessionStore {
     }
   }
 
-  /** Newest first. Corrupt files are ignored; the result is cached until the next write. */
+  /**
+   * Full transcripts, newest first. Corrupt files are ignored; the result is cached until the
+   * next write. This parses every conversation, so the rail and the startup restore go through
+   * `summaries()` instead and open only the sessions they actually need.
+   */
   async list(): Promise<PersistedSession[]> {
     if (this.index) return this.index;
+    // One walk at a time: two callers would otherwise read the same tens of megabytes twice.
+    this.scanning ??= this.scan().finally(() => {
+      this.scanning = undefined;
+    });
+    return this.scanning;
+  }
+
+  /**
+   * Reads every transcript. A session file carries its whole conversation, so the files are
+   * large and JSON.parse dominates the walk: reading them a few at a time instead of one after
+   * another is what keeps a long history from being felt at startup.
+   */
+  private async scan(): Promise<PersistedSession[]> {
+    const generation = this.generation;
     let names: string[];
     try {
       names = await readdir(this.dir);
     } catch {
       return [];
     }
-    const records: PersistedSession[] = [];
-    for (const name of names) {
-      if (!name.endsWith('.json')) continue;
-      const id = name.slice(0, -'.json'.length);
-      const record = await this.load(id);
-      if (record) records.push(record);
-    }
+    const ids = names
+      .filter((name) => name.endsWith('.json') && name !== INDEX_FILE)
+      .map((name) => name.slice(0, -'.json'.length));
+    const read = await mapLimit(ids, LIST_CONCURRENCY, (id) => this.load(id));
+    const records = read.filter((record): record is PersistedSession => record !== undefined);
     records.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
-    this.index = records;
+    // A write that landed mid-scan has already dropped the cache; do not put it back.
+    if (generation === this.generation) this.index = records;
     return records;
   }
 
-  /** Summaries only — cheaper than `list()` for the sidebar. */
+  /**
+   * Summaries only — the session rail's view of the history.
+   *
+   * A transcript carries its whole conversation, so parsing one costs tens of milliseconds and a
+   * long history costs seconds; the rail needs a title, a date and a count. The sidecar index
+   * keeps the summary of every transcript that has not moved since it was read, so a refresh
+   * costs one readdir and a stat per file: only a file whose size or mtime changed is parsed
+   * again. An entry the index does not have, a missing or corrupt index, and a transcript that
+   * no longer parses all fall back to reading the file, so the index heals instead of going
+   * stale.
+   */
   async summaries(workspace?: string): Promise<SessionSummary[]> {
-    const records = await this.list();
-    const scoped = workspace
-      ? records.filter((record) => !record.workspace || record.workspace === workspace)
-      : records;
-    return scoped.map(({ entries, messages, todos, archivedGoals, ...rest }) => {
-      void entries;
-      void messages;
-      void todos;
-      void archivedGoals;
-      return rest as unknown as SessionSummary;
+    const meta = await this.readMeta();
+    let names: string[];
+    try {
+      names = await readdir(this.dir);
+    } catch {
+      return [];
+    }
+    const ids = names
+      .filter((name) => name.endsWith('.json') && name !== INDEX_FILE)
+      .map((name) => name.slice(0, -'.json'.length));
+    const alive = new Set(ids);
+    const progress = { changed: false };
+    for (const id of [...meta.keys()]) {
+      if (alive.has(id)) continue;
+      meta.delete(id);
+      progress.changed = true;
+    }
+
+    const found = await mapLimit(ids, LIST_CONCURRENCY, (id) =>
+      this.summaryFor(id, meta, progress),
+    );
+    if (progress.changed) this.scheduleMetaWrite();
+
+    const summaries = found.filter((summary): summary is SessionSummary => summary !== undefined);
+    summaries.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
+    return workspace
+      ? summaries.filter((summary) => !summary.workspace || summary.workspace === workspace)
+      : summaries;
+  }
+
+  /** One transcript's summary: from the index while the file is untouched, else from a parse. */
+  private async summaryFor(
+    id: string,
+    meta: Map<string, IndexEntry>,
+    progress: { changed: boolean },
+  ): Promise<SessionSummary | undefined> {
+    const path = this.file(id);
+    let info: Awaited<ReturnType<typeof stat>>;
+    try {
+      info = await stat(path);
+    } catch {
+      return undefined;
+    }
+    const cached = meta.get(id);
+    if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
+      return cached.summary;
+    }
+    const record = await this.load(id);
+    if (!record) return undefined;
+    const summary = summarize(record);
+    meta.set(id, { mtimeMs: info.mtimeMs, size: info.size, summary });
+    progress.changed = true;
+    return summary;
+  }
+
+  /** The sidecar index, read once per process; a missing or corrupt file reads as empty. */
+  private async readMeta(): Promise<Map<string, IndexEntry>> {
+    if (this.meta) return this.meta;
+    this.metaLoading ??= (async () => {
+      const map = new Map<string, IndexEntry>();
+      try {
+        const raw = await readFile(this.indexFile(), 'utf8');
+        const parsed = JSON.parse(raw) as {
+          version?: number;
+          entries?: Record<string, IndexEntry>;
+        };
+        if (parsed?.version === INDEX_VERSION && parsed.entries) {
+          for (const [id, entry] of Object.entries(parsed.entries)) {
+            const usable =
+              entry &&
+              typeof entry.mtimeMs === 'number' &&
+              typeof entry.size === 'number' &&
+              typeof entry.summary?.id === 'string';
+            if (usable) map.set(id, entry);
+          }
+        }
+      } catch {
+        // No index yet, or one too broken to trust: the transcripts rebuild it.
+      }
+      this.meta = map;
+      return map;
+    })().finally(() => {
+      this.metaLoading = undefined;
     });
+    return this.metaLoading;
+  }
+
+  /** Coalesce index writes: a streaming session saves far more often than the rail is asked. */
+  private scheduleMetaWrite(): void {
+    if (this.metaTimer) clearTimeout(this.metaTimer);
+    const timer = setTimeout(() => {
+      this.metaTimer = undefined;
+      void this.writeMeta();
+    }, 1000);
+    if (typeof timer.unref === 'function') timer.unref();
+    this.metaTimer = timer;
+  }
+
+  private async writeMeta(): Promise<void> {
+    const meta = this.meta;
+    if (!meta) return;
+    try {
+      await mkdir(this.dir, { recursive: true });
+      const tmp = `${this.indexFile()}.tmp`;
+      const body = JSON.stringify({ version: INDEX_VERSION, entries: Object.fromEntries(meta) });
+      await writeFile(tmp, body, 'utf8');
+      await rename(tmp, this.indexFile());
+    } catch (error) {
+      this.log.warn(`session.index: ${(error as Error).message}`);
+    }
+  }
+
+  private indexFile(): string {
+    return join(this.dir, INDEX_FILE);
+  }
+
+  /** Keep the index in step with a transcript this store just wrote. */
+  private async touchMeta(record: PersistedSession, path: string): Promise<void> {
+    if (!this.meta) return;
+    try {
+      const info = await stat(path);
+      this.meta.set(record.id, {
+        mtimeMs: info.mtimeMs,
+        size: info.size,
+        summary: summarize(record),
+      });
+      this.scheduleMetaWrite();
+    } catch {
+      // A stat we could not do costs the next rail refresh one parse, nothing more.
+    }
   }
 
   async delete(id: string): Promise<void> {
@@ -147,7 +352,11 @@ export class SessionStore {
     if (timer) clearTimeout(timer);
     this.timers.delete(id);
     this.pending.delete(id);
-    this.index = undefined;
+    this.dropIndex();
+    if (this.meta) {
+      this.meta.delete(id);
+      this.scheduleMetaWrite();
+    }
     try {
       await rm(this.file(id), { force: true });
     } catch (error) {

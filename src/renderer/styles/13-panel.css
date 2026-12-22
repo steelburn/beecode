@@ -198,6 +198,44 @@
 
 .welcome p { margin: 0; color: var(--text-dim); line-height: 1.6; }
 
+/* The first paint. The window is up before the agent service is, so the wait gets a card of
+   its own: centred, honest about what is happening, with a mark that is visibly moving. */
+.boot {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; min-height: 44vh; padding: 24px; text-align: center;
+}
+
+.boot h2 { margin: 0; font-size: 17px; font-weight: 600; }
+
+.boot p { margin: 0; max-width: 48ch; color: var(--text-dim); line-height: 1.6; }
+
+.boot-mark {
+  display: flex; align-items: center; justify-content: center;
+  width: 44px; height: 44px; border-radius: 13px;
+  background: var(--bg-code-deep); border: 1px solid var(--line);
+}
+
+.boot-spinner {
+  width: 18px; height: 18px; border-radius: 50%;
+  border: 2px solid var(--line); border-top-color: var(--accent);
+  animation: boot-spin 0.9s linear infinite;
+}
+
+.boot.failed .boot-spinner { animation: none; border-top-color: var(--line); }
+
+@keyframes boot-spin { to { transform: rotate(360deg); } }
+
+.boot-steps { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 2px; }
+
+.boot-step {
+  padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line);
+  font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-faint);
+}
+
+.boot-step.done { border-color: var(--line-ok); color: var(--ok-text); }
+
+.boot-step.active { border-color: var(--accent); color: var(--text); }
+
 .examples { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
 .example {

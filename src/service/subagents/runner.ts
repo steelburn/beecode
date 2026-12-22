@@ -10,9 +10,16 @@ import {
   AGENT_PRESETS,
   CliAgentAdapter,
   probeCommand,
+  probeCommandAsync,
   type CliAgentConfig,
   type CommandProbe,
 } from './adapters';
+
+/**
+ * Detail a synchronous caller sees for a command that has not been probed yet. The probe
+ * itself is asynchronous, so "unknown" must not read as "not installed".
+ */
+const PENDING_PROBE = 'path check pending';
 
 export interface SubagentRequest {
   parentSessionId: string;
@@ -75,12 +82,18 @@ export class SubagentRunner {
   private runInternal?: InternalRunner;
   private probeCache?: { at: number; agents: AgentInfo[] };
   /**
-   * PATH probes, keyed by command. A probe is a synchronous `where`/`--version` spawn
-   * and `agents.save` re-runs `detect` on every checkbox click, so without a cache each
-   * toggle stalled the service while it re-probed every configured CLI.
+   * PATH probes, keyed by command. A probe spawns the CLI's `--version` off the event loop
+   * (`agents.list` runs on every boot, and a synchronous scan there stalled the service);
+   * `agents.save` reuses a recent result, `detect(true, force)` bypasses it.
    */
   private probes = new Map<string, { at: number; probe: CommandProbe }>();
+  /** Probes currently running, so concurrent callers share one spawn. */
+  private probing = new Map<string, Promise<CommandProbe>>();
+  /** Commands whose background probe is waiting on the deferred timer. */
+  private queued = new Set<string>();
   private static readonly PROBE_TTL_MS = 120_000;
+  /** How long a queued probe waits so that boot never spawns a CLI. */
+  private static readonly PROBE_DELAY_MS = 8_000;
 
   constructor(private readonly deps: SubagentRunnerDeps) {
     this.syncAdapters();
@@ -132,18 +145,70 @@ export class SubagentRunner {
     return agents;
   }
 
+  /**
+   * {@link detect} without the synchronous spawns — the rpc surface calls this one. The
+   * probes fan out in parallel, so the catalogue costs the slowest single CLI instead of
+   * the sum of all of them, and none of it blocks the event loop.
+   */
+  async detectAsync(probe = true, force = false): Promise<AgentInfo[]> {
+    const configured = new Map(this.deps.config().cliAgents.map((agent) => [agent.id, agent]));
+    const presets = AGENT_PRESETS.map((preset) => {
+      const entry = configured.get(preset.id);
+      configured.delete(preset.id);
+      return this.describeAsync(preset, entry, probe, force);
+    });
+    const agents = await Promise.all(presets);
+    // Configured entries that are not presets are the user's own commands.
+    for (const entry of configured.values()) {
+      agents.push(
+        await this.describeAsync(
+          { id: entry.id, label: entry.label, command: entry.command, args: entry.args },
+          entry,
+          probe,
+          force,
+        ),
+      );
+    }
+    return agents;
+  }
+
   private describe(
     base: Omit<CliAgentConfig, 'enabled'>,
     entry: CliAgentConfig | undefined,
     probe: boolean,
     force: boolean,
   ): AgentInfo {
+    const result = probe ? this.probeOf(entry?.command?.trim() || base.command, force) : undefined;
+    return this.infoFor(base, entry, probe, result);
+  }
+
+  /**
+   * The async twin of {@link describe}: the PATH probe runs off the event loop, so listing
+   * the agents never freezes the service the way a synchronous `where` / `--version`
+   * scan did.
+   */
+  private async describeAsync(
+    base: Omit<CliAgentConfig, 'enabled'>,
+    entry: CliAgentConfig | undefined,
+    probe: boolean,
+    force: boolean,
+  ): Promise<AgentInfo> {
+    const result = probe ? await this.probeOfAsync(entry?.command?.trim() || base.command, force) : undefined;
+    return this.infoFor(base, entry, probe, result);
+  }
+
+  private infoFor(
+    base: Omit<CliAgentConfig, 'enabled'>,
+    entry: CliAgentConfig | undefined,
+    probe: boolean,
+    result: CommandProbe | undefined,
+  ): AgentInfo {
     const command = entry?.command?.trim() || base.command;
     const enabled = entry?.enabled === true;
-    const result = probe ? this.probeOf(command, force) : undefined;
     const onPath = result?.onPath === true;
     let detail: string;
-    if (probe && !onPath) detail = `${command} not found on PATH`;
+    if (probe && result?.detail === PENDING_PROBE) detail = 'checking PATH…';
+    else if (probe && !onPath) detail = `${command} not found on PATH`;
     else if (!enabled) detail = onPath ? 'found on PATH — enable it to delegate' : 'not configured';
     else detail = result?.version ?? 'enabled';
     return {
@@ -162,15 +227,46 @@ export class SubagentRunner {
   }
 
   /**
-   * Cached PATH probe. `force` is what the explicit “Detect agents” action asks for;
-   * everything else (saving the list, listing the tools) reuses a recent result.
+   * PATH probe for synchronous callers (the tool descriptions). It never spawns: an
+   * uncached command answers "pending" and starts a background probe whose result the next
+   * call picks up. Blocking here is what stalled the whole service at boot.
    */
   private probeOf(command: string, force: boolean): CommandProbe {
     const now = Date.now();
     const cached = this.probes.get(command);
     if (!force && cached && now - cached.at < SubagentRunner.PROBE_TTL_MS) return cached.probe;
-    const probe = probeCommand(command);
-    this.probes.set(command, { at: now, probe });
+    // Deferred, not merely off the tick: the lookup itself (a PATH scan with stats and a
+    // registry read, then one process per preset) must not run inside the caller's tick, and
+    // none of it is worth anything at boot. A cold catalogue answers "checking PATH…" until
+    // the timer fires; the next call or the agents.changed event carries the real result.
+    if (!this.probing.has(command) && !this.queued.has(command)) {
+      this.queued.add(command);
+      const timer = setTimeout(() => {
+        this.queued.delete(command);
+        void this.probeOfAsync(command, false);
+      }, SubagentRunner.PROBE_DELAY_MS);
+      timer.unref?.();
+    }
+    return cached?.probe ?? { onPath: false, detail: PENDING_PROBE };
+  }
+
+  /** The real probe: off the event loop, cached, and shared by concurrent callers. */
+  private probeOfAsync(command: string, force: boolean): Promise<CommandProbe> {
+    const now = Date.now();
+    const cached = this.probes.get(command);
+    if (!force && cached && now - cached.at < SubagentRunner.PROBE_TTL_MS) {
+      return Promise.resolve(cached.probe);
+    }
+    const running = this.probing.get(command);
+    if (running) return running;
+    const probe = probeCommandAsync(command)
+      .then((result) => {
+        this.probes.set(command, { at: Date.now(), probe: result });
+        return result;
+      })
+      .catch((error: unknown) => ({ onPath: false, detail: String(error) }) as CommandProbe)
+      .finally(() => this.probing.delete(command));
+    this.probing.set(command, probe);
     return probe;
   }
 
@@ -187,6 +283,26 @@ export class SubagentRunner {
         detail: this.runInternal ? 'runs inside the service' : 'internal runner not wired',
       },
       ...this.detect(true),
+    ];
+    // A snapshot taken while the probes are still queued or running would cache "checking
+    // PATH…" for the whole TTL — the next call (or the agents.changed event) replaces it.
+    if (!this.probing.size && !this.queued.size) this.probeCache = { at: now, agents };
+    return agents;
+  }
+
+  async availableAgentsAsync(): Promise<AgentInfo[]> {
+    const now = Date.now();
+    if (this.probeCache && now - this.probeCache.at < 30_000) return this.probeCache.agents;
+
+    const agents: AgentInfo[] = [
+      {
+        id: INTERNAL_AGENT_ID,
+        label: 'beeCode internal (read-only Nested session)',
+        kind: 'internal',
+        available: this.deps.config().enabled && Boolean(this.runInternal),
+        detail: this.runInternal ? 'runs inside the service' : 'internal runner not wired',
+      },
+      ...(await this.detectAsync(true)),
     ];
     this.probeCache = { at: now, agents };
     return agents;

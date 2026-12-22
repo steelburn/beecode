@@ -167,6 +167,11 @@ function mediaRegistryKey(config: BeeCodeConfig): string {
   return JSON.stringify([config.features.experimentalMedia, config.media, (config.models ?? []).map((preset) => preset.id)]);
 }
 
+/** Grace period before the CLI-agent catalogue is probed at start-up. */
+const AGENT_WARM_DELAY_MS = 6_000;
+/** How long the skill scan waits after boot (see init): the window is usable before it. */
+const SKILL_WARM_DELAY_MS = 2_500;
+
 export class BeeCodeService {
   private config: BeeCodeConfig = defaultConfig();
   /** Scanned knowledge folders, keyed by root, with the time of the scan. */
@@ -366,8 +371,28 @@ export class BeeCodeService {
       galleryLog,
     );
     this.log.info('gallery source', { origin });
-    await this.mcp.start();
-    await this.scanSkills(this.config.agent.workingDir);
+    // Not awaited: a cold MCP server is a process start plus an `initialize` round-trip — a
+    // `npx` one alone took seconds — and none of it is needed to open a window, list sessions
+    // or answer a prompt with the built-in tools. It is chained onto the registry below, which
+    // is where the tools it brings actually appear.
+    const mcpStarted = this.mcp.start();
+    // The skill scan walks every skill root on disk and reads each `SKILL.md` — 0.7 s on a
+    // machine with a gallery-backed library, paid before the window could say a word. Nothing
+    // on the boot path needs its answer: the first prompt asks for it lazily (skillSection),
+    // and the skills tool reads the store, which is filled by this same scan. So it runs
+    // behind the ready gate.
+    // The delay is deliberate: the scan is a burst of hundreds of small reads that would
+    // otherwise contend with the service's own boot work (plugins.start tripled when the scan
+    // ran beside it) and with the first session.list the rail waits for. The window is usable
+    // long before this fires, and a prompt that arrives earlier simply pays for the scan then
+    // — skillSection awaits it.
+    const skillWarm = setTimeout(() => {
+      const started = Date.now();
+      void this.scanSkills(this.config.agent.workingDir)
+        .then(() => this.log.info('skills scanned', { ms: Date.now() - started }))
+        .catch((error) => this.log.warn('skill scan failed', { error: String(error) }));
+    }, SKILL_WARM_DELAY_MS);
+    skillWarm.unref?.();
 
     // Plugins contribute tools exactly like MCP servers do, so they are activated here —
     // before the registries are built — and reloaded whenever the plugin config changes.
@@ -424,6 +449,27 @@ export class BeeCodeService {
     };
     this.rebuildRegistries();
 
+    // The external-agent probe spawns one CLI per preset, so it runs behind the ready gate
+    // and — nothing on screen needs it yet — a few seconds after it: the rail and the first
+    // prompt matter more than the catalogue, which `agents.changed` repaints in any case.
+    const agentWarm = setTimeout(() => {
+      void this.subagents
+        .availableAgentsAsync()
+        .then((agents) => this.emit({ type: 'agents.changed', payload: { agents } }))
+        .catch((error) => this.log.warn('agent detect failed', { error: String(error) }));
+    }, AGENT_WARM_DELAY_MS);
+    agentWarm.unref?.();
+
+    // The MCP thunk is re-read on every rebuild, so the tools a slow server brings appear the
+    // moment it answers — and the renderer is told rather than left with the empty list it
+    // read at startup.
+    void mcpStarted
+      .then((servers) => {
+        this.rebuildRegistries();
+        this.emit({ type: 'mcp.changed', payload: { servers } });
+      })
+      .catch((error) => this.log.warn('mcp start failed', { error: String(error) }));
+
     const loop = new AgentLoop({
       tools: (session) =>
         session.depth > 0 ? this.nestedRegistry(session.capabilities ?? []) : this.registry,
@@ -459,10 +505,16 @@ export class BeeCodeService {
     // Timers start last: a due schedule opens a session of its own.
     this.scheduleRunner.start();
 
-    // Rehydrate the newest transcripts so history and plans survive a restart. A missing,
-    // empty or corrupt store restores nothing and never fails the startup.
-    const restored = await this.sessions.restore();
-    if (restored) this.log.info('sessions restored', { restored });
+    // Warm the newest transcripts so history and plans survive a restart. A missing, empty or
+    // corrupt store restores nothing and never fails the startup. Not awaited: `open()` loads a
+    // session from disk on first touch, so the walk over every file on disk is a cache fill,
+    // not a precondition — and it is the second thing the window used to wait for.
+    void this.sessions
+      .restore()
+      .then((restored) => {
+        if (restored) this.log.info('sessions restored', { restored });
+      })
+      .catch((error) => this.log.warn('session restore failed', { error: String(error) }));
 
     this.subagents.setInternalRunner((task, ctx) =>
       this.sessions.runNested(task, {
@@ -1032,7 +1084,9 @@ export class BeeCodeService {
 
       case 'agents.detect':
         // An explicit detect is the user asking to look again, so it bypasses the cache.
-        return { agents: this.subagents.detect(args.probe !== false, args.probe !== false) };
+        return {
+          agents: await this.subagents.detectAsync(args.probe !== false, args.probe !== false),
+        };
 
       case 'agents.save': {
         // The UI cannot know a preset's flags (they are what makes `claude -p` a one-shot
@@ -1050,8 +1104,9 @@ export class BeeCodeService {
         await this.persistConfig();
         this.subagents.reload();
         this.log.info('subagent CLIs saved', { agents: entries.length });
-        // Reuses the probe cache: saving must not re-spawn every CLI on PATH.
-        return { agents: this.subagents.detect(true) };
+        // Reuses the probe cache: saving must not re-spawn every CLI on PATH. Awaited so the
+        // answer is a real catalog rather than "checking PATH…" when the cache had expired.
+        return { agents: await this.subagents.detectAsync(true) };
       }
 
       case 'session.prompt':
@@ -1705,6 +1760,9 @@ export class BeeCodeService {
         return this.audit.recent(typeof args.limit === 'number' ? args.limit : 200);
 
       case 'agents.list':
+        // Answered from the probe cache and never from a spawn: the renderer asks for this
+        // in the same batch as session.list, and a synchronous PATH scan here used to stall
+        // every other request in the service. The probe result arrives as `agents.changed`.
         return this.subagents.availableAgents();
 
       case 'subagent.list':

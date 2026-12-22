@@ -13,6 +13,9 @@
    alone, so the UI still answers at 120ms; only the four movement-carrying transitions, the
    three travelling keyframe sets and the smooth scroll are reduced. */
 @media (prefers-reduced-motion: reduce) {
+  /* The boot card's ring stops turning: the amber arc alone still says "working". */
+  .boot-spinner { animation: none; }
+
   /* The transcript jumps to new content instead of gliding to it. */
   .transcript { scroll-behavior: auto; }
 

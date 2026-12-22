@@ -114,10 +114,15 @@ export class SessionManager {
   async restore(limit = 30): Promise<number> {
     const store = this.deps.store;
     if (!store) return 0;
-    const records = await store.list();
+    // Only the newest `limit` transcripts are rehydrated, so the index says which those are and
+    // just those files are opened. Parsing the whole history to throw most of it away is what
+    // this used to cost at startup.
+    const newest = (await store.summaries()).slice(0, limit);
     let restored = 0;
-    for (const record of records.slice(0, limit)) {
-      if (this.sessions.has(record.id) || record.parentSessionId) continue;
+    for (const summary of newest) {
+      if (this.sessions.has(summary.id) || summary.parentSessionId) continue;
+      const record = await store.load(summary.id);
+      if (!record || record.parentSessionId) continue;
       this.sessions.set(record.id, this.stateFrom(record));
       this.deps.goals.restore(record.id, record.goal);
       this.deps.goals.restoreArchive(record.id, record.archivedGoals);

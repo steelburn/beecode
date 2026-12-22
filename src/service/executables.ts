@@ -1,5 +1,6 @@
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { accessSync, constants, readdirSync, statSync } from 'node:fs';
+import { stat as statAsync } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, delimiter, isAbsolute, join, resolve } from 'node:path';
 
@@ -24,6 +25,8 @@ let cachedPathKey: string | undefined;
 let cachedPersistedPath: string[] | undefined;
 /** Programs Windows starts by bare file name, see `registeredAppPaths`. */
 let cachedAppPaths: Map<string, string> | undefined;
+/** The in-flight async registry read, so concurrent callers share one `reg` spawn. */
+let pendingAppPaths: Promise<Map<string, string>> | undefined;
 
 /** Drop the memoized directory lists. Tests and long-lived processes call this. */
 export function resetExecutableCache(): void {
@@ -145,6 +148,48 @@ export function registeredAppPaths(): Map<string, string> {
     }
   }
   return registered;
+}
+
+/**
+ * The async twin of {@link registeredAppPaths}: one `reg` child per hive, none of them
+ * blocking. The result lands in the same memo, so a later synchronous lookup is free.
+ */
+export function registeredAppPathsAsync(): Promise<Map<string, string>> {
+  if (cachedAppPaths) return Promise.resolve(cachedAppPaths);
+  pendingAppPaths ??= queryAppPathHives();
+  return pendingAppPaths;
+}
+
+async function queryAppPathHives(): Promise<Map<string, string>> {
+  const registered = new Map<string, string>();
+  if (process.platform !== 'win32') {
+    cachedAppPaths = registered;
+    return registered;
+  }
+  const outputs = await Promise.all(APP_PATH_HIVES.map((hive) => regQueryKeyAsync(hive)));
+  for (const output of outputs) {
+    for (const [exe, file] of parseAppPaths(output)) {
+      if (!registered.has(exe)) registered.set(exe, file);
+    }
+  }
+  cachedAppPaths = registered;
+  return registered;
+}
+
+function regQueryKeyAsync(key: string): Promise<string> {
+  return new Promise((resolve) => {
+    try {
+      execFile(
+        'reg',
+        ['query', key, '/s'],
+        { encoding: 'utf8', timeout: 5000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+        (error, stdout) => resolve(error || !stdout ? '' : stdout),
+      );
+    } catch {
+      // A policy-locked hive must not break a lookup.
+      resolve('');
+    }
+  });
 }
 
 function regQueryKey(key: string): string {
@@ -401,6 +446,61 @@ export function findExecutable(name: string, options: FindExecutableOptions = {}
     if (hit && isExecutableFile(hit)) return hit;
   }
   return undefined;
+}
+
+/**
+ * {@link findExecutable} without the synchronous filesystem and registry calls.
+ *
+ * The PATH scan awaits every `stat` and the App Paths fallback runs `reg` as a child
+ * process, so a miss costs wall time but never a frozen event loop — a cold run over nine
+ * agent CLIs used to block the service for ~2 s of pure `statSync`.
+ */
+export async function findExecutableAsync(
+  name: string,
+  options: FindExecutableOptions = {},
+): Promise<string | undefined> {
+  const command = name.trim();
+  if (!command) return undefined;
+  const names = candidateNames(command);
+
+  const explicit = command.includes('/') || command.includes('\\') || isAbsolute(command);
+  if (explicit) {
+    const base = isAbsolute(command) ? command : resolve(command);
+    for (const candidate of candidateNames(base)) {
+      if (await isExecutableFileAsync(candidate)) return candidate;
+    }
+    return undefined;
+  }
+
+  for (const dir of searchDirs(options.extraDirs)) {
+    for (const candidate of names) {
+      const file = join(dir, candidate);
+      if (await isExecutableFileAsync(file)) return file;
+    }
+  }
+
+  const registered = options.appPaths ?? (await registeredAppPathsAsync());
+  for (const candidate of names) {
+    const hit = registered.get(candidate.toLowerCase());
+    if (hit && (await isExecutableFileAsync(hit))) return hit;
+  }
+  return undefined;
+}
+
+/** The async twin of {@link isExecutableFile}: same rule, no blocking `stat`. */
+async function isExecutableFileAsync(file: string): Promise<boolean> {
+  try {
+    if (!(await statAsync(file)).isFile()) return false;
+  } catch {
+    return false;
+  }
+  if (process.platform === 'win32') return basename(file).includes('.');
+  try {
+    accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** True when `name` resolves to something this machine can start. */

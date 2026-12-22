@@ -6,6 +6,7 @@ import type { WhatsNewView } from '../shared/changelog';
 import { updateNotice, type UpdateDownloadState, type UpdateStatus } from '../shared/update';
 import { paintUpdateBadge, renderUpdateSection } from './updateBadge';
 import { openMcpSetupWizard } from './mcpWizard';
+import { bootPhase, bootPlaceholder, timeoutSurvives } from './bootPhase';
 import { openSkillInstallWizard } from './skillWizard';
 import {
   galleryProgress,
@@ -843,7 +844,9 @@ async function boot(): Promise<void> {
   api.onEvent(handleEvent);
   api.onServiceStatus((payload) => {
     state.status = payload.supervisor;
+    forgetServiceTimeout(payload.supervisor);
     renderStatus();
+    paintBootState();
     if (payload.supervisor === 'ready' && !state.ready) void loadAll();
   });
   await api.appInfo().then((info) => {
@@ -852,11 +855,33 @@ async function boot(): Promise<void> {
   await pollService();
 }
 
-async function pollService(attempt = 0): Promise<void> {
+/** The initial poll gave up waiting: the boot card says so instead of spinning forever. */
+let serviceTimedOut = false;
+
+/**
+ * Drop the "the service never came up" verdict once it no longer describes reality: a retry,
+ * a poll answer or a supervisor event that has moved past failed/stopped. Without this the
+ * boot card and the composer placeholder keep reporting the failure the user just retried.
+ */
+function forgetServiceTimeout(supervisor: ServiceStatusPayload['supervisor']): void {
+  serviceTimedOut = timeoutSurvives(serviceTimedOut, supervisor);
+}
+
+/** Identifies the newest watch: a retry makes an older one's timeout verdict stale. */
+let serviceWatch = 0;
+
+async function pollService(attempt = 0, watch = serviceWatch): Promise<void> {
+  // attempt 0 is a fresh watch: first boot, or the user pressing ⟳.
+  if (attempt === 0) {
+    serviceTimedOut = false;
+    watch = ++serviceWatch;
+  }
   const status = await api.serviceStatus();
   state.status = status.supervisor;
   state.health = status.health;
+  forgetServiceTimeout(status.supervisor);
   renderStatus();
+  paintBootState();
   if (status.supervisor === 'ready') {
     await loadAll();
     // Setup is offered once the config is in: every page reads it.
@@ -864,9 +889,12 @@ async function pollService(attempt = 0): Promise<void> {
     return;
   }
   if (attempt < 40) {
-    setTimeout(() => void pollService(attempt + 1), 1000);
-  } else if (status.error) {
-    setHint(`service error: ${status.error}`, 'error');
+    setTimeout(() => void pollService(attempt + 1, watch), 1000);
+  } else if (watch === serviceWatch) {
+    // A watch an earlier retry replaced must not announce a failure the new one is past.
+    serviceTimedOut = true;
+    if (status.error) setHint(`service error: ${status.error}`, 'error');
+    paintBootState();
   }
 }
 
@@ -895,81 +923,95 @@ async function loadAll(): Promise<void> {
   await loadingAll;
 }
 
+/**
+ * The bulk load is split in two. The first half is what a window needs to be *usable* —
+ * which sessions exist, how the agent is configured, what the policy allows, whether a
+ * workspace is set — and it is the cheap half. Everything else (tool lists, MCP servers,
+ * skills, plugins, the audit trail, the agent catalogue) is panel furniture and loads behind
+ * the first usable frame: a launch must not wait on anything the user cannot see yet.
+ */
 async function readAll(): Promise<void> {
   // Voice mode reads the media gates, so it is re-asked with every reload.
   void refreshVoice();
   try {
-    const [
-      sessions,
-      config,
-      policy,
-      audit,
-      subagents,
-      schedules,
-      agents,
-      tools,
-      mcp,
-      skills,
-      plugins,
-      workspace,
-      wallet,
-    ] =
-      await Promise.all([
+    const [sessions, config, policy, workspace] = await Promise.all([
       api.invoke('session.list', {}),
       api.getConfig(),
       api.getPolicy(),
-      api.invoke('audit.list', { limit: 80 }),
-      api.invoke('subagent.list', {}),
-      api.invoke('scheduler.list', {}),
-      api.invoke('agents.list', {}),
-      api.invoke('tools.list', {}),
-      api.invoke('mcp.list', {}),
-      api.invoke('skill.list', {}),
-      api.invoke('plugin.list', {}),
       api.invoke('workspace.state', {}),
-      api.invoke('wallet.list', {}),
     ]);
     state.config = config;
     state.policy = policy;
-    state.audit = audit;
-    state.subagents = subagents;
-    state.schedules = schedules.schedules;
-    state.agents = agents;
-    // The Settings agent card toggles *external CLI* agents, so it needs the probe
-    // catalogue. This used to hold `agents.list` (the registered agent types), which has no
-    // cli entries at all — the card therefore rendered nothing to enable or disable until
-    // the user found the Detect button. Cheap by default: the probe runs when Settings opens.
-    state.detectedAgents = (await api.invoke('agents.detect', { probe: false })).agents;
-    state.tools = tools;
-    state.mcpServers = mcp.servers;
-    state.skills = skills.skills;
-    state.integrationsLoaded = true;
-    state.plugins = plugins.plugins;
-    state.wallet = wallet.entries;
     state.workspace = workspace;
     state.sessions = sessions;
-    state.ready = true;
-    // The bulk load is observable from outside: the smoke probes wait for it instead of
-    // racing a fan-out that includes CLI agent detection.
-    document.body.dataset.ready = 'true';
 
     populateModels();
     renderSessions();
     paintWorkspaceGate();
     renderPanels();
+
     if (!workspace.configured) {
       // No workspace folder: the gate is the whole column and no session is started.
+      // Nothing to restore: the plain welcome card replaces whatever the boot painted.
+      renderTranscript(false);
       renderGoalPanel();
+      state.ready = true;
+      // The composer reads its disabled state and placeholder from the boot phase, so the
+      // flip is what has to repaint it — nothing else runs after this in this branch.
+      renderBusy();
+      document.body.dataset.ready = 'true';
       return;
     }
-    if (sessions.length && !state.current) {
-      await openSession(sessions[0]!.id);
-    } else if (!sessions.length) {
-      await newSession();
+
+    // The newest transcript is what the composer writes into, so it opens next — and the
+    // panel furniture fills in alongside it rather than ahead of it.
+    const furniture = loadPanels();
+    if (!state.current) {
+      if (sessions.length) await openSession(sessions[0]!.id);
+      else await newSession();
     }
+    state.ready = true;
+    // Same flip as above: until this repaint the composer still shows the boot placeholder
+    // even though the window is already usable.
+    renderBusy();
+    await furniture;
+    // The bulk load is observable from outside: the smoke probes wait for it instead of
+    // racing the load itself.
+    document.body.dataset.ready = 'true';
   } catch (err) {
     setHint(`failed to load: ${(err as Error).message}`, 'error');
   }
+}
+
+/** The panel half of the bulk load (see `readAll`): everything a usable window does not need. */
+async function loadPanels(): Promise<void> {
+  const [audit, subagents, schedules, agents, tools, mcp, skills, plugins, wallet] = await Promise.all([
+    api.invoke('audit.list', { limit: 80 }),
+    api.invoke('subagent.list', {}),
+    api.invoke('scheduler.list', {}),
+    api.invoke('agents.list', {}),
+    api.invoke('tools.list', {}),
+    api.invoke('mcp.list', {}),
+    api.invoke('skill.list', {}),
+    api.invoke('plugin.list', {}),
+    api.invoke('wallet.list', {}),
+  ]);
+  state.audit = audit;
+  state.subagents = subagents;
+  state.schedules = schedules.schedules;
+  state.agents = agents;
+  // The Settings agent card toggles *external CLI* agents, so it needs the probe
+  // catalogue. This used to hold `agents.list` (the registered agent types), which has no
+  // cli entries at all — the card therefore rendered nothing to enable or disable until
+  // the user found the Detect button. Cheap by default: the probe runs when Settings opens.
+  state.detectedAgents = (await api.invoke('agents.detect', { probe: false })).agents;
+  state.tools = tools;
+  state.mcpServers = mcp.servers;
+  state.skills = skills.skills;
+  state.integrationsLoaded = true;
+  state.plugins = plugins.plugins;
+  state.wallet = wallet.entries;
+  renderPanels();
 }
 
 /* ------------------------------------------------------------------ ui bindings */
@@ -1053,6 +1095,10 @@ function bindUi(): void {
   els.restart.addEventListener('click', async () => {
     setHint('restarting agent service…');
     state.ready = false;
+    // The failure verdict belongs to the attempt that just ended: drop it before the new poll
+    // answers, so the card switches to "restarting" on the click and not a second later.
+    serviceTimedOut = false;
+    paintBootState();
     await api.restartService();
     await pollService();
   });
@@ -1472,8 +1518,15 @@ async function openSession(sessionId: string): Promise<void> {
   els.modeSelect.value = snapshot.mode;
   syncModeHint();
   els.modelSelect.value = snapshot.model;
-  state.sessions = await api.invoke('session.list', {});
-  renderSessions();
+  // The rail refresh rides behind the transcript: re-listing the sessions is a directory
+  // walk on the service, and the transcript is what the user is waiting to see.
+  void api
+    .invoke('session.list', {})
+    .then((sessions) => {
+      state.sessions = sessions;
+      renderSessions();
+    })
+    .catch(() => undefined);
   renderHeader();
   renderTranscript(true);
   renderApproval();
@@ -2439,6 +2492,31 @@ function handleEvent(event: import('../shared/protocol').ServiceEvent): void {
       renderBusy();
       break;
 
+    case 'agents.changed':
+      // The external-agent PATH probe runs off the boot path, so the catalogue lands a few
+      // seconds after the rail. Take it and repaint whatever lists agents.
+      state.agents = event.payload.agents;
+      if (state.panel === 'subagents') renderPanels();
+      if (state.settings.open && state.settings.section === 'general') {
+        state.detectedAgents = event.payload.agents.filter((agent) => agent.kind === 'cli');
+        renderPanels();
+      }
+      break;
+
+    case 'mcp.changed':
+      // MCP servers connect behind the ready gate, so their tools land after the window is
+      // already usable. Take the fresh list and repaint whatever shows tools.
+      state.mcpServers = event.payload.servers;
+      if (state.settings.open && state.settings.section === 'integrations') renderPanels();
+      void api
+        .invoke('tools.list', {})
+        .then((tools) => {
+          state.tools = tools;
+          if (state.settings.open && state.settings.section === 'tools') renderPanels();
+        })
+        .catch(() => undefined);
+      break;
+
     case 'scheduler.changed':
       state.schedules = event.payload.schedules;
       if (state.settings.open && state.settings.section === 'scheduled') renderPanels();
@@ -2940,17 +3018,22 @@ function renderBusy(): void {
   const status = state.current?.status;
   const busy = sessionBusy();
   const unconfigured = !state.workspace?.configured;
+  // The window is on screen before the agent service is. A composer that looks ready but eats
+  // the first key press is worse than one that says why it cannot be used yet.
+  const starting = bootPhase({ supervisor: state.status, timedOut: serviceTimedOut, ready: state.ready }) !== undefined;
   els.stop.classList.toggle('hidden', !busy);
   // Sending stays available while a turn runs: the message steers that turn or queues behind it.
-  els.send.disabled = unconfigured;
+  els.send.disabled = unconfigured || starting;
   els.send.title = busy ? 'Steer the running turn (Enter) — Ctrl+Enter queues' : 'Send (Enter)';
   els.send.setAttribute('aria-label', busy ? 'Steer' : 'Send');
-  els.input.disabled = unconfigured;
-  els.input.placeholder = busy
-    ? status === 'awaiting-approval'
-      ? 'Waiting for your approval…  (Enter to steer the turn)'
-      : 'Steer the running turn…  (Enter to steer, Ctrl+Enter to queue, Esc to stop)'
-    : 'Describe what to do on the desktop…  (Enter to send, Shift+Enter for a new line)';
+  els.input.disabled = unconfigured || starting;
+  els.input.placeholder = starting
+    ? bootPlaceholderText()
+    : busy
+      ? status === 'awaiting-approval'
+        ? 'Waiting for your approval…  (Enter to steer the turn)'
+        : 'Steer the running turn…  (Enter to steer, Ctrl+Enter to queue, Esc to stop)'
+      : 'Describe what to do on the desktop…  (Enter to send, Shift+Enter for a new line)';
   fitInput();
   renderTurnActivity();
 }
@@ -2999,7 +3082,7 @@ function renderTranscript(scroll = true): void {
   rebuildingTranscript = true;
   clear(els.transcript);
   if (!state.entries.length) {
-    els.transcript.append(renderWelcome());
+    els.transcript.append(state.ready ? renderWelcome() : renderBootCard());
     rebuildingTranscript = false;
     renderTailPill();
     return;
@@ -3012,6 +3095,69 @@ function renderTranscript(scroll = true): void {
   // reading back over that.
   releaseScroll(els.transcript);
   renderTailPill();
+}
+
+/**
+ * The window paints before the agent service answers. An empty transcript reads as "there is
+ * nothing to do here", so the first paint is a card that says what the wait is for — and the
+ * same card stands in when the service never comes up.
+ */
+function renderBootCard(): HTMLElement {
+  // The phase decides every word below, so the card can only say what the state supports.
+  const phase = bootPhase({ supervisor: state.status, timedOut: serviceTimedOut, ready: state.ready });
+  const failed = phase === 'failed';
+  const title =
+    phase === 'failed'
+      ? 'The agent service is not running.'
+      : phase === 'restarting'
+        ? 'Restarting the agent service…'
+        : phase === 'opening'
+          ? 'Opening your workspace…'
+          : 'Starting the agent service…';
+  const detail = failed
+    ? 'Sessions, settings and the permission policy are safe on disk. Press ⟳ at the bottom of the sidebar to start the service again.'
+    : phase === 'opening'
+      ? 'Reading your sessions, tools and permission policy. Everything is ready in a moment.'
+      : phase === 'restarting'
+        ? 'The service is coming back up. Your sessions and settings are untouched.'
+        : 'beeCode is waking the background service that runs its tools. The window is ready before the service is, and the composer opens the moment it answers.';
+  const serviceDone = phase === 'opening';
+  return h(
+    'div',
+    { class: `boot${failed ? ' failed' : ''}`, role: 'status' },
+    h('div', { class: 'boot-mark', 'aria-hidden': 'true' }, h('span', { class: 'boot-spinner' })),
+    h('h2', { text: title }),
+    h('p', { text: detail }),
+    failed
+      ? null
+      : h(
+          'div',
+          { class: 'boot-steps' },
+          h('span', { class: 'boot-step done', text: 'Window' }),
+          h('span', { class: `boot-step ${serviceDone ? 'done' : 'active'}`, text: 'Agent service' }),
+          h('span', { class: serviceDone ? 'boot-step active' : 'boot-step', text: 'Tools · sessions' }),
+        ),
+  );
+}
+
+/**
+ * Put the boot card up (and take it down again) while the service is coming up. Nothing else
+ * repaints an empty transcript, so the status watchers have to.
+ */
+function paintBootState(): void {
+  // Ready means loadAll() is running — the workspace is still loading until it sets `ready`.
+  if (state.ready || state.entries.length) return;
+  renderTranscript(false);
+  renderBusy();
+}
+
+/**
+ * The composer stays disabled until the app is usable, and a disabled field still shows its
+ * placeholder: this is the sentence that explains the wait.
+ */
+function bootPlaceholderText(): string {
+  const phase = bootPhase({ supervisor: state.status, timedOut: serviceTimedOut, ready: state.ready });
+  return bootPlaceholder(phase ?? 'starting');
 }
 
 function renderWelcome(): HTMLElement {

@@ -84,6 +84,21 @@ function zipOf(files: Record<string, string>): Buffer {
  * BEECODE_HOME with the mock desktop driver, exposes it over the loopback HTTP
  * transport and drives it with JSON-RPC — exactly what an external client would do.
  */
+/** MCP servers connect behind the ready gate, so a test has to wait for the settle. */
+async function eventually<T>(
+  check: () => Promise<T>,
+  ok: (value: T) => boolean,
+  ms = 5000,
+): Promise<T> {
+  const deadline = Date.now() + ms;
+  let seen = await check();
+  while (!ok(seen) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    seen = await check();
+  }
+  return seen;
+}
+
 test('background service answers JSON-RPC over loopback HTTP', async () => {
   const home = await mkdtemp(join(tmpdir(), 'beecode-home-'));
   const workspace = join(home, 'workspace');
@@ -157,7 +172,10 @@ test('background service answers JSON-RPC over loopback HTTP', async () => {
 
     // MCP: the configured server is connected, its tools are exposed as
     // mcp__<server>__<tool>, and only the ones without readOnlyHint need approval.
-    const mcp = (await rpc('mcp.list')).result as McpListResult;
+    const mcp = await eventually(
+      async () => (await rpc('mcp.list')).result as McpListResult,
+      (list) => list.servers[0]?.state === 'connected',
+    );
     assert.equal(mcp.servers.length, 1);
     assert.equal(mcp.servers[0].state, 'connected');
     const mcpTools = new Map(mcp.servers[0].tools.map((tool) => [tool.tool, tool.mutating]));

@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { findExecutable } from '../executables';
+import { findExecutable, findExecutableAsync } from '../executables';
 import { childEnvironment } from '../python';
 
 export interface CliAgentConfig {
@@ -123,6 +123,61 @@ export function probeCommand(command: string): CommandProbe {
   } catch (err) {
     return { onPath: false, detail: (err as Error).message };
   }
+}
+
+/**
+ * Non-blocking twin of {@link probeCommand}: the same answer, but the spawns never freeze
+ * the event loop. `agents.list` runs on every boot and a CLI that is slow to print its
+ * version used to stall every other request in the service for seconds.
+ */
+export async function probeCommandAsync(command: string): Promise<CommandProbe> {
+  if (!command.trim()) return Promise.resolve({ onPath: false, detail: 'no command configured' });
+  const isWin = process.platform === 'win32';
+  const location = await findExecutableAsync(command);
+  if (!location) return { onPath: false, detail: `${command} not found on PATH` };
+  return new Promise<CommandProbe>((resolve) => {
+    let out = '';
+    let settled = false;
+    let timer: NodeJS.Timeout | undefined;
+    const settle = (probe: CommandProbe) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(probe);
+    };
+    try {
+      const child = spawn(location, ['--version'], {
+        windowsHide: true,
+        env: childEnvironment(),
+        shell: isWin && /\.(cmd|bat)$/i.test(location), // .cmd shims (codex.cmd, claude.cmd)
+      });
+      timer = setTimeout(() => {
+        child.kill();
+        settle({ onPath: true, detail: location.trim() });
+      }, PROBE_TIMEOUT_MS);
+      child.stdout?.setEncoding('utf8');
+      child.stderr?.setEncoding('utf8');
+      const collect = (chunk: string) => {
+        if (out.length < 4096) out += chunk;
+      };
+      child.stdout?.on('data', collect);
+      child.stderr?.on('data', collect);
+      child.on('error', (err) => settle({ onPath: false, detail: err.message }));
+      child.on('close', () => {
+        const version = out
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .find((line) => line.length > 0);
+        settle({
+          onPath: true,
+          version: version ? version.slice(0, 120) : undefined,
+          detail: location.trim(),
+        });
+      });
+    } catch (err) {
+      settle({ onPath: false, detail: (err as Error).message });
+    }
+  });
 }
 
 export interface CliRunResult {
