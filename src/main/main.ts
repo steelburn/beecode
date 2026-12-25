@@ -602,6 +602,16 @@ function createWindow(): void {
  */
 function showRunNotification(notice: RunNotice): void {
   if (isSmoke || !Notification.isSupported()) return;
+  if (process.platform !== 'linux') {
+    postRunNotification(notice);
+    return;
+  }
+  void linuxNotificationServiceAvailable().then((available) => {
+    if (available) postRunNotification(notice);
+  });
+}
+
+function postRunNotification(notice: RunNotice): void {
   const note = new Notification({ title: notice.title, body: notice.body });
   note.on('click', () => {
     const win = mainWindow;
@@ -611,6 +621,45 @@ function showRunNotification(notice: RunNotice): void {
     win.focus();
   });
   note.show();
+}
+
+let linuxNotificationProbe: Promise<boolean> | undefined;
+
+/**
+ * On Linux, Electron's notification path logs D-Bus errors and drops the notice when no
+ * `org.freedesktop.Notifications` service exists. Probe the session bus once (cached) and skip
+ * notifications unless that service is running or can be activated. Any probe failure counts as
+ * unavailable.
+ */
+function linuxNotificationServiceAvailable(): Promise<boolean> {
+  linuxNotificationProbe ??= new Promise<boolean>((resolve) => {
+    if (!process.env.DBUS_SESSION_BUS_ADDRESS) return resolve(false);
+    const service = 'org.freedesktop.Notifications';
+    const gdbus = (...args: string[]) =>
+      runCapture(spawn('gdbus', [
+        'call', '--session',
+        '--dest', 'org.freedesktop.DBus',
+        '--object-path', '/org/freedesktop/DBus',
+        '--method', ...args,
+      ], { stdio: ['ignore', 'pipe', 'ignore'] }));
+    void (async () => {
+      const owned = await gdbus('org.freedesktop.DBus.NameHasOwner', service);
+      if (owned?.includes('true')) return resolve(true);
+      const activatable = await gdbus('org.freedesktop.DBus.ListActivatableNames');
+      resolve(!!activatable?.includes(service));
+    })();
+  });
+  return linuxNotificationProbe;
+}
+
+/** Resolve with the child's stdout on exit 0, or undefined on failure or a missing binary. */
+function runCapture(child: ReturnType<typeof spawn>): Promise<string | undefined> {
+  return new Promise((done) => {
+    let out = '';
+    child.stdout?.on('data', (chunk) => { out += String(chunk); });
+    child.on('error', () => done(undefined));
+    child.on('close', (code) => done(code === 0 ? out : undefined));
+  });
 }
 
 /** Push browser panel state (open tabs, active tab, cursor) to the renderer. */
