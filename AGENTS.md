@@ -16,13 +16,11 @@ beeCode — agentic desktop application with a background agent service, a permi
 
 ## Project Structure
 - `dist/` — project directory
-- `dist-test/` — project directory
 - `docs/` — project directory
-- `release/` — project directory
-- `release-local/` — project directory
+- `release/` — the only generated directories kept in place, because electron-builder, package.json's main, and the docs depend on those names
 - `resources/` — project directory
 - `scripts/` — project directory
-- `src/` — project directory
+- `src/` — application source (not expanded; see the README architecture diagram)
 
 ## Documentation Conventions
 - Extend an existing document instead of adding a per-step or per-turn .md file.
@@ -37,17 +35,18 @@ beeCode — agentic desktop application with a background agent service, a permi
 > The managed sections above and this digest are rewritten when ADO Code syncs
 > AGENTS.md — everything outside the managed block is preserved.
 
-# beeCode — Repository Understanding
+# beeCode: Repository Understanding
 
-> Note: this is built from a **truncated** repo digest. Anything below marked "(read further)" was cut off — check `AGENTS.md`, `README.md`, and `docs/` before assuming.
+**Note:** This summary is built from a truncated snapshot (AGENTS.md, README head, top-level listing, package.json). `src/` and `docs/` were not expanded, so treat the module details below as partial.
 
-### Where the documentation lives
+### Directory Structure and Documentation
 
-| File | Purpose |
-| --- | --- |
-| `README.md` | Product overview + Mermaid architecture diagram (renderer → preload → service → desktop control) |
-| `AGENTS.md` | **Primary guidance for agents** — "What this is", build tiers, conventions (derived from `../ado-code`) |
-| `docs/` | Present at root; contents not visible in digest |
+```
+.beecode/        .local/ (gitignored scratch)   docs/       release/ (installers)
+resources/       scripts/                       src/
+.env.llm.example .nvmrc   CHANGELOG.md   electron-builder.yml   tsconfig.json
+package.json   package-lock.json   README.md   AGENTS.md
+```
 
 _…digest cut at 600 characters._
 > Full map: `.ado-code/understanding/repo.md` — read the line ranges you need instead of copying it here.
