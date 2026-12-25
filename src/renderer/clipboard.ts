@@ -9,6 +9,16 @@
 
 /** Put `text` on the clipboard; false when the renderer refused every path. */
 export async function copyText(text: string): Promise<boolean> {
+  // Electron's clipboard first: under WSL the renderer's own clipboard paths are often refused.
+  try {
+    const bridge = window.beeCode;
+    // An absent bridge must throw, so it reaches the browser fallbacks instead of reporting success.
+    if (!bridge?.writeClipboardText) throw new Error('no clipboard bridge');
+    await bridge.writeClipboardText(text);
+    return true;
+  } catch {
+    // Not available, or the main process refused — fall through to the browser paths.
+  }
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);

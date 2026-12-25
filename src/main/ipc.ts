@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, shell } from 'electron';
 import { readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { changesWorkspace, type BrowserPanelCommand } from '../shared/browser';
@@ -383,6 +383,12 @@ export function registerIpc(deps: IpcDeps): void {
   ipcMain.handle('beecode:onboarding-skip', async () => deps.onboarding.skip());
 
   ipcMain.handle('beecode:onboarding-reset', async () => deps.onboarding.reset());
+
+  // Electron's own clipboard: works where the renderer's navigator.clipboard is refused (WSL).
+  ipcMain.handle('beecode:clipboard-write-text', (_event, text: string) => {
+    if (typeof text !== 'string') throw new Error('clipboard text must be a string');
+    clipboard.writeText(text);
+  });
 
   ipcMain.handle('beecode:open-external', async (_event, url: string) => {
     // Only http(s) — never let the page hand us a file:// or custom-scheme URI.

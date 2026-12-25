@@ -84,6 +84,8 @@ const bridge: BeeCodeBridge = {
 
   openExternal: (url: string) => ipcRenderer.invoke('beecode:open-external', url),
 
+  writeClipboardText: (text: string) => ipcRenderer.invoke('beecode:clipboard-write-text', text),
+
   onEvent: (listener: (event: ServiceEvent) => void) => {
     const handler = (_e: unknown, event: ServiceEvent) => listener(event);
     ipcRenderer.on('beecode:event', handler);

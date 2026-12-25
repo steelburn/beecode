@@ -380,6 +380,8 @@ export interface BeeCodeBridge {
    */
   saveFile(options: SaveFileOptions): Promise<SaveFileResult>;
   openExternal(url: string): Promise<void>;
+  /** Put text on the clipboard through the main process — the path that works under WSL. */
+  writeClipboardText(text: string): Promise<void>;
   onEvent(listener: (event: ServiceEvent) => void): () => void;
   onServiceStatus(listener: (status: ServiceStatusPayload) => void): () => void;
   /**
