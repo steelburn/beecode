@@ -3153,6 +3153,13 @@ export interface SettingsDraftState {
   draft: BeeCodeConfig;
   /** True while the draft holds edits the config on disk does not have. */
   dirty: boolean;
+  /** Keys typed but not saved yet, by preset id; they outlive a repaint like the draft does. */
+  keys?: Record<string, string>;
+}
+
+/** Cards with no model name yet: normalizeConfig drops them, so only the draft holds them. */
+export function unfinishedModelIds(draft: BeeCodeConfig): Set<string> {
+  return new Set(draft.models.filter((preset) => !preset.model.trim()).map((preset) => preset.id));
 }
 
 let pendingSettings: SettingsDraftState | undefined;
@@ -3196,8 +3203,22 @@ export function adoptSettingsDraft(
   pending: SettingsDraftState | undefined,
   config: BeeCodeConfig,
 ): SettingsDraftState {
-  if (pending && pending.dirty) return pending;
+  // A dirty draft is kept so an edit survives the repaint a save triggers; a draft holding
+  // work the config cannot describe is kept for the same reason (settingsDraftHasWork).
+  // Only a dirty one is "unsaved", and only that one may arm the autosave.
+  if (pending && (pending.dirty || settingsDraftHasWork(pending))) return pending;
   return { draft: cloneSettingsDraft(config), dirty: false };
+}
+
+/**
+ * Work a save cannot carry, so rebuilding the draft from `config` would delete it: a card
+ * with no model name yet (normalizeConfig drops those, so the service drops them from the
+ * config it returns) and a key the user typed that has not been sent yet. It is not an
+ * unsaved edit — nothing can be written until the card gets its model name — so it keeps the
+ * draft alive across a repaint without ever arming the autosave.
+ */
+export function settingsDraftHasWork(pending: SettingsDraftState): boolean {
+  return unfinishedModelIds(pending.draft).size > 0 || Object.keys(pending.keys ?? {}).length > 0;
 }
 
 /** The note an edit sets — the only signal that the draft is ahead of the config. */
@@ -3229,11 +3250,11 @@ function flushAutoSave(): void {
   void autoSaveNow?.();
 }
 
-/** A save repaints the dialog, which would take the caret away from someone still typing. */
+/** A save repaints the dialog: that takes the caret from a text field and shuts an open dropdown. */
 function isTypingIn(host: HTMLElement): boolean {
   const el = typeof document === 'undefined' ? null : (document.activeElement as HTMLInputElement | null);
   if (!el || !host.contains?.(el)) return false;
-  return el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !/^(checkbox|radio|button|range)$/.test(el.type));
+  return el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && !/^(checkbox|radio|button|range)$/.test(el.type));
 }
 
 export function renderSettings(
@@ -3249,15 +3270,24 @@ export function renderSettings(
   /** Painted per paint(): the header note and the one in the save bar at the bottom. */
   let notes: HTMLElement[] = [];
 
-  const setNote = (text: string): void => {
-    // An 'unsaved …' note is the only mark that this draft is ahead of the config, so it
-    // is also what lets the draft survive the repaint a save triggers.
-    if (settingsNoteIsDirty(text)) held.dirty = true;
+  /** Text only: no dirty mark, no autosave. Reporting state is not an edit. */
+  const writeNote = (text: string): void => {
     // A repaint replaces the notes; adopt whatever the live DOM holds.
     if (notes.length === 0 || !notes.every((el) => el.isConnected)) {
       notes = [...host.querySelectorAll<HTMLElement>('.settings-note')];
     }
     for (const el of notes) el.textContent = text;
+  };
+
+  /**
+   * An edit. The 'unsaved …' note is the only mark that this draft is ahead of the config, so
+   * it is also what keeps the draft across the repaint a save triggers — and what arms the
+   * autosave. A repaint must write through writeNote(): arming the autosave from a repaint
+   * turned every save into the next save, 600 ms apart, for as long as Settings stayed open.
+   */
+  const setNote = (text: string): void => {
+    if (settingsNoteIsDirty(text)) held.dirty = true;
+    writeNote(text);
     if (settingsNoteIsDirty(text)) scheduleSave();
   };
 
@@ -3290,19 +3320,35 @@ export function renderSettings(
       });
       // Only the keys that actually travelled are cleared — one typed during the flight
       // is still an unsaved edit.
-      for (const id of Object.keys(sentKeys)) if (keys[id] === sentKeys[id]) delete keys[id];
-      const moved = settingsDraftMoved(sent, draft) || Object.keys(keys).length > 0;
+      // So is the key of an unfinished card: the saved config left that card out.
+      const unfinished = unfinishedModelIds(draft);
+      for (const id of Object.keys(sentKeys)) {
+        if (keys[id] === sentKeys[id] && !unfinished.has(id)) delete keys[id];
+      }
+      const moved =
+        settingsDraftMoved(sent, draft) || Object.keys(keys).some((id) => !unfinished.has(id));
+      // Only an edit that outran the save leaves the draft dirty. A new card with no model
+      // name is not an edit that can be written — `config` cannot hold it — so the draft
+      // stays dirty only from `moved`; adoptSettingsDraft keeps the card anyway
+      // (settingsDraftHasWork). Marking the card dirty is what kept the note on 'unsaved
+      // changes' for as long as it existed, and an 'unsaved' note arms the autosave.
       held.dirty = moved;
       if (notes[0]?.isConnected !== false) paint();
-      setNote(moved ? 'saved ✓ — newer edits are not saved yet' : 'saved ✓');
+      setNote(
+        moved
+          ? 'saved ✓ — newer edits are not saved yet'
+          : unfinished.size
+            ? 'saved ✓ — except the new model, which needs a model name'
+            : 'saved ✓',
+      );
       if (moved) scheduleSave();
     } catch (error) {
       setNote(`save failed: ${(error as Error).message}`);
     }
   };
 
-  /** Keys typed but not yet saved, by preset id. Write-only: never rendered back. */
-  const keys: Record<string, string> = {};
+  /** Keys typed but not yet saved, by preset id. A stored key is never rendered back. */
+  const keys: Record<string, string> = (held.keys ??= {});
 
   const undo = async (ids: number[]): Promise<void> => {
     if (!cb.saveConfig || !ids.length) return;
@@ -3310,6 +3356,10 @@ export function renderSettings(
     clearTimeout(autoSaveTimer);
     autoSaveTimer = undefined;
     if (held.dirty) await save();
+    if (unfinishedModelIds(draft).size) {
+      setNote('undo: give the new model a model name, or remove it, first');
+      return;
+    }
     if (held.dirty) return;
     try {
       const next = revertChanges(draft, ids);
@@ -3520,6 +3570,7 @@ export function renderSettings(
                   class: 'settings-input',
                   type: 'password',
                   autocomplete: 'off',
+                  value: keys[preset.id] ?? '',
                   placeholder: preset.hasKey ? 'stored — leave blank to keep' : 'paste the key to store it',
                   on: {
                     input: (event: Event) => {
@@ -3579,6 +3630,8 @@ export function renderSettings(
                   baseUrl: '',
                   apiKeyEnv: 'BEECODE_LLM_API_KEY',
                 });
+                // Nothing to save yet: the card has no model name, so adoptSettingsDraft
+                // keeps the draft (settingsDraftHasWork) without calling it unsaved.
                 paint();
               },
             },
@@ -3970,8 +4023,10 @@ export function renderSettings(
   };
 
   paint();
-  // A draft carried over from another Settings page is still ahead of the config.
-  if (held.dirty) setNote('unsaved changes');
+  // A draft carried over from another Settings page is still ahead of the config: say so,
+  // but a repaint is not an edit. This line is what made every save repaint the Models page
+  // (and re-probe its models) and the repaint arm the next save.
+  if (held.dirty) writeNote('unsaved changes');
 }
 /* ---------------------------------------------------------------- scheduler */
 

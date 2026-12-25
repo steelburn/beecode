@@ -27,6 +27,16 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   `/mnt/d/work` were treated as two workspaces, each with its own cookies and Downloads tabs.
   Those paths are now case-folded, using a new `isWslDriveMount()` helper; Linux home paths stay
   case-sensitive.
+- **The Models page no longer saves itself in a loop, and a new model is kept once it has a
+  model name.** A repaint ended by marking the draft unsaved, which armed the auto-save, so
+  the tab saved, repainted and saved again every few hundred milliseconds — and the churn
+  destroyed whatever was being typed. A repaint now only writes the note, an unfinished card
+  or an unsent key keeps the draft across one, and the auto-save waits while a field has
+  focus. A preset needs a model name before the config carries it, so an unfinished card stays
+  on screen instead of vanishing with the save.
+- **A sign-in started from Configuration → Models survives the page repainting.** The flow is
+  held outside its row, so the code box, a half-typed code and Cancel are still there after an
+  auto-save repaints the tab.
 
 ### Added
 
@@ -50,6 +60,9 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 - **Chat model pickers list only chat models.** ASR, TTS, image, video and embedding models
   cannot answer a message, so they are now hidden from the chat pickers.
+- **The Models page asks an endpoint for its model list once a minute instead of on every
+  repaint.** The reported list — or its warning — is reused for 60 s; **Refresh** and picking
+  another preset still probe.
 
 - **Shortcuts reach the desktop again.** Without `--foreground` the CUA driver answers a shortcut
   with `background_unavailable`, so only navigation keys got through. The MCP launch now passes

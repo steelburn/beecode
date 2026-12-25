@@ -15,6 +15,7 @@ import {
   mediaSettingsRows,
   newAgentsDraft,
   resetAgentsDraft,
+  settingsDraftHasWork,
   settingsDraftMoved,
   settingsNoteIsDirty,
   usableAgents,
@@ -378,6 +379,42 @@ test('the Settings draft is a copy, and closing the dialog drops it', () => {
   assert.equal(reopened.draft.media.asr.enabled, false, "Cancel takes the edits with it");
 });
 
+/**
+ * "+ Add model" pushes a card with no model name. normalizeConfig drops such a preset, so the
+ * config the service returns cannot carry it and only the draft holds it. Treating that as an
+ * unsaved edit armed the autosave, and an autosave on a draft that can never be written is a
+ * loop: save, repaint, 'unsaved changes', save again — the Models page kept reloading its
+ * model list and the card never got as far as a model name.
+ */
+test('an unfinished card keeps the draft without making it unsaved', () => {
+  const config = defaultConfig();
+  const opened = adoptSettingsDraft(undefined, config);
+  opened.draft.models.push({
+    id: "custom",
+    label: "Custom model",
+    provider: "openai-compatible",
+    model: "",
+  });
+  assert.equal(settingsDraftHasWork(opened), true, "the card is work a save cannot carry");
+  assert.equal(opened.dirty, false, "and nothing is unsaved: the autosave must not be armed");
+
+  const repainted = adoptSettingsDraft(opened, config);
+  assert.equal(repainted, opened, "the repaint keeps the card");
+  assert.equal(repainted.draft.models.length, 1, "so it is still there to be filled in");
+});
+
+test('a typed key keeps the draft too, and stops keeping it once it is gone', () => {
+  const config = defaultConfig();
+  const opened = adoptSettingsDraft(undefined, config);
+  opened.keys = { custom: "sk-typed" };
+  assert.equal(settingsDraftHasWork(opened), true, "a typed key only lives in the draft");
+  assert.equal(adoptSettingsDraft(opened, config), opened, "so it survives a repaint");
+
+  opened.keys = {};
+  assert.equal(settingsDraftHasWork(opened), false, "with the key sent there is nothing to keep");
+  assert.notEqual(adoptSettingsDraft(opened, config), opened, "the draft is rebuilt from config");
+});
+
 test('a save in flight says what it did not carry', () => {
   const config = defaultConfig();
   const { draft } = adoptSettingsDraft(undefined, config);
@@ -404,6 +441,7 @@ test('only an edit note marks the draft dirty', () => {
     "saving…",
     "saved ✓",
     "saved ✓ — newer edits are not saved yet",
+    "saved ✓ — except the new model, which needs a model name",
     "save failed: boom",
     "workspace saved ✓",
     "",

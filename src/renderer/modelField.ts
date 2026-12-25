@@ -30,6 +30,12 @@ export type ModelProbe = (input: {
 
 /** Model ids last reported per cache key, kept across repaints so a save does not empty the list. */
 const modelLists = new Map<string, string[]>();
+/** When each list was reported, so a repaint does not probe the endpoint all over again. */
+const modelListAt = new Map<string, number>();
+/** The probe note that came with the list, so a repaint repeats a warning, not a count. */
+const modelListNote = new Map<string, string>();
+/** A list this fresh answers a repaint; Refresh and `schedule()` still probe. */
+const MODEL_LIST_TTL_MS = 60_000;
 
 export function modelPicker(options: {
   /** Where the reported list is remembered: the preset id (Settings), or the wizard's own key. */
@@ -121,10 +127,14 @@ export function modelPicker(options: {
         apiKey: options.draftKey(),
       });
       if (mine !== generation) return; // a newer probe already started
+      modelListAt.set(options.cacheKey, Date.now());
       fill(result.models.filter(isChatModel));
       status.textContent = result.warning ?? result.models.length + ' models';
+      modelListNote.set(options.cacheKey, status.textContent);
     } catch (error) {
-      if (mine === generation) status.textContent = (error as Error).message;
+      if (mine !== generation) return;
+      modelListNote.delete(options.cacheKey);
+      status.textContent = (error as Error).message;
     }
   };
 
@@ -137,7 +147,15 @@ export function modelPicker(options: {
   // A credential that already resolves (stored key, env var, sign-in token) is worth probing
   // straight away; without one the endpoint would only answer 401. A sign-in the row has not
   // read yet arrives through `canProbe` + `schedule()` once it does.
-  if (preset.hasKey || options.canProbe?.()) void load();
+  // ...but not again for a repaint: Settings repaints on every save, and a probe per
+  // repaint is what made the Models page look like it was reloading the model list.
+  const reportedAt = modelListAt.get(options.cacheKey);
+  const fresh = reportedAt !== undefined && Date.now() - reportedAt < MODEL_LIST_TTL_MS;
+  if (fresh) {
+    status.textContent = modelListNote.get(options.cacheKey)
+      ?? (models.length ? `${models.length} models` : 'No models listed');
+  }
+  if (!fresh && (preset.hasKey || options.canProbe?.())) void load();
 
   // Two rows, as the stylesheet expects: the model id beside its dropdown, then the probe note
   // with its Refresh button. One row put the note, the button and the select in the same narrow

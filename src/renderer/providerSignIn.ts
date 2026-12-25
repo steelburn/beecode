@@ -34,6 +34,14 @@ export interface SignInCallbacks {
 }
 
 /**
+ * Sign-ins waiting on the browser, by login. Kept outside the row because an auto-save repaints
+ * Settings and rebuilds it: the new row picks the running flow up instead of losing it.
+ */
+const flows = new Map<LoginProviderId, { prompt: LoginPrompt; code: string }>();
+/** Repaints of the rows on screen, for a flow that starts after its own row was replaced. */
+const rows = new Map<HTMLElement, () => void>();
+
+/**
  * The sign-in row of one preset: run the provider's OAuth flow instead of pasting an API key.
  *
  * It owns its own small state machine — idle, waiting in the browser, polling — and stops as
@@ -74,17 +82,44 @@ export function providerSignInRow(
   const wrapper = field('Sign in', row);
 
   let logins: LoginProviderInfo[] = [];
-  let flowId: string | undefined;
   let timer: number | undefined;
 
   const stop = (): void => {
     if (timer !== undefined) window.clearInterval(timer);
     timer = undefined;
-    flowId = undefined;
   };
   const alive = (): boolean => document.body.contains(row);
 
+  /** Show a running flow and poll it until it ends or this row leaves the page. */
+  const follow = (id: LoginProviderId, flow: { prompt: LoginPrompt; code: string }): void => {
+    const { prompt } = flow;
+    pasteRow.style.display = prompt.needsCode ? '' : 'none';
+    paste.value = flow.code;
+    action.textContent = 'Cancel';
+    status.textContent = prompt.userCode
+      ? `Type ${prompt.userCode} on the page that just opened.`
+      : prompt.auto
+        ? 'Finish on the page that just opened — this page updates by itself. Paste the code only if the browser never comes back.'
+        : 'Finish on the page that just opened, then paste the code it shows.';
+    timer = window.setInterval(() => {
+      if (!alive()) {
+        stop();
+        return;
+      }
+      void (async () => {
+        const result = await callbacks.loginPoll!(prompt.flowId);
+        // The row that replaced this one polls too, and a cancelled flow is nobody's business.
+        if (!alive() || flows.get(id) !== flow) return;
+        await settle(id, result);
+      })().catch((error) => {
+        status.textContent = `sign-in: ${message(error)}`;
+      });
+    }, 2000);
+  };
+
   const paintRow = (): void => {
+    stop();
+    pasteRow.style.display = 'none';
     clear(select);
     const matching = logins.filter((login) => login.provider === preset.provider);
     const none = h('option', { text: 'API key — no sign-in' });
@@ -119,6 +154,8 @@ export function providerSignInRow(
     } else {
       status.textContent = current.hint;
     }
+    const flow = flows.get(current.id);
+    if (flow && !current.signedIn) follow(current.id, flow);
     onState?.(current.signedIn);
   };
 
@@ -133,9 +170,10 @@ export function providerSignInRow(
   };
 
   /** A finished flow: refresh the list, or say why it did not finish. */
-  const settle = async (result: LoginPollResult): Promise<void> => {
+  const settle = async (id: LoginProviderId, result: LoginPollResult): Promise<void> => {
     if (result.status === 'pending') return;
     stop();
+    flows.delete(id);
     pasteRow.style.display = 'none';
     if (result.status === 'done') {
       setNote(`${result.provider ?? 'provider'} signed in`);
@@ -167,10 +205,10 @@ export function providerSignInRow(
   action.addEventListener('click', () => {
     const login = logins.find((entry) => entry.id === preset.login);
     if (!login) return;
-    if (flowId) {
-      void callbacks.loginCancel?.(flowId);
-      stop();
-      pasteRow.style.display = 'none';
+    const running = flows.get(login.id);
+    if (running) {
+      void callbacks.loginCancel?.(running.prompt.flowId);
+      flows.delete(login.id);
       paintRow();
       return;
     }
@@ -190,47 +228,43 @@ export function providerSignInRow(
     void (async () => {
       try {
         const prompt = await callbacks.loginStart!(login.id);
-        flowId = prompt.flowId;
+        flows.set(login.id, { prompt, code: '' });
         callbacks.openExternal?.(prompt.url);
-        pasteRow.style.display = prompt.needsCode ? '' : 'none';
-        action.textContent = 'Cancel';
-        status.textContent = prompt.userCode
-          ? `Type ${prompt.userCode} on the page that just opened.`
-          : prompt.auto
-            ? 'Finish on the page that just opened — this page updates by itself. Paste the code only if the browser never comes back.'
-            : 'Finish on the page that just opened, then paste the code it shows.';
-        timer = window.setInterval(() => {
-          if (!alive()) {
-            stop();
-            return;
-          }
-          void (async () => {
-            if (!flowId) return;
-            await settle(await callbacks.loginPoll!(flowId));
-          })();
-        }, 2000);
+        // This row may have been replaced while the flow was starting; tell whichever is shown.
+        for (const [el, repaint] of rows) if (document.body.contains(el)) repaint();
       } catch (error) {
         status.textContent = `sign-in: ${message(error)}`;
       }
     })();
   });
 
+  paste.addEventListener('input', () => {
+    const flow = preset.login && flows.get(preset.login);
+    if (flow) flow.code = paste.value;
+  });
+
   pasteButton.addEventListener('click', () => {
     void (async () => {
-      if (!flowId) return;
-      const result = await callbacks.loginComplete!(flowId, paste.value);
+      const id = preset.login;
+      const flow = id && flows.get(id);
+      if (!id || !flow) return;
+      const result = await callbacks.loginComplete!(flow.prompt.flowId, paste.value);
       // A bad paste is retryable with the same flow, so only a finished flow reloads.
       if (result.status === 'failed' && result.error) {
         status.textContent = `sign-in: ${result.error}`;
         return;
       }
-      await settle(result);
+      await settle(id, result);
     })();
   });
 
+  // Rows a repaint threw away are dropped here, so the map stays as small as the page.
+  for (const el of rows.keys()) if (!document.body.contains(el)) rows.delete(el);
+  rows.set(row, paintRow);
   void reload();
   return wrapper;
 }
+
 /** The message of a thrown thing, for the one-line status under the control. */
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
