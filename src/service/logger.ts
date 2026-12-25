@@ -36,7 +36,9 @@ export function createLogger(
         .catch(() => undefined);
     }
     try {
-      sink?.(level, message);
+      // The sink carries one string, so warnings and errors bring their reason with them.
+      const reason = LEVEL_WEIGHT[level] >= LEVEL_WEIGHT.warn ? reasonOf(extra) : '';
+      sink?.(level, reason ? `${message}: ${reason}` : message);
     } catch {
       /* sink failures are non-fatal */
     }
@@ -48,6 +50,12 @@ export function createLogger(
     warn: (m, e) => emit('warn', m, e),
     error: (m, e) => emit('error', m, e),
   };
+}
+
+/** The `message` of a log call's extra data, on one line and short enough for a console. */
+function reasonOf(extra: unknown): string {
+  const text = (extra as { message?: unknown } | undefined)?.message;
+  return typeof text === 'string' ? text.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
 }
 
 function safeJson(value: unknown): string {

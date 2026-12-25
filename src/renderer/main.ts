@@ -1,3 +1,4 @@
+import { recordChange } from './configHistory';
 import type { BrowserAnnotation } from '../shared/browserAnnotation';
 import { annotationsPromptText } from '../shared/browserAnnotation';
 import type { AppInfo, AttachmentImport, BeeCodeBridge, ServiceStatusPayload } from '../shared/bridge';
@@ -4151,8 +4152,10 @@ function renderPanels(): void {
       state.config = config;
       renderPanels();
     },
-    saveConfig: async (next: BeeCodeConfig) => {
+    saveConfig: async (next: BeeCodeConfig, options?: { record?: boolean }) => {
+      const before = state.config;
       state.config = await api.saveConfig(next);
+      if (before && options?.record !== false) recordChange(before, state.config);
       populateModels();
       // The media gates live in this config: a save can switch voice mode on or off.
       void refreshVoice();

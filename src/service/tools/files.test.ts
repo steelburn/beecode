@@ -10,6 +10,7 @@ import type { ToolContext, ToolDefinition, ToolResult } from '../../shared/tools
 import { AuditLog } from '../audit';
 import { PolicyEngine } from '../policy';
 import { fileTools } from './files';
+import { buildToolRegistry, type ToolDeps } from './index';
 
 interface Harness {
   root: string;
@@ -69,9 +70,9 @@ async function pathExists(path: string): Promise<boolean> {
   }
 }
 
-test('the four filesystem tools are workspace-scoped and mutating', async (t) => {
+test('the mutating filesystem tools are workspace-scoped and require approval', async (t) => {
   const h = await harness(t);
-  for (const name of ['fs_mkdir', 'fs_delete', 'fs_move', 'fs_redact_image']) {
+  for (const name of ['fs_write', 'fs_edit', 'fs_mkdir', 'fs_delete', 'fs_move', 'fs_redact_image']) {
     const tool = h.tools.get(name);
     assert.ok(tool, `${name} is registered`);
     assert.equal(tool.mutating, true);
@@ -217,4 +218,125 @@ test('fs_redact_image refuses a non-PNG source and a save target outside the wor
   assert.equal(escape.result.failed, true);
   assert.equal(await pathExists(join(h.root, 'out.png')), false);
   assert.equal(await pathExists(join(h.workspace, 'shot-redacted.png')), false);
+});
+
+test('fs_edit replaces a unique snippet and leaves the rest of the file alone', async (t) => {
+  const h = await harness(t);
+  const file = join(h.workspace, 'notes.txt');
+  await writeFile(file, 'one\ntwo\nthree\n');
+  const { result, data } = await call(h, 'fs_edit', {
+    path: 'notes.txt',
+    oldText: 'two',
+    newText: 'TWO',
+  });
+  assert.equal(result.failed, undefined);
+  assert.equal(data.replacements, 1);
+  assert.equal(await readFile(file, 'utf8'), 'one\nTWO\nthree\n');
+});
+
+test('fs_edit refuses an ambiguous snippet unless replaceAll is set', async (t) => {
+  const h = await harness(t);
+  const file = join(h.workspace, 'notes.txt');
+  await writeFile(file, 'dup\ndup\n');
+  const ambiguous = await call(h, 'fs_edit', { path: 'notes.txt', oldText: 'dup', newText: 'x' });
+  assert.equal(ambiguous.result.failed, true);
+  assert.match(String(ambiguous.data.error), /occurs 2 times/);
+  assert.match(String(ambiguous.data.error), /lines 1, 2/);
+  assert.equal(await readFile(file, 'utf8'), 'dup\ndup\n');
+
+  const all = await call(h, 'fs_edit', {
+    path: 'notes.txt',
+    oldText: 'dup',
+    newText: 'x',
+    replaceAll: true,
+  });
+  assert.equal(all.result.failed, undefined);
+  assert.equal(all.data.replacements, 2);
+  assert.equal(await readFile(file, 'utf8'), 'x\nx\n');
+});
+
+test('fs_edit deletes text when newText is empty', async (t) => {
+  const h = await harness(t);
+  const file = join(h.workspace, 'notes.txt');
+  await writeFile(file, 'keep\ndrop\nkeep2\n');
+  const { result, data } = await call(h, 'fs_edit', {
+    path: 'notes.txt',
+    oldText: 'drop\n',
+    newText: '',
+  });
+  assert.equal(result.failed, undefined);
+  assert.equal(data.replacements, 1);
+  assert.equal(await readFile(file, 'utf8'), 'keep\nkeep2\n');
+});
+
+test('fs_edit matches an LF snippet in a CRLF file and keeps the CRLF endings', async (t) => {
+  const h = await harness(t);
+  const file = join(h.workspace, 'crlf.txt');
+  await writeFile(file, 'alpha\r\nbeta\r\ngamma\r\n');
+  const { result, data } = await call(h, 'fs_edit', {
+    path: 'crlf.txt',
+    oldText: 'alpha\nbeta',
+    newText: 'alpha\nBETA',
+  });
+  assert.equal(result.failed, undefined);
+  assert.equal(data.normalized, true);
+  assert.equal(await readFile(file, 'utf8'), 'alpha\r\nBETA\r\ngamma\r\n');
+});
+
+test('fs_edit writes nothing when oldText is absent or the file is missing', async (t) => {
+  const h = await harness(t);
+  const file = join(h.workspace, 'notes.txt');
+  await writeFile(file, 'hello\n');
+  const missing = await call(h, 'fs_edit', {
+    path: 'notes.txt',
+    oldText: 'nothere',
+    newText: 'x',
+  });
+  assert.equal(missing.result.failed, true);
+  assert.match(String(missing.data.error), /does not occur/);
+  assert.match(String(missing.data.error), /fs_read/);
+  assert.equal(await readFile(file, 'utf8'), 'hello\n');
+
+  const absent = await call(h, 'fs_edit', { path: 'nope.txt', oldText: 'a', newText: 'b' });
+  assert.equal(absent.result.failed, true);
+  assert.match(String(absent.data.error), /fs_write/);
+});
+
+test('fs_edit rejects an empty oldText and a no-op replacement', async (t) => {
+  const h = await harness(t);
+  const file = join(h.workspace, 'notes.txt');
+  await writeFile(file, 'hello\n');
+  const empty = await call(h, 'fs_edit', { path: 'notes.txt', oldText: '', newText: 'x' });
+  assert.equal(empty.result.failed, true);
+  const noop = await call(h, 'fs_edit', { path: 'notes.txt', oldText: 'hello', newText: 'hello' });
+  assert.equal(noop.result.failed, true);
+  assert.match(String(noop.data.error), /identical/);
+  assert.equal(await readFile(file, 'utf8'), 'hello\n');
+});
+
+test('fs_edit is in the tool registry the service builds, and never in a nested one', () => {
+  // fileTools() is spread into buildToolRegistry, so this is what actually reaches the model.
+  // Nothing in a registry build dereferences the deps, so a stub is enough here.
+  const registry = buildToolRegistry({} as unknown as ToolDeps, {
+    allowDelegation: false,
+    readOnly: false,
+  });
+  assert.ok(registry.names().includes('fs_edit'));
+
+  const advertised = registry.schemas().find((schema) => schema.name === 'fs_edit');
+  assert.ok(advertised, 'fs_edit is advertised to the model');
+  assert.deepEqual(Object.keys(advertised.parameters.properties ?? {}).sort(), [
+    'newText',
+    'oldText',
+    'path',
+    'replaceAll',
+  ]);
+  assert.deepEqual(advertised.parameters.required, ['path', 'oldText', 'newText']);
+
+  // It writes, so a read-only (subagent) registry must not carry it.
+  const nested = buildToolRegistry({} as unknown as ToolDeps, {
+    allowDelegation: false,
+    readOnly: true,
+  });
+  assert.equal(nested.names().includes('fs_edit'), false);
 });

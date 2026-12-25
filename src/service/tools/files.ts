@@ -58,6 +58,37 @@ async function statOrNull(target: string): Promise<Stats | undefined> {
   }
 }
 
+/** Number of non-overlapping occurrences of needle in haystack. */
+function countOccurrences(haystack: string, needle: string): number {
+  if (needle.length === 0) return 0;
+  let count = 0;
+  for (
+    let at = haystack.indexOf(needle);
+    at !== -1;
+    at = haystack.indexOf(needle, at + needle.length)
+  ) {
+    count += 1;
+  }
+  return count;
+}
+
+/** 1-based line numbers of the first few matches, for an "ambiguous match" message. */
+function matchLines(haystack: string, needle: string, limit = 8): number[] {
+  const lines: number[] = [];
+  let at = haystack.indexOf(needle);
+  while (at !== -1 && lines.length < limit) {
+    lines.push(haystack.slice(0, at).split('\n').length);
+    at = haystack.indexOf(needle, at + needle.length);
+  }
+  return lines;
+}
+
+/** Give replacement text the same line endings as the file it is written into. */
+function matchEol(text: string, crlf: boolean): string {
+  const lf = text.replace(/\r\n/g, '\n');
+  return crlf ? lf.replace(/\n/g, '\r\n') : lf;
+}
+
 export function fileTools(deps: FileToolDeps): ToolDefinition[] {
   const { policy, audit } = deps;
 
@@ -121,7 +152,9 @@ export function fileTools(deps: FileToolDeps): ToolDefinition[] {
     },
     {
       name: 'fs_write',
-      description: 'Create or overwrite a UTF-8 text file inside the workspace.',
+      description:
+        'Create or overwrite a UTF-8 text file inside the workspace. ' +
+        'To change part of an existing file, use fs_edit instead.',
       mutating: true,
       group: 'files',
       inputSchema: {
@@ -153,6 +186,140 @@ export function fileTools(deps: FileToolDeps): ToolDefinition[] {
           detail: `${content.length} chars`,
         });
         return jsonResult({ ok: true, path: checked.abs, bytes: Buffer.byteLength(content) });
+      },
+    },
+    {
+      name: 'fs_edit',
+      description:
+        'Replace an exact snippet in a UTF-8 text file inside the workspace. oldText must ' +
+        'occur exactly once unless replaceAll is true — include surrounding lines to make it ' +
+        'unique. Nothing is written when oldText is missing or ambiguous. Use fs_write to ' +
+        'create a file or to rewrite one whole.',
+      mutating: true,
+      group: 'files',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'File to edit.' },
+          oldText: {
+            type: 'string',
+            description: 'Exact text to replace; must be unique unless replaceAll is true.',
+          },
+          newText: {
+            type: 'string',
+            description: 'Replacement text; an empty string deletes oldText.',
+          },
+          replaceAll: {
+            type: 'boolean',
+            description: 'Replace every occurrence instead of requiring a unique match.',
+          },
+        },
+        required: ['path', 'oldText', 'newText'],
+        additionalProperties: false,
+      },
+      preview: (args) => ({
+        requiresApproval: true,
+        summary:
+          'Edit ' +
+          String(args.path ?? '') +
+          ' (' +
+          String(args.oldText ?? '').length +
+          ' → ' +
+          String(args.newText ?? '').length +
+          ' chars)',
+        reason: 'file edits modify the workspace',
+      }),
+      async handler(args, ctx) {
+        const abs = resolve(ctx.cwd, requireStr(args, 'path'));
+        const checked = allowPath(policy, abs, true, ctx, audit);
+        if (!checked.ok) return errorResult(checked.decision.reason, { denied: true });
+        // Both strings are read raw: requireStr counts the empty string as missing, and an
+        // empty newText is the documented way to delete oldText.
+        if (typeof args.oldText !== 'string' || args.oldText.length === 0) {
+          return errorResult(
+            'oldText must be a non-empty string; use fs_write to create or overwrite a file',
+          );
+        }
+        if (typeof args.newText !== 'string') {
+          return errorResult('newText is required — pass "" to delete oldText');
+        }
+        const oldText = args.oldText;
+        const newText = args.newText;
+        if (oldText === newText) {
+          return errorResult('oldText and newText are identical — nothing to replace');
+        }
+        const info = await statOrNull(checked.abs);
+        if (!info) {
+          return errorResult('"' + checked.abs + '" does not exist; use fs_write to create it');
+        }
+        if (info.isDirectory()) return errorResult('"' + checked.abs + '" is a directory');
+
+        const original = await readFile(checked.abs, 'utf8');
+        const crlf = original.includes('\r\n');
+        let haystack = original;
+        let needle = oldText;
+        let replacement = matchEol(newText, crlf);
+        let normalized = false;
+        if (crlf && needle.includes('\n') && countOccurrences(haystack, needle) === 0) {
+          // A snippet pasted with LF endings cannot match a CRLF file. Retry on normalised
+          // copies and convert the result back, so the caller's line endings never decide
+          // whether the edit lands.
+          const lfHaystack = original.replace(/\r\n/g, '\n');
+          const lfNeedle = oldText.replace(/\r\n/g, '\n');
+          if (countOccurrences(lfHaystack, lfNeedle) > 0) {
+            haystack = lfHaystack;
+            needle = lfNeedle;
+            replacement = newText.replace(/\r\n/g, '\n');
+            normalized = true;
+          }
+        }
+
+        const matches = countOccurrences(haystack, needle);
+        if (matches === 0) {
+          return errorResult(
+            'oldText does not occur in "' +
+              checked.abs +
+              '"; read the file with fs_read and copy the text to replace verbatim' +
+              (crlf && needle.includes('\n') ? ' (both CRLF and LF forms were tried)' : ''),
+          );
+        }
+        const replaceAll = args.replaceAll === true;
+        if (matches > 1 && !replaceAll) {
+          return errorResult(
+            'oldText occurs ' +
+              matches +
+              ' times in "' +
+              checked.abs +
+              '" (lines ' +
+              matchLines(haystack, needle).join(', ') +
+              '); include more surrounding text to make it unique, or pass replaceAll: true',
+          );
+        }
+
+        const updated = replaceAll
+          ? haystack.split(needle).join(replacement)
+          : haystack.replace(needle, () => replacement);
+        const out = normalized ? updated.replace(/\n/g, '\r\n') : updated;
+        await writeFile(checked.abs, out, 'utf8');
+        audit.record({
+          sessionId: ctx.sessionId,
+          tool: 'fs_edit',
+          action: 'file-write',
+          target: checked.abs,
+          outcome: 'allowed',
+          detail:
+            matches +
+            ' replacement' +
+            (matches === 1 ? '' : 's') +
+            (normalized ? ' (line endings normalised)' : ''),
+        });
+        return jsonResult({
+          ok: true,
+          path: checked.abs,
+          replacements: matches,
+          bytes: Buffer.byteLength(out),
+          ...(normalized ? { normalized: true } : {}),
+        });
       },
     },
     {

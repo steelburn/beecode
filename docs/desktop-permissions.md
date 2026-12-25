@@ -188,7 +188,7 @@ action to be allowed for that app, exactly like `click` and `invoke`.
 any `allowedRoots`. `writable: false` blocks all writes. Paths are resolved before comparison,
 so `..` escapes are rejected.
 
-The mutating file tools are `fs_write`, `fs_mkdir`, `fs_delete`, `fs_move` and
+The mutating file tools are `fs_write`, `fs_edit`, `fs_mkdir`, `fs_delete`, `fs_move` and
 `fs_redact_image`. A move is
 evaluated twice — both the source and the destination must pass as writes — and neither end
 may be the workspace root. `fs_delete` refuses the workspace root too and needs

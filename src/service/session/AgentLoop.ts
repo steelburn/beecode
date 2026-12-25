@@ -13,7 +13,20 @@ import type {
   SubagentCapability,
 } from '../../shared/protocol';
 import type { ToolContext, ToolDefinition, ToolResult } from '../../shared/tools';
-import { streamChat } from '../llm/client';
+import { streamChat, StreamDropError } from '../llm/client';
+
+/** Dropped replies in a row the loop recovers from before it gives up. */
+const MAX_DROP_RECOVERIES = 3;
+
+/** Sent to the model after its reply ran into the output token limit. */
+const LIMIT_NOTE =
+  '[beeCode] Your previous reply was cut off at the output token limit. Tool calls that have no result were not run. ' +
+  'Continue the task in smaller pieces: one tool call per reply, and keep each file under about 150 lines, splitting larger ones.';
+
+/** Sent to the model, not shown as a user turn, after its reply was cut off. */
+const DROP_NOTE =
+  '[beeCode] Your previous reply was cut off because the connection dropped. Tool calls that have no result were not run. ' +
+  'Continue the task in smaller pieces: one tool call per reply, and keep each file under about 150 lines, splitting larger ones.';
 import { fenceTitle, openPromotableFence, promotableFences } from '../../shared/slateFence';
 import { buildSystemPrompt } from '../llm/prompts';
 import { pythonSummary } from '../python';
@@ -298,11 +311,16 @@ export class AgentLoop {
     // §4.4: Block C is a *pull* — a note attaches only after this turn touches a file its
     // refs name, so the set has to live across the steps of one turn.
     const touched = new Set<string>();
+    let drops = 0;
+    let dropped = false;
+    let cutNote = DROP_NOTE;
 
     try {
       for (let step = 0; step < maxSteps; step += 1) {
         // A prompt sent while this turn runs steers it: it enters the conversation as a user
         // message before the next completion, so the agent can change course mid-turn.
+        if (dropped) session.messages.push({ role: 'user', content: cutNote });
+        dropped = false;
         this.drainSteering(session);
         const preset = config.models.find((m) => m.id === session.model) ?? config.models[0];
         if (!preset) throw new Error('no model is configured — run setup to sign in or add a provider and key');
@@ -338,13 +356,55 @@ export class AgentLoop {
         const reasoningParts: string[] = [];
         const calls: ToolCallRecord[] = [];
 
-        for await (const chunk of streamChat({
-          preset: active,
-          messages,
-          tools: schemas,
-          signal: session.abort.signal,
-        })) {
-          this.handleChunk(session, chunk, assistantEntry, textParts, reasoningParts, calls);
+        let hitLimit = false;
+        try {
+          for await (const chunk of streamChat({
+            preset: active,
+            messages,
+            tools: schemas,
+            signal: session.abort.signal,
+          })) {
+            if (chunk.type === 'finish' && chunk.reason === 'max_tokens') hitLimit = true;
+            this.handleChunk(session, chunk, assistantEntry, textParts, reasoningParts, calls);
+          }
+          if (!hitLimit) drops = 0;
+          else if (drops >= MAX_DROP_RECOVERIES) {
+            throw new Error(
+              `the model hit its output token limit ${drops + 1} times in a row. Ask for smaller files.`,
+            );
+          } else {
+            drops += 1;
+            dropped = true;
+            cutNote = LIMIT_NOTE;
+          }
+        } catch (err) {
+          if (!(err instanceof StreamDropError) || session.abort.signal.aborted) throw err;
+          if (drops >= MAX_DROP_RECOVERIES) {
+            throw new Error(
+              `the model connection dropped ${drops + 1} times in a row (${err.message}). ` +
+                'The endpoint or a proxy in front of it is probably timing out long replies: ask for smaller files, or check its stream timeout.',
+            );
+          }
+          drops += 1;
+          dropped = true;
+          cutNote = DROP_NOTE;
+        }
+
+        if (dropped && calls.length === 0) {
+          const partial = textParts.join('').trim();
+          if (partial) {
+            session.messages.push({
+              role: 'assistant',
+              content: partial,
+              ...(reasoningParts.length ? { reasoning: reasoningParts.join('') } : {}),
+            });
+          }
+          const cause = cutNote === LIMIT_NOTE ? 'Reply hit the output limit' : 'Connection dropped mid-reply';
+          const notice = `_${cause}. Retrying in smaller pieces (${drops}/${MAX_DROP_RECOVERIES})._`;
+          assistantEntry.text = partial ? `${partial}\n\n${notice}` : notice;
+          await this.promoteEntry(session, assistantEntry);
+          this.deps.emit({ type: 'session.entry', payload: { sessionId: session.id, entry: { ...assistantEntry } } });
+          continue;
         }
 
         if (calls.length === 0) {

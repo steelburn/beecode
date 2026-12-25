@@ -19,12 +19,27 @@ export async function* streamChat(req: LlmRequest): AsyncGenerator<LlmChunk> {
   // A signed-in preset carries an OAuth token, not a key: renew it here, once, before either
   // wire format reads it. A preset on an API key passes straight through.
   await refreshLoginCredential(req.preset);
-  if (req.preset.provider === 'anthropic') {
-    yield* streamAnthropic(req);
-  } else {
-    yield* streamOpenAi(req);
+  for (let attempt = 1; ; attempt += 1) {
+    let delivered = false;
+    try {
+      const stream = req.preset.provider === 'anthropic' ? streamAnthropic(req) : streamOpenAi(req);
+      for await (const chunk of stream) {
+        delivered = true;
+        yield chunk;
+      }
+      return;
+    } catch (err) {
+      // Once a chunk is out, a second run would duplicate text or tool calls.
+      if (delivered || attempt >= STREAM_ATTEMPTS || req.signal?.aborted || !(err instanceof StreamDropError)) throw err;
+      await sleep(500 * attempt);
+    }
   }
 }
+
+const STREAM_ATTEMPTS = 3;
+
+/** The connection failed while the response body was being read. */
+export class StreamDropError extends LlmError {}
 
 /* --------------------------------------------------------------------- OpenAI */
 
@@ -182,6 +197,35 @@ function toOpenAiTool(tool: LlmToolSchema) {
 
 /* ------------------------------------------------------------------ Anthropic */
 
+/** Room for a whole file in one reply; a model with a lower ceiling gets the fallback. */
+const ANTHROPIC_MAX_TOKENS = 32000;
+const ANTHROPIC_FALLBACK_MAX_TOKENS = 8192;
+const CACHE = { type: 'ephemeral' } as const;
+
+/**
+ * The system prompt as cacheable blocks. A subscription token needs the preamble to stay a
+ * block of its own, first.
+ */
+function anthropicSystem(system: string, signedIn: boolean): unknown[] | undefined {
+  if (!system) return undefined;
+  return [
+    ...(signedIn ? [{ type: 'text', text: CLAUDE_CODE_PREAMBLE }] : []),
+    { type: 'text', text: system, cache_control: CACHE },
+  ];
+}
+
+/** Marks the end of the history, so the next step reads everything before it from cache. */
+function withHistoryCache(
+  messages: Array<{ role: 'user' | 'assistant'; content: unknown[] }>,
+): Array<{ role: 'user' | 'assistant'; content: unknown[] }> {
+  const last = messages[messages.length - 1];
+  const block = last?.content[last.content.length - 1] as { type?: string; text?: string } | undefined;
+  // The API refuses a cache marker on an empty text block.
+  if (!last || !block || (block.type === 'text' && !block.text)) return messages;
+  const content = [...last.content.slice(0, -1), { ...block, cache_control: CACHE }];
+  return [...messages.slice(0, -1), { ...last, content }];
+}
+
 async function* streamAnthropic(req: LlmRequest): AsyncGenerator<LlmChunk> {
   const base = normalizeBaseUrl(req.preset);
   const key = resolveApiKey(req.preset);
@@ -192,37 +236,48 @@ async function* streamAnthropic(req: LlmRequest): AsyncGenerator<LlmChunk> {
   // An OAuth token is only honoured on a request that looks like it came from Claude Code:
   // the beta header below and this exact first line are both part of that contract.
   const signedIn = req.preset.login === 'anthropic';
-  const system = signedIn && rawSystem ? `${CLAUDE_CODE_PREAMBLE}\n\n${rawSystem}` : rawSystem;
 
-  const body = {
+  const body: Record<string, any> = {
     model: req.preset.model,
-    max_tokens: req.maxTokens ?? 8192,
+    max_tokens: req.maxTokens ?? ANTHROPIC_MAX_TOKENS,
     stream: true,
-    system: system || undefined,
-    messages: toAnthropicMessages(req.messages),
+    system: anthropicSystem(rawSystem, signedIn),
+    messages: withHistoryCache(toAnthropicMessages(req.messages)),
     tools: req.tools.length
       ? req.tools.map((t) => ({
           name: t.name,
           description: t.description,
           input_schema: t.parameters,
+          eager_input_streaming: true,
         }))
       : undefined,
     temperature: req.temperature ?? 0.2,
   };
 
-  const res = await post(`${base}/messages`, body, req.signal, {
-    'content-type': 'application/json',
-    'anthropic-version': '2023-06-01',
-    // A subscription token authenticates as a bearer; an API key travels in x-api-key.
-    ...(key && signedIn
-      ? { authorization: `Bearer ${key}`, 'anthropic-beta': 'oauth-2025-04-20' }
-      : key
-        ? { 'x-api-key': key }
-        : {}),
-  });
+  let res: Response;
+  for (;;) {
+    try {
+      res = await post(`${base}/messages`, body, req.signal, {
+        'content-type': 'application/json',
+        'anthropic-version': '2023-06-01',
+        // A subscription token authenticates as a bearer; an API key travels in x-api-key.
+        ...(key && signedIn
+          ? { authorization: `Bearer ${key}`, 'anthropic-beta': 'oauth-2025-04-20' }
+          : key
+            ? { 'x-api-key': key }
+            : {}),
+      });
+      break;
+    } catch (err) {
+      if (!dropRefused(body, err, req.maxTokens === undefined)) throw err;
+    }
+  }
 
   let currentTool: { id: string; name: string; json: string } | undefined;
 
+  let startUsage: Record<string, number> = {};
+  // A call whose arguments do not parse waits for the stop reason: cut off, it must not run.
+  let unparsed: { id: string; name: string; json: string } | undefined;
   for await (const data of sseLines(res, req.signal)) {
     if (data === '[DONE]') break;
     let evt: any;
@@ -231,6 +286,7 @@ async function* streamAnthropic(req: LlmRequest): AsyncGenerator<LlmChunk> {
     } catch {
       continue;
     }
+    if (evt.type === 'message_start') startUsage = evt.message?.usage ?? {};
     if (evt.type === 'error') throw new LlmError(String(evt.error?.message ?? 'anthropic error'), 500);
 
     if (evt.type === 'content_block_start') {
@@ -244,20 +300,62 @@ async function* streamAnthropic(req: LlmRequest): AsyncGenerator<LlmChunk> {
       if (d?.type === 'input_json_delta' && currentTool) currentTool.json += d.partial_json ?? '';
     } else if (evt.type === 'content_block_stop') {
       if (currentTool) {
-        yield {
-          type: 'tool-call',
-          call: { id: currentTool.id, name: currentTool.name, args: parseArgs(currentTool.json) },
-        };
+        if (isJson(currentTool.json)) yield toolCall(currentTool);
+        else unparsed = currentTool;
         currentTool = undefined;
       }
-    } else if (evt.type === 'message_delta' && evt.usage) {
-      yield {
-        type: 'usage',
-        inputTokens: Number(evt.usage.input_tokens ?? 0),
-        outputTokens: Number(evt.usage.output_tokens ?? 0),
-      };
+    } else if (evt.type === 'message_delta') {
+      const reason = String(evt.delta?.stop_reason ?? '');
+      if (unparsed && reason !== 'max_tokens') yield toolCall(unparsed);
+      unparsed = undefined;
+      if (evt.usage) {
+        const usage: Record<string, number> = { ...startUsage, ...evt.usage };
+        yield {
+          type: 'usage',
+          inputTokens:
+            Number(usage.input_tokens ?? 0) +
+            Number(usage.cache_creation_input_tokens ?? 0) +
+            Number(usage.cache_read_input_tokens ?? 0),
+          outputTokens: Number(usage.output_tokens ?? 0),
+        };
+      }
+      if (reason) yield { type: 'finish', reason };
     }
   }
+  if (unparsed) yield toolCall(unparsed);
+}
+
+function isJson(raw: string): boolean {
+  try {
+    JSON.parse(raw);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function toolCall(tool: { id: string; name: string; json: string }): LlmChunk {
+  return { type: 'tool-call', call: { id: tool.id, name: tool.name, args: parseArgs(tool.json) } };
+}
+
+/** Removes whichever optional extra a 400 names. False when there is nothing left to remove. */
+function dropRefused(body: Record<string, any>, err: unknown, ownLimit: boolean): boolean {
+  if (!(err instanceof LlmError) || err.status !== 400) return false;
+  if (/eager_input_streaming/.test(err.message) && body.tools?.some((t: any) => t.eager_input_streaming)) {
+    body.tools = body.tools.map(({ eager_input_streaming: _, ...tool }: any) => tool);
+    return true;
+  }
+  if (/cache_control/.test(err.message)) {
+    const plain = JSON.stringify(body, (key, value) => (key === 'cache_control' ? undefined : value));
+    if (plain === JSON.stringify(body)) return false;
+    Object.assign(body, JSON.parse(plain));
+    return true;
+  }
+  if (ownLimit && /max_tokens/.test(err.message) && body.max_tokens > ANTHROPIC_FALLBACK_MAX_TOKENS) {
+    body.max_tokens = ANTHROPIC_FALLBACK_MAX_TOKENS;
+    return true;
+  }
+  return false;
 }
 
 function toAnthropicMessages(messages: LlmMessage[]) {
@@ -319,7 +417,7 @@ async function post(
     try {
       const res = await fetch(url, { method: 'POST', headers, body: payload, signal });
       if (res.ok) return res;
-      const text = await res.text().catch(() => '');
+      const text = errorBody(await res.text().catch(() => ''));
       if (res.status === 429 || res.status >= 500) {
         lastError = new LlmError(`${res.status} from ${url}: ${text.slice(0, 400)}`, res.status);
         await sleep(400 * 2 ** attempt);
@@ -336,6 +434,12 @@ async function post(
   throw lastError ?? new LlmError(`request to ${url} failed`);
 }
 
+/** A proxy's HTML error page says nothing beyond its title; API error bodies pass through. */
+function errorBody(text: string): string {
+  if (!/^\s*<(!doctype|html)/i.test(text)) return text;
+  return /<title>([^<]*)<\/title>/i.exec(text)?.[1]?.trim() || 'HTML error page';
+}
+
 async function* sseLines(res: Response, signal?: AbortSignal): AsyncGenerator<string> {
   if (!res.body) throw new LlmError('response has no body to stream');
   const reader = res.body.getReader();
@@ -344,7 +448,10 @@ async function* sseLines(res: Response, signal?: AbortSignal): AsyncGenerator<st
   try {
     for (;;) {
       if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
-      const { done, value } = await reader.read();
+      const { done, value } = await reader.read().catch((err: Error) => {
+        if (signal?.aborted || err.name === 'AbortError') throw err;
+        throw new StreamDropError(err.message);
+      });
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       let idx = buffer.indexOf('\n');

@@ -1,3 +1,4 @@
+import { dropHistory, historyEntries, revertChanges } from './configHistory';
 import type {
   AgentInfo,
   AgentMode,
@@ -63,7 +64,7 @@ export interface PanelCallbacks extends MediaToolchainCallbacks, CuaDriverCallba
   saveWallet?(input: WalletEntryInput): Promise<void>;
   removeWallet?(id: string): Promise<void>;
   testWallet?(id: string): Promise<WalletTestResult>;
-  saveConfig?(next: BeeCodeConfig): Promise<void>;
+  saveConfig?(next: BeeCodeConfig, options?: { record?: boolean }): Promise<void>;
   /** Drop a server through the service, so a stale config snapshot cannot resurrect it. */
   removeMcpServer?(name: string): Promise<void>;
   /** Bounce the background service (Settings → General keeps the only button for it). */
@@ -2785,7 +2786,7 @@ export type ConfigTab = 'general' | 'models' | 'workspace' | 'desktop' | 'agents
 const CONFIG_TAB_HEAD: Record<ConfigTab, { title: string; sub: string }> = {
   general: {
     title: 'General',
-    sub: 'App-wide switches: run setup again, the background service and developer mode. Press Save changes for these to reach config.json.',
+    sub: 'App-wide switches: run setup again, the background service and developer mode. Changes are saved automatically.',
   },
   models: {
     title: 'Models',
@@ -2805,7 +2806,7 @@ const CONFIG_TAB_HEAD: Record<ConfigTab, { title: string; sub: string }> = {
   },
   experimental: {
     title: 'Experimental',
-    sub: 'Opt-in features that may still change: the media pipeline (speech, images, video) and the local media toolchain. Press Save changes for these to reach config.json.',
+    sub: 'Opt-in features that may still change: the media pipeline (speech, images, video) and the local media toolchain. Changes are saved automatically.',
   },
 };
 
@@ -3211,7 +3212,28 @@ export function settingsDraftMoved(sent: string, draft: BeeCodeConfig): boolean 
 
 /** Forget the draft — the dialog was closed, so its unsaved edits go with it. */
 export function clearSettingsDraft(): void {
+  // Closing the dialog must not drop an edit that is still waiting for its auto-save.
+  flushAutoSave();
   pendingSettings = undefined;
+}
+
+const AUTO_SAVE_MS = 600;
+let autoSaveTimer: ReturnType<typeof setTimeout> | undefined;
+let autoSaveNow: (() => Promise<void>) | undefined;
+let undoListOpen = false;
+
+function flushAutoSave(): void {
+  if (autoSaveTimer === undefined) return;
+  clearTimeout(autoSaveTimer);
+  autoSaveTimer = undefined;
+  void autoSaveNow?.();
+}
+
+/** A save repaints the dialog, which would take the caret away from someone still typing. */
+function isTypingIn(host: HTMLElement): boolean {
+  const el = typeof document === 'undefined' ? null : (document.activeElement as HTMLInputElement | null);
+  if (!el || !host.contains?.(el)) return false;
+  return el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !/^(checkbox|radio|button|range)$/.test(el.type));
 }
 
 export function renderSettings(
@@ -3236,6 +3258,18 @@ export function renderSettings(
       notes = [...host.querySelectorAll<HTMLElement>('.settings-note')];
     }
     for (const el of notes) el.textContent = text;
+    if (settingsNoteIsDirty(text)) scheduleSave();
+  };
+
+  const scheduleSave = (): void => {
+    if (!cb.saveConfig) return;
+    clearTimeout(autoSaveTimer);
+    autoSaveNow = save;
+    autoSaveTimer = setTimeout(() => {
+      if (isTypingIn(host)) return scheduleSave();
+      autoSaveTimer = undefined;
+      void save();
+    }, AUTO_SAVE_MS);
   };
 
   const save = async (): Promise<void> => {
@@ -3259,8 +3293,9 @@ export function renderSettings(
       for (const id of Object.keys(sentKeys)) if (keys[id] === sentKeys[id]) delete keys[id];
       const moved = settingsDraftMoved(sent, draft) || Object.keys(keys).length > 0;
       held.dirty = moved;
-      paint();
+      if (notes[0]?.isConnected !== false) paint();
       setNote(moved ? 'saved ✓ — newer edits are not saved yet' : 'saved ✓');
+      if (moved) scheduleSave();
     } catch (error) {
       setNote(`save failed: ${(error as Error).message}`);
     }
@@ -3268,6 +3303,59 @@ export function renderSettings(
 
   /** Keys typed but not yet saved, by preset id. Write-only: never rendered back. */
   const keys: Record<string, string> = {};
+
+  const undo = async (ids: number[]): Promise<void> => {
+    if (!cb.saveConfig || !ids.length) return;
+    // A pending edit goes in first, so the undo is applied on top of it.
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = undefined;
+    if (held.dirty) await save();
+    if (held.dirty) return;
+    try {
+      const next = revertChanges(draft, ids);
+      await cb.saveConfig(next, { record: false });
+      dropHistory(ids);
+      pendingSettings = undefined;
+      renderSettings(host, next, cb, agents, tab);
+    } catch (error) {
+      setNote(`undo failed: ${(error as Error).message}`);
+    }
+  };
+
+  const undoCard = (): HTMLElement => {
+    const selected = new Set<number>();
+    const rows = historyEntries().map((entry) => {
+      const box = h('input', { type: 'checkbox' }) as HTMLInputElement;
+      box.addEventListener('change', () => {
+        if (box.checked) selected.add(entry.id);
+        else selected.delete(entry.id);
+      });
+      const time = new Date(entry.time).toLocaleTimeString();
+      return h('label', { class: 'undo-row' }, box, h('span', { text: ` ${time} — ${entry.label}` }));
+    });
+    return h(
+      'div',
+      { class: 'card' },
+      h('h4', { text: 'Recent changes' }),
+      h('p', {
+        class: 'sub',
+        text: rows.length
+          ? 'Tick the changes to revert. This session only, last 20. API keys cannot be restored.'
+          : 'No changes in this session yet.',
+      }),
+      ...rows,
+      h(
+        'div',
+        { class: 'settings-actions' },
+        h('button', {
+          class: 'btn primary small',
+          type: 'button',
+          text: 'Undo selected',
+          on: { click: () => void undo([...selected]) },
+        }),
+      ),
+    );
+  };
 
   const paint = (): void => {
     clear(host);
@@ -3287,11 +3375,22 @@ export function renderSettings(
         h(
           'div',
           { class: 'settings-actions' },
-          h('button', { class: 'btn primary small', type: 'button', text: 'Save', on: { click: () => void save() } }),
+          h('button', {
+            class: 'btn small',
+            type: 'button',
+            text: 'Undo Changes',
+            on: {
+              click: () => {
+                undoListOpen = !undoListOpen;
+                paint();
+              },
+            },
+          }),
           note,
         ),
       ),
     );
+    if (undoListOpen) host.append(undoCard());
 
     if (tab === 'models') {
       /* ----- model presets ----- */
@@ -3827,7 +3926,7 @@ export function renderSettings(
           }),
           toggle('Show the goal and the plan', draft.features.goalTodo, (checked) => {
             draft.features.goalTodo = checked;
-            setNote('unsaved changes — press Save');
+            setNote('unsaved changes');
           }),
         ),
       );
@@ -3858,22 +3957,13 @@ export function renderSettings(
       host.append(renderAgentsCard(agents, cb, setNote));
     }
 
-    /*
-     * The cards run past a screen and the header scrolls away with the only Save button,
-     * so a switch flipped at the bottom had nothing to press and was dropped on close.
-     */
+    /* The header scrolls away, so the save status is repeated under the cards. */
     const footNote = h('span', { class: 'settings-note' });
     notes.push(footNote);
     host.append(
       h(
         'div',
         { class: 'card settings-actions' },
-        h('button', {
-          class: 'btn primary small',
-          type: 'button',
-          text: 'Save changes',
-          on: { click: () => void save() },
-        }),
         footNote,
       ),
     );

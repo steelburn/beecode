@@ -8,6 +8,28 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Anthropic-format requests
+
+- Replies may now be up to 32000 tokens (was 8192). One that still hits the limit is retried in smaller pieces, and a half-written tool call is not run.
+- Tool arguments are streamed as they are generated, and the system prompt and history are prompt-cached. An endpoint that refuses either gets the request without it.
+
+### Fixed
+
+- **A reply cut off mid-stream no longer ends the turn with `Error: terminated`.** beeCode keeps
+  the text that arrived, asks the model to continue in smaller pieces, and gives up with an
+  explanation after three recoveries in a row.
+
+### Added
+
+- **`fs_edit` changes a file in place instead of rewriting it whole.** Until now the only
+  write tool was `fs_write`, which replaces the entire file: a three-line change meant
+  re-emitting every line, so models reached for an edit tool that does not exist
+  (`fs_edit`, `edit_file`) and spent a turn on the refusal. `fs_edit` takes `oldText` and
+  `newText` — `oldText` must occur exactly once unless `replaceAll` is set, nothing is
+  written when it is missing or ambiguous, and the error names the lines that clash. Line
+  endings follow the file, so a snippet pasted in LF form still lands in a CRLF file, and
+  `fs_write`'s description now points at `fs_edit` for partial changes.
+
 ## [0.3.6] - 2026-12-23
 
 ### Added
