@@ -38,6 +38,12 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **`npm run smoke` no longer needs a workspace folder to be configured.** With none open the
+  app covers the whole UI with the workspace gate, so the slate, gallery, settings and dock
+  checks measured that gate instead of the layout they are about and failed on a machine that
+  had never picked a folder. The run now points the app at a throwaway workspace under
+  `.local/dist-test/`, which also keeps the smoke slates and preview files out of the folder
+  the user actually has open; `BEECODE_WORKSPACE` still wins when the caller names one.
 - **The Media card's dropdowns now find OpenRouter's audio models.** OpenRouter names its
   audio models like its chat models (`google/gemini-2.5-flash-lite`, `openai/gpt-audio`,
   `google/lyria-3-clip-preview`), so the id pattern the rows narrowed by matched none of the

@@ -12,7 +12,7 @@
 // The run is time-boxed and killed as a tree: a probe that never finishes must not leave
 // an Electron process (and whatever it put on screen) behind for the user to clean up.
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { root, distTestDir } from './paths.mjs';
 
@@ -42,6 +42,16 @@ for (const key of [
 ]) {
   delete env[key];
 }
+
+// A workspace, or the gate: with no workspace folder open the app covers the whole UI with the
+// workspace gate, and the slate, gallery, settings and dock checks then measure the gate
+// instead of the layout they are about. A throwaway workspace under the scratch root keeps the
+// run self-contained — it also never writes the smoke slates and preview files into the folder
+// the user actually has open. BEECODE_WORKSPACE still wins when the caller names one.
+const smokeWorkspace = join(distTestDir, 'smoke-workspace');
+rmSync(smokeWorkspace, { recursive: true, force: true });
+mkdirSync(smokeWorkspace, { recursive: true });
+if (!env.BEECODE_WORKSPACE) env.BEECODE_WORKSPACE = smokeWorkspace;
 
 const userDataDir = join(distTestDir, 'smoke-user-data');
 const reportPath = join(distTestDir, 'smoke-report.json');
