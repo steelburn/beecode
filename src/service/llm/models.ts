@@ -1,6 +1,7 @@
 import { LOGIN_PROVIDER_IDS } from '../../shared/protocol';
 import type { LoginProviderId, ModelPreset, ProviderId } from '../../shared/protocol';
 import { normalizeBaseUrl, refreshLoginCredential, resolveApiKey } from './types';
+import { readModelModalities, type ModelModalities } from '../media/capabilities';
 
 export interface ModelListInput {
   /** Preset being edited, so a key already stored in secrets.json is used. */
@@ -16,6 +17,8 @@ export interface ModelListInput {
 
 export interface ModelListResult {
   models: string[];
+  /** Input/output modalities per model id, read from the same catalogue rows (when advertised). */
+  modalities?: Record<string, ModelModalities>;
   /** Set when no endpoint answered; `models` is then empty and the picker keeps its value. */
   warning?: string;
 }
@@ -83,8 +86,9 @@ export async function listModels(input: ModelListInput): Promise<ModelListResult
         failures.push(`${url} returned HTTP ${response.status}`);
         continue;
       }
-      const models = modelIds(await response.json());
-      if (models.length) return { models };
+      const payload = await response.json();
+        const models = modelIds(payload);
+      if (models.length) return { models, modalities: modelModalities(payload) };
       failures.push(`${url} listed no models`);
     } catch (error) {
       failures.push(`${url}: ${(error as Error).message}`);
@@ -144,6 +148,21 @@ function candidates(preset: ModelPreset): string[] {
  * Pull ids out of the response shapes seen in the wild: `{ data: [{ id }] }` (OpenAI,
  * Anthropic, most gateways), `{ models: [{ name }] }` (Ollama) or a bare array.
  */
+/** Modalities per model id, for the rows that advertise them. Same row shapes as `modelIds`. */
+function modelModalities(payload: unknown): Record<string, ModelModalities> {
+  const container = isRecord(payload) ? payload : {};
+  const rows = Array.isArray(payload)
+    ? payload
+    : arrayOf(container.data) ?? arrayOf(container.models) ?? [];
+  const out: Record<string, ModelModalities> = {};
+  for (const row of rows) {
+    const id = readId(row);
+    const modalities = readModelModalities(row);
+    if (id && modalities) out[id] = modalities;
+  }
+  return out;
+}
+
 function modelIds(payload: unknown): string[] {
   const container = isRecord(payload) ? payload : {};
   const rows = Array.isArray(payload)

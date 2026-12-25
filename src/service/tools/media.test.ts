@@ -218,6 +218,52 @@ test('media tools: a caller-chosen path outside the workspace is refused by poli
   }
 });
 
+test('media tools: a reference the model cannot take is refused before any request', async () => {
+  const box = await sandbox();
+  const restore = withEnv(box.home);
+  try {
+    let called = false;
+    const tools = mediaTools(
+      deps({
+        config: config({ image: { enabled: true, presetId: 'media', model: 'text-only' } }),
+        fetch: async () => {
+          called = true;
+          return new Response('{}');
+        },
+        referenceModalities: () => ({ input: ['text'], output: ['image'] }),
+      }),
+    );
+    await writeFile(join(box.dir, 'in.png'), Buffer.from([1]));
+    const result = await tools[0].handler({ prompt: 'x', reference: 'in.png' }, context(box.dir));
+    assert.equal(result.failed, true);
+    assert.match(result.content, /does not accept image input/);
+    assert.equal(called, false);
+  } finally {
+    restore();
+    await box.cleanup();
+  }
+});
+
+test('media tools: an unknown catalogue passes a reference through unchanged', async () => {
+  const box = await sandbox();
+  const restore = withEnv(box.home);
+  try {
+    const tools = mediaTools(
+      deps({
+        config: config({ image: { enabled: true, presetId: 'media', model: 'gpt-image-1' } }),
+        fetch: answering({ data: [{ b64_json: Buffer.from([1]).toString('base64') }] }),
+        referenceModalities: () => undefined,
+      }),
+    );
+    await writeFile(join(box.dir, 'in.png'), Buffer.from([1]));
+    const result = await tools[0].handler({ prompt: 'x', reference: 'in.png' }, context(box.dir));
+    assert.equal(result.failed, undefined);
+  } finally {
+    restore();
+    await box.cleanup();
+  }
+});
+
 test('media tools: a preset with no usable key answers with what to fix', async () => {
   const box = await sandbox();
   const restore = withEnv(box.home);

@@ -78,10 +78,19 @@ export interface SpeakResult extends MediaBytes {
   voice: string;
 }
 
+/** A reference file the model edits or conditions on: a picture or a clip, read by the caller. */
+export interface MediaReference {
+  data: Uint8Array;
+  mime: string;
+  name: string;
+}
+
 export interface ImageInput {
   prompt: string;
   /** Provider size string, e.g. `1024x1024`. */
   size?: string;
+  /** Source image. When set the call is an edit: `POST /images/edits` as multipart. */
+  image?: MediaReference;
 }
 
 export interface ImageResult extends MediaBytes {
@@ -94,6 +103,11 @@ export interface VideoInput {
   /** Clip length in seconds; the provider clamps to what its model allows. */
   seconds?: number;
   size?: string;
+  /**
+   * A reference the clip is conditioned on: an image (image-to-video) or a video
+   * (video-to-video). Sent as multipart `input_reference`, the OpenAI-compatible field.
+   */
+  reference?: MediaReference;
   /** Overrides `media.videoTimeoutSeconds` for one call. */
   timeoutSeconds?: number;
 }
@@ -323,22 +337,42 @@ export class MediaClient {
     return { data, extension: container.extension, mime: container.mime, model: target.model, voice };
   }
 
-  /** Image generation. `POST /images/generations` — base64 in the body, or a URL we fetch. */
+  /**
+   * Image generation or edit. `POST /images/generations` — base64 in the body, or a URL we
+   * fetch. With `input.image` it is an edit: `POST /images/edits`, multipart, the
+   * OpenAI-compatible shape LiteLLM and most gateways accept.
+   */
   async image(input: ImageInput, signal?: AbortSignal): Promise<ImageResult> {
     const target = this.resolve('image');
-    const payload: Record<string, unknown> = { model: target.model, prompt: input.prompt, n: 1 };
-    if (input.size) payload.size = input.size;
-    const response = await this.send(
-      target,
-      '/images/generations',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      },
-      signal,
-    );
-    const body = (await response.json()) as {
+    let response: Response;
+    if (input.image) {
+      const form = new FormData();
+      form.set('model', target.model);
+      form.set('prompt', input.prompt);
+      form.set('n', '1');
+      if (input.size) form.set('size', input.size);
+      form.set(
+        'image',
+        new Blob([input.image.data as BlobPart], { type: input.image.mime }),
+        input.image.name,
+      );
+      // No Content-Type here: fetch sets the multipart boundary itself.
+      response = await this.send(target, '/images/edits', { method: 'POST', body: form }, signal);
+    } else {
+      const payload: Record<string, unknown> = { model: target.model, prompt: input.prompt, n: 1 };
+      if (input.size) payload.size = input.size;
+      response = await this.send(
+        target,
+        '/images/generations',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        },
+        signal,
+      );
+    }
+    const body = (await this.parseJson(response, '/images/generations')) as {
       data?: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>;
     };
     const first = body.data?.[0];
@@ -374,18 +408,33 @@ export class MediaClient {
    */
   async video(input: VideoInput, signal?: AbortSignal): Promise<VideoResult> {
     const target = this.resolve('video');
-    const payload: Record<string, unknown> = { model: target.model, prompt: input.prompt };
-    if (typeof input.seconds === 'number') payload.seconds = input.seconds;
-    if (input.size) payload.size = input.size;
-
     const startedAt = Date.now();
-    const started = await this.send(
-      target,
-      '/videos',
-      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) },
-      signal,
-    );
-    const created = (await started.json()) as { id?: string; status?: string; error?: { message?: string } };
+    let started: Response;
+    if (input.reference) {
+      const form = new FormData();
+      form.set('model', target.model);
+      form.set('prompt', input.prompt);
+      if (typeof input.seconds === 'number') form.set('seconds', String(input.seconds));
+      if (input.size) form.set('size', input.size);
+      form.set(
+        'input_reference',
+        new Blob([input.reference.data as BlobPart], { type: input.reference.mime }),
+        input.reference.name,
+      );
+      // No Content-Type here: fetch sets the multipart boundary itself.
+      started = await this.send(target, '/videos', { method: 'POST', body: form }, signal);
+    } else {
+      const payload: Record<string, unknown> = { model: target.model, prompt: input.prompt };
+      if (typeof input.seconds === 'number') payload.seconds = input.seconds;
+      if (input.size) payload.size = input.size;
+      started = await this.send(
+        target,
+        '/videos',
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) },
+        signal,
+      );
+    }
+    const created = (await this.parseJson(started, '/videos')) as { id?: string; status?: string; error?: { message?: string } };
     const id = created.id;
     if (!id) {
       throw new MediaError(
@@ -407,9 +456,12 @@ export class MediaClient {
             ` — it may still complete provider-side; raise media.videoTimeoutSeconds to wait longer`,
         );
       }
+      if (signal?.aborted) {
+        throw new MediaError(`video render ${id} was cancelled before it finished (model ${target.model})`);
+      }
       await this.sleep(pollMs);
       const poll = await this.send(target, `/videos/${encodeURIComponent(id)}`, { method: 'GET' }, signal);
-      const state = (await poll.json()) as { status?: string; error?: { message?: string } };
+      const state = (await this.parseJson(poll, `/videos/${encodeURIComponent(id)}`)) as { status?: string; error?: { message?: string } };
       if (state.error?.message) {
         throw new MediaError(`video render ${id} failed: ${state.error.message}`);
       }
@@ -434,6 +486,20 @@ export class MediaClient {
       id,
       waitedSeconds: Math.round((Date.now() - startedAt) / 1000),
     };
+  }
+
+  /**
+   * Parse a provider JSON body. A proxy error page or an empty answer becomes a readable
+   * MediaError that names the route, not a raw SyntaxError.
+   */
+  private async parseJson<T = unknown>(response: Response, path: string): Promise<T> {
+    const text = await response.text().catch(() => '');
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      const snippet = text.trim().slice(0, 200);
+      throw new MediaError(`${path} returned a non-JSON body${snippet ? `: ${snippet}` : ' (empty)'}`);
+    }
   }
 
   /** One authenticated JSON/binary request, with the provider's error text kept readable. */

@@ -12,12 +12,13 @@
  * later call can point at a path instead of paying for the same generation twice.
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, extname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { isLocalMediaPreset } from '../../shared/mediaToolchain';
 import type { MediaCapability, MediaConfig, ModelPreset } from '../../shared/protocol';
 import { paths, type ToolContext, type ToolDefinition } from '../../shared/tools';
 import { MediaClient, MediaError } from '../media/client';
 import type { LocalMedia } from '../media/local';
+import { canEditImage, canVideoToVideo, type ModelModalities } from '../media/capabilities';
 import type { PolicyEngine } from '../policy';
 import { errorResult, jsonResult, str } from './registry';
 
@@ -28,6 +29,8 @@ export interface MediaToolDeps {
   policy?: PolicyEngine;
   /** The local provider: a capability pointed at the `local` preset runs on this machine. */
   local?: LocalMedia;
+  /** The modalities of the model a media tool would call, when the catalogue is known. Omitted = no check. */
+  referenceModalities?: (kind: 'image' | 'video') => ModelModalities | undefined;
   /** Injectable for tests: the provider calls and the video poll clock. */
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
@@ -100,6 +103,59 @@ function mediaPath(
   const abs = resolve(ctx.cwd, requested);
   const folder = requested.endsWith('/') || requested.endsWith('\\') || extname(abs) === '';
   return { path: folder ? join(abs, name) : abs, chosen: true };
+}
+
+/** Reference MIME types the media endpoints take, by extension. */
+const REFERENCE_MIME: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+};
+
+/**
+ * Read the optional `reference` argument (an image or video the model edits or conditions on).
+ * It goes through the same file policy as `media_transcribe`: a read of a path the model
+ * named is judged, and an unsupported extension is refused before any bytes move.
+ */
+async function readReference(
+  deps: MediaToolDeps,
+  ctx: ToolContext,
+  args: Record<string, unknown>,
+  kind: 'image' | 'video',
+): Promise<{ ok: true; file?: { data: Uint8Array; mime: string; name: string } } | { ok: false; error: string }> {
+  const requested = arg(args, 'reference');
+  if (!requested) return { ok: true };
+  const abs = resolve(ctx.cwd, requested);
+  const extension = extname(abs).slice(1).toLowerCase();
+  const mime = REFERENCE_MIME[extension];
+  const modalities = deps.referenceModalities?.(kind);
+  if (kind === 'image' && modalities && !canEditImage(modalities)) {
+    return { ok: false, error: `the selected model does not accept image input (input_modalities lacks image); choose an image-to-image model or drop \`reference\`` };
+  }
+  if (kind === 'video' && modalities && !canVideoToVideo(modalities)) {
+    return { ok: false, error: `the selected model does not accept video input (input_modalities lacks video); choose a video-to-video model or drop \`reference\`` };
+  }
+  if (!mime || (kind === 'image' && !mime.startsWith('image/')) || (kind === 'video' && !mime.startsWith('video/'))) {
+    return { ok: false, error: `reference must be a ${kind} file, got ${requested}` };
+  }
+  if (deps.policy) {
+    const decision = deps.policy.evaluateFile(abs, false, [...ctx.workspaceRoots, mediaDir(deps, ctx)]);
+    if (!decision.allowed) return { ok: false, error: `policy refused to read ${abs}: ${decision.reason}` };
+  }
+  let data: Uint8Array;
+  try {
+    data = new Uint8Array(await readFile(abs));
+  } catch (error) {
+    const code = (error as { code?: string }).code;
+    return {
+      ok: false,
+      error: code === 'ENOENT' ? `reference file not found: ${requested}` : `could not read reference ${requested}: ${message(error)}`,
+    };
+  }
+  return { ok: true, file: { data, mime, name: basename(abs) } };
 }
 
 /**
@@ -278,9 +334,10 @@ function imageTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
   return {
     name: 'media_image',
     description:
-      'Generate an image from a text prompt (experimental image generation) and save it as a ' +
-      'file. Returns the file path. The model (gpt-image-1, dall-e-3) must be an image model; ' +
-      'each call is billed by the provider, so write the prompt carefully the first time.',
+      'Generate an image from a text prompt, or edit one when `reference` names an image file ' +
+      '(experimental image generation). Saves the file and returns its path. The model must be an ' +
+      'image model (gpt-image-1, dall-e-3, or an OpenAI-compatible image-edit model); each call is ' +
+      'billed by the provider, so write the prompt carefully the first time.',
     mutating: true,
     group: 'media',
     inputSchema: {
@@ -288,6 +345,7 @@ function imageTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
       properties: {
         prompt: { type: 'string', description: 'What the image should show.' },
         size: { type: 'string', description: 'Provider size string, e.g. "1024x1024".' },
+        reference: { type: 'string', description: 'Optional image file to edit (png, jpeg or webp), read from the session.' },
         save: { type: 'string', description: 'File or folder to write to. Defaults to the media folder.' },
       },
       required: ['prompt'],
@@ -303,7 +361,12 @@ function imageTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
       if (!gate.allowed) return errorResult(`policy refused to write ${target.path}: ${gate.reason}`);
       try {
         const size = arg(args, 'size');
-        const result = await client.image({ prompt, ...(size ? { size } : {}) }, ctx.signal);
+        const reference = await readReference(deps, ctx, args, 'image');
+        if (!reference.ok) return errorResult(reference.error);
+        const result = await client.image(
+          { prompt, ...(size ? { size } : {}), ...(reference.file ? { image: reference.file } : {}) },
+          ctx.signal,
+        );
         // The provider may answer JPEG or WebP: keep the extension honest about the bytes.
         const path =
           result.extension === 'png' ? target.path : target.path.replace(/\.png$/, `.${result.extension}`);
@@ -327,9 +390,10 @@ function videoTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
   return {
     name: 'media_video',
     description:
-      'Generate a short video clip from a text prompt (experimental video generation) and save ' +
-      'it as a file. Returns the file path. Rendering takes minutes, so the call waits for the ' +
-      'render (up to media.videoTimeoutSeconds) and is billed by the provider.',
+      'Generate a short video clip from a text prompt, or condition it on a reference when ' +
+      '`reference` names an image (image-to-video) or a video (video-to-video). Experimental video ' +
+      'generation. Saves the file and returns its path. Rendering takes minutes, so the call waits ' +
+      'for the render (up to media.videoTimeoutSeconds) and is billed by the provider.',
     mutating: true,
     group: 'media',
     inputSchema: {
@@ -341,6 +405,10 @@ function videoTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
           description: 'Clip length in seconds (the provider clamps to what its model allows).',
         },
         size: { type: 'string', description: 'Provider size string, e.g. "1280x720".' },
+        reference: {
+          type: 'string',
+          description: 'Optional image (png, jpeg, webp) or video (mp4, webm) file to condition the clip on.',
+        },
         save: { type: 'string', description: 'File or folder to write to. Defaults to the media folder.' },
       },
       required: ['prompt'],
@@ -361,10 +429,13 @@ function videoTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
       try {
         const size = arg(args, 'size');
         const seconds = typeof args.seconds === 'number' ? args.seconds : undefined;
+        const reference = await readReference(deps, ctx, args, 'video');
+        if (!reference.ok) return errorResult(reference.error);
         const result = await client.video(
           {
             prompt,
             ...(seconds === undefined ? {} : { seconds }),
+            ...(reference.file ? { reference: reference.file } : {}),
             ...(size ? { size } : {}),
           },
           ctx.signal,

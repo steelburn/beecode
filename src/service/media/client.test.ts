@@ -484,3 +484,65 @@ test('local: a capability whose halves are not on disk is not offered, and an un
     /local provider is not available in this build/,
   );
 });
+
+test('media client: an image with a reference is an edit — multipart to /images/edits', async () => {
+  const restore = withKey();
+  try {
+    const png = Buffer.from('89504e47', 'hex');
+    const { calls, fetchImpl } = recorder([json({ data: [{ b64_json: png.toString('base64') }] })]);
+    const client = new MediaClient({ config: mediaConfig(), presets: [preset()], fetch: fetchImpl });
+    const result = await client.image({
+      prompt: 'make it night',
+      size: '1024x1024',
+      image: { data: new Uint8Array([137, 80, 78, 71]), mime: 'image/png', name: 'source.png' },
+    });
+    assert.equal(calls[0].url, 'https://api.example.com/v1/images/edits');
+    assert.ok(calls[0].init.body instanceof FormData, 'the edit body is multipart');
+    assert.equal(new Headers(calls[0].init.headers).get('content-type'), null, 'fetch sets the boundary');
+    const form = calls[0].init.body as FormData;
+    assert.equal(form.get('model'), 'gpt-image-1');
+    assert.equal(form.get('prompt'), 'make it night');
+    assert.equal(form.get('size'), '1024x1024');
+    assert.ok(form.get('image') instanceof Blob, 'the source image is a file part');
+    assert.equal(result.extension, 'png');
+  } finally {
+    restore();
+  }
+});
+
+test('media client: an image without a reference still posts JSON to /images/generations', async () => {
+  const restore = withKey();
+  try {
+    const { calls, fetchImpl } = recorder([json({ data: [{ b64_json: Buffer.from('89504e47', 'hex').toString('base64') }] })]);
+    const client = new MediaClient({ config: mediaConfig(), presets: [preset()], fetch: fetchImpl });
+    await client.image({ prompt: 'a cat' });
+    assert.equal(calls[0].url, 'https://api.example.com/v1/images/generations');
+    assert.equal(typeof calls[0].init.body, 'string');
+  } finally {
+    restore();
+  }
+});
+
+test('media client: a video with a reference posts multipart input_reference to /videos', async () => {
+  const restore = withKey();
+  try {
+    const { calls, fetchImpl } = recorder([
+      json({ id: 'vid-9', status: 'completed' }),
+      binary(new Uint8Array([0, 0, 0, 24]), 'video/mp4'),
+    ]);
+    const client = new MediaClient({ config: mediaConfig(), presets: [preset()], fetch: fetchImpl, sleep: async () => {} });
+    await client.video({
+      prompt: 'the same scene at dusk',
+      seconds: 4,
+      reference: { data: new Uint8Array([1, 2, 3]), mime: 'video/mp4', name: 'clip.mp4' },
+    });
+    assert.equal(calls[0].url, 'https://api.example.com/v1/videos');
+    assert.ok(calls[0].init.body instanceof FormData, 'the video body is multipart');
+    const form = calls[0].init.body as FormData;
+    assert.equal(form.get('prompt'), 'the same scene at dusk');
+    assert.equal(form.get('seconds'), '4');
+    assert.ok(form.get('input_reference') instanceof Blob, 'the reference is the input_reference part');
+  } finally {
+    restore();
+  }
+});

@@ -111,6 +111,7 @@ import {
   readPortalAccess,
 } from './llm/portal';
 import { listModels } from './llm/models';
+import type { ModelModalities } from './media/capabilities';
 import { watchWorkspace, type WorkspaceWatch } from './fsWatch';
 import { watchConfigFile } from './configWatch';
 import type { MemoryListing, ModelCatalog, ModelCatalogProvider } from '../shared/protocol';
@@ -169,6 +170,11 @@ const KNOWLEDGE_TITLES_PER_FOLDER = 12;
 const KNOWLEDGE_INDEX_TTL = 30_000;
 
 /** How a knowledge folder is described to the model: local, or a mirror of what. */
+/** Key for the modalities cache: a model id is only meaningful within the preset that lists it. */
+function modalityKey(presetId: string, model: string): string {
+  return `${presetId}\u0000${model}`;
+}
+
 function describeKnowledgeOrigin(folder: KnowledgeFolder): string {
   if (!folder.source) return '';
   const synced = folder.syncedAt ? `, mirrored ${folder.syncedAt}` : '';
@@ -2486,6 +2492,17 @@ export class BeeCodeService {
    * case none of them exist. Read from the live config on every rebuild, so turning the
    * feature or a capability on takes effect without a restart.
    */
+  /** Modalities per `presetId + model`, filled by `modelCatalog` from each endpoint's `models.list`. */
+  private readonly modalityCache = new Map<string, ModelModalities>();
+
+  /** Modalities of the model a media capability uses, or undefined while it is not known. */
+  private referenceModalities(kind: 'image' | 'video'): ModelModalities | undefined {
+    const capability = this.config.media?.[kind];
+    const preset = (this.config.models ?? []).find((p) => p.id === capability?.presetId);
+    if (!capability || !preset) return undefined;
+    return this.modalityCache.get(modalityKey(preset.id, capability.model ?? preset.model));
+  }
+
   private mediaToolDeps(): MediaToolDeps | undefined {
     if (!this.config.features.experimentalMedia) return undefined;
     return {
@@ -2493,6 +2510,9 @@ export class BeeCodeService {
       presets: this.config.models,
       policy: this.policy,
       local: this.localMedia,
+      // Modalities come from the cache `modelCatalog` fills when Settings lists models. Until a
+      // model has been listed, its modalities are unknown and the reference passes through unchanged.
+      referenceModalities: (kind) => this.referenceModalities(kind),
     };
   }
 
@@ -2694,6 +2714,9 @@ export class BeeCodeService {
           login: preset.login,
         });
         const models = [...new Set(listed.models.map((model) => model.trim()).filter(Boolean))];
+        for (const [model, modalities] of Object.entries(listed.modalities ?? {})) {
+          this.modalityCache.set(modalityKey(preset.id, model), modalities);
+        }
         return {
           presetId: preset.id,
           label: preset.label || preset.id,

@@ -13,8 +13,8 @@ bill ([media-playback.md](media-playback.md)).
 | --- | --- | --- | --- |
 | Speech to text | `asr` | `media_transcribe` | `POST /audio/transcriptions` |
 | Text to speech | `tts` | `media_speak` | `POST /audio/speech` |
-| Image generation | `image` | `media_image` | `POST /images/generations` |
-| Video generation | `video` | `media_video` | `POST /videos`, then poll and download |
+| Image generation and edit | `image` | `media_image` | `POST /images/generations`, or `POST /images/edits` with a `reference` |
+| Video generation, image-to-video and video-to-video | `video` | `media_video` | `POST /videos` (multipart `input_reference` with a `reference`), then poll and download |
 
 The protocol assumed is the OpenAI-compatible one — the same one every model preset whose
 `baseUrl` ends in `/v1` speaks. Nothing here is provider-locked: a preset pointed at an
@@ -107,11 +107,24 @@ A minimal `config.json` snippet:
   transcript as text; writes nothing. The file is checked against the file policy first.
 * **`media_speak`** — `text` (plus optional `voice`, `format`, `save`). Writes the audio and
   returns its path.
-* **`media_image`** — `prompt` (plus optional `size`, `save`). Writes the image and returns its
-  path, with the provider's `revisedPrompt` when it rewrote ours.
-* **`media_video`** — `prompt` (plus optional `seconds`, `size`, `save`). Starts the render,
-  polls until it completes, writes the clip and returns its path, the render id and how long
-  it waited.
+* **`media_image`** — `prompt` (plus optional `size`, `reference`, `save`). Writes the image and
+  returns its path, with the provider's `revisedPrompt` when it rewrote ours. With `reference`
+  set to a png, jpeg or webp file it is an edit: the file is sent as the source image to
+  `POST /images/edits`.
+* **`media_video`** — `prompt` (plus optional `seconds`, `size`, `reference`, `save`). Starts the
+  render, polls until it completes, writes the clip and returns its path, the render id and how
+  long it waited. With `reference` set to an image (png, jpeg, webp) it is image-to-video; set to
+  a video (mp4, webm) it is video-to-video. The reference is sent as the multipart `input_reference`.
+
+A `reference` is read through the same file policy as `media_transcribe`, and an unsupported
+extension is refused before any bytes leave the machine.
+
+Which models accept a reference is read from the catalogue, not guessed. Both OpenRouter's
+`architecture.input_modalities` / `output_modalities` and the flat `input_modalities` /
+`output_modalities` keys (LiteLLM and other gateways) are understood. An image-in,
+image-out model can edit an image; an image-in, video-out model can do image-to-video; a
+video-in, video-out model can do video-to-video. A model that exports no modalities is
+left unclassified, not treated as text-only.
 
 Every tool is a `media` group member and `mutating` except `media_transcribe`, so the usual
 approval rules apply: the card says what will be sent and that the call is billed by the
