@@ -83,6 +83,12 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 - **Copy buttons work under WSL.**
 - **Browser workspaces under WSL no longer split by letter case.**
 - **The Models page no longer saves itself in a loop, and a new model is kept once it has a model name.**
+- **The setup wizard no longer sticks on "No model is configured yet." after a model has been saved.**
+  `config.set` answered with the raw config, whose presets carry no `hasKey`, while `config.get`
+  reports the flag — so the copy the renderer kept after "Use this model" said every preset was
+  keyless and the step's Continue stayed disabled, on an OpenRouter sign-in and a pasted key
+  alike. Both calls now answer with the same view, which also restores the key badge on the
+  Models page after a save.
 - **A sign-in started from Configuration → Models survives the page repainting.**
 - **On Linux, a run notification is skipped when no notification service is running.** Electron reports notifications as supported on Linux even with no `org.freedesktop.Notifications` on the session bus, so every run notice logged libnotify proxy and D-Bus `ServiceUnknown` errors while being dropped anyway.
 

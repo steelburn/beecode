@@ -636,6 +636,24 @@ export class BeeCodeService {
   }
 
   /**
+   * The config as the renderer sees it: `hasKey` in place of the key itself. Every answer that
+   * hands back a config goes through here (`config.get` and `config.set` alike), because the
+   * renderer keeps that answer in `state.config` and reads readiness off it. Answering a save
+   * with the raw config left every preset keyless, which is what pinned the setup wizard's
+   * model page on "No model is configured yet." even after the model had been saved.
+   */
+  private configView(): BeeCodeConfig {
+    return {
+      ...this.config,
+      models: this.config.models.map((preset) => ({
+        ...preset,
+        apiKey: undefined,
+        hasKey: this.hasApiKey(preset),
+      })),
+    };
+  }
+
+  /**
    * What Settings shows about the portal. Rebuilt from the live config so a config edit that
    * turns the portal off (or changes the account) is reflected without waiting for a sync.
    *
@@ -1882,15 +1900,7 @@ export class BeeCodeService {
 
       case 'config.get':
         // Keys are write-only: the renderer learns whether one exists, never its value.
-        return {
-          ...this.config,
-          models: this.config.models.map((preset) => ({
-            ...preset,
-            apiKey: undefined,
-            hasKey:
-              this.hasApiKey(preset),
-          })),
-        };
+        return this.configView();
 
       case 'portal.status':
         return this.portalStatus;
@@ -2007,7 +2017,9 @@ export class BeeCodeService {
           this.rebuildRegistries();
         }
         this.emit({ type: 'service.health', payload: this.health() });
-        return this.config;
+        // The same view `config.get` answers with: the caller replaces its copy with this, so a
+        // save that dropped `hasKey` also dropped what the renderer judges readiness by.
+        return this.configView();
       }
 
       case 'audit.list':
