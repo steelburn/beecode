@@ -22,6 +22,11 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   so Copy failed. Copy now goes through Electron's clipboard in the main process (a
   `beecode:clipboard-write-text` IPC call, exposed as `bridge.writeClipboardText`) and tries it
   first; when that bridge is absent the browser fallbacks still run.
+- **Browser workspaces under WSL no longer split by letter case.** WSL reports `linux` as the
+  platform, but a Windows drive mounted at `/mnt/<drive>` is case-insensitive. `/mnt/d/Work` and
+  `/mnt/d/work` were treated as two workspaces, each with its own cookies and Downloads tabs.
+  Those paths are now case-folded, using a new `isWslDriveMount()` helper; Linux home paths stay
+  case-sensitive.
 
 ### Added
 
@@ -45,6 +50,10 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 - **Chat model pickers list only chat models.** ASR, TTS, image, video and embedding models
   cannot answer a message, so they are now hidden from the chat pickers.
+
+- **Shortcuts reach the desktop again.** Without `--foreground` the CUA driver answers a shortcut
+  with `background_unavailable`, so only navigation keys got through. The MCP launch now passes
+  `--foreground`, which lets shortcuts take focus and send input.
 
 ## [0.3.6] - 2026-12-23
 

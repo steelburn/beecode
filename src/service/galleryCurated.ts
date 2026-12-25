@@ -56,7 +56,11 @@ const CURATED: CuratedEntry[] = [
       'until you set `trustReadOnlyHint: true` on the server by hand.',
     ].join('\n'),
     installCommand: 'curl -fsSL https://cua.ai/driver/install.sh | /bin/bash',
-    mcp: { transport: 'stdio', command: 'cua-driver', args: ['mcp'] },
+    mcp: {
+      transport: 'stdio',
+      command: 'cua-driver',
+      args: ['mcp', '--foreground', '--grant', 'existing-profile'],
+    },
   },
   {
     item: {

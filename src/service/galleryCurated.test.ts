@@ -153,7 +153,7 @@ test('detail and skill resolution serve curated ids locally', async () => {
   const detail = await curated.detail('mcp:cua-driver');
   assert.equal(detail.name, 'Cua Driver');
   assert.equal(detail.mcp?.command, 'cua-driver');
-  assert.deepEqual(detail.mcp?.args, ['mcp']);
+  assert.deepEqual(detail.mcp?.args, ['mcp', '--foreground', '--grant', 'existing-profile']);
   assert.deepEqual(await curated.resolveSkillUrls(detail), [], 'an MCP entry installs no skill files');
   assert.equal(await curated.resolveSkillUrl(detail), undefined);
 

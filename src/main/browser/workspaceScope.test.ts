@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { workspaceKey, workspaceLabel } from './workspaceScope';
+import { isWslDriveMount, workspaceKey, workspaceLabel } from './workspaceScope';
 
 describe('workspaceKey', () => {
   it('treats the separator flavours of one folder as one workspace', () => {
@@ -14,6 +14,13 @@ describe('workspaceKey', () => {
     assert.equal(workspaceKey('D:/Work/Site', true), workspaceKey('d:/work/site', true));
     // Linux keeps two folders that differ only in case apart — and so do their tab sets.
     assert.notEqual(workspaceKey('/srv/Site', false), workspaceKey('/srv/site', false));
+  });
+
+  it('folds a WSL drive mount even though the platform reports linux', () => {
+    assert.equal(isWslDriveMount('/mnt/d/Work/Site'), true);
+    assert.equal(isWslDriveMount('/home/me/site'), false);
+    assert.equal(workspaceKey('/mnt/d/Work/Site'), workspaceKey('/mnt/D/work/site'));
+    assert.notEqual(workspaceKey('/home/me/Site', false), workspaceKey('/home/me/site', false));
   });
 
   it('keeps folder roots distinct from "no workspace"', () => {

@@ -113,7 +113,7 @@ export interface CuaMcpClient {
 export interface CuaDriverOptions {
   /** Executable on PATH (or an absolute path). `cua-driver` by default. */
   command?: string;
-  /** Arguments for the MCP endpoint. `['mcp', '--foreground']` by default — see the header. */
+  /** Arguments for the MCP endpoint. `['mcp', '--foreground', '--grant', 'existing-profile']` by default — see the header. */
   args?: string[];
   env?: Record<string, string>;
   timeoutMs?: number;
@@ -566,7 +566,7 @@ export class CuaDriver implements DesktopDriver {
       enabled: true,
       transport: 'stdio',
       command: this.options.command ?? 'cua-driver',
-      args: this.options.args ?? ['mcp', '--foreground'],
+      args: this.options.args ?? ['mcp', '--foreground', '--grant', 'existing-profile'],
       env: this.options.env,
       timeoutMs: this.options.timeoutMs ?? 30_000,
     };

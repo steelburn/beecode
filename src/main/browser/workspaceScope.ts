@@ -15,14 +15,28 @@
 /** Case-fold path keys on the platforms whose file systems do. */
 const CASE_INSENSITIVE = process.platform !== 'linux';
 
-export function workspaceKey(root?: string | null, caseInsensitive = CASE_INSENSITIVE): string {
+/**
+ * A Windows drive mounted into WSL (`/mnt/d/...`). `process.platform` is `linux` there, but the
+ * mount is a DrvFs share, and DrvFs is case-insensitive — so `/mnt/d/Work` and `/mnt/d/work` are
+ * one folder and must be one workspace.
+ */
+export function isWslDriveMount(root?: string | null): boolean {
+  return /^\/mnt\/[a-z]\//i.test((root ?? '').trim().replace(/\\/g, '/'));
+}
+
+/**
+ * `caseInsensitive` defaults to what the host's file system does: the platform's default, or
+ * case-folding for a WSL drive mount whatever the platform reports.
+ */
+export function workspaceKey(root?: string | null, caseInsensitive?: boolean): string {
   const raw = (root ?? '').trim();
   if (!raw) return '';
   let key = raw.replace(/\\/g, '/').replace(/\/+$/, '');
   // A drive root ("D:") or a POSIX root ("/") has no separator to strip — strip one slash only so
   // "/" survives as "/" instead of collapsing to "" (which would mean "no workspace").
   if (!key) key = '/';
-  return caseInsensitive ? key.toLowerCase() : key;
+  const fold = caseInsensitive ?? (CASE_INSENSITIVE || isWslDriveMount(key));
+  return fold ? key.toLowerCase() : key;
 }
 
 /**
