@@ -1,4 +1,5 @@
 import type { ModelCatalog, ModelPreset } from '../shared/protocol';
+import { isChatModel } from '../shared/modelCapability';
 
 /**
  * The options behind the model picker in the top bar.
@@ -66,7 +67,7 @@ export function modelGroups(input: ModelGroupsInput): ModelGroup[] {
   if (catalog?.providers?.length) {
     for (const entry of catalog.providers) {
       const models = [
-        ...new Set((entry.models ?? []).map((model) => model.trim()).filter(Boolean)),
+        ...new Set((entry.models ?? []).map((model) => model.trim()).filter(isChatModel)),
       ].sort((a, b) => a.localeCompare(b));
       const options: ModelOption[] = [
         { value: modelValue({ presetId: entry.presetId }), label: entry.configured },

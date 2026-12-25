@@ -6,6 +6,7 @@
  * sign-in row pokes us when that changes.
  */
 import { clear, h } from './dom';
+import { isChatModel } from '../shared/modelCapability';
 
 /** What the field writes into: a ModelPreset satisfies this. */
 export interface ModelFieldPreset {
@@ -120,7 +121,7 @@ export function modelPicker(options: {
         apiKey: options.draftKey(),
       });
       if (mine !== generation) return; // a newer probe already started
-      fill(result.models);
+      fill(result.models.filter(isChatModel));
       status.textContent = result.warning ?? result.models.length + ' models';
     } catch (error) {
       if (mine === generation) status.textContent = (error as Error).message;
