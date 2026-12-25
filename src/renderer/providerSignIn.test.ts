@@ -85,7 +85,7 @@ test('a sign-in in progress survives the row being rebuilt', async () => {
         return result;
       },
     };
-    const preset = { provider: 'openai-compatible', login: 'copilot' } as SignInDraft;
+    const preset = { provider: 'openai-compatible', login: 'copilot' } as unknown as SignInDraft;
     const mount = async (): Promise<FakeElement> => {
       const row = providerSignInRow(preset, {
         callbacks,
