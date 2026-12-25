@@ -12,8 +12,9 @@ halves are experimental and ship **off**, riding the same two gates as the media
 
 Both capabilities can also point at **Local (this machine)**: `presetId: "local"` runs
 whisper.cpp and piper out of the media toolchain, with no endpoint and no key at all — see
-[media-playback.md](media-playback.md). Such a capability registers only while the toolchain
-has its binary *and* its weights on disk. There is no separate voice key: otherwise the
+[media-playback.md](media-playback.md). `presetId: "local:kokoro"` is the same for speaking,
+with Kokoro as the speaker instead of piper. Such a capability registers only while the
+toolchain has what that engine runs on *and* its weights on disk. There is no separate voice key: otherwise the
 capability rows in **Settings → Experimental → Media (experimental)** point at a model preset, and
 that preset is what voice mode spends. A capability that is off (or whose provider cannot be
 resolved) leaves its button **hidden** rather than present-but-failing, so the composer only

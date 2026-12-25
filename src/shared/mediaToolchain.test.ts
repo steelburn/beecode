@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   TOOLCHAIN_COMPONENTS,
+  modelsFor,
   releaseFor,
   releaseIsPinned,
   toolchainComponent,
@@ -18,7 +19,16 @@ test('every component declares a purpose, a licence and one folder', () => {
     assert.ok(component.label.length > 0);
     assert.ok(['asr', 'tts', 'playback'].includes(component.purpose));
     assert.ok(component.license.name.length > 0);
-    assert.ok(component.binaries.length > 0);
+    // A component either ships a binary of its own or runs out of the shipped interpreter.
+    assert.ok(
+      component.binaries.length > 0 || component.python !== undefined,
+      `${component.id} declares neither a binary nor a Python program`,
+    );
+    assert.equal(
+      component.binaries.length > 0 && component.python !== undefined,
+      false,
+      `${component.id} declares both a binary and a Python program`,
+    );
     assert.equal(component.folder.includes('/'), false, 'folder is one path segment');
     assert.equal(component.folder.includes('..'), false, 'folder cannot escape the toolchain root');
   }
@@ -44,6 +54,8 @@ test('a bundled component must be redistributable, and a first-run one must not 
 
 test('every component offers a download for this platform', () => {
   for (const component of TOOLCHAIN_COMPONENTS) {
+    // A Python component downloads wheels and weights; there is no release archive.
+    if (component.python) continue;
     const release = releaseFor(component);
     assert.ok(release, `${component.id} has no release for ${process.platform}`);
     assert.match(release.url, /^https:\/\//, 'downloads must not travel in clear text');
@@ -60,6 +72,30 @@ test('an unpinned release is reported as unpinned rather than trusted', () => {
   assert.equal(releaseIsPinned(pinned), true);
   assert.equal(releaseIsPinned({ ...release, sha256: '' }), false);
   assert.equal(releaseIsPinned({ ...release, sha256: 'not-a-hash' }), false);
+});
+
+test('a Python component pins its requirements and offers voices that exist', () => {
+  const pythonComponents = TOOLCHAIN_COMPONENTS.filter((component) => component.python);
+  assert.ok(pythonComponents.length > 0, 'the Python delivery needs a component');
+  for (const component of pythonComponents) {
+    const python = component.python;
+    assert.ok(python);
+    assert.ok(python.packages.length > 0, `${component.id} installs nothing`);
+    for (const requirement of python.packages) {
+      assert.match(
+        requirement,
+        /^[A-Za-z0-9._-]+==[A-Za-z0-9._+!-]+$/,
+        `${requirement} is not pinned to an exact version`,
+      );
+    }
+    assert.ok(python.voices.length > 0, `${component.id} offers no voice to pick from`);
+    assert.equal(python.voices.length, new Set(python.voices).size, 'voice ids must be unique');
+    assert.ok(
+      python.voices.includes(python.defaultVoice),
+      `${component.id} defaults to a voice it does not offer`,
+    );
+    assert.ok(modelsFor(component).length > 0, 'a Python component still needs its weights');
+  }
 });
 
 test('an unknown id resolves to nothing instead of throwing', () => {

@@ -12,14 +12,16 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import {
+  localTtsEngine,
   modelsFor,
   toolchainComponent,
   type ToolchainComponent,
   type ToolchainModel,
+  type ToolchainPython,
 } from '../../shared/mediaToolchain';
 import { MediaError, type SpeakInput, type SpeakResult, type TranscribeInput, type TranscribeResult } from './client';
 import { modelPath, modelsDir, modelPresent } from './models';
-import { toolchainState } from './toolchain';
+import { pythonHome, toolchainState } from './toolchain';
 
 /** The capabilities the local provider serves. Image and video always need a provider. */
 export type LocalCapability = 'asr' | 'tts';
@@ -63,8 +65,70 @@ export interface LocalMediaDeps {
   run?: LocalRunner;
 }
 
-/** The component that transcribes, and the one that speaks. */
-const COMPONENTS: Record<LocalCapability, string> = { asr: 'whisper', tts: 'piper' };
+/** Whisper always transcribes; which component speaks depends on the chosen engine. */
+function componentFor(capability: LocalCapability, preset: string | undefined): string {
+  if (capability === 'asr') return 'whisper';
+  return localTtsEngine(preset) === 'kokoro' ? 'kokoro' : 'piper';
+}
+
+/** The voice pack Kokoro loads next to its model: the second weight file of the component. */
+const KOKORO_VOICE_PACK = '.bin';
+
+/** What a Kokoro call needs once the caller has resolved the component and its readiness. */
+interface KokoroSpeech {
+  component: ToolchainComponent;
+  state: LocalMediaState;
+  text: string;
+  /** The voice settings asked for, if any. */
+  voice: string | undefined;
+  /** Temp folder the program and the WAV live in for the length of the call. */
+  work: string;
+  signal: AbortSignal | undefined;
+}
+
+/**
+ * The program Kokoro runs (docs/media-playback.md): load the pinned wheel out of the
+ * component folder, speak one line, write a 16-bit mono WAV.
+ *
+ * It is written into the work folder at call time rather than shipped as a file, so the
+ * code that pins `kokoro-onnx` and the code that calls it cannot drift apart. The text
+ * arrives on stdin: no shell quoting, no command-line length limit.
+ */
+const KOKORO_SPEAK_SCRIPT = `"""Speak one line with Kokoro. Written by beeCode at call time."""
+import sys
+import wave
+
+
+def main(argv):
+    lib, model, voices_file, voice, out = argv[1:6]
+    sys.path.insert(0, lib)
+    text = sys.stdin.read().strip()
+    if not text:
+        print("there is nothing to speak", file=sys.stderr)
+        return 2
+    import numpy as np
+    from kokoro_onnx import Kokoro
+
+    kokoro = Kokoro(model, voices_file)
+    audio, rate = kokoro.create(text, voice=voice, speed=1.0, lang="en-us")
+    samples = np.clip(np.asarray(audio, dtype=np.float32), -1.0, 1.0)
+    with wave.open(out, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(int(rate))
+        wav.writeframes((samples * 32767.0).astype("<i2").tobytes())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
+`;
+
+/** The voice Kokoro speaks with: the one asked for when it exists, else the default. */
+function kokoroVoice(python: ToolchainPython, wanted: string | undefined): string {
+  const voice = (wanted ?? '').trim();
+  return python.voices.includes(voice) ? voice : python.defaultVoice;
+}
 
 export class LocalMedia {
   private readonly run: LocalRunner;
@@ -74,8 +138,8 @@ export class LocalMedia {
   }
 
   /** True when this capability can run on this machine right now. */
-  available(capability: LocalCapability): boolean {
-    return this.state(capability).available;
+  available(capability: LocalCapability, preset?: string): boolean {
+    return this.state(capability, preset).available;
   }
 
   /**
@@ -84,12 +148,24 @@ export class LocalMedia {
    * Read from disk on every call: installing the toolchain in Settings must make the
    * provider usable without restarting anything.
    */
-  state(capability: LocalCapability): LocalMediaState {
-    const component = toolchainComponent(COMPONENTS[capability]);
+  state(capability: LocalCapability, preset?: string): LocalMediaState {
+    const component = toolchainComponent(componentFor(capability, preset));
     if (!component) return { available: false, missing: `no ${capability} component is in the manifest` };
 
-    const executable = toolchainState(component).executable;
+    const status = toolchainState(component);
+    const executable = status.executable;
     const model = this.model(capability, component);
+    if (component.python) {
+      // A Python component is ready only when the interpreter, the wheels and the weight
+      // files are all on disk, and `toolchainState` is the one that reads all three.
+      if (status.ready && executable && model) {
+        return { available: true, executable, model: modelPath(model) };
+      }
+      return {
+        available: false,
+        missing: status.missing ?? 'not installed yet — Settings → General → Media toolchain → Install',
+      };
+    }
     if (executable && model) {
       return { available: true, executable, model: modelPath(model) };
     }
@@ -138,16 +214,22 @@ export class LocalMedia {
     }
   }
 
-  /** Text to speech, out of `piper`. */
-  async speak(input: SpeakInput, signal?: AbortSignal): Promise<SpeakResult> {
-    const state = this.state('tts');
-    if (!state.available || !state.executable || !state.model) throw new MediaError(state.missing ?? '');
+  /** Text to speech: `piper`, or Kokoro when the preset names it. */
+  async speak(input: SpeakInput, signal?: AbortSignal, preset?: string): Promise<SpeakResult> {
+    const component = toolchainComponent(componentFor('tts', preset));
+    const state = this.state('tts', preset);
+    if (!component || !state.available || !state.executable || !state.model) {
+      throw new MediaError(state.missing ?? '');
+    }
 
     const text = input.text.trim();
     if (!text) throw new MediaError('there is nothing to speak');
 
     const work = mkdtempSync(join(tmpdir(), 'beecode-tts-'));
     try {
+      if (localTtsEngine(preset) === 'kokoro') {
+        return await this.speakKokoro({ component, state, text, voice: input.voice, work, signal });
+      }
       const out = join(work, 'speech.wav');
       const voice = this.voiceFile(input.voice) ?? state.model;
       const result = await this.run(
@@ -161,16 +243,56 @@ export class LocalMedia {
       if (!existsSync(out)) throw new MediaError(`piper produced no audio: ${tail(result.stderr)}`);
 
       const name = basename(voice).replace(/\.onnx$/i, '');
-      return {
-        data: new Uint8Array(readFileSync(out)),
-        extension: 'wav',
-        mime: 'audio/wav',
-        model: name,
-        voice: name,
-      };
+      return this.clip(out, name, name);
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
+  }
+
+  /**
+   * Speak with Kokoro: the interpreter the app already ships runs the program above, which
+   * loads the wheel pip installed into the component folder and writes one WAV.
+   *
+   * The voice pack is checked here rather than in `state()` because only a Kokoro call
+   * needs it — the model on its own says nothing about whether the voices arrived.
+   */
+  private async speakKokoro(speech: KokoroSpeech): Promise<SpeakResult> {
+    const { component, state, text, work, signal } = speech;
+    const python = component.python;
+    if (!python || !state.executable || !state.model) {
+      throw new MediaError(state.missing ?? 'Kokoro is not installed yet');
+    }
+    // Every weight file is on disk by the time `state()` says yes; this is the manifest
+    // being wrong, not a download being unfinished.
+    const pack = modelsFor(component).find((model) => model.file.endsWith(KOKORO_VOICE_PACK));
+    if (!pack) throw new MediaError('the Kokoro component declares no voice pack to load');
+
+    const script = join(work, 'kokoro_speak.py');
+    writeFileSync(script, KOKORO_SPEAK_SCRIPT, 'utf8');
+    const out = join(work, 'speech.wav');
+    const voice = kokoroVoice(python, speech.voice);
+    const result = await this.run(
+      state.executable,
+      [script, pythonHome(component), state.model, modelPath(pack), voice, out],
+      text,
+      SPEAK_TIMEOUT_MS,
+      signal,
+    );
+    if (result.code !== 0) throw new MediaError(`kokoro failed: ${tail(result.stderr)}`);
+    if (!existsSync(out)) throw new MediaError(`kokoro produced no audio: ${tail(result.stderr)}`);
+
+    return this.clip(out, basename(state.model).replace(/\.onnx$/i, ''), voice);
+  }
+
+  /** The audio an engine just wrote, in the shape the client sends on. */
+  private clip(out: string, model: string, voice: string): SpeakResult {
+    return {
+      data: new Uint8Array(readFileSync(out)),
+      extension: 'wav',
+      mime: 'audio/wav',
+      model,
+      voice,
+    };
   }
 
   /** The weight file a capability would load, when it is on disk. */

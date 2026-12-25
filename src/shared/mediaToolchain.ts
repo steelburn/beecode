@@ -63,6 +63,21 @@ export interface ToolchainModel {
   label: string;
 }
 
+/**
+ * A component that runs as a Python program out of the interpreter the app already ships,
+ * instead of a binary of its own (docs/media-playback.md). Kokoro is the one: its ONNX
+ * runtime and phonemiser are wheels, so Install pip-installs them into the component folder
+ * rather than unpacking an archive.
+ */
+export interface ToolchainPython {
+  /** Pip requirements, pinned to exact versions so an install is reproducible. */
+  packages: string[];
+  /** Voices the engine answers to by name — what Settings offers and a call is held to. */
+  voices: string[];
+  /** The voice a call gets when it names none. */
+  defaultVoice: string;
+}
+
 export interface ToolchainComponent {
   id: string;
   /** Name shown in Settings. */
@@ -92,6 +107,11 @@ export interface ToolchainComponent {
    * (ffmpeg) leaves this out.
    */
   models?: ToolchainModel[];
+  /**
+   * Present when the component runs as a Python program instead of a binary: Install
+   * pip-installs these requirements and no archive is unpacked.
+   */
+  python?: ToolchainPython;
 }
 
 /**
@@ -207,6 +227,120 @@ export const TOOLCHAIN_COMPONENTS: ReadonlyArray<ToolchainComponent> = [
     ],
   },
   {
+    id: 'kokoro',
+    models: [
+      {
+        label: 'Kokoro 82M (int8) — the voice model',
+        file: 'kokoro-v1.0.int8.onnx',
+        url:
+          'https://github.com/thewh1teagle/kokoro-onnx/releases/download/' +
+          'model-files-v1.1/kokoro-v1.0.int8.onnx',
+        bytes: 114_119_327,
+        sha256: 'ae315a79b623f244700e4afb9246c46a26066782e049ba174bf3ba433970ee9c',
+      },
+      {
+        label: 'Kokoro voices — the 54 voices the model can speak with',
+        file: 'voices-v1.0.bin',
+        url:
+          'https://github.com/thewh1teagle/kokoro-onnx/releases/download/' +
+          'model-files-v1.1/voices-v1.0.bin',
+        bytes: 28_214_398,
+        sha256: 'bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d',
+      },
+    ],
+    label: 'Kokoro (text to speech)',
+    purpose: 'tts',
+    summary:
+      'Speaks a reply locally with Kokoro’s 82M voice model — a more natural speaker than ' +
+      'piper, still with no endpoint and no key.',
+    license: {
+      name: 'Apache-2.0 model and runtime, with GPL-3.0 espeak-ng inside',
+      redistributable: false,
+      note:
+        'Kokoro’s weights and the kokoro-onnx runtime are permissively licensed, but the ' +
+        'phonemiser underneath calls espeak-ng, which is GPL-3.0 — and the runtime is a set ' +
+        'of wheels rather than a binary, so it installs on first use instead of shipping.',
+    },
+    delivery: 'first-run',
+    binaries: [],
+    folder: 'kokoro',
+    releases: [],
+    python: {
+      packages: [
+        'kokoro-onnx==0.6.1',
+        'onnxruntime==1.32.0',
+        'numpy==2.5.5',
+        'phonemizer==3.6.0',
+        'espeakng-loader==0.2.4',
+        'dlinfo==2.0.0',
+        'joblib==1.6.0',
+        'cloudpickle==3.1.3',
+        'attrs==26.1.0',
+        'flatbuffers==26.12.11',
+        'protobuf==7.37.1',
+        'packaging==26.4',
+        'typing-extensions==4.16.0',
+      ],
+      voices: [
+        'af_alloy',
+        'af_aoede',
+        'af_bella',
+        'af_heart',
+        'af_jessica',
+        'af_kore',
+        'af_nicole',
+        'af_nova',
+        'af_river',
+        'af_sarah',
+        'af_sky',
+        'am_adam',
+        'am_echo',
+        'am_eric',
+        'am_fenrir',
+        'am_liam',
+        'am_michael',
+        'am_onyx',
+        'am_puck',
+        'am_santa',
+        'bf_alice',
+        'bf_emma',
+        'bf_isabella',
+        'bf_lily',
+        'bm_daniel',
+        'bm_fable',
+        'bm_george',
+        'bm_lewis',
+        'ef_dora',
+        'em_alex',
+        'em_santa',
+        'ff_siwis',
+        'hf_alpha',
+        'hf_beta',
+        'hm_omega',
+        'hm_psi',
+        'if_sara',
+        'im_nicola',
+        'jf_alpha',
+        'jf_gongitsune',
+        'jf_nezumi',
+        'jf_tebukuro',
+        'jm_kumo',
+        'pf_dora',
+        'pm_alex',
+        'pm_santa',
+        'zf_xiaobei',
+        'zf_xiaoni',
+        'zf_xiaoxiao',
+        'zf_xiaoyi',
+        'zm_yunjian',
+        'zm_yunxi',
+        'zm_yunxia',
+        'zm_yunyang',
+      ],
+      defaultVoice: 'af_heart',
+    },
+  },
+  {
     id: 'ffmpeg',
     label: 'FFmpeg (probe and transcode)',
     purpose: 'playback',
@@ -273,9 +407,30 @@ export function modelIsPinned(model: ToolchainModel): boolean {
  */
 export const LOCAL_MEDIA_PRESET = 'local';
 
-/** True when a configured preset id names the local provider. */
+/**
+ * The Kokoro flavour of the local preset: the same "this machine, no endpoint, no key" with
+ * a different speaker. A second preset id rather than a new setting, for the same reason
+ * `local` is one — every reader of `media.<cap>.presetId` already handles a reserved id.
+ */
+export const LOCAL_KOKORO_MEDIA_PRESET = 'local:kokoro';
+
+/** Which engine a local preset id runs. `local` has always meant piper. */
+export type LocalTtsEngine = 'piper' | 'kokoro';
+
+/** True when a configured preset id names the local provider, either engine. */
 export function isLocalMediaPreset(presetId: string | undefined): boolean {
-  return (presetId ?? '').trim().toLowerCase() === LOCAL_MEDIA_PRESET;
+  const id = (presetId ?? '').trim().toLowerCase();
+  return id === LOCAL_MEDIA_PRESET || id === LOCAL_KOKORO_MEDIA_PRESET;
+}
+
+/** The speaker a local preset id names; piper when the id carries no engine. */
+export function localTtsEngine(presetId: string | undefined): LocalTtsEngine {
+  return (presetId ?? '').trim().toLowerCase() === LOCAL_KOKORO_MEDIA_PRESET ? 'kokoro' : 'piper';
+}
+
+/** The preset id a local engine is configured with. */
+export function localPresetFor(engine: LocalTtsEngine): string {
+  return engine === 'kokoro' ? LOCAL_KOKORO_MEDIA_PRESET : LOCAL_MEDIA_PRESET;
 }
 
 export function componentsFor(purpose: ToolchainPurpose): ToolchainComponent[] {

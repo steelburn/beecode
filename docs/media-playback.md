@@ -80,6 +80,7 @@ player then refuses to open would be worse than no list.
 | whisper.cpp (`whisper-cli`, `main`) | speech to text | MIT | **bundled** — in the installer |
 | piper | text to speech | MIT, but links **espeak-ng (GPL-3.0)** | **first-run** |
 | ffmpeg | format conversion | LGPL, but **H.264/AAC** sit under MPEG-LA patent pools | **first-run** |
+| kokoro | text to speech (the alternative to piper) | MIT (kokoro-onnx), but phonemises through **espeak-ng (GPL-3.0)** | **first-run**, pip-installed — see below |
 
 ### The legal rule the manifest encodes
 
@@ -112,6 +113,29 @@ will not start a binary that lacks it.
 `scripts/fetch-media.mjs` and `scripts/fetch-python.mjs` both vendor for the host they run
 on, so the same checkout produces the Windows payload on Windows and the Linux payload (glibc
 x86_64 CPython from python-build-standalone, `whisper-bin-ubuntu-x64`) inside WSL.
+
+### A component that runs on the shipped interpreter
+
+Kokoro is not a binary and has no release archive to verify: it is a Python package, so its
+component carries `python: { packages, voices, defaultVoice }` instead of `release` rows and
+`installComponent` takes a different branch (`installPythonComponent`).
+
+- **Why pip and not an archive.** The wheel set is resolved per platform by pip, and the
+  espeak-ng it phonemises through is GPL-3.0 — the same copyleft reason piper is not in the
+  installer. Nothing is added to `resources/media`; the package lands in the user's own
+  `~/.beecode/toolchain/<component>` folder on first use, which also makes deleting that
+  folder a complete uninstall.
+- **Pinned, both ways.** `packages` are `name==version` strings and `pinned` (what the
+  installer checks before running anything) reads them rather than an archive digest. The
+  two weight files stay hash-pinned in `models`, downloaded by the same `installModels` the
+  other components use.
+- **Readiness is pip's own metadata.** `pythonReady` wants a `<dist>-<version>.dist-info`
+  folder **and** its `RECORD` file for every requirement, so a killed pip run does not read
+  as installed; the weights must be on disk too. `pythonInstallArgs` is exported for the
+  tests, and a failure surfaces pip's last lines in Settings.
+- **Called through `resources/python`.** `speak` runs the shipped `python.exe` with
+  `PYTHONPATH` set to the component folder, on a small entry script written next to the
+  output at call time, with the text on **stdin** — no quoting, no argv length limit.
 
 ### Resolving without the network
 
@@ -189,6 +213,10 @@ lookup, so a capability pointed at it resolves no preset and opens no socket.
   when the capability names one; the transcript is read back from `<prefix>.txt`, and `-np`
   keeps the progress banner out of it.
 - **piper** — `piper -m <onnx> -f <out.wav>`, the sentence on stdin.
+- **kokoro** — `python.exe <entry.py> <pip target> <model.onnx> <voices.bin> <voice> <out.wav>`,
+  the sentence on stdin: the entry script loads `Kokoro(model, voices).create(text, voice,
+  speed, lang)` and writes a 16-bit mono WAV. A voice that is not in the component's list falls
+  back to `defaultVoice` (`af_heart`) instead of failing the utterance.
 - **ffmpeg** — when it is installed, the clip is converted to 16 kHz mono PCM WAV first,
   because that is what whisper wants and a recording off a microphone is an m4a or an mp3.
 
@@ -199,7 +227,18 @@ while the binary *and* its weights are on disk, and the tools are not registered
 with *"the local provider, which serves speech only"*. When a half is missing, the call says
 which one and which button installs it instead of failing with a spawn error. Settings →
 Models offers *Local (this machine — no endpoint, no key)* in the speech dropdowns
-(`src/renderer/panels.ts`), and the toolchain card shows *weights n/m on disk*.
+(the label names the engine: *Local — piper …* and *Local — Kokoro …*), and the toolchain
+card shows *weights n/m on disk*.
+
+Speaking has two local engines, so `tts` accepts two preset ids: `local` runs piper and
+`local:kokoro` (`LOCAL_KOKORO_MEDIA_PRESET`) runs Kokoro. `isLocalMediaPreset` accepts both —
+the preset id *is* the engine setting, so no new config field was needed and every existing
+reader of `media.<capability>.presetId` already understands it. `localTtsEngine` and
+`localPresetFor` are the only places that translate between the id and the engine name, and
+`LocalMedia.state()` / `available()` / `speak()` take the preset as an optional argument, so
+any caller with none keeps piper. Transcription has one engine, so `asr` offers `local` only.
+The client passes the capability's preset through to the provider, which is where the engine
+is actually chosen.
 
 ## What the installer carries
 
@@ -232,6 +271,6 @@ npm test -- mediaRange library toolchain models local mediaFrame fileView client
 | `src/shared/mediaToolchain.test.ts` | manifest shape, the bundle/licence rule, the pinned weights (name, size, checksum) |
 | `src/service/media/models.test.ts` | weight download: size cap, SHA-256 mismatch kept out, resume-free skip of a file already on disk, remove |
 | `src/service/media/local.test.ts` | whisper and piper argument lines, the ffmpeg conversion, a missing half naming the button that installs it |
-| `src/service/media/client.test.ts` | a `local` capability routing to the runner with no fetch and no key, image/video refused there |
+| `src/service/media/client.test.ts` | a `local` capability routing to the runner with no fetch and no key, image/video refused there, and each local tts preset reaching the provider |
 | `src/renderer/mediaFrame.test.ts` | fence → player markup, data URLs, the size cap, refusals |
 | `src/renderer/fileView.test.ts` | the audio/video viewer kinds and duration formatting |

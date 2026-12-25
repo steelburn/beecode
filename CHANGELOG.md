@@ -21,6 +21,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   `changed` and never spelled out, and API keys cannot be restored either way. Ticking rows and
   pressing "Undo selected" puts only those fields back, leaving every other edit alone; a new
   model has to be named or removed first. The list is per session and keeps the last 20 entries.
+- **Kokoro speaks locally as a second text-to-speech engine.** piper is still the default; the
+  Media card offers *Local — piper* and *Local — Kokoro*, and the choice is stored as the
+  reserved `presetId` `local:kokoro`, so no new setting was added and an existing configuration
+  keeps piper. Kokoro is a Python program, so the toolchain learned to install a component that
+  runs on the shipped interpreter: `pip install --target` of pinned `name==version` requirements
+  into the component's own folder — removing the folder uninstalls it — with readiness read from
+  the installed `dist-info` metadata plus the hash-verified model and voice pack. Nothing is
+  bundled, because the phonemiser it needs is GPL-3.0 espeak-ng; the 54 voices arrive with the
+  voice pack and `af_heart` is used unless another is named.
 
 ### Changed
 

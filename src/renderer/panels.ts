@@ -60,7 +60,7 @@ import { renderWalletCard } from './walletPanel';
 import { workspaceGuideList } from './workspaceGuide';
 import { providerSignInRow } from './providerSignIn';
 import { modelPicker, type ModelProbe } from './modelField';
-import { LOCAL_MEDIA_PRESET } from '../shared/mediaToolchain';
+import { LOCAL_KOKORO_MEDIA_PRESET, LOCAL_MEDIA_PRESET } from '../shared/mediaToolchain';
 import { mediaToolchainCard, type MediaToolchainCallbacks } from './mediaToolchainPanel';
 
 export interface PanelCallbacks extends MediaToolchainCallbacks, CuaDriverCallbacks {
@@ -324,12 +324,24 @@ export interface MediaSettingsRow {
 
 /**
  * The local provider as a preset choice, offered to the two capabilities it serves:
- * whisper.cpp and piper run on this machine, so `local` needs no entry in `models`
- * (docs/media-playback.md).
+ * whisper.cpp hears and either piper or Kokoro speaks, all on this machine, so a local
+ * preset needs no entry in `models` (docs/media-playback.md).
+ *
+ * Transcription has one engine, so it keeps the plain `local` label. Speaking has two,
+ * and the label is the only place the difference is visible before the engine runs.
  */
 function localPresetChoices(capability: string): Array<{ value: string; label: string }> {
-  if (capability !== 'asr' && capability !== 'tts') return [];
-  return [{ value: LOCAL_MEDIA_PRESET, label: 'Local (this machine — no endpoint, no key)' }];
+  if (capability === 'asr') {
+    return [{ value: LOCAL_MEDIA_PRESET, label: 'Local (this machine — no endpoint, no key)' }];
+  }
+  if (capability !== 'tts') return [];
+  return [
+    { value: LOCAL_MEDIA_PRESET, label: 'Local — piper (this machine — no endpoint, no key)' },
+    {
+      value: LOCAL_KOKORO_MEDIA_PRESET,
+      label: 'Local — Kokoro (this machine — no endpoint, no key)',
+    },
+  ];
 }
 
 /** What `models.list` said about one preset: the ids it advertises, and what they declare. */

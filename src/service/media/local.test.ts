@@ -1,15 +1,22 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import test from 'node:test';
-import { toolchainComponent } from '../../shared/mediaToolchain';
+import {
+  LOCAL_KOKORO_MEDIA_PRESET,
+  LOCAL_MEDIA_PRESET,
+  toolchainComponent,
+  type ToolchainComponent,
+} from '../../shared/mediaToolchain';
 import { resetExecutableCache } from '../executables';
+import { pythonRuntime } from '../python';
 import { LocalMedia, type RunResult } from './local';
+import { distInfoName, pythonHome } from './toolchain';
 
 /** A throw-away machine: bundled executables in `media`, weight files in `home`. */
 async function withMachine(
-  options: { binaries?: boolean; weights?: boolean },
+  options: { binaries?: boolean; weights?: boolean; python?: boolean },
   run: (home: string, media: string) => Promise<void>,
 ): Promise<void> {
   const home = mkdtempSync(join(tmpdir(), 'beecode-local-home-'));
@@ -20,14 +27,15 @@ async function withMachine(
   process.env.BEECODE_MEDIA_HOME = media;
   resetExecutableCache();
   try {
-    for (const id of ['whisper', 'piper']) {
+    for (const id of ['whisper', 'piper', 'kokoro']) {
       const component = toolchainComponent(id);
       assert.ok(component, `the manifest must declare ${id}`);
-      if (options.binaries) {
+      if (options.binaries && component.binaries.length > 0) {
         const dir = join(media, component.folder);
         mkdirSync(dir, { recursive: true });
         writeFileSync(join(dir, component.binaries[0] as string), 'MZ');
       }
+      if (options.python && component.python) fakeWheels(component);
       if (options.weights) {
         const models = join(home, 'toolchain', 'models');
         mkdirSync(models, { recursive: true });
@@ -47,6 +55,21 @@ async function withMachine(
     resetExecutableCache();
     rmSync(home, { recursive: true, force: true });
     rmSync(media, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The wheels `pythonReady` looks for: a dist-info folder with its RECORD per requirement.
+ * Nothing is imported — the interpreter is only ever run through the fake runner below.
+ */
+function fakeWheels(component: ToolchainComponent): void {
+  const dir = pythonHome(component);
+  mkdirSync(dir, { recursive: true });
+  for (const requirement of component.python?.packages ?? []) {
+    const distInfo = distInfoName(requirement);
+    assert.ok(distInfo, `${requirement} is not pinned to an exact version`);
+    mkdirSync(join(dir, distInfo), { recursive: true });
+    writeFileSync(join(dir, distInfo, 'RECORD'), '');
   }
 }
 
@@ -166,5 +189,106 @@ test('local: the model file is the pinned one, so a truncated download is not us
     truncateSync(model, readFileSync(model).length + 1);
     const local = new LocalMedia({ run: fakeRunner([]) });
     assert.equal(local.available('asr'), false, 'the wrong size is not the promised file');
+  });
+});
+
+/**
+ * A Kokoro call runs the interpreter instead of a binary, so the WAV it would have written
+ * lands at the last argument: the script, the wheels folder, the model, the voice pack, the
+ * voice and the output file, in that order.
+ */
+function fakeKokoro(calls: Array<{ executable: string; args: string[]; stdin?: string }>) {
+  return async (executable: string, args: string[], stdin?: string): Promise<RunResult> => {
+    calls.push({ executable, args, stdin });
+    writeFileSync(args[args.length - 1] as string, Buffer.from('RIFF....WAVE'));
+    return { code: 0, stdout: '', stderr: '' };
+  };
+}
+
+test('local: kokoro waits for its weights, and piper keeps its own answer', async (t) => {
+  if (!pythonRuntime()) {
+    t.skip('no vendored runtime in this checkout (npm run python:fetch)');
+    return;
+  }
+  await withMachine({ python: true }, async () => {
+    const local = new LocalMedia({ run: fakeRunner([]) });
+    const kokoro = local.state('tts', LOCAL_KOKORO_MEDIA_PRESET);
+    assert.equal(kokoro.available, false, 'wheels without weights cannot speak');
+    assert.match(kokoro.missing ?? '', /model weights not fetched yet \(0 of 2\)/);
+    const piper = local.state('tts', LOCAL_MEDIA_PRESET);
+    assert.equal(piper.available, false);
+    assert.match(piper.missing ?? '', /executable/, 'the other engine is still the piper one');
+  });
+});
+
+test('local: the kokoro preset speaks through the interpreter the app ships', async (t) => {
+  if (!pythonRuntime()) {
+    t.skip('no vendored runtime in this checkout (npm run python:fetch)');
+    return;
+  }
+  await withMachine({ python: true, weights: true }, async (home) => {
+    const calls: Array<{ executable: string; args: string[]; stdin?: string }> = [];
+    const local = new LocalMedia({ run: fakeKokoro(calls) });
+    const result = await local.speak({ text: ' hello there ' }, undefined, LOCAL_KOKORO_MEDIA_PRESET);
+
+    assert.equal(result.mime, 'audio/wav');
+    assert.deepEqual([...result.data], [...Buffer.from('RIFF....WAVE')], 'the WAV it wrote');
+    assert.equal(result.model, 'kokoro-v1.0.int8');
+    assert.equal(result.voice, 'af_heart', 'no voice asked for is the default voice');
+
+    assert.equal(calls.length, 1);
+    const call = calls[0];
+    assert.ok(call, 'the interpreter was never spawned');
+    assert.match(call.executable, /python(\.exe)?$/, 'the shipped interpreter, not piper');
+    assert.equal(call.stdin, 'hello there', 'the text goes on stdin, so nothing is quoted');
+    assert.equal(call.args.length, 6);
+    assert.equal(basename(call.args[0] as string), 'kokoro_speak.py');
+    assert.equal(call.args[1], join(home, 'toolchain', 'kokoro'), 'the pip target it loads from');
+    assert.equal(basename(call.args[2] as string), 'kokoro-v1.0.int8.onnx');
+    assert.equal(basename(call.args[3] as string), 'voices-v1.0.bin');
+    assert.equal(call.args[4], 'af_heart');
+    assert.equal(basename(call.args[5] as string), 'speech.wav');
+  });
+});
+
+test('local: a kokoro voice is used only when the voice pack has it', async (t) => {
+  if (!pythonRuntime()) {
+    t.skip('no vendored runtime in this checkout (npm run python:fetch)');
+    return;
+  }
+  await withMachine({ python: true, weights: true }, async () => {
+    const calls: Array<{ executable: string; args: string[]; stdin?: string }> = [];
+    const local = new LocalMedia({ run: fakeKokoro(calls) });
+    const known = await local.speak(
+      { text: 'hi', voice: 'af_bella' },
+      undefined,
+      LOCAL_KOKORO_MEDIA_PRESET,
+    );
+    assert.equal(known.voice, 'af_bella');
+    assert.equal(calls[0]?.args[4], 'af_bella');
+
+    const unknown = await local.speak(
+      { text: 'hi', voice: 'not-a-kokoro-voice' },
+      undefined,
+      LOCAL_KOKORO_MEDIA_PRESET,
+    );
+    assert.equal(unknown.voice, 'af_heart', 'an unknown name falls back to the default');
+  });
+});
+
+test('local: a kokoro call with the voice pack missing never spawns anything', async (t) => {
+  if (!pythonRuntime()) {
+    t.skip('no vendored runtime in this checkout (npm run python:fetch)');
+    return;
+  }
+  await withMachine({ python: true, weights: true }, async (home) => {
+    rmSync(join(home, 'toolchain', 'models', 'voices-v1.0.bin'));
+    const calls: Array<{ executable: string; args: string[]; stdin?: string }> = [];
+    const local = new LocalMedia({ run: fakeKokoro(calls) });
+    await assert.rejects(
+      () => local.speak({ text: 'hi' }, undefined, LOCAL_KOKORO_MEDIA_PRESET),
+      /model weights not fetched yet \(1 of 2\)/,
+    );
+    assert.equal(calls.length, 0, 'it said so before running python');
   });
 });

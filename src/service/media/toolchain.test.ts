@@ -16,10 +16,14 @@ import test from 'node:test';
 import { TOOLCHAIN_COMPONENTS, releaseFor, toolchainComponent } from '../../shared/mediaToolchain';
 import { zipArchive } from '../../shared/zip';
 import { resetExecutableCache } from '../executables';
+import { pythonRuntime } from '../python';
 import {
   componentDir,
+  distInfoName,
   installComponent,
   installedRoot,
+  pythonInstallArgs,
+  pythonReady,
   removeComponent,
   toolchainState,
   toolchainStates,
@@ -305,5 +309,71 @@ test('removeComponent drops an installed folder and reports whether it existed',
     assert.equal(existsSync(dir), false);
     assert.equal(await removeComponent('piper'), false);
     assert.equal(await removeComponent('nope'), false);
+  });
+});
+
+test('a requirement becomes the dist-info folder pip writes', () => {
+  assert.equal(distInfoName('kokoro-onnx==0.6.1'), 'kokoro_onnx-0.6.1.dist-info');
+  assert.equal(distInfoName('numpy==2.2.6'), 'numpy-2.2.6.dist-info');
+  assert.equal(distInfoName(' kokoro-onnx == 0.6.1 '), 'kokoro_onnx-0.6.1.dist-info');
+  // Unpinned requirements have no dist-info name, which is what `pinned` reports on.
+  assert.equal(distInfoName('kokoro-onnx'), undefined);
+  assert.equal(distInfoName('kokoro-onnx>=0.6'), undefined);
+});
+
+test('a pip install targets the component folder and nothing else', () => {
+  const args = pythonInstallArgs(['kokoro-onnx==0.6.1'], 'C:\\toolchain\\kokoro');
+  assert.deepEqual(args.slice(0, 3), ['-m', 'pip', 'install']);
+  const target = args.indexOf('--target');
+  assert.equal(args[target + 1], 'C:\\toolchain\\kokoro');
+  assert.equal(args[args.length - 1], 'kokoro-onnx==0.6.1');
+  assert.ok(args.includes('--upgrade'), 'a half-installed target is replaced, not refused');
+});
+
+test('a Python component is ready only once pip wrote its metadata and the weights are there', async () => {
+  await withHomes(async () => {
+    const kokoro = toolchainComponent('kokoro');
+    assert.ok(kokoro?.python, 'the manifest holds a Python component to test');
+
+    // Nothing on disk yet: what is missing is the dependencies, not a binary.
+    const before = toolchainState(kokoro);
+    assert.equal(before.ready, false);
+    assert.match(before.missing ?? '', /dependencies|interpreter/i);
+    // The interpreter it names is the app's own, not a system Python.
+    if (pythonRuntime()?.bundled) assert.equal(before.source, 'bundled');
+    assert.equal(existsSync(componentDir(kokoro)), false);
+
+    // pip's footprint: one dist-info folder per requirement, each with its RECORD.
+    const dir = componentDir(kokoro);
+    for (const requirement of kokoro.python.packages) {
+      const name = distInfoName(requirement);
+      assert.ok(name, `${requirement} has no dist-info name`);
+      mkdirSync(join(dir, name), { recursive: true });
+      writeFileSync(join(dir, name, 'RECORD'), '');
+    }
+    assert.equal(pythonReady(kokoro), true);
+
+    // The metadata alone is not enough — the weights still have to be downloaded.
+    const partial = toolchainState(kokoro);
+    assert.equal(partial.ready, false);
+    assert.match(partial.missing ?? '', /weights/);
+
+    fakeWeights('kokoro');
+    const ready = toolchainState(kokoro);
+    assert.equal(ready.ready, true);
+    assert.equal(ready.source, 'installed');
+    assert.ok(ready.executable, 'a Python component reports the interpreter it runs on');
+  });
+});
+
+test('an interrupted pip install does not read as installed', async () => {
+  await withHomes(async () => {
+    const kokoro = toolchainComponent('kokoro');
+    assert.ok(kokoro?.python);
+    const name = distInfoName(kokoro.python.packages[0]);
+    assert.ok(name);
+    // The folder exists but pip never wrote its RECORD, so it was cut off mid-unpack.
+    mkdirSync(join(componentDir(kokoro), name), { recursive: true });
+    assert.equal(pythonReady(kokoro), false);
   });
 });

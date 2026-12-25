@@ -470,7 +470,7 @@ Media beeCode produces or collects is meant to be usable without leaving the app
 Nothing plays on its own — every player waits for a click — and a player seeks, because the
 app answers byte-range requests for its own files.
 
-**The local toolchain.** whisper.cpp hears and piper speaks using nothing but files on
+**The local toolchain.** whisper.cpp hears and piper or Kokoro speaks using nothing but files on
 this machine — no endpoint, no API key, no bill. **Settings → General → Media toolchain**
 shows each executable, its licence, whether it is installed and how many of its model weights
 are on disk:
@@ -479,9 +479,10 @@ are on disk:
 | --- | --- | --- |
 | whisper.cpp | speech to text | in the installer — MIT |
 | piper | text to speech | downloaded on first use — it links espeak-ng, which is GPL-3.0 |
+| kokoro | text to speech, the alternative to piper | pip-installed on first use — it phonemises through the same GPL-3.0 espeak-ng |
 | ffmpeg | format conversion | downloaded on first use — H.264/AAC sit under the MPEG-LA patent pools |
 
-The last two are not shipped inside the installer on purpose: their licences do not allow
+The last three are not shipped inside the installer on purpose: their licences do not allow
 redistributing them with the app. **Install** fetches an executable into your own user folder
 (\`~/.beecode/toolchain\`) — only when you ask — and with it the model weights it runs
 on: whisper's \`ggml-base.en.bin\` (about 148 MB) and piper's \`en_US-lessac-medium.onnx\`
@@ -494,9 +495,12 @@ the binary never sits a level below the path beeCode looks at.
 
 To use it, open **Settings → Experimental → Media (experimental)** and choose *Local (this machine —
 no endpoint, no key)* for speech to text and/or text to speech. Nothing is uploaded in that
-mode — the clip goes to whisper.cpp and every spoken sentence to piper as a local process —
-and the capability is only switched on once the binary and its weights are both on disk; a
-call that arrives earlier names what to install. Image and video generation still need a
+mode — the clip goes to whisper.cpp and every spoken sentence to piper or Kokoro as a local
+process — and the capability is only switched on once its engine and its weights are both on
+disk; a call that arrives earlier names what to install. Text to speech has **two** local
+choices: *Local — piper*, and *Local — Kokoro* (54 voices, speaking with \`af_heart\` unless
+you name another). Kokoro is a pinned Python package installed on the interpreter the app
+already ships rather than a downloaded executable. Image and video generation still need a
 preset from **Models**.
 
 *Related: Talking instead of typing · Experimental media: speech, images and video.*

@@ -26,6 +26,7 @@ import {
 } from '../../shared/mediaToolchain';
 import { beeCodeHome } from '../../shared/tools';
 import { findExecutable } from '../executables';
+import { childEnvironment, pythonRuntime } from '../python';
 import { installModels, missingModelBytes, missingModels, modelsReady, removeModels } from './models';
 import { readZip } from '../skills/zip';
 
@@ -116,6 +117,115 @@ export function searchDirs(component: ToolchainComponent): string[] {
   return dirs;
 }
 
+/**
+ * Where a Python component's dependencies are pip-installed — and what has to be on
+ * `PYTHONPATH` when the program runs, because `--target` unpacks every distribution
+ * straight into that folder.
+ */
+export function pythonHome(component: ToolchainComponent): string {
+  return componentDir(component);
+}
+
+/**
+ * `kokoro-onnx==0.6.1` → `kokoro_onnx-0.6.1.dist-info`, the folder pip writes. The name is
+ * normalised the way PEP 503 prescribes, because the requirement may spell it
+ * `kokoro-onnx` while the wheel's own metadata spells it `kokoro_onnx`.
+ */
+export function distInfoName(requirement: string): string | undefined {
+  const match = /^\s*([A-Za-z0-9._-]+)\s*==\s*([A-Za-z0-9._+!-]+)\s*$/.exec(requirement);
+  if (!match) return undefined;
+  return `${match[1].replace(/[-_.]+/g, '_').toLowerCase()}-${match[2]}.dist-info`;
+}
+
+/**
+ * The arguments of the pip run that installs a Python component: every distribution lands
+ * in the component folder (`--target`), so uninstalling is one `rm -rf` and the shipped
+ * interpreter's own site-packages are never touched.
+ */
+export function pythonInstallArgs(packages: ReadonlyArray<string>, target: string): string[] {
+  return [
+    '-m',
+    'pip',
+    'install',
+    '--disable-pip-version-check',
+    '--no-input',
+    '--no-warn-script-location',
+    // `--upgrade` replaces a half-installed target instead of refusing to touch it.
+    '--upgrade',
+    '--target',
+    target,
+    ...packages,
+  ];
+}
+
+/** True when every pinned requirement is installed in the component folder. */
+export function pythonReady(component: ToolchainComponent): boolean {
+  const packages = component.python?.packages ?? [];
+  if (packages.length === 0) return false;
+  const dir = pythonHome(component);
+  let installed: string[];
+  try {
+    installed = readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name.toLowerCase());
+  } catch {
+    return false;
+  }
+  return packages.every((requirement) => {
+    const name = distInfoName(requirement);
+    if (!name) return false;
+    // `RECORD` is the last file pip writes, so an interrupted install does not count.
+    return installed.includes(name.toLowerCase()) && isFile(join(dir, name, 'RECORD'));
+  });
+}
+
+/**
+ * The readiness of a component that runs out of the shipped interpreter: its dependencies
+ * are pip-installed and its weights are on disk. There is no binary of its own to look
+ * for, so `executable` reports the interpreter the program will be started with.
+ */
+function pythonState(
+  component: ToolchainComponent,
+  base: Omit<ToolchainState, 'ready'>,
+): ToolchainState {
+  const runtime = pythonRuntime();
+  const interpreter = runtime?.executable;
+  // The component's own packages live in its folder, but the interpreter is the one the app
+  // ships, so say so rather than calling it a system Python.
+  const source = runtime?.bundled ? 'bundled' : 'system';
+  if (!interpreter) {
+    return {
+      ...base,
+      ready: false,
+      missing: 'no Python interpreter on this machine, bundled or system',
+    };
+  }
+  if (!pythonReady(component)) {
+    return {
+      ...base,
+      executable: interpreter,
+      source,
+      ready: false,
+      missing: 'dependencies not installed yet — press Install to pip-install them',
+    };
+  }
+  const models = {
+    ...base,
+    executable: interpreter,
+    source: 'installed' as const,
+  };
+  if (!modelsReady(component)) {
+    return {
+      ...models,
+      ready: false,
+      missing:
+        `model weights not fetched yet (${base.models.present} of ${base.models.total})` +
+        ' — press Install to download them',
+    };
+  }
+  return { ...models, ready: true };
+}
+
 /** How much of a component's weight files is already on disk. */
 export interface ModelsSummary {
   total: number;
@@ -178,10 +288,17 @@ export function toolchainState(component: ToolchainComponent): ToolchainState {
     license: component.license,
     downloadBytes: (release?.bytes ?? 0) + missingModelBytes(component),
     models: modelSummary(component),
+    // A Python component has no archive to hash, so what stands in for that is every
+    // requirement being spelled `name==version` — which is what distInfoName needs anyway.
     pinned:
-      (release ? releaseIsPinned(release) : false) &&
-      modelsFor(component).every((model) => modelIsPinned(model)),
+      (release ? releaseIsPinned(release) : component.python !== undefined) &&
+      modelsFor(component).every((model) => modelIsPinned(model)) &&
+      (component.python?.packages ?? []).every(
+        (requirement) => distInfoName(requirement) !== undefined,
+      ),
   };
+
+  if (component.python) return pythonState(component, base);
 
   let executable = findExecutable(component.binaries[0] ?? component.id, {
     extraDirs: searchDirs(component),
@@ -246,6 +363,8 @@ export interface InstallProgress {
 
 /** Hard ceiling on an archive, so a manifest mistake cannot fill the disk. */
 const MAX_ARCHIVE_BYTES = 400 * 1024 * 1024;
+/** How long `pip install` may take before it is abandoned — onnxruntime alone is ~60 MB. */
+const PIP_TIMEOUT_MS = 15 * 60 * 1000;
 /** How long a whole download may take before it is abandoned. */
 const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 
@@ -265,6 +384,7 @@ export async function installComponent(
   if (!component) {
     return { id, ok: false, files: 0, verified: false, error: `unknown component: ${id}` };
   }
+  if (component.python) return installPythonComponent(component, onProgress);
   const release = releaseFor(component);
   if (!release) {
     return {
@@ -346,6 +466,77 @@ export async function installComponent(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Install a Python component: pip-install its pinned requirements into the component
+ * folder, then fetch the weights. No archive is unpacked — the interpreter is the one the
+ * app already ships, so the only thing downloaded here is wheels and model files.
+ */
+async function installPythonComponent(
+  component: ToolchainComponent,
+  onProgress: (progress: InstallProgress) => void,
+): Promise<InstallOutcome> {
+  const { id } = component;
+  const packages = component.python?.packages ?? [];
+  const runtime = pythonRuntime();
+  if (!runtime) {
+    return {
+      id,
+      ok: false,
+      files: 0,
+      verified: false,
+      error: 'no Python interpreter on this machine, bundled or system',
+    };
+  }
+  if (!pythonReady(component)) {
+    onProgress({ id, stage: 'extract', message: `pip install ${packages.join(' ')}` });
+    const target = pythonHome(component);
+    mkdirSync(target, { recursive: true });
+    const result = spawnSync(runtime.executable, pythonInstallArgs(packages, target), {
+        env: childEnvironment(),
+        encoding: 'utf8',
+        timeout: PIP_TIMEOUT_MS,
+        windowsHide: true,
+        maxBuffer: 32 * 1024 * 1024,
+      },
+    );
+    if (result.error || result.status !== 0 || !pythonReady(component)) {
+      const message = pipFailure(result);
+      onProgress({ id, stage: 'failed', message });
+      return { id, ok: false, files: 0, verified: false, error: message };
+    }
+  }
+  const weights = await installModels(component, onProgress);
+  if (!weights.ok) {
+    onProgress({ id, stage: 'failed', message: weights.error ?? 'weight download failed' });
+    return {
+      id,
+      ok: false,
+      files: weights.files,
+      verified: weights.verified,
+      error: weights.error,
+    };
+  }
+  onProgress({ id, stage: 'done' });
+  return {
+    id,
+    ok: true,
+    executable: runtime.executable,
+    files: weights.files,
+    verified: weights.verified,
+  };
+}
+
+/** The last thing pip said, so a failed install explains itself in Settings. */
+function pipFailure(result: ReturnType<typeof spawnSync>): string {
+  if (result.error) return `pip failed: ${result.error.message}`;
+  const said = [result.stderr, result.stdout]
+    .map((stream) => (typeof stream === 'string' ? stream : ''))
+    .join('\n')
+    .trim();
+  const tail = said.split(/\r?\n/).filter((line) => line.trim().length > 0).slice(-3).join(' ');
+  return tail ? `pip failed: ${tail}` : `pip failed with exit code ${result.status ?? -1}`;
 }
 
 /** Stream a response body, refusing anything larger than the manifest promised. */

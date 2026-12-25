@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { defaultConfig } from '../../shared/defaults';
 import type { MediaCapabilityConfig, MediaConfig, ModelPreset } from '../../shared/protocol';
-import { LOCAL_MEDIA_PRESET } from '../../shared/mediaToolchain';
+import { LOCAL_KOKORO_MEDIA_PRESET, LOCAL_MEDIA_PRESET } from '../../shared/mediaToolchain';
 import { MediaClient, MediaError, nextSpeechFormat } from './client';
 import type { LocalMedia } from './local';
 
@@ -388,13 +388,16 @@ test('nextSpeechFormat reads the provider refusal, and ignores everything else',
 function localStub(ready: { asr?: boolean; tts?: boolean } = { asr: true, tts: true }) {
   const calls: string[] = [];
   const stub = {
-    available: (capability: 'asr' | 'tts') => Boolean(ready[capability]),
+    available: (capability: 'asr' | 'tts', preset?: string) => {
+      calls.push(`available ${capability} ${preset ?? '-'}`);
+      return Boolean(ready[capability]);
+    },
     transcribe: async (input: { filename: string; language?: string }) => {
       calls.push(`transcribe ${input.filename} ${input.language ?? '-'}`);
       return { text: 'spoken words', model: 'ggml-base.en' };
     },
-    speak: async (input: { text: string; voice?: string }) => {
-      calls.push(`speak ${input.text} ${input.voice ?? '-'}`);
+    speak: async (input: { text: string; voice?: string }, _signal?: AbortSignal, preset?: string) => {
+      calls.push(`speak ${input.text} ${input.voice ?? '-'} ${preset ?? '-'}`);
       return {
         data: new Uint8Array([7, 7]),
         extension: 'wav',
@@ -440,7 +443,11 @@ test('local: speech capabilities need no preset, no endpoint and no key', async 
   const spoken = await client.speak({ text: 'hello there', format: 'wav' });
   assert.equal(spoken.extension, 'wav');
   assert.equal(spoken.voice, 'en_US-lessac-medium');
-  assert.deepEqual(calls, ['transcribe clip.wav en', 'speak hello there -'], 'both halves ran on this machine');
+  assert.deepEqual(
+    calls.filter((call) => !call.startsWith('available ')),
+    ['transcribe clip.wav en', 'speak hello there - local'],
+    'both halves ran on this machine',
+  );
 });
 
 test('local: image and video stay unavailable and say why when called anyway', async () => {
@@ -544,5 +551,29 @@ test('media client: a video with a reference posts multipart input_reference to 
     assert.ok(form.get('input_reference') instanceof Blob, 'the reference is the input_reference part');
   } finally {
     restore();
+  }
+});
+
+test('local: the tts preset decides which engine the local provider is asked for', async () => {
+  for (const presetId of [LOCAL_MEDIA_PRESET, LOCAL_KOKORO_MEDIA_PRESET]) {
+    const { calls, local } = localStub();
+    const client = new MediaClient({
+      config: mediaConfig({
+        asr: capability({ presetId: LOCAL_MEDIA_PRESET }),
+        tts: capability({ presetId, voice: 'af_heart' }),
+      }),
+      presets: [],
+      local,
+      fetch: noNetwork,
+    });
+    const voice = presetId === LOCAL_KOKORO_MEDIA_PRESET ? 'af_heart' : 'en_US-lessac-medium';
+    assert.equal(client.enabled('tts'), true, `${presetId} counts as a local capability`);
+    const spoken = await client.speak({ text: 'hello there', voice });
+    assert.equal(spoken.mime, 'audio/wav');
+    assert.deepEqual(
+      calls,
+      [`available tts ${presetId}`, `speak hello there ${voice} ${presetId}`],
+      `${presetId} reaches the provider, which is where the engine is chosen`,
+    );
   }
 });

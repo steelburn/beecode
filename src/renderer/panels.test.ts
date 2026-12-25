@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import type { AgentInfo, MediaCapabilityConfig } from '../shared/protocol';
 import type { ModelModalities } from '../shared/modelCapability';
 import { defaultConfig } from '../shared/defaults';
+import { LOCAL_KOKORO_MEDIA_PRESET, LOCAL_MEDIA_PRESET } from '../shared/mediaToolchain';
 import { galleryCollectionPrompt } from './galleryPanel';
 import {
   adoptAgentCatalogue,
@@ -694,4 +695,28 @@ test('a provider added after the card was built is offered to every capability',
   }
   assert.deepEqual(rows.find((row) => row.id === 'asr')?.models, ['openai/whisper-1']);
   assert.deepEqual(rows.find((row) => row.id === 'tts')?.models, ['openai/gpt-4o-mini-tts']);
+});
+
+test('the Media card offers piper and Kokoro as two local speakers, and one local transcriber', () => {
+  const base = defaultConfig();
+  const rows = mediaSettingsRows({
+    ...base,
+    features: { ...base.features, experimentalMedia: true },
+  });
+  const localOptions = (id: string) =>
+    rows.find((row) => row.id === id)?.presetOptions.filter((o) => o.value.startsWith('local')) ?? [];
+
+  assert.deepEqual(
+    localOptions('asr').map((o) => o.value),
+    [LOCAL_MEDIA_PRESET],
+    'transcription has one local engine, so it is offered once',
+  );
+  assert.deepEqual(
+    localOptions('tts').map((o) => o.value),
+    [LOCAL_MEDIA_PRESET, LOCAL_KOKORO_MEDIA_PRESET],
+    'speaking offers both engines — the preset id is what the service reads to pick one',
+  );
+  assert.match(localOptions('tts')[1].label, /Kokoro/, 'the label names the engine');
+  assert.deepEqual(localOptions('image'), [], 'images are never made on this machine');
+  assert.deepEqual(localOptions('video'), [], 'neither is video');
 });
