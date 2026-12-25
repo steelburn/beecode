@@ -8,10 +8,33 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
-### Anthropic-format requests
+### Added
 
-- Replies may now be up to 32000 tokens (was 8192).
-- Tool arguments are streamed as they are generated, and the system prompt and history are prompt-cached.
+- **Replies may now be up to 32000 tokens (was 8192).**
+- **Tool arguments are streamed as they are generated, and the system prompt and history are prompt-cached.**
+- **`fs_edit` changes a file in place instead of rewriting it whole.**
+- **`media_image` and `media_video` accept a reference file.** The model's input modalities are
+  read from the provider's catalogue first, so a reference the model cannot take is refused
+  before the bytes are sent and billed.
+- **Configuration records the edits it auto-saves, so one can be undone.** "Undo Changes" opens
+  a "Recent changes" card listing the fields each save moved — a credential is listed there as
+  `changed` and never spelled out, and API keys cannot be restored either way. Ticking rows and
+  pressing "Undo selected" puts only those fields back, leaving every other edit alone; a new
+  model has to be named or removed first. The list is per session and keeps the last 20 entries.
+
+### Changed
+
+- **Chat model pickers list only chat models.**
+- **Shortcuts reach the desktop again.** The curated CUA driver is now launched as
+  `cua-driver mcp --foreground --grant existing-profile`: without `--foreground` the driver
+  accepts an input batch, reports it applied and moves nothing, so navigation keys never
+  reached the app; `--grant existing-profile` reuses the profile grant the driver already has.
+- **The Models page asks an endpoint for its model list once a minute instead of on every repaint.**
+- **A reply that keeps getting cut off is retried in smaller pieces instead of ending the turn.**
+  After a dropped stream the model is asked to continue with one tool call per reply and each
+  file under about 150 lines, and the text received so far is kept. After three drops in a row
+  the turn ends with a message naming the cause — the output limit or a dropped connection —
+  rather than a raw stream error.
 
 ### Fixed
 
@@ -20,17 +43,7 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 - **Browser workspaces under WSL no longer split by letter case.**
 - **The Models page no longer saves itself in a loop, and a new model is kept once it has a model name.**
 - **A sign-in started from Configuration → Models survives the page repainting.**
-
-### Added
-
-- **`fs_edit` changes a file in place instead of rewriting it whole.**
-- **`media_image` and `media_video` accept a reference file.**
-
-### Changed
-
-- **Chat model pickers list only chat models.**
-- **Shortcuts reach the desktop again.**
-- **The Models page asks an endpoint for its model list once a minute instead of on every repaint.**
+- **On Linux, a run notification is skipped when no notification service is running.** Electron reports notifications as supported on Linux even with no `org.freedesktop.Notifications` on the session bus, so every run notice logged libnotify proxy and D-Bus `ServiceUnknown` errors while being dropped anyway.
 
 ## [0.3.6] - 2026-12-23
 
