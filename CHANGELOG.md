@@ -18,6 +18,10 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 - **A reply cut off mid-stream no longer ends the turn with `Error: terminated`.** beeCode keeps
   the text that arrived, asks the model to continue in smaller pieces, and gives up with an
   explanation after three recoveries in a row.
+- **Copy buttons work under WSL.** The renderer's `navigator.clipboard` is refused under WSL,
+  so Copy failed. Copy now goes through Electron's clipboard in the main process (a
+  `beecode:clipboard-write-text` IPC call, exposed as `bridge.writeClipboardText`) and tries it
+  first; when that bridge is absent the browser fallbacks still run.
 
 ### Added
 
@@ -29,6 +33,18 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   written when it is missing or ambiguous, and the error names the lines that clash. Line
   endings follow the file, so a snippet pasted in LF form still lands in a CRLF file, and
   `fs_write`'s description now points at `fs_edit` for partial changes.
+
+- **`media_image` and `media_video` accept a reference file.** `media_image` can edit an image
+  from a reference (multipart `/images/edits`), and `media_video` can take one as
+  `input_reference`. The reference is policy-gated, and a request is refused before it is sent
+  when the model lacks the matching input modality; the modality is read from
+  OpenAI-compatible and OpenRouter-style model metadata. A non-JSON provider response returns
+  a clear error instead of a parse failure.
+
+### Changed
+
+- **Chat model pickers list only chat models.** ASR, TTS, image, video and embedding models
+  cannot answer a message, so they are now hidden from the chat pickers.
 
 ## [0.3.6] - 2026-12-23
 
