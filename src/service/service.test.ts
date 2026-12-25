@@ -927,6 +927,76 @@ test('the sign-in runs as the app registration id the form sends, and the wallet
   }
 });
 
+/**
+ * The seam between the service and the renderer: the Media rows pick their models out of
+ * `models.list`, so the modalities the service reads off a catalogue have to survive the RPC.
+ * Without them `openai/gpt-audio` is just another chat model id and the Audio row stays empty
+ * (docs/experimental-media.md), which is the bug this pins down.
+ */
+test('models.list hands the renderer the modalities the catalogue declares', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'beecode-modalities-'));
+  const previousHome = process.env.BEECODE_HOME;
+  process.env.BEECODE_HOME = home;
+  const { BeeCodeService } = await import('./service');
+  // An OpenRouter-shaped endpoint: the plain listing is the text catalogue, and a media model
+  // only shows up under the modality filter that names it.
+  const listings: Record<string, unknown[]> = {
+    '': [
+      { id: 'openai/gpt-x', architecture: { input_modalities: ['text'], output_modalities: ['text'] } },
+      { id: 'legacy/no-architecture' },
+    ],
+    image: [{ id: 'black-forest-labs/flux-2', architecture: { input_modalities: ['text'], output_modalities: ['image'] } }],
+    video: [{ id: 'google/veo-4', architecture: { input_modalities: ['text', 'image'], output_modalities: ['video'] } }],
+    audio: [{ id: 'openai/gpt-audio', architecture: { input_modalities: ['text', 'audio'], output_modalities: ['text', 'audio'] } }],
+  };
+  const asked: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    const filter = url.searchParams.get('output_modalities') ?? '';
+    asked.push(`${url.pathname}${url.search}`);
+    return new Response(JSON.stringify({ data: listings[filter] ?? [] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }) as typeof fetch;
+  const service = await BeeCodeService.create({ transport: 'http', version: 'test' });
+  try {
+    // baseUrl is the only OpenRouter signal here: the hostname is what turns the merge on.
+    const result = (await service.handle('models.list', {
+      baseUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'sk-test',
+    })) as { models: string[]; modalities?: Record<string, { input?: string[]; output?: string[] }> };
+    // All four listings are merged, so the ids the text catalogue never carries are listed.
+    assert.deepEqual(result.models, [
+      'black-forest-labs/flux-2',
+      'google/veo-4',
+      'legacy/no-architecture',
+      'openai/gpt-audio',
+      'openai/gpt-x',
+    ]);
+    assert.deepEqual(asked, [
+      '/api/v1/models',
+      '/api/v1/models?output_modalities=image',
+      '/api/v1/models?output_modalities=video',
+      '/api/v1/models?output_modalities=audio',
+    ]);
+    // Each id arrives with the modalities it was listed under: nothing in `openai/gpt-audio`'s
+    // name tells it apart from `openai/gpt-x`.
+    assert.deepEqual(result.modalities?.['openai/gpt-audio'], { input: ['text', 'audio'], output: ['text', 'audio'] });
+    assert.deepEqual(result.modalities?.['google/veo-4'], { input: ['text', 'image'], output: ['video'] });
+    assert.deepEqual(result.modalities?.['openai/gpt-x'], { input: ['text'], output: ['text'] });
+    // An entry that declares nothing claims nothing, rather than being read as text-only.
+    assert.equal(result.modalities?.['legacy/no-architecture'], undefined);
+  } finally {
+    globalThis.fetch = realFetch;
+    await service.shutdown();
+    if (previousHome === undefined) delete process.env.BEECODE_HOME;
+    else process.env.BEECODE_HOME = previousHome;
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('signing in with Microsoft unblocks a pasted SharePoint URL — a list is refused, a library mirrors with the wallet token', async () => {
   const home = await mkdtemp(join(tmpdir(), 'beecode-ms-url-'));
   const previousHome = process.env.BEECODE_HOME;
