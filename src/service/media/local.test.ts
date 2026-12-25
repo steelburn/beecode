@@ -212,16 +212,16 @@ test('local: kokoro waits for its weights, and piper keeps its own answer', asyn
   }
   await withMachine({ python: true }, async () => {
     const local = new LocalMedia({ run: fakeRunner([]) });
-    const kokoro = local.state('tts', LOCAL_KOKORO_MEDIA_PRESET);
+    const kokoro = local.state('tts', { presetId: LOCAL_MEDIA_PRESET, localEngine: 'kokoro' });
     assert.equal(kokoro.available, false, 'wheels without weights cannot speak');
     assert.match(kokoro.missing ?? '', /model weights not fetched yet \(0 of 2\)/);
-    const piper = local.state('tts', LOCAL_MEDIA_PRESET);
+    const piper = local.state('tts', { presetId: LOCAL_MEDIA_PRESET });
     assert.equal(piper.available, false);
     assert.match(piper.missing ?? '', /executable/, 'the other engine is still the piper one');
   });
 });
 
-test('local: the kokoro preset speaks through the interpreter the app ships', async (t) => {
+test('local: the kokoro engine speaks through the interpreter the app ships', async (t) => {
   if (!pythonRuntime()) {
     t.skip('no vendored runtime in this checkout (npm run python:fetch)');
     return;
@@ -229,7 +229,10 @@ test('local: the kokoro preset speaks through the interpreter the app ships', as
   await withMachine({ python: true, weights: true }, async (home) => {
     const calls: Array<{ executable: string; args: string[]; stdin?: string }> = [];
     const local = new LocalMedia({ run: fakeKokoro(calls) });
-    const result = await local.speak({ text: ' hello there ' }, undefined, LOCAL_KOKORO_MEDIA_PRESET);
+    const result = await local.speak(
+      { text: ' hello there ' },
+      { presetId: LOCAL_MEDIA_PRESET, localEngine: 'kokoro' },
+    );
 
     assert.equal(result.mime, 'audio/wav');
     assert.deepEqual([...result.data], [...Buffer.from('RIFF....WAVE')], 'the WAV it wrote');
@@ -261,18 +264,45 @@ test('local: a kokoro voice is used only when the voice pack has it', async (t) 
     const local = new LocalMedia({ run: fakeKokoro(calls) });
     const known = await local.speak(
       { text: 'hi', voice: 'af_bella' },
-      undefined,
-      LOCAL_KOKORO_MEDIA_PRESET,
+      { presetId: LOCAL_MEDIA_PRESET, localEngine: 'kokoro' },
     );
     assert.equal(known.voice, 'af_bella');
     assert.equal(calls[0]?.args[4], 'af_bella');
 
     const unknown = await local.speak(
       { text: 'hi', voice: 'not-a-kokoro-voice' },
-      undefined,
-      LOCAL_KOKORO_MEDIA_PRESET,
+      { presetId: LOCAL_MEDIA_PRESET, localEngine: 'kokoro' },
     );
     assert.equal(unknown.voice, 'af_heart', 'an unknown name falls back to the default');
+  });
+});
+
+test('local: the engine switch picks the speaker, and a legacy preset id still speaks Kokoro', async (t) => {
+  if (!pythonRuntime()) {
+    t.skip('no vendored runtime in this checkout (npm run python:fetch)');
+    return;
+  }
+  await withMachine({ python: true, weights: true }, async () => {
+    const calls: Array<{ executable: string; args: string[]; stdin?: string }> = [];
+    const local = new LocalMedia({ run: fakeKokoro(calls) });
+
+    // The switch is what Settings writes: one `local` preset, engine beside it.
+    const switched = await local.speak(
+      { text: 'hi' },
+      { presetId: LOCAL_MEDIA_PRESET, localEngine: 'kokoro' },
+    );
+    assert.equal(switched.voice, 'af_heart');
+    assert.equal(basename(calls[0]?.args[0] as string), 'kokoro_speak.py');
+
+    // A config written before the switch named the speaker in the preset id.
+    const legacy = await local.speak({ text: 'hi' }, { presetId: LOCAL_KOKORO_MEDIA_PRESET });
+    assert.equal(legacy.voice, 'af_heart', 'the old id still reaches Kokoro');
+    assert.equal(basename(calls[1]?.args[0] as string), 'kokoro_speak.py');
+
+    // And the switch wins over the old id, so turning Kokoro off really gives piper back.
+    const off = local.state('tts', { presetId: LOCAL_KOKORO_MEDIA_PRESET, localEngine: 'piper' });
+    assert.equal(off.available, false);
+    assert.match(off.missing ?? '', /executable/, 'piper is the engine left to install');
   });
 });
 
@@ -286,7 +316,8 @@ test('local: a kokoro call with the voice pack missing never spawns anything', a
     const calls: Array<{ executable: string; args: string[]; stdin?: string }> = [];
     const local = new LocalMedia({ run: fakeKokoro(calls) });
     await assert.rejects(
-      () => local.speak({ text: 'hi' }, undefined, LOCAL_KOKORO_MEDIA_PRESET),
+      () =>
+        local.speak({ text: 'hi' }, { presetId: LOCAL_MEDIA_PRESET, localEngine: 'kokoro' }),
       /model weights not fetched yet \(1 of 2\)/,
     );
     assert.equal(calls.length, 0, 'it said so before running python');

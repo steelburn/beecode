@@ -1,3 +1,4 @@
+import { LOCAL_KOKORO_MEDIA_PRESET, LOCAL_MEDIA_PRESET, type LocalTtsEngine } from './mediaToolchain';
 import { LOGIN_PROVIDER_IDS } from './protocol';
 import type {
   BeeCodeConfig,
@@ -363,9 +364,21 @@ export function normalizeMediaCapability(
   const presetId = text(input?.presetId);
   const model = text(input?.model);
   const voice = text(input?.voice);
-  if (presetId) capability.presetId = presetId;
+  // The engine is its own switch. A config written before it existed named the Kokoro
+  // speaker in the preset id (`local:kokoro`): fold that into `localEngine`, so the
+  // dropdown offers one local choice and the speaker the user picked is kept.
+  const legacyKokoro = presetId.toLowerCase() === LOCAL_KOKORO_MEDIA_PRESET;
+  const chosenEngine = text(input?.localEngine).toLowerCase();
+  const localEngine: LocalTtsEngine | undefined =
+    chosenEngine === 'piper' || chosenEngine === 'kokoro'
+      ? chosenEngine
+      : legacyKokoro
+        ? 'kokoro'
+        : undefined;
+  if (presetId) capability.presetId = legacyKokoro ? LOCAL_MEDIA_PRESET : presetId;
   if (model) capability.model = model;
   if (voice) capability.voice = voice;
+  if (localEngine) capability.localEngine = localEngine;
   return capability;
 }
 

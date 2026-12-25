@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { defaultConfig, normalizeConfig, normalizeTools, normalizeWorkspace } from './defaults';
+import { LOCAL_KOKORO_MEDIA_PRESET, LOCAL_MEDIA_PRESET } from './mediaToolchain';
 import type { BeeCodeConfig } from './protocol';
 
 function configWith(models: unknown[], overrides: Partial<BeeCodeConfig> = {}): BeeCodeConfig {
@@ -267,5 +268,35 @@ test('normalizeConfig trims media settings and drops the ones that are not set',
   assert.equal(media.outputDir, 'generated');
   assert.equal(media.videoPollSeconds, 1, 'a poll interval of zero would spin');
   assert.equal(media.videoTimeoutSeconds, 3600, 'the wait is capped at an hour');
+});
+
+test('normalizeConfig folds a legacy local:kokoro preset into the tts engine switch', () => {
+  const base = defaultConfig();
+  const withTts = (tts: Record<string, unknown>) =>
+    normalizeConfig({
+      ...base,
+      features: { ...base.features, experimentalMedia: true },
+      media: { ...base.media, tts: { enabled: true, ...tts } },
+    } as unknown as BeeCodeConfig).media.tts;
+
+  assert.deepEqual(
+    withTts({ presetId: LOCAL_KOKORO_MEDIA_PRESET }),
+    { enabled: true, presetId: LOCAL_MEDIA_PRESET, localEngine: 'kokoro' },
+    'the preset id a pre-switch build wrote still buys Kokoro',
+  );
+  assert.deepEqual(
+    withTts({ presetId: LOCAL_MEDIA_PRESET, localEngine: 'kokoro' }),
+    { enabled: true, presetId: LOCAL_MEDIA_PRESET, localEngine: 'kokoro' },
+  );
+  assert.deepEqual(
+    withTts({ presetId: LOCAL_KOKORO_MEDIA_PRESET, localEngine: 'piper' }),
+    { enabled: true, presetId: LOCAL_MEDIA_PRESET, localEngine: 'piper' },
+    'the switch wins over the old id, so turning Kokoro back off is possible',
+  );
+  assert.deepEqual(
+    withTts({ presetId: LOCAL_MEDIA_PRESET, localEngine: 'siri' }),
+    { enabled: true, presetId: LOCAL_MEDIA_PRESET },
+    'an engine nobody ships is dropped rather than stored',
+  );
 });
 

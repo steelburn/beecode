@@ -7,8 +7,8 @@ beeCode can transcribe audio, speak text, and generate images and video — four
 that each name a provider endpoint and are billed by it. They are **experimental**, so they
 ship off, and they stay invisible until two switches agree. Speech is the exception: pointed
 at `local` it runs whisper.cpp and piper on this machine, with no endpoint, no key and no
-bill ([media-playback.md](media-playback.md)). `local:kokoro` is the same arrangement with
-Kokoro as the speaker instead of piper.
+bill ([media-playback.md](media-playback.md)), and a second speaker — Kokoro — is picked
+with `media.tts.localEngine`.
 
 | Capability | `media.*` key | Tool | Provider endpoint |
 | --- | --- | --- | --- |
@@ -34,11 +34,14 @@ Three things must be true before a tool exists:
 3. **`media.<capability>.presetId`** — an id that is present in `models`. The **preset**
    supplies both the endpoint and the credential, so no media key is stored anywhere new; a
    capability whose preset was deleted registers nothing until it is pointed at a live one.
-   The one other ids allowed are the reserved `local`, and (for `tts` only) `local:kokoro`:
-   they name this machine's own whisper.cpp and piper / Kokoro, so they need nothing in
-   `models`, and they register only once the toolchain has what that engine runs on *and* its
-   weights on disk. An `image` or `video` capability set to either is refused — those two
-   always need an endpoint.
+   The one other id allowed is the reserved `local`: it names this machine's own whisper.cpp
+   and piper (or Kokoro — see the next item), so it needs nothing in `models`, and it registers
+   only once the toolchain has what that engine runs on *and* its weights on disk. An `image`
+   or `video` capability set to it is refused — those two always need an endpoint.
+4. **`media.tts.localEngine`** — `piper` (the default) or `kokoro`, honoured only while `tts`
+   is on the `local` preset. It is the *Local engine* switch beside the Voice field, so changing
+   the speaker never rewrites the preset; a `local:kokoro` preset id is migrated to this pair
+   when the configuration is loaded, and an engine nobody ships is dropped.
 
 `media.<capability>.model` is the model id sent to the provider (empty falls back to the
 preset's chat model, which is rarely right for media — say `whisper-1`, `tts-1`,

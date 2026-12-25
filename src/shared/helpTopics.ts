@@ -497,11 +497,12 @@ To use it, open **Settings → Experimental → Media (experimental)** and choos
 no endpoint, no key)* for speech to text and/or text to speech. Nothing is uploaded in that
 mode — the clip goes to whisper.cpp and every spoken sentence to piper or Kokoro as a local
 process — and the capability is only switched on once its engine and its weights are both on
-disk; a call that arrives earlier names what to install. Text to speech has **two** local
-choices: *Local — piper*, and *Local — Kokoro* (54 voices, speaking with \`af_heart\` unless
-you name another). Kokoro is a pinned Python package installed on the interpreter the app
-already ships rather than a downloaded executable. Image and video generation still need a
-preset from **Models**.
+disk; a call that arrives earlier names what to install. Text to speech has a **Local
+engine** dropdown beside the Voice field: piper (the default) or Kokoro (54 voices, speaking
+with \`af_heart\` unless you name another), stored as \`media.tts.localEngine\` so the preset stays
+*Local (this machine)* either way. Kokoro is a pinned Python package installed on the
+interpreter the app already ships rather than a downloaded executable. Image and video
+generation still need a preset from **Models**.
 
 *Related: Talking instead of typing · Experimental media: speech, images and video.*
 `,

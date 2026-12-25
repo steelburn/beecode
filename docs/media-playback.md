@@ -226,19 +226,22 @@ while the binary *and* its weights are on disk, and the tools are not registered
 `local` serves `asr` and `tts` only: an image or video capability pointed at it is refused
 with *"the local provider, which serves speech only"*. When a half is missing, the call says
 which one and which button installs it instead of failing with a spawn error. Settings →
-Models offers *Local (this machine — no endpoint, no key)* in the speech dropdowns
-(the label names the engine: *Local — piper …* and *Local — Kokoro …*), and the toolchain
-card shows *weights n/m on disk*.
+Models offers one choice, *Local (this machine — no endpoint, no key)*, in the speech
+dropdowns, and the toolchain card shows *weights n/m on disk*.
 
-Speaking has two local engines, so `tts` accepts two preset ids: `local` runs piper and
-`local:kokoro` (`LOCAL_KOKORO_MEDIA_PRESET`) runs Kokoro. `isLocalMediaPreset` accepts both —
-the preset id *is* the engine setting, so no new config field was needed and every existing
-reader of `media.<capability>.presetId` already understands it. `localTtsEngine` and
-`localPresetFor` are the only places that translate between the id and the engine name, and
-`LocalMedia.state()` / `available()` / `speak()` take the preset as an optional argument, so
-any caller with none keeps piper. Transcription has one engine, so `asr` offers `local` only.
-The client passes the capability's preset through to the provider, which is where the engine
-is actually chosen.
+Speaking has two local engines, so the preset says *where* and a switch says *which*:
+`media.tts.localEngine` (`LOCAL_TTS_ENGINES`, from `src/shared/mediaToolchain.ts`) is `piper`
+or `kokoro`, and `presetId` stays `local` for both — so trying Kokoro never costs the local
+preset. Settings → Models renders the switch as a **Local engine** dropdown beside the Voice
+field, shown only while that capability is on the local preset. `localTtsEngine(presetId,
+engine)` resolves the pair: the switch wins, an unknown name falls back to piper rather than
+failing a call, and a `local:kokoro` preset id — the id the first build of this used — is
+still honoured while the switch is unset. `normalizeMediaCapability` folds that legacy id
+into `presetId: 'local'` + `localEngine: 'kokoro'` on load (the switch beats the id, so Kokoro
+can be turned back off) and drops an engine nobody ships. `LocalMedia.state()` /
+`available()` / `speak()` take the capability's settings as an optional argument, so any
+caller with none keeps piper. Transcription has one engine, so `asr` has no switch. The
+client passes `media.tts` through to the provider, which is where the engine is chosen.
 
 ## What the installer carries
 
@@ -271,6 +274,6 @@ npm test -- mediaRange library toolchain models local mediaFrame fileView client
 | `src/shared/mediaToolchain.test.ts` | manifest shape, the bundle/licence rule, the pinned weights (name, size, checksum) |
 | `src/service/media/models.test.ts` | weight download: size cap, SHA-256 mismatch kept out, resume-free skip of a file already on disk, remove |
 | `src/service/media/local.test.ts` | whisper and piper argument lines, the ffmpeg conversion, a missing half naming the button that installs it |
-| `src/service/media/client.test.ts` | a `local` capability routing to the runner with no fetch and no key, image/video refused there, and each local tts preset reaching the provider |
+| `src/service/media/client.test.ts` | a `local` capability routing to the runner with no fetch and no key, image/video refused there, and the `localEngine` switch (or a legacy `local:kokoro` preset id) reaching the provider |
 | `src/renderer/mediaFrame.test.ts` | fence → player markup, data URLs, the size cap, refusals |
 | `src/renderer/fileView.test.ts` | the audio/video viewer kinds and duration formatting |

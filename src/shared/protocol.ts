@@ -1,4 +1,5 @@
 import type { BrowserUserAgentPreset } from './browser';
+import type { LocalTtsEngine } from './mediaToolchain';
 import type { ModelModalities } from './modelCapability';
 import type { PromptImage } from './promptImages';
 import type { SlateDiff } from './slateDiff';
@@ -1190,6 +1191,12 @@ export interface MediaCapabilityConfig {
   model?: string;
   /** Text to speech only: the voice name handed to the provider. */
   voice?: string;
+  /**
+   * Text to speech only: which engine speaks while `presetId` is the local provider.
+   * Its own switch rather than a second preset id, so changing the speaker never means
+   * re-picking the preset. Absent means piper.
+   */
+  localEngine?: LocalTtsEngine;
 }
 
 /**

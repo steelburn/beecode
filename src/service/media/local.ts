@@ -15,6 +15,7 @@ import {
   localTtsEngine,
   modelsFor,
   toolchainComponent,
+  type LocalMediaSettings,
   type ToolchainComponent,
   type ToolchainModel,
   type ToolchainPython,
@@ -65,10 +66,13 @@ export interface LocalMediaDeps {
   run?: LocalRunner;
 }
 
-/** Whisper always transcribes; which component speaks depends on the chosen engine. */
-function componentFor(capability: LocalCapability, preset: string | undefined): string {
+/**
+ * Whisper always transcribes; which component speaks is the capability's engine switch
+ * (`localEngine`, or the legacy `local:kokoro` preset id).
+ */
+function componentFor(capability: LocalCapability, settings: LocalMediaSettings | undefined): string {
   if (capability === 'asr') return 'whisper';
-  return localTtsEngine(preset) === 'kokoro' ? 'kokoro' : 'piper';
+  return localTtsEngine(settings?.presetId, settings?.localEngine) === 'kokoro' ? 'kokoro' : 'piper';
 }
 
 /** The voice pack Kokoro loads next to its model: the second weight file of the component. */
@@ -138,8 +142,8 @@ export class LocalMedia {
   }
 
   /** True when this capability can run on this machine right now. */
-  available(capability: LocalCapability, preset?: string): boolean {
-    return this.state(capability, preset).available;
+  available(capability: LocalCapability, settings?: LocalMediaSettings): boolean {
+    return this.state(capability, settings).available;
   }
 
   /**
@@ -148,8 +152,8 @@ export class LocalMedia {
    * Read from disk on every call: installing the toolchain in Settings must make the
    * provider usable without restarting anything.
    */
-  state(capability: LocalCapability, preset?: string): LocalMediaState {
-    const component = toolchainComponent(componentFor(capability, preset));
+  state(capability: LocalCapability, settings?: LocalMediaSettings): LocalMediaState {
+    const component = toolchainComponent(componentFor(capability, settings));
     if (!component) return { available: false, missing: `no ${capability} component is in the manifest` };
 
     const status = toolchainState(component);
@@ -214,10 +218,14 @@ export class LocalMedia {
     }
   }
 
-  /** Text to speech: `piper`, or Kokoro when the preset names it. */
-  async speak(input: SpeakInput, signal?: AbortSignal, preset?: string): Promise<SpeakResult> {
-    const component = toolchainComponent(componentFor('tts', preset));
-    const state = this.state('tts', preset);
+  /** Text to speech: `piper`, or Kokoro when the engine switch says so. */
+  async speak(
+    input: SpeakInput,
+    settings?: LocalMediaSettings,
+    signal?: AbortSignal,
+  ): Promise<SpeakResult> {
+    const component = toolchainComponent(componentFor('tts', settings));
+    const state = this.state('tts', settings);
     if (!component || !state.available || !state.executable || !state.model) {
       throw new MediaError(state.missing ?? '');
     }
@@ -227,7 +235,7 @@ export class LocalMedia {
 
     const work = mkdtempSync(join(tmpdir(), 'beecode-tts-'));
     try {
-      if (localTtsEngine(preset) === 'kokoro') {
+      if (localTtsEngine(settings?.presetId, settings?.localEngine) === 'kokoro') {
         return await this.speakKokoro({ component, state, text, voice: input.voice, work, signal });
       }
       const out = join(work, 'speech.wav');

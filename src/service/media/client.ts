@@ -197,12 +197,12 @@ export class MediaClient {
 
   /**
    * Local whisper and the local speakers serve speech only: they have nothing to say about
-   * an image or a clip. Which speaker is local is the preset's business, so it is passed on.
+   * an image or a clip. Which speaker is local — the preset plus the engine switch — is
+   * the capability's own settings, so they are passed on whole.
    */
   private localAvailable(capability: MediaCapability): boolean {
     if (capability !== 'asr' && capability !== 'tts') return false;
-    const preset = this.config[capability]?.presetId;
-    return Boolean(this.local?.available(capability, preset));
+    return Boolean(this.local?.available(capability, this.config[capability]));
   }
 
   /** True when the capability is switched on and its provider can actually run. */
@@ -301,7 +301,7 @@ export class MediaClient {
   async speak(input: SpeakInput, signal?: AbortSignal): Promise<SpeakResult> {
     if (this.usesLocal('tts')) {
       if (!this.local) throw new MediaError(LOCAL_UNAVAILABLE);
-      return this.local.speak(input, signal, this.config.tts?.presetId);
+      return this.local.speak(input, this.config.tts, signal);
     }
     const target = this.resolve('tts');
     const voice = input.voice?.trim() || target.voice || 'alloy';

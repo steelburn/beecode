@@ -403,19 +403,40 @@ export function modelIsPinned(model: ToolchainModel): boolean {
  * A capability whose `presetId` is this runs the toolchain's own whisper and piper, so no
  * endpoint and no key are involved at all. It is a preset id rather than a new setting on
  * purpose: every place that reads `media.<cap>.presetId` already handles it, and choosing
- * between "this machine" and "a paid endpoint" stays one choice.
+ * between "this machine" and "a paid endpoint" stays one choice. Which engine speaks is a
+ * second, separate switch (`media.tts.localEngine`) so a different voice never means
+ * re-picking the preset.
  */
 export const LOCAL_MEDIA_PRESET = 'local';
 
 /**
- * The Kokoro flavour of the local preset: the same "this machine, no endpoint, no key" with
- * a different speaker. A second preset id rather than a new setting, for the same reason
- * `local` is one — every reader of `media.<cap>.presetId` already handles a reserved id.
+ * The preset id the Kokoro speaker used to be selected with, before `localEngine` existed.
+ *
+ * Still recognised so a config written by an older build keeps speaking through Kokoro:
+ * `normalizeMediaCapability` folds the id into `presetId: 'local'` plus
+ * `localEngine: 'kokoro'`, and Settings no longer offers it as a preset of its own.
  */
 export const LOCAL_KOKORO_MEDIA_PRESET = 'local:kokoro';
 
-/** Which engine a local preset id runs. `local` has always meant piper. */
+/** Which engine a local speaker runs. `local` has always meant piper. */
 export type LocalTtsEngine = 'piper' | 'kokoro';
+
+/** The local speakers Settings offers, in the order it offers them. */
+export const LOCAL_TTS_ENGINES: ReadonlyArray<{ id: LocalTtsEngine; label: string; note: string }> = [
+  { id: 'piper', label: 'piper', note: 'the smaller download, installed by default' },
+  { id: 'kokoro', label: 'Kokoro', note: 'the larger download, the more natural voice' },
+];
+
+/**
+ * What the local provider reads out of a capability's settings: the preset that points at
+ * this machine, and — text to speech only — the engine switch. `MediaCapabilityConfig`
+ * satisfies this, so callers pass the capability straight through.
+ */
+export interface LocalMediaSettings {
+  presetId?: string;
+  /** Text to speech only: the engine the Settings switch is set to. */
+  localEngine?: string;
+}
 
 /** True when a configured preset id names the local provider, either engine. */
 export function isLocalMediaPreset(presetId: string | undefined): boolean {
@@ -423,15 +444,17 @@ export function isLocalMediaPreset(presetId: string | undefined): boolean {
   return id === LOCAL_MEDIA_PRESET || id === LOCAL_KOKORO_MEDIA_PRESET;
 }
 
-/** The speaker a local preset id names; piper when the id carries no engine. */
-export function localTtsEngine(presetId: string | undefined): LocalTtsEngine {
+/**
+ * The speaker a capability runs: the explicit `localEngine` switch wins, and a preset id
+ * that still carries the engine (`local:kokoro`) is honoured while the switch is unset.
+ * An unknown engine name falls back to piper rather than failing a call.
+ */
+export function localTtsEngine(presetId: string | undefined, engine?: string): LocalTtsEngine {
+  const chosen = (engine ?? '').trim().toLowerCase();
+  if (chosen === 'piper' || chosen === 'kokoro') return chosen;
   return (presetId ?? '').trim().toLowerCase() === LOCAL_KOKORO_MEDIA_PRESET ? 'kokoro' : 'piper';
 }
 
-/** The preset id a local engine is configured with. */
-export function localPresetFor(engine: LocalTtsEngine): string {
-  return engine === 'kokoro' ? LOCAL_KOKORO_MEDIA_PRESET : LOCAL_MEDIA_PRESET;
-}
 
 export function componentsFor(purpose: ToolchainPurpose): ToolchainComponent[] {
   return TOOLCHAIN_COMPONENTS.filter((entry) => entry.purpose === purpose);

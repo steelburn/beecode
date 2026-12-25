@@ -697,7 +697,7 @@ test('a provider added after the card was built is offered to every capability',
   assert.deepEqual(rows.find((row) => row.id === 'tts')?.models, ['openai/gpt-4o-mini-tts']);
 });
 
-test('the Media card offers piper and Kokoro as two local speakers, and one local transcriber', () => {
+test('the Media card offers one local choice per capability — the engine is its own switch', () => {
   const base = defaultConfig();
   const rows = mediaSettingsRows({
     ...base,
@@ -713,10 +713,50 @@ test('the Media card offers piper and Kokoro as two local speakers, and one loca
   );
   assert.deepEqual(
     localOptions('tts').map((o) => o.value),
-    [LOCAL_MEDIA_PRESET, LOCAL_KOKORO_MEDIA_PRESET],
-    'speaking offers both engines — the preset id is what the service reads to pick one',
+    [LOCAL_MEDIA_PRESET],
+    'speaking offers the same single preset: piper or Kokoro is `localEngine`, not a second id',
   );
-  assert.match(localOptions('tts')[1].label, /Kokoro/, 'the label names the engine');
   assert.deepEqual(localOptions('image'), [], 'images are never made on this machine');
   assert.deepEqual(localOptions('video'), [], 'neither is video');
+});
+
+test('the Media card reports which local engine a tts row speaks with', () => {
+  const base = defaultConfig();
+  const rowsFor = (media: {
+    asr?: Partial<MediaCapabilityConfig>;
+    tts?: Partial<MediaCapabilityConfig>;
+  }) =>
+    mediaSettingsRows({
+      ...base,
+      features: { ...base.features, experimentalMedia: true },
+      media: {
+        ...base.media,
+        asr: { ...base.media.asr, ...media.asr },
+        tts: { ...base.media.tts, ...media.tts },
+      },
+    });
+
+  const plain = rowsFor({ tts: { enabled: true, presetId: LOCAL_MEDIA_PRESET } });
+  assert.equal(
+    plain.find((row) => row.id === 'tts')?.localEngine,
+    'piper',
+    'no switch set means piper, the engine that needs no extra download',
+  );
+
+  const kokoro = rowsFor({
+    tts: { enabled: true, presetId: LOCAL_MEDIA_PRESET, localEngine: 'kokoro' },
+  });
+  assert.equal(kokoro.find((row) => row.id === 'tts')?.localEngine, 'kokoro');
+
+  // A config written before the switch named the engine in the preset id.
+  const legacy = rowsFor({ tts: { enabled: true, presetId: LOCAL_KOKORO_MEDIA_PRESET } });
+  assert.equal(legacy.find((row) => row.id === 'tts')?.localEngine, 'kokoro');
+
+  // Nothing local about an endpoint preset, and transcription has no engine at all.
+  const remote = rowsFor({
+    tts: { enabled: true, presetId: 'preset-a' },
+    asr: { enabled: true, presetId: LOCAL_MEDIA_PRESET },
+  });
+  assert.equal(remote.find((row) => row.id === 'tts')?.localEngine, undefined);
+  assert.equal(remote.find((row) => row.id === 'asr')?.localEngine, undefined);
 });

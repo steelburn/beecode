@@ -60,7 +60,13 @@ import { renderWalletCard } from './walletPanel';
 import { workspaceGuideList } from './workspaceGuide';
 import { providerSignInRow } from './providerSignIn';
 import { modelPicker, type ModelProbe } from './modelField';
-import { LOCAL_KOKORO_MEDIA_PRESET, LOCAL_MEDIA_PRESET } from '../shared/mediaToolchain';
+import {
+  LOCAL_MEDIA_PRESET,
+  LOCAL_TTS_ENGINES,
+  isLocalMediaPreset,
+  localTtsEngine,
+  type LocalTtsEngine,
+} from '../shared/mediaToolchain';
 import { mediaToolchainCard, type MediaToolchainCallbacks } from './mediaToolchainPanel';
 
 export interface PanelCallbacks extends MediaToolchainCallbacks, CuaDriverCallbacks {
@@ -302,6 +308,8 @@ export interface MediaSettingsRow {
   id: MediaCapability;
   label: string;
   tool: string;
+  /** Text to speech only: the engine the row speaks with, while its preset is local. */
+  localEngine?: LocalTtsEngine;
   /** The models the dropdown offers — the provider's list, not a whitelist. */
   models: ReadonlyArray<string>;
   /** The model the selected preset uses while this capability overrides nothing. */
@@ -324,24 +332,15 @@ export interface MediaSettingsRow {
 
 /**
  * The local provider as a preset choice, offered to the two capabilities it serves:
- * whisper.cpp hears and either piper or Kokoro speaks, all on this machine, so a local
- * preset needs no entry in `models` (docs/media-playback.md).
+ * whisper.cpp hears and the engine switch picks piper or Kokoro to speak, all on this
+ * machine, so a local preset needs no entry in `models` (docs/media-playback.md).
  *
- * Transcription has one engine, so it keeps the plain `local` label. Speaking has two,
- * and the label is the only place the difference is visible before the engine runs.
+ * One choice per capability, whichever engine speaks: the engine is `media.tts.localEngine`,
+ * rendered beside the voice, so changing the speaker never means re-picking the preset.
  */
 function localPresetChoices(capability: string): Array<{ value: string; label: string }> {
-  if (capability === 'asr') {
-    return [{ value: LOCAL_MEDIA_PRESET, label: 'Local (this machine — no endpoint, no key)' }];
-  }
-  if (capability !== 'tts') return [];
-  return [
-    { value: LOCAL_MEDIA_PRESET, label: 'Local — piper (this machine — no endpoint, no key)' },
-    {
-      value: LOCAL_KOKORO_MEDIA_PRESET,
-      label: 'Local — Kokoro (this machine — no endpoint, no key)',
-    },
-  ];
+  if (capability !== 'asr' && capability !== 'tts') return [];
+  return [{ value: LOCAL_MEDIA_PRESET, label: 'Local (this machine — no endpoint, no key)' }];
 }
 
 /** What `models.list` said about one preset: the ids it advertises, and what they declare. */
@@ -375,7 +374,7 @@ export function mediaSettingsRows(
     const live =
       enabled &&
       !!presetId &&
-      (known.has(presetId) || localChoices.some((option) => option.value === presetId));
+      (known.has(presetId) || (localChoices.length > 0 && isLocalMediaPreset(presetId)));
     const defaultModel = known.has(presetId)
       ? config.models.find((model) => model.id === presetId)?.model ?? ''
       : '';
@@ -408,6 +407,10 @@ export function mediaSettingsRows(
       modelChoice,
       modelCustom,
       live,
+      // Only the speaker has an engine, and only while its preset points at this machine.
+      ...(row.id === 'tts' && isLocalMediaPreset(presetId)
+        ? { localEngine: localTtsEngine(presetId, capability?.localEngine) }
+        : {}),
       // A ticked capability with no resolvable preset registers no tool at all, so the
       // switch on its own would promise a tool the model never sees. Say which half is
       // missing, in the same words the service would act on.
@@ -3914,6 +3917,27 @@ export function renderSettings(
               'The voice name sent to the speech endpoint; empty lets the provider use alloy.',
             ),
           );
+          // Which engine speaks is its own switch, so trying Kokoro never costs the `local`
+          // preset and the preset never has to be re-picked to change voice.
+          if (row.localEngine) {
+            mediaCard.append(
+              settingsField(
+                'Local engine',
+                settingsChoice(
+                  LOCAL_TTS_ENGINES.map((engine) => ({
+                    value: engine.id,
+                    label: `${engine.label} — ${engine.note}`,
+                  })),
+                  row.localEngine,
+                  (next) => {
+                    capability.localEngine = next as LocalTtsEngine;
+                    setNote('unsaved changes');
+                  },
+                ),
+                'Which engine speaks while the preset is the local one.',
+              ),
+            );
+          }
         }
       }
       host.append(mediaCard);
