@@ -6,7 +6,7 @@
  * sign-in row pokes us when that changes.
  */
 import { clear, h } from './dom';
-import { isChatModel } from '../shared/modelCapability';
+import { isChatModel, type ModelModalities } from '../shared/modelCapability';
 
 /** What the field writes into: a ModelPreset satisfies this. */
 export interface ModelFieldPreset {
@@ -26,7 +26,12 @@ export type ModelProbe = (input: {
   apiKeyEnv?: string;
   login?: string;
   apiKey?: string;
-}) => Promise<{ models: string[]; warning?: string }>;
+}) => Promise<{
+  models: string[];
+  /** Input/output modalities per id, when the catalogue declares them. */
+  modalities?: Record<string, ModelModalities>;
+  warning?: string;
+}>;
 
 /** Model ids last reported per cache key, kept across repaints so a save does not empty the list. */
 const modelLists = new Map<string, string[]>();

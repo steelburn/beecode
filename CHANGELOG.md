@@ -38,6 +38,21 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **The Media card's dropdowns now find OpenRouter's audio models.** OpenRouter names its
+  audio models like its chat models (`google/gemini-2.5-flash-lite`, `openai/gpt-audio`,
+  `google/lyria-3-clip-preview`), so the id pattern the rows narrowed by matched none of the
+  490 entries the endpoint advertises and the rows read as if the endpoint served no speech
+  model at all. A listed model is now matched on what its catalogue entry declares too: audio
+  in for speech to text, audio out for speech synthesis, that modality out for images and
+  video.
+- **OpenRouter's image, video and audio models now reach the Media rows.** The plain
+  `GET /models` is its text catalogue: a generation model is only listed under the
+  `output_modalities` filter the site's Image / Video / Audio tabs count, so the rows saw 2 of
+  the 37 video models and 15 of the 78 image models. `models.list` now merges those three
+  listings into the one it reports (591 ids instead of 490 on the live catalogue) and unions
+  what each declares. A name that only looks like a family no longer wins either:
+  `black-forest-labs/flux-3-1-video` is not offered as an image model, and `kling` no longer
+  reaches into `thinkingmachines/inkling`.
 - **A reply cut off mid-stream no longer ends the turn with `Error: terminated`.**
 - **Copy buttons work under WSL.**
 - **Browser workspaces under WSL no longer split by letter case.**

@@ -121,3 +121,80 @@ test('models.list: an unreachable endpoint reports a warning instead of throwing
   assert.deepEqual(result.models, []);
   assert.match(result.warning ?? '', /no model list/);
 });
+
+/** The three media listings OpenRouter serves apart from the text catalogue. */
+function openRouterRoutes(): Record<string, { status?: number; body: unknown }> {
+  return {
+    '/v1/models': {
+      body: {
+        data: [
+          {
+            id: 'openai/gpt-audio',
+            architecture: { input_modalities: ['text', 'audio'], output_modalities: ['text', 'audio'] },
+          },
+        ],
+      },
+    },
+    '/v1/models?output_modalities=image': {
+      body: {
+        data: [
+          {
+            id: 'black-forest-labs/flux-3',
+            architecture: { input_modalities: ['text'], output_modalities: ['image'] },
+          },
+        ],
+      },
+    },
+    // A listing that reports no architecture still contributes its id.
+    '/v1/models?output_modalities=video': { body: { data: [{ id: 'google/veo-4' }] } },
+    '/v1/models?output_modalities=audio': {
+      body: {
+        data: [
+          { id: 'google/lyria-3-tts', architecture: { input_modalities: ['text'], output_modalities: ['audio'] } },
+        ],
+      },
+    },
+  };
+}
+
+test('models.list: OpenRouter media listings are merged into the text catalogue', async () => {
+  const target = await probe(openRouterRoutes());
+  try {
+    const result = await listModels({
+      provider: 'openai-compatible',
+      baseUrl: target.url,
+      login: 'openrouter',
+      apiKey: 'sk-or-draft',
+    });
+    assert.deepEqual(result.models, [
+      'black-forest-labs/flux-3',
+      'google/lyria-3-tts',
+      'google/veo-4',
+      'openai/gpt-audio',
+    ]);
+    assert.deepEqual(result.modalities?.['google/lyria-3-tts'], { input: ['text'], output: ['audio'] });
+    assert.deepEqual(result.modalities?.['openai/gpt-audio'], {
+      input: ['text', 'audio'],
+      output: ['text', 'audio'],
+    });
+    assert.equal(result.modalities?.['google/veo-4'], undefined, 'no architecture, no claim');
+  } finally {
+    await close(target);
+  }
+});
+
+test('models.list: only an OpenRouter endpoint is asked for the media listings', async () => {
+  const target = await probe(openRouterRoutes());
+  try {
+    const result = await listModels({ provider: 'openai-compatible', baseUrl: target.url, apiKey: 'sk-draft' });
+    assert.deepEqual(result.models, ['openai/gpt-audio']);
+    const seen = (target.server as Server & { seen: IncomingMessage[] }).seen;
+    assert.deepEqual(
+      seen.map((request) => request.url),
+      ['/v1/models'],
+      'the modality filters are OpenRouter-only, so nothing else pays for them',
+    );
+  } finally {
+    await close(target);
+  }
+});

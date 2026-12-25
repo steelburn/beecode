@@ -2,6 +2,7 @@ import { LOGIN_PROVIDER_IDS } from '../../shared/protocol';
 import type { LoginProviderId, ModelPreset, ProviderId } from '../../shared/protocol';
 import { normalizeBaseUrl, refreshLoginCredential, resolveApiKey } from './types';
 import { readModelModalities, type ModelModalities } from '../media/capabilities';
+import type { MediaModality } from '../../shared/modelCapability';
 
 export interface ModelListInput {
   /** Preset being edited, so a key already stored in secrets.json is used. */
@@ -87,8 +88,13 @@ export async function listModels(input: ModelListInput): Promise<ModelListResult
         continue;
       }
       const payload = await response.json();
-        const models = modelIds(payload);
-      if (models.length) return { models, modalities: modelModalities(payload) };
+      const models = modelIds(payload);
+      if (models.length) {
+        const modalities = modelModalities(payload);
+        return isOpenRouter(preset)
+          ? await withMediaListings(url, models, modalities, headers)
+          : { models, modalities };
+      }
       failures.push(`${url} listed no models`);
     } catch (error) {
       failures.push(`${url}: ${(error as Error).message}`);
@@ -128,6 +134,68 @@ function probeKey(preset: ModelPreset): string | undefined {
   }
 }
 
+/**
+ * The media listings OpenRouter serves separately from its text catalogue.
+ *
+ * `GET /models` is the text list: a generation model is only listed under the modality filter
+ * it belongs to, which is what the Image / Video / Audio tabs on openrouter.ai/models count
+ * (`?output_modalities=image|video|audio`). Those ids appear nowhere in the plain response, so
+ * without this the media rows can only ever see the handful of chat models that declare a
+ * media modality.
+ */
+const OPENROUTER_MEDIA_MODALITIES = ['image', 'video', 'audio'] as const;
+
+/** True when the preset points at OpenRouter, whose media listings need a separate fetch. */
+function isOpenRouter(preset: ModelPreset): boolean {
+  if (preset.login === 'openrouter') return true;
+  try {
+    return new URL(normalizeBaseUrl(preset)).hostname.endsWith('openrouter.ai');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Merge OpenRouter's three modality-filtered listings into the plain one, by id.
+ *
+ * A filtered listing that fails costs nothing — the text catalogue is already in hand — so a
+ * failure is swallowed rather than reported: the caller asked for models, not for diagnostics.
+ */
+async function withMediaListings(
+  url: string,
+  models: string[],
+  modalities: Record<string, ModelModalities>,
+  headers: Record<string, string>,
+): Promise<ModelListResult> {
+  const seen = new Set(models);
+  const mergedModalities: Record<string, ModelModalities> = { ...modalities };
+  for (const modality of OPENROUTER_MEDIA_MODALITIES) {
+    try {
+      const response = await fetch(`${url}?output_modalities=${modality}`, {
+        headers,
+        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+      });
+      if (!response.ok) continue;
+      const payload = await response.json();
+      for (const id of modelIds(payload)) seen.add(id);
+      for (const [id, value] of Object.entries(modelModalities(payload))) {
+        const known = mergedModalities[id];
+        mergedModalities[id] = known ? mergeModalities(known, value) : value;
+      }
+    } catch {
+      // Ignored on purpose: the plain catalogue is still a usable answer.
+    }
+  }
+  const merged = [...seen].sort((left, right) => left.localeCompare(right));
+  return { models: merged, modalities: mergedModalities };
+}
+
+/** Union of two readings of one model, so an entry seen twice keeps both sets. */
+function mergeModalities(left: ModelModalities, right: ModelModalities): ModelModalities {
+  const union = (a: MediaModality[], b: MediaModality[]) => [...new Set([...a, ...b])];
+  return { input: union(left.input, right.input), output: union(left.output, right.output) };
+}
+
 function candidates(preset: ModelPreset): string[] {
   const base = normalizeBaseUrl(preset);
   switch (preset.provider) {
@@ -144,10 +212,6 @@ function candidates(preset: ModelPreset): string[] {
   }
 }
 
-/**
- * Pull ids out of the response shapes seen in the wild: `{ data: [{ id }] }` (OpenAI,
- * Anthropic, most gateways), `{ models: [{ name }] }` (Ollama) or a bare array.
- */
 /** Modalities per model id, for the rows that advertise them. Same row shapes as `modelIds`. */
 function modelModalities(payload: unknown): Record<string, ModelModalities> {
   const container = isRecord(payload) ? payload : {};
@@ -163,6 +227,10 @@ function modelModalities(payload: unknown): Record<string, ModelModalities> {
   return out;
 }
 
+/**
+ * Pull ids out of the response shapes seen in the wild: `{ data: [{ id }] }` (OpenAI,
+ * Anthropic, most gateways), `{ models: [{ name }] }` (Ollama) or a bare array.
+ */
 function modelIds(payload: unknown): string[] {
   const container = isRecord(payload) ? payload : {};
   const rows = Array.isArray(payload)

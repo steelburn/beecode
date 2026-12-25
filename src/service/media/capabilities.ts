@@ -9,12 +9,9 @@
  * A model that exports neither is reported as `undefined`, not as text-only.
  */
 
-export type MediaModality = 'text' | 'image' | 'video' | 'audio' | 'file';
+import type { MediaModality, ModelModalities } from '../../shared/modelCapability';
 
-export interface ModelModalities {
-  input: MediaModality[];
-  output: MediaModality[];
-}
+export type { MediaModality, ModelModalities };
 
 const KNOWN: ReadonlySet<string> = new Set(['text', 'image', 'video', 'audio', 'file']);
 

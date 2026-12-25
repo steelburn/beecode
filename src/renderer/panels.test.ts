@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AgentInfo, MediaCapabilityConfig } from '../shared/protocol';
+import type { ModelModalities } from '../shared/modelCapability';
 import { defaultConfig } from '../shared/defaults';
 import { galleryCollectionPrompt } from './galleryPanel';
 import {
@@ -209,17 +210,19 @@ test('the model field is a dropdown of the provider models with an override besi
   };
   // what `models.list` answered for preset-a: one endpoint, every kind of model it serves
   const reported = {
-    'preset-a': [
-      'gpt-4o-mini',
-      'text-embedding-3-small',
-      'whisper-1',
-      'gpt-4o-transcribe',
-      'tts-1',
-      'gpt-4o-mini-tts',
-      'dall-e-3',
-      'gpt-image-1',
-      'sora-2',
-    ],
+    'preset-a': {
+      models: [
+        'gpt-4o-mini',
+        'text-embedding-3-small',
+        'whisper-1',
+        'gpt-4o-transcribe',
+        'tts-1',
+        'gpt-4o-mini-tts',
+        'dall-e-3',
+        'gpt-image-1',
+        'sora-2',
+      ],
+    },
   };
   const rows = mediaSettingsRows(config, reported);
   assert.deepEqual(
@@ -286,6 +289,113 @@ test('mediaModelsFor narrows one endpoint list to one capability', () => {
     'a chat-only endpoint offers this capability nothing',
   );
   assert.deepEqual(mediaModelsFor('asr', []), [], 'an endpoint that lists nothing offers nothing');
+});
+
+test('mediaModelsFor finds the audio models an OpenRouter-shaped catalogue declares', () => {
+  // OpenRouter names its audio models like its chat models, so no id pattern of ours matches:
+  // what the catalogue declares about a model is the only thing that says it can listen or speak.
+  const advertised = [
+    'google/gemini-2.5-flash-lite',
+    'openai/gpt-audio',
+    'openai/gpt-audio-mini',
+    'google/lyria-3-clip-preview',
+    'deepseek/deepseek-chat',
+  ];
+  const modalities: Record<string, ModelModalities> = {
+    'google/gemini-2.5-flash-lite': {
+      input: ['text', 'image', 'file', 'audio', 'video'],
+      output: ['text'],
+    },
+    'openai/gpt-audio': { input: ['text', 'audio'], output: ['text', 'audio'] },
+    'openai/gpt-audio-mini': { input: ['text', 'audio'], output: ['text', 'audio'] },
+    'google/lyria-3-clip-preview': { input: ['text', 'image'], output: ['text', 'audio'] },
+  };
+
+  assert.deepEqual(
+    mediaModelsFor('asr', advertised, modalities),
+    ['google/gemini-2.5-flash-lite', 'openai/gpt-audio', 'openai/gpt-audio-mini'],
+    'audio in — and not the clip model, which produces audio but takes none',
+  );
+  assert.deepEqual(
+    mediaModelsFor('tts', advertised, modalities),
+    ['openai/gpt-audio', 'openai/gpt-audio-mini', 'google/lyria-3-clip-preview'],
+    'audio out, in the order the endpoint listed them',
+  );
+  assert.deepEqual(
+    mediaModelsFor('asr', advertised),
+    [],
+    'without the catalogue report the id pattern is all there is, and it matches none of them',
+  );
+  assert.equal(
+    mediaModelsNote('asr', advertised, undefined, modalities),
+    '3 of the 5 models this endpoint advertises',
+    'the note counts the same matches the dropdown offers',
+  );
+});
+
+test('mediaModelsFor lets a declared modality overrule a name that only looks like the family', () => {
+  // Ids the modality-filtered listings add: `flux` also names video models, and `kling` sits
+  // inside `thinkingmachines/inkling`.
+  const advertised = [
+    'black-forest-labs/flux-3-image',
+    'black-forest-labs/flux-3-1-video',
+    'thinkingmachines/inkling',
+    'google/veo-4',
+  ];
+  const modalities: Record<string, ModelModalities> = {
+    'black-forest-labs/flux-3-image': { input: ['text'], output: ['image'] },
+    'black-forest-labs/flux-3-1-video': { input: ['text', 'image'], output: ['video'] },
+    'thinkingmachines/inkling': { input: ['text', 'image', 'audio'], output: ['text'] },
+  };
+
+  assert.deepEqual(
+    mediaModelsFor('image', advertised, modalities),
+    ['black-forest-labs/flux-3-image'],
+    'a video model named flux is not an image model',
+  );
+  assert.deepEqual(
+    mediaModelsFor('video', advertised, modalities),
+    ['black-forest-labs/flux-3-1-video', 'google/veo-4'],
+    '`kling` no longer reaches into `inkling`',
+  );
+});
+
+test('mediaSettingsRows ranks a modality-matched model above the preset default', () => {
+  const base = defaultConfig();
+  const config = {
+    ...base,
+    features: { ...base.features, experimentalMedia: true },
+    models: [
+      {
+        id: 'openrouter',
+        label: 'OpenRouter',
+        provider: 'openai-compatible' as const,
+        model: 'anthropic/claude-sonnet-4.5',
+        baseUrl: 'https://openrouter.ai/api/v1',
+        login: 'openrouter' as const,
+      },
+    ],
+    media: {
+      ...base.media,
+      asr: { ...base.media.asr, enabled: true, presetId: 'openrouter' },
+    },
+  };
+  const rows = mediaSettingsRows(config, {
+    openrouter: {
+      models: ['google/gemini-2.5-flash-lite', 'deepseek/deepseek-chat'],
+      modalities: {
+        'google/gemini-2.5-flash-lite': {
+          input: ['text', 'image', 'file', 'audio', 'video'],
+          output: ['text'],
+        },
+      },
+    },
+  });
+  assert.deepEqual(
+    rows.find((row) => row.id === 'asr')?.models,
+    ['google/gemini-2.5-flash-lite'],
+    'a chat model with a sound-alike id is not offered for transcription',
+  );
 });
 
 test('mediaModelsNote says where the list came from, or why it is empty', () => {
@@ -573,7 +683,9 @@ test('a provider added after the card was built is offered to every capability',
     },
   };
 
-  const rows = mediaSettingsRows(config, { openrouter: ['openai/whisper-1', 'openai/gpt-4o-mini-tts'] });
+  const rows = mediaSettingsRows(config, {
+    openrouter: { models: ['openai/whisper-1', 'openai/gpt-4o-mini-tts'] },
+  });
   for (const row of rows) {
     assert.ok(
       row.presetOptions.some((option) => option.value === 'openrouter'),

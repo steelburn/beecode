@@ -48,6 +48,11 @@ import {
   type MediaCapability,
   type MediaCapabilityConfig,
 } from '../shared/protocol';
+import {
+  declaresMediaCapability,
+  refutesMediaCapability,
+  type ModelModalities,
+} from '../shared/modelCapability';
 import { describeKind, describeSchedule, formatMoment, formatWhen } from '../shared/schedule';
 import type { DirectoryPickerOptions, InstalledApp } from '../shared/bridge';
 import { clear, h } from './dom';
@@ -81,7 +86,12 @@ export interface PanelCallbacks extends MediaToolchainCallbacks, CuaDriverCallba
     apiKeyEnv?: string;
     login?: string;
     apiKey?: string;
-  }): Promise<{ models: string[]; warning?: string }>;
+  }): Promise<{
+    models: string[];
+    /** Input/output modalities per id, when the catalogue declares them. */
+    modalities?: Record<string, ModelModalities>;
+    warning?: string;
+  }>;
   /** Provider sign-in: subscriptions instead of API keys (see service/providerLogin.ts). */
   loginList?(): Promise<LoginProviderInfo[]>;
   loginStart?(provider: LoginProviderId): Promise<LoginPrompt>;
@@ -190,10 +200,12 @@ const TOOL_GROUP_ORDER: Array<ToolInfo['group']> = [
 
 /**
  * The four experimental media capabilities, in the order Settings lists them
- * (docs/experimental-media.md): the capability id, its label, its tool and which of the
- * ids an endpoint advertises belong to it. The dropdown offers the provider's own list
- * (`models.list`) narrowed by `match` — a suggestion list, not a whitelist, so the text
- * input beside it still takes anything else.
+ * (docs/experimental-media.md): the capability id, its label, its tool and how a listed model
+ * is recognised as belonging to it. The dropdown offers the provider's own list
+ * (`models.list`) narrowed by `match` — the spelling of a dedicated model family — or by the
+ * modalities the catalogue declares for that id (`declaresMediaCapability`), which is how
+ * OpenRouter's audio models are found. A suggestion list, not a whitelist, so the text input
+ * beside it still takes anything else.
  */
 export const MEDIA_CAPABILITIES: ReadonlyArray<{
   id: MediaCapability;
@@ -223,19 +235,22 @@ export const MEDIA_CAPABILITIES: ReadonlyArray<{
     id: 'video',
     label: 'Video generation',
     tool: 'media_video',
-    match: /video|\bsora\b|veo\b|kling|runway|luma|pika|hailuo|seedance|mochi|\bwan[-_.\d]/i,
+    match: /video|\bsora\b|veo\b|\bkling|runway|luma|pika|hailuo|seedance|mochi|\bwan[-_.\d]/i,
   },
 ];
 
 /**
  * The ids an endpoint advertised that belong to a capability. `models.list` reports every
  * model an endpoint serves — chat, embedding, speech — so the capability's own pattern is
- * what turns that one list into the dropdown for a row. Order and spelling are the
- * provider's; a repeated id appears once.
+ * what turns that one list into the dropdown for a row. What the catalogue declares about a
+ * model's modalities counts too: OpenRouter names its audio models like chat models
+ * (`google/gemini-2.5-flash-lite`, `openai/gpt-audio`), so no pattern of ours would find
+ * them. Order and spelling are the provider's; a repeated id appears once.
  */
 export function mediaModelsFor(
   capability: MediaCapability,
   reported: ReadonlyArray<string>,
+  modalities?: Readonly<Record<string, ModelModalities>>,
 ): string[] {
   const entry = MEDIA_CAPABILITIES.find((row) => row.id === capability);
   if (!entry) return [];
@@ -244,7 +259,14 @@ export function mediaModelsFor(
   for (const raw of reported) {
     if (typeof raw !== 'string') continue;
     const id = raw.trim();
-    if (!id || seen.has(id) || !entry.match.test(id)) continue;
+    if (!id || seen.has(id)) continue;
+    const declared = modalities?.[id];
+    const named = entry.match.test(id);
+    // A name is a guess, a declaration is the provider's answer: `flux` names an image family
+    // but `flux-3-1-video` declares video output, so the declaration decides.
+    if (named ? refutesMediaCapability(capability, declared) : !declaresMediaCapability(capability, declared)) {
+      continue;
+    }
     seen.add(id);
     models.push(id);
   }
@@ -260,13 +282,14 @@ export function mediaModelsNote(
   capability: MediaCapability,
   reported: ReadonlyArray<string> | undefined,
   warning?: string,
+  modalities?: Readonly<Record<string, ModelModalities>>,
 ): string {
   if (warning) return warning;
   if (!reported) return '';
   const entry = MEDIA_CAPABILITIES.find((row) => row.id === capability);
   if (!entry) return '';
   const total = reported.length;
-  const matched = mediaModelsFor(capability, reported).length;
+  const matched = mediaModelsFor(capability, reported, modalities).length;
   const kind = entry.label.toLowerCase();
   const many = (count: number) => `${count} model${count === 1 ? '' : 's'}`;
   if (matched) return `${matched} of the ${many(total)} this endpoint advertises`;
@@ -300,12 +323,6 @@ export interface MediaSettingsRow {
 }
 
 /**
- * The Settings → Experimental "Media (experimental)" card as data (docs/experimental-media.md).
- * With the master switch off the card draws no capability rows at all: nothing would be
- * registered, so there is nothing to configure. `live` mirrors the service's own gate
- * (feature on, capability on, preset still in `models`) so an inert row can say so.
- */
-/**
  * The local provider as a preset choice, offered to the two capabilities it serves:
  * whisper.cpp and piper run on this machine, so `local` needs no entry in `models`
  * (docs/media-playback.md).
@@ -315,9 +332,22 @@ function localPresetChoices(capability: string): Array<{ value: string; label: s
   return [{ value: LOCAL_MEDIA_PRESET, label: 'Local (this machine — no endpoint, no key)' }];
 }
 
+/** What `models.list` said about one preset: the ids it advertises, and what they declare. */
+export interface MediaModelReport {
+  models: ReadonlyArray<string>;
+  /** Input/output modalities per id, when the catalogue declares them. */
+  modalities?: Readonly<Record<string, ModelModalities>>;
+}
+
+/**
+ * The Settings → Experimental "Media (experimental)" card as data (docs/experimental-media.md).
+ * With the master switch off the card draws no capability rows at all: nothing would be
+ * registered, so there is nothing to configure. `live` mirrors the service's own gate
+ * (feature on, capability on, preset still in `models`) so an inert row can say so.
+ */
 export function mediaSettingsRows(
   config: BeeCodeConfig,
-  reported: Readonly<Record<string, ReadonlyArray<string>>> = {},
+  reported: Readonly<Record<string, MediaModelReport>> = {},
 ): MediaSettingsRow[] {
   if (!config.features.experimentalMedia) return [];
   const knownPresets = [
@@ -339,7 +369,8 @@ export function mediaSettingsRows(
       : '';
     // The endpoint's own list, narrowed to this capability: `reported` is what `models.list`
     // said about each preset, so a row only offers ids the provider really advertises.
-    const models = mediaModelsFor(row.id, reported[presetId] ?? []);
+    const report = reported[presetId];
+    const models = mediaModelsFor(row.id, report?.models ?? [], report?.modalities);
     const model = capability?.model ?? '';
     // A model the endpoint does not list is a custom override, not a blank dropdown: the
     // row would otherwise hide a value the service is really being asked for.
@@ -406,7 +437,10 @@ export function applyMediaModel(
  * preset added since then has no entry at all and is therefore asked straight away — which
  * is how a new provider's models reach the Media rows.
  */
-const mediaProbeCache = new Map<string, { models: string[]; warning?: string }>();
+const mediaProbeCache = new Map<
+  string,
+  { models: string[]; modalities?: Record<string, ModelModalities>; warning?: string }
+>();
 
 /** The fields that decide what `models.list` answers, joined into one cache key. */
 export function mediaProbeKey(preset: ModelPreset): string {
@@ -514,13 +548,17 @@ function mediaModelField(
     });
     if (mine !== generation) return;
     const advertised = result.models ?? [];
-    mediaProbeCache.set(mediaProbeKey(preset), { models: advertised, warning: result.warning });
-    fill(mediaModelsFor(row.id, advertised));
-    status.textContent = mediaModelsNote(row.id, advertised, result.warning);
+    mediaProbeCache.set(mediaProbeKey(preset), {
+      models: advertised,
+      modalities: result.modalities,
+      warning: result.warning,
+    });
+    fill(mediaModelsFor(row.id, advertised, result.modalities));
+    status.textContent = mediaModelsNote(row.id, advertised, result.warning, result.modalities);
   };
 
   const cached = preset ? mediaProbeCache.get(mediaProbeKey(preset)) : undefined;
-  status.textContent = mediaModelsNote(row.id, cached?.models, cached?.warning);
+  status.textContent = mediaModelsNote(row.id, cached?.models, cached?.warning, cached?.modalities);
   // One probe per preset: every switch and every save repaints this card, and asking the
   // endpoint again on each of those would be a request per click.
   if (preset && probe && !cached) void load();
@@ -3805,10 +3843,10 @@ export function renderSettings(
       );
       // What the endpoint already reported per preset, so the first paint of a repaint
       // does not flash "custom" for a model the provider does list.
-      const mediaReported: Record<string, ReadonlyArray<string>> = {};
+      const mediaReported: Record<string, MediaModelReport> = {};
       for (const preset of draft.models) {
         const cached = mediaProbeCache.get(mediaProbeKey(preset));
-        if (cached) mediaReported[preset.id] = cached.models;
+        if (cached) mediaReported[preset.id] = cached;
       }
       for (const row of mediaSettingsRows(draft, mediaReported)) {
         const capability = draft.media[row.id];

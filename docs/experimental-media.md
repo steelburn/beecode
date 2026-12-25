@@ -43,13 +43,40 @@ preset's chat model, which is rarely right for media — say `whisper-1`, `tts-1
 `gpt-image-1`, `sora-2`). The Settings dropdown is the list the selected preset's endpoint
 advertises (`models.list`, the same probe the Models page uses), narrowed to the kind of
 model the capability sends — an endpoint serves chat, embedding and media models from one
-`/models` answer, so the filter is what turns it into one row's options. The row says how
-many of the advertised ids it matched, and why when it matched none; a value the endpoint
-does not list is kept as the override instead of being blanked. Refresh asks the endpoint
-again, and the answer is remembered per preset shape — another base URL, another key env var
-or a sign-in the preset did not have before asks again, so a provider added to Models later
-reaches these dropdowns without a repaint trick. The dropdown's empty choice names the model the preset would use; the text input
-beside it takes anything else and wins over the dropdown while it is non-empty. `media.tts.voice` sets the default voice, and the composer's voice select overrides it for
+`/models` answer, so the filter is what turns it into one row's options.
+
+The filter reads two signals and either one is enough: the id spelling of a dedicated family
+(`whisper`, `transcrib`, `tts`, `dall-e`, `sora`, …) or the modalities the catalogue
+declares for that id (`architecture.input_modalities` / `output_modalities`, read the same
+way `media_image` and `media_video` read them to refuse a reference they cannot take) —
+`asr` wants audio **in**, `tts` wants audio **out**, `image` and `video` want that
+modality on the way out. The second signal is what finds OpenRouter's audio models: it names
+them like its chat models (`google/gemini-2.5-flash-lite`, `openai/gpt-audio`,
+`google/lyria-3-clip-preview`), so no pattern of ours matched a single one of them.
+
+A name only ever proposes. When the catalogue does declare media and the row contradicts it,
+the declaration wins: `black-forest-labs/flux-3-1-video` declares video output, so `flux` no
+longer offers it as an image model, and `\bkling` no longer reaches into
+`thinkingmachines/inkling`. An entry that declares no media at all — a gateway that reports
+`text` only, or no architecture whatsoever — contradicts nothing and leaves the name in
+charge, which is what keeps a locally served `whisper-large` in the speech-to-text row.
+
+OpenRouter also lists its generation models apart from the text catalogue: the plain
+`GET /models` is the text list, while the Image, Video and Audio tabs on openrouter.ai/models
+count `?output_modalities=image|video|audio` answers that name models the plain response never
+mentions. For that endpoint `models.list` fetches those three listings and merges them by id
+(591 ids instead of 490 on the live catalogue — the 37 video and 81 image models the plain
+answer lacks), taking the union of the modalities any of the four listings declares. A
+filtered listing that fails costs nothing: the text catalogue is already a usable answer.
+
+The row says how many of the advertised ids it matched, and why when it matched none; a value
+the endpoint does not list is kept as the override instead of being blanked. Refresh asks the
+endpoint again, and the answer is remembered per preset shape — another base URL, another
+key env var or a sign-in the preset did not have before asks again, so a provider added to
+Models later reaches these dropdowns without a repaint trick. The dropdown's empty choice
+names the model the preset would use; the text input
+beside it takes anything else and wins over the dropdown while it is non-empty.
+`media.tts.voice` sets the default voice, and the composer's voice select overrides it for
 replies read out loud ([docs/voice-mode.md](./voice-mode.md)) while the tools keep it.
 
 Because registration itself is the gate, the model never sees a media tool it cannot run:

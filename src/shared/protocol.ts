@@ -1,4 +1,5 @@
 import type { BrowserUserAgentPreset } from './browser';
+import type { ModelModalities } from './modelCapability';
 import type { PromptImage } from './promptImages';
 import type { SlateDiff } from './slateDiff';
 import type { SlateSubmission, SlateSubmitError, SlateSubmitSchema } from './slateSubmit';
@@ -2195,7 +2196,15 @@ export interface RpcRequests {
 
   'models.list': {
     params: { presetId?: string; provider?: string; baseUrl?: string; apiKeyEnv?: string; apiKey?: string };
-    result: { models: string[]; warning?: string };
+    result: {
+      models: string[];
+      /**
+       * Input/output modalities per model id, when the catalogue declares them. The media rows
+       * read this to find a model whose id names no media family (OpenRouter's audio models).
+       */
+      modalities?: Record<string, ModelModalities>;
+      warning?: string;
+    };
   };
   /**
    * Portal connection state: whether a key was read from the LLM access portal and which
