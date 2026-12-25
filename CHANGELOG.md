@@ -38,6 +38,13 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **A Windows package built on a tree that last built Linux no longer ships the Linux
+  whisper.** `scripts/fetch-media.mjs` counted a payload as vendored when *any* of the
+  component's known executables was present, and that list holds the Windows and the Linux
+  names, so a leftover `whisper-cli` satisfied it while packaging for Windows. The payload now
+  has to carry an executable the host can start — a `.exe` on Windows, the bare name
+  elsewhere — and is re-fetched otherwise, the way the Python runtime already re-vendors
+  when the platform differs.
 - **`npm run smoke` no longer needs a workspace folder to be configured.** With none open the
   app covers the whole UI with the workspace gate, so the slate, gallery, settings and dock
   checks measured that gate instead of the layout they are about and failed on a machine that

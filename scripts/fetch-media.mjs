@@ -152,9 +152,19 @@ function payloadRoot(dir, binaries, depth = 0) {
   return undefined;
 }
 
+/**
+ * A payload only counts as vendored when it carries an executable *this* platform can run.
+ * The assets differ per platform (a Windows zip, a Linux tarball), and a tree that last built
+ * the other one still holds its binaries — so checking `binaries` alone accepted that
+ * leftover, and a Windows package built on such a tree shipped a whisper no .exe could start.
+ */
 function vendored(component) {
   const dir = join(targetDir, component.folder);
-  return existsSync(dir) && component.binaries.some((name) => existsSync(join(dir, name)));
+  if (!existsSync(dir)) return false;
+  const exe = process.platform === 'win32';
+  return component.binaries.some(
+    (name) => name.endsWith('.exe') === exe && existsSync(join(dir, name)),
+  );
 }
 
 async function vendor(component) {
