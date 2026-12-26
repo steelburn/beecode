@@ -68,6 +68,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **The composer's voice icons appear as soon as the media toolchain is installed, without a
+  restart.** `refreshVoice()` is what paints the mic, speak, voice-picker and converse controls,
+  and it ran only at launch and on a config save — but whether the `local` preset can run is read
+  off disk on every call (`LocalMedia.state`), so installing whisper.cpp or piper (or removing
+  it) flipped the gate with nothing repainting the composer, and enabling the experimental media
+  feature looked like it had done nothing until beeCode was restarted. The toolchain
+  install/remove callbacks now repaint the voice controls, so does a finished
+  `media.toolchain.progress` install (which covers an install started anywhere in the app), and a
+  config save awaits the repaint instead of firing it off behind the panel's own repaint.
 - **The model picker's list is readable again.** Its panel is a column flexbox with a capped
   height, and each option row carries `overflow: hidden` for the ellipsis — which zeroes a flex
   item's automatic minimum height, so 400+ rows shrank to fit and every option collapsed onto

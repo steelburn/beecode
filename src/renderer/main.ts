@@ -2544,6 +2544,11 @@ function handleEvent(event: import('../shared/protocol').ServiceEvent): void {
     case 'media.toolchain.progress':
       // Same idea: the Settings card that started the first-run install paints the bar.
       mediaToolchainProgress(event.payload);
+      // A finished install is what opens (or closes) the local voice gates — whisper.cpp
+      // and piper are what `LocalMedia.available` looks for — and it is no config save.
+      // Repaint the composer here, so the voice controls do not depend on the Settings
+      // card still being mounted or on the click that started the download.
+      if (event.payload.stage === 'done') void refreshVoice();
       break;
 
     case 'desktop.cua.progress':
@@ -4142,8 +4147,23 @@ function renderPanels(): void {
      * until one of these is called from a click (docs/media-playback.md).
      */
     mediaToolchain: () => api.invoke('media.toolchain', {}).then((state) => state.components),
-    mediaToolchainInstall: (id: string) => api.invoke('media.toolchain.install', { id }),
-    mediaToolchainRemove: (id: string) => api.invoke('media.toolchain.remove', { id }),
+    /**
+     * Installing or removing an engine is not a config save — and it is exactly what opens
+     * (or closes) the local voice gates, because whisper.cpp and piper are what
+     * `LocalMedia.available` looks for. Without the repaint here the composer keeps the
+     * controls it had at launch, so the icons only show up after the next start
+     * (docs/voice-mode.md).
+     */
+    mediaToolchainInstall: async (id: string) => {
+      const result = await api.invoke('media.toolchain.install', { id });
+      await refreshVoice();
+      return result;
+    },
+    mediaToolchainRemove: async (id: string) => {
+      const result = await api.invoke('media.toolchain.remove', { id });
+      await refreshVoice();
+      return result;
+    },
     /**
      * Settings → Desktop → Cua driver: the external binary the `cua` driver hands its calls
      * to. Status is offline; the operations run upstream's installer from a click.
@@ -4173,8 +4193,9 @@ function renderPanels(): void {
       state.config = await api.saveConfig(next);
       if (before && options?.record !== false) recordChange(before, state.config);
       populateModels();
-      // The media gates live in this config: a save can switch voice mode on or off.
-      void refreshVoice();
+      // The media gates live in this config: a save can switch voice mode on or off, so the
+      // composer is repainted before the save resolves instead of one frame later.
+      await refreshVoice();
       // The service reconnects servers whose definition changed while saving, so read
       // the resulting statuses back instead of reconnecting a second time here.
       const mcp = await api.invoke('mcp.list', {});
