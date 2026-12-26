@@ -155,6 +155,10 @@ native view placed in the reserved rectangle.
 - Tab strip: `button` per tab with `aria-selected`, roving tabindex and `ArrowLeft` /
   `ArrowRight` / `Home` / `End`; `Delete` closes the focused tab. The close button is a sibling
   of the tab, not inside its ARIA subtree.
+- Right-click: the tab strip has a native menu whose rows are data (`tabMenuItems`) and whose
+  `Menu` is built by the host. A right-click *inside the page* shows nothing yet; when the dock
+  grows that menu it stays a native one gated on the user gesture, because an agent
+  `right_click` reaches the same Chromium path (`probe-context-menu.*`, listed below).
 - Reload/stop (one slot, swapped on `loading`), zoom −/100%/+ (`setZoomFactor`, restored per
   tab), take-over, and clear-data.
 - Failed navigations surface as an error with the Chromium description rather than a screenshot
@@ -173,6 +177,7 @@ a person clicked it; a page cannot open windows on its own.
 | --- | --- |
 | `src/main/browser/host.ts` | Coordination: tab lifecycle, bounds, action dispatch, hibernation |
 | `src/main/browser/tabs.ts` | Tab record, LRU eviction (`evictionVictims`) |
+| `src/main/browser/tabMenu.ts` | The strip's right-click rows as data (`tabMenuItems`, Electron-free) |
 | `src/main/browser/closePrompt.ts` | The ✕'s question: wording and button → decision (Electron-free) |
 | `src/main/browser/loading.ts` | `LoadWatch` — event-driven settle, `did-fail-load` text |
 | `src/main/browser/hibernate.ts` | `HibernateStore` — the on-disk tab records |
@@ -190,4 +195,8 @@ Tests sit next to their module (`*.test.ts`, plain `node:test`); the live proofs
 `scripts/probes/probe-popup.*`, `probe-download.*`, `probe-hibernate.*`, `probe-restore.*`
 (two hosts over one scratch store: six tabs, a quit, then a restart that must show four) and
 `probe-close-browser.*` (the ✕: three records after hibernate, one tab woken on reopen, nothing
-left after close, and a busy session holding the flush until it lets go).
+left after close, and a busy session holding the flush until it lets go) and
+`probe-context-menu.*` (a right click in a page: `context-menu` fires for a page that left the
+default alone and stays silent for the one that called `preventDefault`, so a native menu cannot
+double up with a page's own — which is also where the gesture arming a menu row would gate on is
+measured).
