@@ -385,9 +385,31 @@ export interface PdfRenderResult {
   error?: string;
 }
 
+/**
+ * Where the desktop AI marker is drawn: a screen point in virtual-desktop pixels.
+ *
+ * The OS pointer cannot be restyled, so the marker is the only thing on the desktop that says
+ * "the agent is about to act here" — it is raised before the pointer travels, not with the click.
+ */
+export interface DesktopMarkerParams {
+  x: number;
+  y: number;
+  /** How long the marker stays up, in milliseconds. */
+  ms?: number;
+  /** What is about to happen there, which picks the glyph and its accent. */
+  kind?: 'click' | 'type' | 'key';
+  label?: string;
+}
+
+export interface DesktopMarkerResult {
+  ok: boolean;
+  error?: string;
+}
+
 /** Service → main requests. Keys are JSON-RPC method names. */
 export interface HostRequests {
   'browser/exec': { params: BrowserExecParams; result: BrowserExecResult };
+  'desktop/marker': { params: DesktopMarkerParams; result: DesktopMarkerResult };
   'pdf/open': { params: PdfOpenParams; result: PdfOpenResult };
   'pdf/render': { params: PdfRenderParams; result: PdfRenderResult };
 }

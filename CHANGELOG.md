@@ -10,6 +10,18 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **Every browser action now has its own AI cursor glyph, in its own colour.** The overlay was
+  a single blue arrow that pulsed for `click` and `type` only; it now changes shape and accent
+  with the action — an arrow to travel (`#4c8dff`), a crosshair to click (`#ff4d6d`), an
+  I-beam to type (`#22d3a6`), a mouse to scroll (`#ffb020`) and a keycap to press a key
+  (`#a78bfa`) — each inside a halo ring, with a heavier label and a stronger pulse on the
+  action it announces. `scripts/probes/probe-ai-cursor.mjs` drives all five and reads back
+  over CDP which glyph is displayed and what colour it paints in.
+- **A desktop click now raises an AI marker on its target before the pointer travels.** The OS
+  cursor cannot be restyled, so `src/main/desktopMarker.ts` draws the marker as a transparent,
+  always-on-top, click-through window centred on the point, coloured per kind and hidden again
+  once the travel plus a short hold has passed. It crosses the process line as the
+  `desktop/marker` host request, because the service owns the click and main owns the window.
 - **The pointer is seen before it acts: a desktop click glides the real mouse to its target,
   and the internal browser's AI cursor now leads every pointer-ish action.** A click used to
   teleport the OS pointer and press in the same instant, leaving the click itself as the only
@@ -194,6 +206,13 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **The browser's AI cursor never actually drew.** Its overlay lives in a *closed* shadow root,
+  and `move()` read the root back off the host element — where a closed root is `null` — then
+  returned early because it found no `.pointer`. The overlay element existed and stayed parked
+  at its off-screen starting position, so `browser.showCursor` had no visible effect. The root
+  is now kept in the injected script's own scope, and `hide()` clears it. Found by
+  `scripts/probes/probe-ai-cursor.mjs`, which was written to prove the new glyphs and instead
+  proved the cursor was invisible.
 - **A desktop click no longer refuses itself over one pixel.** `SendInput` normalises an
   absolute target into 0..65535 and Windows rounds it back to a pixel, so the click script's
   arrival check (`Cursor()` must equal `$x,$y`) failed every click on a display layout where

@@ -50,6 +50,11 @@ export interface DesktopControllerOptions {
    */
   pointerGlide?: boolean;
   /**
+   * Raised on the click target before the pointer travels, so the user sees where the agent is
+   * about to act. Absent when no host window is attached to draw it.
+   */
+  marker?: (point: { x: number; y: number }, ms: number) => Promise<void>;
+  /**
    * `cua` hands every call to an external `cua-driver` MCP server (macOS, Windows, Linux);
    * `windows` is this repo's own PowerShell + UI Automation driver; `mock` is for tests and CI.
    */
@@ -65,7 +70,7 @@ function createDriver(options: DesktopControllerOptions): DesktopDriver {
     ? new CuaDriver(options.cuaDriver)
     : options.driver === 'mock' || process.platform !== 'win32'
       ? new MockDriver()
-      : new WindowsDriver({ pointerGlide: options.pointerGlide !== false });
+      : new WindowsDriver({ pointerGlide: options.pointerGlide !== false, marker: options.marker });
 }
 
 /**

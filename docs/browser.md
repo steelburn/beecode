@@ -109,7 +109,21 @@ keystroke parks it on the focused element (`B.focusTarget()`); a scroll parks it
 of the viewport, which is where the wheel event lands. The travel is a CSS transition on the
 pointer's transform, and `click`/`type` add a pulse so the gesture is legible.
 
-`browser.showCursor: false` (Settings → Browser) removes the overlay entirely; the actions then
+Each action has its own glyph and accent, so the shape says what is about to happen before it
+does: an arrow to travel (`#4c8dff`), a crosshair to click (`#ff4d6d`), an I-beam to type
+(`#22d3a6`), a mouse to scroll (`#ffb020`) and a keycap to press a key (`#a78bfa`). Every kind
+sits inside the same halo ring, every kind but `move` fires the pulse, the label carries the
+accent as a left bar, and each glyph is anchored on the pixel the action will hit. The colours
+and geometry are pinned by `scripts/probes/probe-ai-cursor.mjs`, which drives each of the five
+actions and reads back — over CDP, through the closed shadow root — which glyph is displayed,
+what colour it paints in and where it landed.
+
+That closed root is a trap worth naming: `element.shadowRoot` is `null` for it, even for the
+script that attached it. Reading the root back off the host element found nothing, every
+`move()` returned early, and the cursor never drew at all until the root was kept in the
+script's own scope instead.
+
+The overlay can be switched off: `browser.showCursor: false` (Settings → Browser) removes the overlay entirely; the actions then
 fire with no lead at all.
 
 ## Hibernation

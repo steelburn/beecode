@@ -627,6 +627,11 @@ export interface WindowsDriverOptions {
    * the screen can see where the agent is about to act. False restores the instant jump.
    */
   pointerGlide?: boolean;
+  /**
+   * Draw the AI marker on the click target. The OS pointer itself cannot be restyled, so this is
+   * the only thing on the desktop that says where the agent is about to act.
+   */
+  marker?: (point: { x: number; y: number }, ms: number) => Promise<void>;
 }
 
 /** Longest one pointer glide may take, in milliseconds — a full-screen crossing, no more. */
@@ -753,6 +758,13 @@ if (-not [BeeNative]::IsWindow($h)) { throw 'window handle is no longer valid' }
     // button goes down the point must be inside the target frame, the frame must be foreground,
     // the frame must be on the current virtual desktop, and WindowFromPoint must resolve the
     // pixel to the permitted window itself.
+    // Raised before the pointer travels: a marker that arrives with the click explains nothing.
+    // Cosmetics never fail a click, so a host that cannot draw it is not an error here.
+    try {
+      await this.options.marker?.({ x: px, y: py }, this.glideBudgetMs() + 500);
+    } catch {
+      /* the marker is a courtesy, not part of the click */
+    }
     const raw = await runPowerShell(`
 ${MOUSE_PRELUDE}
 $h = [IntPtr][int64]${h}

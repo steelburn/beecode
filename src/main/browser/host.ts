@@ -126,8 +126,8 @@ interface Located {
   editable?: boolean;
 }
 
-/** Which gesture the AI cursor is announcing; the page styles the pointer's pulse per kind. */
-type CursorKind = 'click' | 'type' | 'move';
+/** Which gesture the AI cursor is announcing; the page draws a glyph and accent per kind. */
+type CursorKind = 'click' | 'type' | 'move' | 'scroll' | 'key';
 
 /** How long the cursor rests on a target before the input fires, so the move is visible. */
 const CURSOR_LEAD_MS = 260;
@@ -756,7 +756,7 @@ export class BrowserHost {
     // focused means the key acts on the page itself, and there is no element to point at.
     const focused = await this.run<Located & { ok: boolean }>(tab, 'return B.focusTarget();').catch(() => undefined);
     if (focused?.ok) {
-      await this.moveCursor(tab, focused, params.label ?? `press ${key}`, 'type');
+      await this.moveCursor(tab, focused, params.label ?? `press ${key}`, 'key');
       await delay(this.cursorOn() ? CURSOR_LEAD_MS : 0);
     }
     const client = await this.cdp(tab);
@@ -797,7 +797,7 @@ export class BrowserHost {
         x: Math.max(1, Math.round(viewport.width / 2)),
         y: Math.max(1, Math.round(viewport.height / 2)),
       };
-      await this.moveCursorTo(tab, spot, null, `scroll ${deltaY < 0 ? 'up' : 'down'}`, 'move');
+      await this.moveCursorTo(tab, spot, null, `scroll ${deltaY < 0 ? 'up' : 'down'}`, 'scroll');
       await delay(this.cursorOn() ? CURSOR_LEAD_MS : 0);
       await client.sendCommand('Input.dispatchMouseEvent', {
         type: 'mouseWheel',

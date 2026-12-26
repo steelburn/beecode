@@ -16,12 +16,13 @@ import { basename, dirname, extname, join, relative, resolve, isAbsolute } from 
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
-import type { BrowserExecParams, BrowserState } from '../shared/browser';
+import type { BrowserExecParams, BrowserState, DesktopMarkerParams } from '../shared/browser';
 import { defaultConfig } from '../shared/defaults';
 import type { BrowserConfig, ServiceEvent } from '../shared/protocol';
 import { beeCodeHome, paths } from '../shared/tools';
 import { MEDIA_TYPES, contentRange, parseRange } from './mediaRange';
 import { BrowserHost } from './browser/host';
+import { DesktopMarker } from './desktopMarker';
 import { closeBrowserChoice, closeBrowserPrompt } from './browser/closePrompt';
 import { pipeServiceEvents, registerIpc } from './ipc';
 import { SLATE_LIVE_SCHEME_PRIVILEGES, SlateLiveHost, serveSlateLive } from './slate/host';
@@ -184,7 +185,12 @@ async function bootstrap(): Promise<void> {
   // inside the callback below.
   const bridge = createPluginHostBridge();
   pluginHostBridge = bridge;
+  // One marker window, reused for every click, so a marker never costs a window build.
+  const marker = new DesktopMarker();
+  app.once('before-quit', () => marker.dispose());
   supervisor.setHostHandler(async (method, params) => {
+    // The desktop marker needs no browser, so it is answered before the browser guard below.
+    if (method === 'desktop/marker') return await marker.show(params as DesktopMarkerParams);
     if (!browserHost) throw new Error('the internal browser is not available');
     if (method === 'pdf/open' || method === 'pdf/render') return bridge.exec(method, params);
     if (method === 'browser/exec') return browserHost.exec(params as BrowserExecParams);

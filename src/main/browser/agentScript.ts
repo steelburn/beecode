@@ -142,9 +142,18 @@ function installAgentBridge(): void {
 
   /* ------------------------------------------------------------- AI cursor overlay */
 
-  const ensureCursor = (): HTMLElement | null => {
+  /**
+   * The overlay's shadow root. `mode: 'closed'` makes `element.shadowRoot` null even for the
+   * script that attached it, so the handle is kept here — reading it back off the host found
+   * nothing, every move() returned early, and the cursor never drew.
+   */
+  let cursorRoot: ShadowRoot | null = null;
+
+  const ensureCursor = (): ShadowRoot | null => {
     const existing = document.getElementById('beecode-ai-cursor');
-    if (existing) return existing;
+    if (existing && cursorRoot) return cursorRoot;
+    // An overlay left by an earlier injection: its closed root is out of reach, so rebuild it.
+    if (existing) existing.remove();
     if (!document.documentElement) return null;
 
     const host = document.createElement('div');
@@ -157,49 +166,94 @@ function installAgentBridge(): void {
     const root = host.attachShadow ? host.attachShadow({ mode: 'closed' }) : (host as unknown as ShadowRoot);
     root.innerHTML =
       '<style>' +
-      '.pointer{position:fixed;left:0;top:0;transform:translate3d(-120px,-120px,0);' +
+      '.pointer{position:fixed;left:0;top:0;--accent:#4c8dff;transform:translate3d(-120px,-120px,0);' +
       'transition:transform 240ms cubic-bezier(.22,.61,.36,1);will-change:transform}' +
-      '.pointer svg{display:block;filter:drop-shadow(0 2px 6px rgba(0,0,0,.45))}' +
-      '.ripple{position:absolute;left:-14px;top:-14px;width:28px;height:28px;border-radius:50%;' +
-      'border:2px solid #4c8dff;opacity:0;transform:scale(.4)}' +
-      '.ripple.pulse{animation:beecode-pulse 620ms ease-out 1}' +
-      '.label{position:absolute;left:16px;top:14px;max-width:260px;white-space:nowrap;overflow:hidden;' +
-      'text-overflow:ellipsis;font:12px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;color:#fff;' +
-      'background:rgba(24,28,38,.92);border:1px solid rgba(120,160,255,.55);border-radius:6px;' +
-      'padding:3px 7px;opacity:0;transition:opacity 160ms ease;box-shadow:0 4px 14px rgba(0,0,0,.35)}' +
+      // One glyph per action, so the shape itself says what is about to happen: an arrow to
+      // travel, a crosshair to click, an I-beam to type, a mouse to scroll and a keycap to
+      // press a key. Each is anchored on the exact point the action will hit.
+      '.glyph{position:absolute;display:none;filter:drop-shadow(0 2px 6px rgba(0,0,0,.6))}' +
+      '.pointer[data-kind="move"] .glyph[data-k="move"],' +
+      '.pointer[data-kind="click"] .glyph[data-k="click"],' +
+      '.pointer[data-kind="type"] .glyph[data-k="type"],' +
+      '.pointer[data-kind="scroll"] .glyph[data-k="scroll"],' +
+      '.pointer[data-kind="key"] .glyph[data-k="key"]{display:block}' +
+      '.halo{position:absolute;left:-15px;top:-15px;width:30px;height:30px;border-radius:50%;' +
+      'border:1.5px solid var(--accent);box-shadow:0 0 12px var(--accent);opacity:.5}' +
+      '.ripple{position:absolute;left:-18px;top:-18px;width:36px;height:36px;border-radius:50%;' +
+      'border:3px solid var(--accent);opacity:0;transform:scale(.35)}' +
+      '.ripple.pulse{animation:beecode-pulse 640ms ease-out 1}' +
+      '.label{position:absolute;left:18px;top:16px;max-width:280px;white-space:nowrap;overflow:hidden;' +
+      'text-overflow:ellipsis;font:600 12.5px/1.45 -apple-system,Segoe UI,Roboto,sans-serif;color:#fff;' +
+      'background:rgba(11,14,22,.96);border:1px solid var(--accent);border-left:4px solid var(--accent);' +
+      'border-radius:7px;padding:4px 9px;opacity:0;transition:opacity 160ms ease;' +
+      'box-shadow:0 6px 18px rgba(0,0,0,.55)}' +
       '.label.on{opacity:1}' +
-      '@keyframes beecode-pulse{0%{opacity:.85;transform:scale(.4)}100%{opacity:0;transform:scale(2.1)}}' +
+      '@keyframes beecode-pulse{0%{opacity:.9;transform:scale(.4)}100%{opacity:0;transform:scale(2.2)}}' +
       '</style>' +
-      '<div class="pointer">' +
+      '<div class="pointer" data-kind="move">' +
+      '<div class="halo"></div>' +
       '<div class="ripple"></div>' +
-      '<svg width="20" height="26" viewBox="0 0 20 26" xmlns="http://www.w3.org/2000/svg">' +
+      '<svg class="glyph" data-k="move" style="left:0;top:0" width="20" height="26" viewBox="0 0 20 26" xmlns="http://www.w3.org/2000/svg">' +
       '<path d="M2 1.5 L2 20 L6.6 15.6 L9.6 23.4 L12.6 22.2 L9.7 14.7 L16 14.2 Z" ' +
       'fill="#ffffff" stroke="#1b1f2a" stroke-width="1.6" stroke-linejoin="round"/></svg>' +
+      '<svg class="glyph" data-k="click" style="left:-14px;top:-14px" width="28" height="28" viewBox="0 0 28 28" xmlns="http://www.w3.org/2000/svg">' +
+      '<circle cx="14" cy="14" r="9.5" fill="none" stroke="#0b0f18" stroke-width="5"/>' +
+      '<circle cx="14" cy="14" r="9.5" fill="none" stroke="#ff4d6d" stroke-width="2.5"/>' +
+      '<path d="M14 1v5M14 22v5M1 14h5M22 14h5" stroke="#0b0f18" stroke-width="4.6" stroke-linecap="round"/>' +
+      '<path d="M14 1v5M14 22v5M1 14h5M22 14h5" stroke="#ff4d6d" stroke-width="2.2" stroke-linecap="round"/>' +
+      '<circle cx="14" cy="14" r="3.6" fill="#0b0f18"/>' +
+      '<circle cx="14" cy="14" r="2.2" fill="#ff4d6d"/></svg>' +
+      '<svg class="glyph" data-k="type" style="left:-7px;top:-12px" width="14" height="24" viewBox="0 0 14 24" xmlns="http://www.w3.org/2000/svg">' +
+      '<path d="M3 3h8M3 21h8M7 3v18" stroke="#0b0f18" stroke-width="4.6" stroke-linecap="round"/>' +
+      '<path d="M3 3h8M3 21h8M7 3v18" stroke="#22d3a6" stroke-width="2.2" stroke-linecap="round"/></svg>' +
+      '<svg class="glyph" data-k="scroll" style="left:-10px;top:-13px" width="20" height="26" viewBox="0 0 20 26" xmlns="http://www.w3.org/2000/svg">' +
+      '<rect x="4" y="3" width="12" height="20" rx="6" fill="none" stroke="#0b0f18" stroke-width="4.6"/>' +
+      '<rect x="4" y="3" width="12" height="20" rx="6" fill="none" stroke="#ffb020" stroke-width="2.2"/>' +
+      '<path d="M10 7v4" stroke="#0b0f18" stroke-width="4" stroke-linecap="round"/>' +
+      '<path d="M10 7v4" stroke="#ffb020" stroke-width="2" stroke-linecap="round"/></svg>' +
+      '<svg class="glyph" data-k="key" style="left:-15px;top:-12px" width="30" height="24" viewBox="0 0 30 24" xmlns="http://www.w3.org/2000/svg">' +
+      '<rect x="3" y="3" width="24" height="18" rx="5" fill="#0b0f18" stroke="#0b0f18" stroke-width="2"/>' +
+      '<rect x="3" y="3" width="24" height="18" rx="5" fill="rgba(16,12,32,.94)" stroke="#a78bfa" stroke-width="2"/>' +
+      '<path d="M20 8v6h-8m0 0l3.2-3.2M12 14l3.2 3.2" fill="none" stroke="#a78bfa" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
       '<div class="label"></div>' +
       '</div>';
 
     document.documentElement.appendChild(host);
-    return host;
+    cursorRoot = root as ShadowRoot;
+    return cursorRoot;
+  };
+
+  /** The accent each kind is drawn and labelled in; the page-side CSS repeats the hex values. */
+  const CURSOR_ACCENTS: Record<string, string> = {
+    move: '#4c8dff',
+    click: '#ff4d6d',
+    type: '#22d3a6',
+    scroll: '#ffb020',
+    key: '#a78bfa',
   };
 
   const cursorApi = {
     move(spot: { x?: number; y?: number; label?: string; kind?: string }) {
-      const host = ensureCursor();
-      if (!host) return false;
-      const root = (host.shadowRoot ?? (host as unknown as ShadowRoot)) as ShadowRoot | HTMLElement;
-      const pointer = (root as ShadowRoot).querySelector('.pointer') as HTMLElement | null;
+      const root = ensureCursor();
+      if (!root) return false;
+      const pointer = root.querySelector('.pointer') as HTMLElement | null;
       const label = (root as ShadowRoot).querySelector('.label') as HTMLElement | null;
       const ripple = (root as ShadowRoot).querySelector('.ripple') as HTMLElement | null;
       if (!pointer) return false;
       const x = Math.round(Number(spot.x) || 0);
       const y = Math.round(Number(spot.y) || 0);
+      // An unknown kind falls back to the arrow rather than showing no glyph at all.
+      const kind = String(spot.kind ?? 'move');
+      const accent = CURSOR_ACCENTS[kind];
+      pointer.dataset.kind = accent ? kind : 'move';
+      pointer.style.setProperty('--accent', accent ?? CURSOR_ACCENTS.move);
       pointer.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0)';
       if (label) {
         const text = String(spot.label ?? '').slice(0, 80);
         label.textContent = text;
         label.classList.toggle('on', text.length > 0);
       }
-      if (ripple && (spot.kind === 'click' || spot.kind === 'type')) {
+      if (ripple && kind !== 'move') {
         ripple.classList.remove('pulse');
         // Force a reflow so the animation restarts on a repeated click.
         void ripple.offsetWidth;
@@ -210,13 +264,13 @@ function installAgentBridge(): void {
     hide() {
       const host = document.getElementById('beecode-ai-cursor');
       if (host) host.remove();
+      cursorRoot = null;
       return true;
     },
     /** Redraw the highlight ring around an element the agent is about to touch. */
     marker(rect: { x: number; y: number; width: number; height: number } | null) {
-      const host = ensureCursor();
-      if (!host) return false;
-      const root = (host.shadowRoot ?? (host as unknown as ShadowRoot)) as ShadowRoot;
+      const root = ensureCursor();
+      if (!root) return false;
       let box = root.querySelector('.target') as HTMLElement | null;
       if (!rect) {
         if (box) box.remove();

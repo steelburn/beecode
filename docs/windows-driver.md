@@ -296,6 +296,26 @@ a refusal. `desktop.pointerGlide` in `config.json` (Settings → Desktop control
 pointer glide off) drops the budget to 0 and restores the instant jump for callers that must
 not be slowed.
 
+### The AI marker: a window, because the pointer cannot be restyled
+
+The pointer that arrives is the real OS cursor, and Windows offers no way to give it a
+different shape or colour for the agent. So "the agent is about to act here" is drawn by
+`src/main/desktopMarker.ts`: a 148 DIP window, transparent, frameless, skipped on the taskbar,
+`setIgnoreMouseEvents(true)` and shown with `showInactive()`, so it never takes focus and never
+swallows the click it announces. It goes up on the target just before the travel starts and
+hides again once the travel plus a short hold has passed.
+
+The service cannot create windows, so this crosses the process line as the `desktop/marker`
+host request (`HostRequests` in `src/shared/browser.ts`): the driver asks, main draws, and a
+host that cannot draw is not an error — a marker is a courtesy, not part of the click. One
+window is reused for every click, and it is placed with `screen.screenToDipPoint`, because
+click coordinates are virtual-desktop pixels while window bounds are DIP: on a 1.5x display a
+naive placement lands exactly a third of the way to the target.
+
+`scripts/probes/probe-desktop-marker.mjs` measures what a screenshot could not show: centred
+on the point at the display's scale factor, always on top, not focusable, the same window id
+on a second click, and invisible again when its time is up.
+
 ## Controls: UI Automation, not pixel hunting
 
 `desktop_ui_tree` walks the window's automation tree and returns `UiNode`s:
