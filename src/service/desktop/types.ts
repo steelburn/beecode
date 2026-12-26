@@ -184,6 +184,16 @@ export interface DesktopDriver {
    * exposes no InvokePattern — custom-drawn canvases, charts, menus.
    */
   click(handle: string, x: number, y: number): Promise<{ x: number; y: number }>;
+  /**
+   * Press at `from`, travel to `to` with the button held, then release: the pointer gesture
+   * that draws a line, drags out a selection or moves a slider. Not the same as a row of
+   * `click`s, each of which is its own press and release and renders as a single dot.
+   */
+  drag(
+    handle: string,
+    from: { x: number; y: number },
+    to: { x: number; y: number },
+  ): Promise<{ from: { x: number; y: number }; to: { x: number; y: number }; steps: number }>;
   /** Resizes the window's outer frame; returns the size actually applied after clamping. */
   resize(handle: string, width: number, height: number): Promise<{ width: number; height: number }>;
   /** Window-scoped capture. Omit the handle only to ask for the whole desktop. */

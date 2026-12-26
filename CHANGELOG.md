@@ -10,6 +10,21 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **`desktop_drag` draws a line instead of a row of dots.** Asked to draw a line in Paint, the
+  agent could only stamp clicks along the path: a click goes down and back up where it stands,
+  so a canvas renders one dot each and the line never appears. `desktop_drag` is the gesture
+  that was missing — `BeeMouse.Drag` presses at the first point, holds the button while the
+  pointer crosses in 6 px steps paced 6 ms apart, and releases on the last point, all inside
+  one C# call because the button cannot stay down across two PowerShell invocations. Both ends
+  go through the same guard as a click (`pointerGuardPs`, shared so a second pointer gesture
+  cannot be guarded more loosely than the first), so a drag that would end over another
+  application is refused before the button goes down. The policy gains the `drag` action,
+  granted to every bundled rule that may be clicked and backfilled for policies written before
+  it existed (v5), and the desktop marker rises at the press point for the whole stroke.
+  `scripts/probes/probe-desktop-drag.*` proves the stroke live against a WinForms form that
+  logs every mouse message and paints what it receives: one press held for the whole crossing,
+  the delivered moves heading for the target (Windows coalesces 84 steps into ~12 messages),
+  and ink along the line with none on a parallel control line.
 - **The AI cursor's click glyph is the default pointer in its own colour, not a crosshair.** A
   crosshair is a shape neither Windows nor a web page ever shows you, so it read as "something
   is being aimed at" rather than "something is being clicked". Every glyph is now a cursor you

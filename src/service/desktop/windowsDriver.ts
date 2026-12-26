@@ -136,6 +136,38 @@ public static class BeeMouse {
   public static bool Up() {
     return Send(0x0004, 0, 0);
   }
+  // Press at (x1,y1), travel to (x2,y2) with the button held, release. Returns the number of
+  // move steps used, or 0 when the sequence failed.
+  //
+  // What makes an app record a stroke is the button staying down across *several* moves. A
+  // press and a release that land together is a click at the start point, and a caller that
+  // stamps a click at every point along a line gets a row of dots: each one is its own press
+  // and release. So the button is held still for a beat after the press (an app that sees the
+  // press and the first move in the same message turn drops the stroke), the pointer then
+  // crosses in steps no further apart than stepPx, and each step is paced by stepMs so the
+  // target's message pump keeps up with the travel.
+  public static int Drag(int x1, int y1, int x2, int y2, int stepPx, int stepMs) {
+    int dx = x2 - x1;
+    int dy = y2 - y1;
+    double distance = Math.Sqrt((double)dx * dx + (double)dy * dy);
+    int span = stepPx > 0 ? stepPx : 1;
+    int steps = Math.Max(1, (int)Math.Ceiling(distance / span));
+    if (!Move(x1, y1)) return 0;
+    System.Threading.Thread.Sleep(40);
+    if (!Down()) return 0;
+    System.Threading.Thread.Sleep(60);
+    for (int i = 1; i <= steps; i++) {
+      double t = (double)i / steps;
+      if (!Move(x1 + (int)Math.Round(dx * t), y1 + (int)Math.Round(dy * t))) {
+        Up();
+        return 0;
+      }
+      if (stepMs > 0) System.Threading.Thread.Sleep(stepMs);
+    }
+    System.Threading.Thread.Sleep(60);
+    if (!Up()) return 0;
+    return steps;
+  }
 }
 '@
 `;
@@ -641,6 +673,74 @@ export interface WindowsDriverOptions {
 /** Longest one pointer glide may take, in milliseconds — a full-screen crossing, no more. */
 const POINTER_GLIDE_BUDGET_MS = 520;
 
+/** Widest gap between two moves of one drag, in pixels: fine enough for a canvas to stroke. */
+const DRAG_STEP_PX = 6;
+
+/** Pause between two moves of one drag, in milliseconds — one message turn for the target. */
+const DRAG_STEP_MS = 6;
+
+/**
+ * The guard a synthetic pointer gesture runs before it touches the button: window identity,
+ * frame containment for every point the gesture will visit, foreground, current virtual
+ * desktop, and the WindowFromPoint hit-test that decides who actually owns the pixel.
+ *
+ * Raw input rather than UIA, because the whole point of this path is controls that expose no
+ * InvokePattern: whichever window is under the cursor receives the input, so a gesture that
+ * would land on somebody else is refused instead of being posted into an unrelated
+ * application. Click and drag build their scripts from this one text, so a second pointer
+ * gesture cannot end up guarded more loosely than the first. The points are PowerShell
+ * expressions the caller has already assigned.
+ */
+function pointerGuardPs(h: string, verb: 'click' | 'drag', points: Array<[string, string]>): string {
+  const inside = points
+    .map(
+      ([x, y]) =>
+        `if (-not [BeeMouse]::Inside($h, ${x}, ${y})) { throw "point ${x},${y} is outside the window frame" }`,
+    )
+    .join('\n');
+  const belongs = points
+    .map(
+      ([x, y]) =>
+        `if (-not [BeeMouse]::Belongs($h, ${x}, ${y})) {
+  # Covered by another window: raise it and retry once before refusing. This is a
+  # permitted application the caller explicitly asked to ${verb}, so bringing it to the top
+  # is within the grant — ${verb}ing blindly into the window underneath is not.
+  [void][BeeMouse]::Raise($h)
+  Start-Sleep -Milliseconds 250
+  [void][BeeNative]::ForceForeground($h)
+  Start-Sleep -Milliseconds 200
+  if (-not [BeeMouse]::Belongs($h, ${x}, ${y})) { throw "the pixel ${x},${y} belongs to another application, refusing to ${verb}" }
+}`,
+    )
+    .join('\n');
+  return `$h = [IntPtr][int64]${h}
+if (-not [BeeNative]::IsWindow($h)) { throw 'window handle is no longer valid' }
+${inside}
+[void][BeeNative]::ForceForeground($h)
+Start-Sleep -Milliseconds 200
+if ([BeeMouse]::GetForegroundWindow().ToInt64() -ne $h.ToInt64()) { throw 'the window is not foreground, refusing to ${verb} another application' }
+# Foreground alone is not enough: a minimized or covered frame still reports as foreground
+# while the pixel underneath belongs to whatever is actually on top of it. WindowFromPoint
+# is the same hit-test the ${verb} itself will go through, so if that ancestor is not the
+# target the ${verb} is refused instead of being posted into an unrelated application.
+if (-not [BeeMouse]::Visible($h)) {
+  [void][BeeMouse]::ShowWindow($h, 9)
+  Start-Sleep -Milliseconds 250
+  [void][BeeNative]::ForceForeground($h)
+  Start-Sleep -Milliseconds 200
+}
+${DESK_PRELUDE}
+# On another virtual desktop the window is unreachable by synthetic input: SendInput goes
+# to the desktop the user is looking at, so WindowFromPoint answers with whoever owns that
+# pixel HERE and the hit-test below would blame an innocent application. Refuse instead —
+# the error names the real problem instead of the pixel owner.
+if (-not [BeeDesk]::OnCurrentDesktop($h)) {
+  throw 'the window is on another virtual desktop, refusing to ${verb}: synthetic input only reaches the desktop the user is on. Switch to that desktop, or drive the control with an invoke action'
+}
+if (-not [BeeMouse]::Visible($h)) { throw "the window is minimized or hidden, refusing to ${verb} whatever is on screen instead" }
+${belongs}`;
+}
+
 export class WindowsDriver implements DesktopDriver {
   readonly name = 'windows';
 
@@ -771,43 +871,9 @@ if (-not [BeeNative]::IsWindow($h)) { throw 'window handle is no longer valid' }
     }
     const raw = await runPowerShell(`
 ${MOUSE_PRELUDE}
-$h = [IntPtr][int64]${h}
-if (-not [BeeNative]::IsWindow($h)) { throw 'window handle is no longer valid' }
 $x = ${px}
 $y = ${py}
-if (-not [BeeMouse]::Inside($h, $x, $y)) { throw "point $x,$y is outside the window frame" }
-[void][BeeNative]::ForceForeground($h)
-Start-Sleep -Milliseconds 200
-if ([BeeMouse]::GetForegroundWindow().ToInt64() -ne $h.ToInt64()) { throw 'the window is not foreground, refusing to click another application' }
-# Foreground alone is not enough: a minimized or covered frame still reports as foreground
-# while the pixel underneath belongs to whatever is actually on top of it. WindowFromPoint
-# is the same hit-test the click itself will go through, so if that ancestor is not the
-# target the click is refused instead of being posted into an unrelated application.
-if (-not [BeeMouse]::Visible($h)) {
-  [void][BeeMouse]::ShowWindow($h, 9)
-  Start-Sleep -Milliseconds 250
-  [void][BeeNative]::ForceForeground($h)
-  Start-Sleep -Milliseconds 200
-}
-${DESK_PRELUDE}
-# On another virtual desktop the window is unreachable by synthetic input: SendInput goes
-# to the desktop the user is looking at, so WindowFromPoint answers with whoever owns that
-# pixel HERE and the hit-test below would blame an innocent application. Refuse instead —
-# the error names the real problem instead of the pixel owner.
-if (-not [BeeDesk]::OnCurrentDesktop($h)) {
-  throw 'the window is on another virtual desktop, refusing to click: synthetic input only reaches the desktop the user is on. Switch to that desktop, or drive the control with an invoke action'
-}
-if (-not [BeeMouse]::Visible($h)) { throw "the window is minimized or hidden, refusing to click whatever is on screen instead" }
-if (-not [BeeMouse]::Belongs($h, $x, $y)) {
-  # Covered by another window: raise it and retry once before refusing. This is a
-  # permitted application the caller explicitly asked to click, so bringing it to the top
-  # is within the grant — clicking blindly into the window underneath is not.
-  [void][BeeMouse]::Raise($h)
-  Start-Sleep -Milliseconds 250
-  [void][BeeNative]::ForceForeground($h)
-  Start-Sleep -Milliseconds 200
-  if (-not [BeeMouse]::Belongs($h, $x, $y)) { throw "the pixel $x,$y belongs to another application, refusing to click" }
-}
+${pointerGuardPs(h, 'click', [['$x', '$y']])}
 # The pointer travels to the target rather than appearing on it: a teleport leaves the click
 # itself as the only sign of what the agent was about to do. Budget 0 (desktop.pointerGlide
 # switched off) keeps the instant jump.
@@ -828,6 +894,58 @@ Start-Sleep -Milliseconds 150
 ConvertTo-Json -InputObject @{ x = $x; y = $y } -Compress
 `);
     return parseJsonOutput<{ x: number; y: number }>(raw);
+  }
+
+  /**
+   * Press at `from`, travel to `to` with the button held, then release — the gesture that
+   * draws a line, drags out a selection or moves a slider. Stamping a click at every point
+   * along the path is not the same thing: each one is its own press and release, which a
+   * canvas renders as a row of dots.
+   */
+  async drag(
+    handle: string,
+    from: { x: number; y: number },
+    to: { x: number; y: number },
+  ): Promise<{ from: { x: number; y: number }; to: { x: number; y: number }; steps: number }> {
+    this.assertPlatform();
+    const h = this.handle(handle);
+    const x1 = Math.round(from.x);
+    const y1 = Math.round(from.y);
+    const x2 = Math.round(to.x);
+    const y2 = Math.round(to.y);
+    if (![x1, y1, x2, y2].every(Number.isFinite)) throw new Error('a drag needs a point at each end');
+    const steps = Math.max(1, Math.ceil(Math.hypot(x2 - x1, y2 - y1) / DRAG_STEP_PX));
+    try {
+      await this.options.marker?.(
+        { x: x1, y: y1 },
+        this.glideBudgetMs() + steps * DRAG_STEP_MS + 400,
+        'click',
+      );
+    } catch {
+      /* the marker is a courtesy, not part of the gesture */
+    }
+    const raw = await runPowerShell(`
+${MOUSE_PRELUDE}
+$x1 = ${x1}
+$y1 = ${y1}
+$x2 = ${x2}
+$y2 = ${y2}
+${pointerGuardPs(h, 'drag', [['$x1', '$y1'], ['$x2', '$y2']])}
+# The pointer travels to the press point first, as it does before a click: a stroke that
+# starts wherever the pointer happened to sit is not the stroke the agent asked for.
+if (-not [BeeMouse]::Glide($x1, $y1, ${this.glideBudgetMs()})) { throw 'could not move the cursor' }
+$cursor = [BeeMouse]::Cursor()
+if ([Math]::Abs($cursor[0] - $x1) -gt 1 -or [Math]::Abs($cursor[1] - $y1) -gt 1) { throw "cursor ended at $($cursor[0]),$($cursor[1]) instead of $x1,$y1" }
+Start-Sleep -Milliseconds 150
+# One gesture inside C#: press, hold, cross in steps no wider than DRAG_STEP_PX, release.
+# It cannot be assembled from separate calls, because the button has to stay down while the
+# pointer travels — which is exactly what a row of clicks never does.
+$used = [BeeMouse]::Drag($x1, $y1, $x2, $y2, ${DRAG_STEP_PX}, ${DRAG_STEP_MS})
+if ($used -lt 1) { throw 'could not complete the drag' }
+Start-Sleep -Milliseconds 150
+ConvertTo-Json -InputObject @{ from = @{ x = $x1; y = $y1 }; to = @{ x = $x2; y = $y2 }; steps = $used } -Compress
+`);
+    return parseJsonOutput<{ from: { x: number; y: number }; to: { x: number; y: number }; steps: number }>(raw);
   }
 
   async resize(handle: string, width: number, height: number): Promise<{ width: number; height: number }> {

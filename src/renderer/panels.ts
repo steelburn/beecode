@@ -1007,6 +1007,7 @@ const DESKTOP_ACTION_LABELS: Record<DesktopAction, string> = {
   read: 'See the window',
   invoke: 'Use buttons and menus',
   click: 'Click',
+  drag: 'Drag (draw or select)',
   type: 'Type text',
   key: 'Press keys',
   screenshot: 'Take a screenshot',

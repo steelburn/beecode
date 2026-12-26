@@ -311,6 +311,25 @@ export class MockDriver implements DesktopDriver {
     return { x, y };
   }
 
+  async drag(
+    handle: string,
+    from: { x: number; y: number },
+    to: { x: number; y: number },
+  ): Promise<{ from: { x: number; y: number }; to: { x: number; y: number }; steps: number }> {
+    const w = this.require(handle);
+    this.calls.push({ op: 'drag', detail: { handle, from, to } });
+    // Both ends, exactly as a click is checked: the press and the release each land on
+    // whatever owns that pixel, so neither end may sit outside the permitted window.
+    for (const point of [from, to]) {
+      if (!containsPoint(w.bounds, point.x, point.y)) {
+        throw new Error(
+          `point ${point.x},${point.y} is outside ${w.title} (${JSON.stringify(w.bounds)})`,
+        );
+      }
+    }
+    return { from, to, steps: Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / 6)) };
+  }
+
   async resize(handle: string, width: number, height: number): Promise<{ width: number; height: number }> {
     const w = this.require(handle);
     const size = clampSize(width, height);

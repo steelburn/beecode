@@ -223,7 +223,7 @@ Tools are how the agent acts. These ship with the app; MCP servers add more.
 | --- | --- | --- |
 | Files | \`fs_list\`, \`fs_read\`, \`fs_write\`, \`fs_edit\`, \`fs_search\`, \`fs_mkdir\`, \`fs_move\`, \`fs_delete\`, \`fs_redact_image\` | Read and change files under the workspace |
 | Shell | \`shell_run\` | Run an allowed command in the workspace |
-| Desktop | \`desktop_list_apps\`, \`desktop_list_windows\`, \`desktop_launch\`, \`desktop_focus\`, \`desktop_close\`, \`desktop_ui_tree\`, \`desktop_invoke\`, \`desktop_click\`, \`desktop_type\`, \`desktop_hotkey\`, \`desktop_resize\`, \`desktop_set_value\`, \`desktop_screenshot\` | See and drive permitted applications |
+| Desktop | \`desktop_list_apps\`, \`desktop_list_windows\`, \`desktop_launch\`, \`desktop_focus\`, \`desktop_close\`, \`desktop_ui_tree\`, \`desktop_invoke\`, \`desktop_click\`, \`desktop_drag\`, \`desktop_type\`, \`desktop_hotkey\`, \`desktop_resize\`, \`desktop_set_value\`, \`desktop_screenshot\` | See and drive permitted applications |
 | Browser | \`browser_open\`, \`browser_snapshot\`, \`browser_click\`, \`browser_type\`, \`browser_key\`, \`browser_scroll\`, \`browser_wait\`, \`browser_tabs\`, \`browser_screenshot\`, \`browser_user_agent\`, \`browser_close\` | Drive the embedded browser page |
 | Slates | \`create_slate\`, \`update_slate\`, \`promote_slate\`, \`package_slate\`, \`refresh_slate\`, \`slate_submissions\` | Build and publish the documents beeCode writes |
 | Knowledge | \`memory_read\`, \`memory_write\`, \`memory_search\`, \`memory_list\`, \`memory_delete\`, \`memory_link\` | Keep and find what is worth remembering |

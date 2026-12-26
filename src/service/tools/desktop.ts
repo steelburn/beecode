@@ -315,6 +315,52 @@ export function desktopTools(deps: DesktopToolDeps): ToolDefinition[] {
       },
     },
     {
+      name: 'desktop_drag',
+      description:
+        'Press at one screen point, travel to another with the button held, then release — one continuous gesture. This is what draws a line, drags out a selection, moves a slider or drops an item: a series of desktop_click calls along the same path is NOT the same thing, because each click goes down and back up where it stands, which a canvas renders as separate dots. Both points are absolute screen coordinates (the space of desktop_read `bounds`) inside the window, and both are refused if they belong to another application.',
+      mutating: true,
+      group: 'desktop',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          ...TARGET_PROPS,
+          fromX: { type: 'number', description: 'Absolute screen x where the button goes down.' },
+          fromY: { type: 'number', description: 'Absolute screen y where the button goes down.' },
+          toX: { type: 'number', description: 'Absolute screen x where the button is released.' },
+          toY: { type: 'number', description: 'Absolute screen y where the button is released.' },
+        },
+        required: ['fromX', 'fromY', 'toX', 'toY'],
+        additionalProperties: false,
+      },
+      preview: (args, ctx) =>
+        desktopPreview(
+          policy,
+          'drag',
+          args,
+          ctx,
+          (rule) =>
+            `Drag ${num(args, 'fromX', 0)},${num(args, 'fromY', 0)} → ${num(args, 'toX', 0)},${num(args, 'toY', 0)} in ${rule?.name ?? str(args, 'app')}`,
+        ),
+      async handler(args) {
+        try {
+          const res = await controller.drag(
+            target(args),
+            { x: num(args, 'fromX', NaN), y: num(args, 'fromY', NaN) },
+            { x: num(args, 'toX', NaN), y: num(args, 'toY', NaN) },
+          );
+          return jsonResult({
+            ok: true,
+            window: res.window.title,
+            from: res.from,
+            to: res.to,
+            steps: res.steps,
+          });
+        } catch (err) {
+          return denyPayload(err);
+        }
+      },
+    },
+    {
       name: 'desktop_resize',
       description:
         'Resize a window frame without activating it. The size is clamped to 200x120 … 6000x4000 and the result reports what the window manager actually applied.',

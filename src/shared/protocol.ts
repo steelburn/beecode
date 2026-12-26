@@ -335,6 +335,7 @@ export type DesktopAction =
   | 'read'
   | 'invoke'
   | 'click'
+  | 'drag'
   | 'type'
   | 'key'
   | 'screenshot'
@@ -347,6 +348,7 @@ export const DESKTOP_ACTIONS: DesktopAction[] = [
   'read',
   'invoke',
   'click',
+  'drag',
   'type',
   'key',
   'screenshot',
@@ -358,7 +360,8 @@ export const DESKTOP_ACTIONS: DesktopAction[] = [
  * migrated instead of silently denying the new actions for apps the user already allowed.
  */
 // v4: the bundled runtimes joined the default shell allow-list (see DEFAULT_SHELL_RUNTIMES).
-export const POLICY_DOCUMENT_VERSION = 4;
+// v5: the pointer gained a drag gesture, so an app that may be clicked may also be dragged.
+export const POLICY_DOCUMENT_VERSION = 5;
 
 export interface AppRule {
   /** Stable id used by tools (`desktop_*` take an `app` id). */

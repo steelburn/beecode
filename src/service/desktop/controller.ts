@@ -249,6 +249,27 @@ export class DesktopController {
     }));
   }
 
+  /**
+   * Press at `from`, travel to `to` with the button held, then release. One stroke: a row of
+   * clicks along the same path would be a row of dots, because each click goes down and back
+   * up where it stands.
+   */
+  async drag(
+    target: Target,
+    from: { x: number; y: number },
+    to: { x: number; y: number },
+  ): Promise<{
+    window: WindowInfo;
+    from: { x: number; y: number };
+    to: { x: number; y: number };
+    steps: number;
+  }> {
+    return this.windowAction('drag', target, async (w) => {
+      const res = await this.driver.drag(w.handle, from, to);
+      return { window: w, from: res.from, to: res.to, steps: res.steps };
+    });
+  }
+
   /** Resizes the window frame; the returned size is what the window manager actually applied. */
   async resize(
     target: Target,

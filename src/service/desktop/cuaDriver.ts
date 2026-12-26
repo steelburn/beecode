@@ -956,6 +956,22 @@ export class CuaDriver implements DesktopDriver {
     return { x, y };
   }
 
+  /**
+   * A drag is a move while the button is held, and 0.84's action set has no such action: it
+   * offers a click at a point, which is a press and release that never travels.
+   */
+  async drag(
+    _handle: string,
+    _from: { x: number; y: number },
+    _to: { x: number; y: number },
+  ): Promise<{ from: { x: number; y: number }; to: { x: number; y: number }; steps: number }> {
+    throw new CuaCapabilityError(
+      'drag the pointer',
+      '0.84 exposes no press-then-move action (click at a point only)',
+      this.version,
+    );
+  }
+
   async resize(
     _handle: string,
     _width: number,

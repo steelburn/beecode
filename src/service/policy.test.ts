@@ -17,13 +17,16 @@ test('migratePolicy widens a curated rule with the actions added since it was wr
   const stale = defaultPolicy();
   const calc = stale.allowedApps.find((r) => r.id === 'calculator');
   assert.ok(calc);
-  // A policy written by the build that predates desktop_click / desktop_resize.
+  // A policy written by a build that predates desktop_click / desktop_resize / desktop_drag.
   const older = {
     ...stale,
     version: POLICY_DOCUMENT_VERSION - 1,
     allowedApps: stale.allowedApps.map((r) =>
       r.id === 'calculator'
-        ? { ...r, actions: r.actions.filter((a) => a !== 'click' && a !== 'resize') }
+        ? {
+            ...r,
+            actions: r.actions.filter((a) => a !== 'click' && a !== 'resize' && a !== 'drag'),
+          }
         : r,
     ),
   };
@@ -32,6 +35,9 @@ test('migratePolicy widens a curated rule with the actions added since it was wr
   assert.ok(after);
   assert.ok(after.actions.includes('click'));
   assert.ok(after.actions.includes('resize'));
+  // v5: an app that may be clicked may also be dragged — a user who allowed Paint before
+  // the drag existed must not be told the gesture is denied on an app they already granted.
+  assert.ok(after.actions.includes('drag'));
   assert.equal(migrated.version, POLICY_DOCUMENT_VERSION);
 });
 

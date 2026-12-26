@@ -49,7 +49,10 @@ instance enforces them immediately). `~/.beecode/policy.json` is created from
 | `focus` | `desktop_focus` | restore and foreground the window |
 | `read` | `desktop_ui_tree` | walk the UI Automation tree |
 | `invoke` | `desktop_invoke`, `desktop_set_value` | click / set value on a control |
+| `click` | `desktop_click` | pointer click at a screen point, guarded by a `WindowFromPoint` hit-test |
+| `drag` | `desktop_drag` | press, travel, release — one stroke, guarded at both ends |
 | `type` | `desktop_type` | send text to the focused control |
+| `resize` | `desktop_resize` | resize the window frame (clamped to 200x120 … 6000x4000) |
 | `key` | `desktop_hotkey` | send a SendKeys chord (`^s`, `%{F4}`) |
 | `screenshot` | `desktop_screenshot` | capture the window (or the screen) as PNG |
 | `close` | `desktop_close` | post `WM_CLOSE` |

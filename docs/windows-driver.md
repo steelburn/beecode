@@ -335,6 +335,33 @@ painted outside it would be a marker nobody sees.
 in place; older configs are backfilled to `true`, since a marker is the half of a click that
 says where it is going.
 
+## Drag: one press, a travel, one release
+
+`desktop_click` cannot draw a line. Every click is its own press and release at one point, so
+an agent walking a path by clicking leaves a row of dots — which is exactly what Paint
+rendered when it was asked to draw one. `desktop_drag` is the missing gesture: `BeeMouse.Drag`
+presses at the first point, holds, crosses to the second in steps no wider than 6 px, and
+releases there — all inside one C# call, because the button has to stay down while the
+pointer travels and it cannot stay down across two PowerShell invocations.
+
+The timing is the trick. The press is held 60 ms before the first move (an app that sees the
+press and the first move in one message turn discards the stroke), each move is paced 6 ms
+apart so the target's message pump keeps up, and the release waits 60 ms after the last move.
+A 300 px stroke is 50 moves, roughly half a second. The pointer also glides to the press
+point first, is checked to have arrived within one pixel — the same tolerance the click has,
+for the same reason — and only then does the button go down: a stroke that starts wherever
+the pointer happened to sit is not the stroke the agent asked for.
+
+Both ends go through the click guard, built by `pointerGuardPs` and shared with
+`desktop_click` so a second pointer gesture cannot end up guarded more loosely than the
+first: each end must be inside the frame and must resolve to the target window's own pixels
+by `WindowFromPoint`, the window must be foreground, visible and on the current virtual
+desktop. So a drag that starts inside the window and ends over another application is
+refused before anything goes down, instead of drawing into whatever is underneath.
+
+The marker is raised at the press point and stays for the travel plus a hold, so the ring
+and its arrow mark where the stroke is drawn from.
+
 ## Controls: UI Automation, not pixel hunting
 
 `desktop_ui_tree` walks the window's automation tree and returns `UiNode`s:

@@ -165,6 +165,40 @@ test('a click outside the window frame never reaches the desktop', async () => {
   }
 });
 
+test('a drag reaches the driver as one gesture, split into steps, and is audited', async () => {
+  const { controller, audit, cleanup } = await harness();
+  try {
+    const res = await controller.drag({ app: 'notepad' }, { x: 200, y: 200 }, { x: 500, y: 300 });
+    assert.deepEqual(res.from, { x: 200, y: 200 });
+    assert.deepEqual(res.to, { x: 500, y: 300 });
+    // 316 px of travel in 6 px steps: the pointer crosses the window instead of appearing
+    // at the end, which is what makes an app record a stroke rather than one dot.
+    assert.equal(res.steps, 53);
+    const entries = await audit.recent(10);
+    assert.ok(entries.some((e) => e.action === 'drag' && e.outcome === 'allowed'));
+  } finally {
+    await cleanup();
+  }
+});
+
+test('a drag that starts or ends outside the frame never reaches the desktop', async () => {
+  const { controller, cleanup } = await harness();
+  try {
+    // The mock notepad sits at 100,100 with 800x600: 5,5 is another application's pixels,
+    // and so is 5000,5000 — both ends of the gesture are checked, not just the press.
+    await assert.rejects(
+      () => controller.drag({ app: 'notepad' }, { x: 5, y: 5 }, { x: 300, y: 300 }),
+      /outside/,
+    );
+    await assert.rejects(
+      () => controller.drag({ app: 'notepad' }, { x: 300, y: 300 }, { x: 5000, y: 5000 }),
+      /outside/,
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
 test('resizing clamps to the supported range and reports the applied size', async () => {
   const { controller, audit, cleanup } = await harness();
   try {
