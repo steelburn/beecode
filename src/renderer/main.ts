@@ -134,6 +134,7 @@ import { renderExplorer, type ExplorerState, type KnowledgeSourceForm } from './
 import { renderMediaLibrary, type MediaLibraryCallbacks } from './mediaLibrary';
 import { changeTouchesFolder, sameListing } from './fsChange';
 import { labelForValue, modelGroups, modelValue, parseModelValue, type ModelGroup } from './modelOptions';
+import { searchSelect, type SearchSelectHandle, type SearchSelectMount } from './searchSelect';
 import {
   applyThemeChoice,
   nextThemeChoice,
@@ -536,7 +537,7 @@ const els = {
   workspaceBtn: document.getElementById('workspace-btn') as HTMLButtonElement,
   workspacePath: document.getElementById('workspace-path') as HTMLElement,
   modeSelect: document.getElementById('mode-select') as HTMLSelectElement,
-  modelSelect: document.getElementById('model-select') as HTMLSelectElement,
+  modelSelect: document.getElementById('model-select') as SearchSelectMount,
   themeToggle: document.getElementById('theme-toggle') as HTMLButtonElement,
   input: document.getElementById('input') as HTMLTextAreaElement,
   composer: document.getElementById('composer') as HTMLFormElement,
@@ -1160,16 +1161,29 @@ function bindUi(): void {
     state.current.mode = mode;
   });
 
-  // Reading a provider's real model list costs one probe each, so it happens when the user
-  // shows interest in the list (and again after the TTL) rather than on every render.
-  els.modelSelect.addEventListener('pointerdown', () => void loadModelCatalog());
-  els.modelSelect.addEventListener('change', async () => {
-    const choice = parseModelValue(els.modelSelect.value);
+  // Reading a provider's real model list costs one probe each, so it happens when the picker
+  // opens (and again after the TTL) rather than on every render. A provider can advertise
+  // hundreds of models, which no native dropdown can show — hence the filter box.
+  modelSelect = searchSelect({
+    mount: els.modelSelect,
+    list: modelPickerGroups,
+    value: currentModelValue,
+    label: modelFallbackLabel,
+    title: modelPickerTitle,
+    placeholder: 'No model — run setup',
+    onOpen: () => void loadModelCatalog(),
+    onPick: (value) => void pickModel(value),
+  });
+
+  /** Retune the session — or the draft for the next one — to the model just picked. */
+  async function pickModel(value: string): Promise<void> {
+    const choice = parseModelValue(value);
     if (!state.current) {
       // Nothing to retune yet: keep the pick for the session the first prompt creates.
       state.draftModel = choice;
-      const picked = labelForValue(modelPickerGroups(), els.modelSelect.value);
+      const picked = labelForValue(modelPickerGroups(), value);
       setHint(`${picked ?? choice.modelName ?? choice.presetId} will answer this new session.`);
+      selectCurrentModel();
       return;
     }
     try {
@@ -1182,14 +1196,15 @@ function bindUi(): void {
       });
       state.current.model = summary.model;
       state.current.modelName = summary.modelName;
-      const label = labelForValue(modelPickerGroups(), els.modelSelect.value);
+      const label = labelForValue(modelPickerGroups(), value);
       setHint(`${label ?? choice.modelName ?? choice.presetId} is answering this session now.`);
+      selectCurrentModel();
     } catch (error) {
       // The picker moved but the service did not: put the picker back where the session is.
       setHint(`Could not switch the model: ${(error as Error).message}`, 'error');
       selectCurrentModel();
     }
-  });
+  }
 
   // Both side columns are dragged, collapsed and remembered by the columns module.
   initColumns({
@@ -1447,7 +1462,7 @@ function startSessionDraft(): void {
   }
   // The picker is what the user sees, so the draft carries its current value into the
   // session the first prompt creates (session.create takes a preset id, nothing more).
-  const picked = els.modelSelect.value;
+  const picked = currentModelValue();
   state.draftModel = picked ? parseModelValue(picked) : undefined;
   state.current = undefined;
   state.entries = [];
@@ -1564,7 +1579,7 @@ async function openSession(sessionId: string): Promise<void> {
     .catch(() => undefined);
   els.modeSelect.value = snapshot.mode;
   syncModeHint();
-  els.modelSelect.value = snapshot.model;
+  selectCurrentModel();
   // The rail refresh rides behind the transcript: re-listing the sessions is a directory
   // walk on the service, and the transcript is what the user is waiting to see.
   void api
@@ -2791,43 +2806,66 @@ let modelCatalogAt = 0;
 let modelCatalogPending: Promise<void> | undefined;
 const MODEL_CATALOG_TTL = 5 * 60_000;
 
+/** The open picker, once the top bar has been built. */
+let modelSelect: SearchSelectHandle | undefined;
+
+/**
+ * The model the top-bar picker stands on: the session's own choice when it has one, the pick
+ * kept for the session the first prompt will create otherwise.
+ */
+function currentModelChoice() {
+  const session = state.current;
+  return session?.model
+    ? { presetId: session.model, modelName: session.modelName }
+    : state.draftModel;
+}
+
+/** The value the picker holds. The group builder keeps it listed, so the two never disagree. */
+function currentModelValue(): string | undefined {
+  const choice = currentModelChoice();
+  return choice ? modelValue(choice) : undefined;
+}
+
+/**
+ * Trigger text for a value the list does not hold yet — before the catalogue has answered, or
+ * for a preset whose provider is gone. The raw value is a preset id and a model name joined by
+ * a separator that means nothing on screen, so the name is what is shown.
+ */
+function modelFallbackLabel(value: string): string {
+  const choice = parseModelValue(value);
+  return choice.modelName ?? choice.presetId;
+}
+
+/** Hover text on the model trigger, read on every repaint so a fresh catalogue renames it. */
+function modelPickerTitle(): string {
+  const value = currentModelValue();
+  const label = value ? labelForValue(modelPickerGroups(), value) : undefined;
+  return label
+    ? `Model: ${label} — pick another model from the configured providers`
+    : 'Pick the model this session talks to';
+}
+
 /** One group per configured provider: its configured model first, then what the API listed. */
 function modelPickerGroups(): ModelGroup[] {
-  const session = state.current;
   return modelGroups({
     catalog: modelCatalog,
     presets: state.config?.models ?? [],
-    current: session?.model ? { presetId: session.model, modelName: session.modelName } : undefined,
+    current: currentModelChoice(),
   });
 }
 
 /**
- * Point the closed select at the session's own choice. The value is always one of the options
- * because the group builder keeps the current pick listed even when the provider dropped it.
+ * Point the picker at the session's own choice. The value is always one of the options because
+ * the group builder keeps the current pick listed even when the provider dropped it.
  */
-function selectCurrentModel(groups: ModelGroup[] = modelPickerGroups()): void {
-  const session = state.current;
-  const choice = session?.model
-    ? { presetId: session.model, modelName: session.modelName }
-    : state.draftModel;
-  const value = choice ? modelValue(choice) : undefined;
-  if (value && groups.some((group) => group.options.some((option) => option.value === value))) {
-    els.modelSelect.value = value;
-  } else if (value) {
-    // A preset that is no longer configured: keep the select on a real option instead of
-    // silently showing someone else as the answer.
-    els.modelSelect.value = els.modelSelect.options[0]?.value ?? "";
-  }
-  const label = labelForValue(groups, els.modelSelect.value);
-  els.modelSelect.title = label
-    ? `Model: ${label} — pick another model from the configured providers`
-    : "Pick the model this session talks to";
+function selectCurrentModel(): void {
+  modelSelect?.refresh();
 }
 
 function populateModels(): void {
   // Built from the config alone and synchronously, so the top bar is usable before the
   // catalogue (one probe per provider) has answered.
-  paintModelOptions(modelPickerGroups());
+  selectCurrentModel();
   void loadModelCatalog(true);
 }
 
@@ -2843,28 +2881,6 @@ function adoptModelChange(): void {
   renderPanels();
 }
 
-function paintModelOptions(groups: ModelGroup[]): void {
-  clear(els.modelSelect);
-  if (!groups.length) {
-    const placeholder = h('option', { value: '', text: 'No model — run setup' });
-    placeholder.disabled = true;
-    placeholder.selected = true;
-    els.modelSelect.append(placeholder);
-    els.modelSelect.title = 'No model is configured yet — open setup to sign in or add a provider and key';
-    return;
-  }
-  for (const group of groups) {
-    // A provider is a heading, not a choice: `optgroup` keeps it out of the value while still
-    // making the grouping visible in the open list.
-    const optgroup = h('optgroup', { label: group.label });
-    for (const option of group.options) {
-      optgroup.append(h('option', { value: option.value, text: option.label }));
-    }
-    els.modelSelect.append(optgroup);
-  }
-  selectCurrentModel(groups);
-}
-
 /**
  * Read the models every configured provider actually offers. A failure is not the user's
  * problem: the presets from the config stay on screen and stay selectable.
@@ -2877,7 +2893,7 @@ async function loadModelCatalog(force = false): Promise<void> {
       const catalog = await api.invoke('models.catalog', {});
       modelCatalog = catalog;
       modelCatalogAt = Date.now();
-      paintModelOptions(modelPickerGroups());
+      selectCurrentModel();
     } catch {
       // Offline, unkeyed or an endpoint that does not list models: the preset list stands.
     } finally {

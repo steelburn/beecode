@@ -1,0 +1,174 @@
+/* 40-search-select.css — layer: components
+   The searchable select that replaced the native <select> wherever a model is picked: the
+   trigger keeps the box of the control it replaced, and the panel it opens holds the filter
+   box and the filtered list, so a provider with hundreds of models stays usable.
+*/
+
+/* ------------------------------------------------------------ trigger */
+.search-select {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.search-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+  max-width: 100%;
+  background: var(--bg-raised);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 5px var(--space-8);
+  font-family: inherit;
+  font-size: var(--font-size-12);
+  cursor: pointer;
+}
+
+.search-select-trigger:hover {
+  background: var(--bg-hover);
+}
+
+.search-select-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Nothing to pick: the trigger still reads (it carries the "No models listed" note) but
+   does not invite a click. */
+.search-select-trigger:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.search-select-trigger:disabled:hover {
+  background: var(--bg-raised);
+}
+
+.search-select-open > .search-select-trigger {
+  background: var(--bg-active);
+  border-color: var(--accent);
+}
+
+/* The label is the one part that gives way: the caret must stay visible however long the
+   model id is. */
+.search-select-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-select-placeholder {
+  opacity: 0.6;
+  font-style: italic;
+}
+
+.search-select-caret {
+  flex: 0 0 auto;
+  font-size: 0.85em;
+  opacity: 0.7;
+}
+
+/* ------------------------------------------------------------ panel */
+/* Fixed and on document.body, so a scrolling transcript cannot clip it; the component sets
+   the position and the width inline. */
+.search-select-popup {
+  position: fixed;
+  z-index: var(--z-popup);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-6);
+  border: 1px solid var(--sheen-strong);
+  border-radius: var(--radius-10);
+  background: var(--bg-menu);
+  box-shadow: var(--shadow-menu);
+}
+
+.search-select-input {
+  flex: 0 0 auto;
+  width: 100%;
+  background: var(--bg-inset);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-6);
+  padding: 5px var(--space-8);
+  font-family: inherit;
+  font-size: var(--font-size-12);
+}
+
+.search-select-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+/* Capped so the panel keeps a stable height: the component measures it to decide whether the
+   list opens downwards or flips above the trigger. */
+.search-select-list {
+  overflow-y: auto;
+  max-height: min(320px, 45vh);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.search-select-group {
+  padding: var(--space-4) var(--space-6) var(--space-2);
+  font-size: var(--font-size-12);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+}
+
+.search-select-option {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  color: var(--text);
+  border: 0;
+  border-radius: var(--radius-6);
+  padding: 5px var(--space-8);
+  font-family: inherit;
+  font-size: var(--font-size-12);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.search-select-option:hover,
+.search-select-active {
+  background: var(--bg-hover);
+}
+
+/* The pick the trigger is already showing. It is not a hover state — it stays marked while
+   the arrows walk the list. */
+.search-select-current {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.search-select-current.search-select-active {
+  background: var(--bg-active);
+}
+
+.search-select-hit {
+  background: transparent;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.search-select-empty,
+.search-select-note {
+  padding: var(--space-4) var(--space-6);
+  font-size: var(--font-size-12);
+  color: var(--text-dim);
+}
+
+.search-select-empty {
+  text-align: center;
+}

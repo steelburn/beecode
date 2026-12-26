@@ -879,10 +879,10 @@ const surfaceOk =
   });
 
 const modelPicker = report.dom?.modelPicker ?? {};
-// The picker must exist, offer every configured provider as its own group, and say what is
-// selected — a select with no title is one the user cannot read.
+// The picker must be mounted, offer every configured provider as its own group, and say what is
+// selected — a control with no title is one the user cannot read.
 const modelPickerOk =
-  modelPicker.select === true &&
+  modelPicker.picker === true &&
   modelPicker.titled === true &&
   modelPicker.groups === modelPicker.labels?.length &&
   (modelPicker.groups === 0 || modelPicker.options >= modelPicker.groups);

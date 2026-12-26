@@ -70,6 +70,7 @@ zero-padded and why two files are pinned:
 | `35-help.css` | components | 1 | the Help tab: topic list, article |
 | `38-media.css` | components | 20 | media players in messages and the document pane, the Media tab |
 | `39-housekeeping.css` | components | 22 | the Housekeeping panel: recommendation rows, evidence, archive list |
+| `40-search-select.css` | components | 20 | the searchable select: trigger box, filter panel, option rows |
 
 `--doc-*` stays in `24-doc-pane.css` rather than `01-tokens.css` on purpose: `.doc-body` sets
 the dark values and `[data-theme='light'] .doc-body` re-points them, so hoisting either half

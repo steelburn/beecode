@@ -55,3 +55,6 @@
 
 /* Background housekeeping: the recommendation rows and the archive list. */
 @import url("./styles/39-housekeeping.css") layer(components);
+
+/* The searchable select: the filterable replacement for the long model dropdowns. */
+@import url("./styles/40-search-select.css") layer(components);

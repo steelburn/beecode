@@ -5,8 +5,9 @@
  * when a credential is there to send — a stored key, or the token a sign-in holds — and the
  * sign-in row pokes us when that changes.
  */
-import { clear, h } from './dom';
+import { h } from './dom';
 import { isChatModel, type ModelModalities } from '../shared/modelCapability';
+import { searchSelect } from './searchSelect';
 
 /** What the field writes into: a ModelPreset satisfies this. */
 export interface ModelFieldPreset {
@@ -80,40 +81,38 @@ export function modelPicker(options: {
    * it, so an id the provider does not list can still be typed — the empty option is "whatever
    * is in the box".
    */
-  const picked = h('select', { class: inputClass, title: 'Models this endpoint reports' });
-  picked.addEventListener('change', () => {
-    if (!picked.value) return;
-    input.value = picked.value;
-    preset.model = picked.value;
-    setNote('unsaved changes');
-    options.onPick?.(picked.value);
+  let models: string[] = modelLists.get(options.cacheKey) ?? [];
+  const picked = h('span');
+  const pickedSelect = searchSelect({
+    mount: picked,
+    list: () => [{ label: '', options: models.map((model) => ({ value: model, label: model })) }],
+    value: () => (models.includes(preset.model) ? preset.model : undefined),
+    placeholder: () => (models.length ? `Pick a listed model (${models.length})` : 'No models listed'),
+    disabled: () => models.length === 0,
+    triggerClass: inputClass,
+    title: 'Models this endpoint reports',
+    searchLabel: 'Filter models',
+    searchPlaceholder: 'Filter models…',
+    emptyText: 'No model matches',
+    onPick: (value) => {
+      input.value = value;
+      preset.model = value;
+      setNote('unsaved changes');
+      pickedSelect.refresh();
+      options.onPick?.(value);
+    },
   });
 
   const status = h('span', { class: 'sub' });
   let generation = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let models: string[] = modelLists.get(options.cacheKey) ?? [];
 
   /** Show the model the input holds, or the placeholder when the endpoint did not report it. */
-  const showPicked = (): void => {
-    picked.value = models.includes(preset.model) ? preset.model : '';
-  };
+  const showPicked = (): void => pickedSelect.refresh();
 
   const fill = (next: string[]): void => {
     models = next;
     modelLists.set(options.cacheKey, next);
-    clear(picked);
-    const placeholder = h('option', {
-      text: next.length ? `Pick a listed model (${next.length})` : 'No models listed',
-    });
-    placeholder.value = '';
-    picked.append(placeholder);
-    for (const model of next) {
-      const option = h('option', { text: model });
-      option.value = model;
-      picked.append(option);
-    }
-    picked.disabled = next.length === 0;
     showPicked();
   };
   fill(models);

@@ -287,8 +287,8 @@ async function sendPrompt(page, text) {
       const gate = document.getElementById('workspace-gate');
       const picker = document.getElementById('model-select');
       return (
-        !!input && !!send && !!gate && !!picker &&
-        picker.options.length > 0 &&
+        !!input && !!send && !!gate && !!picker?.searchSelect &&
+        picker.searchSelect.snapshot().options > 0 &&
         gate.classList.contains('hidden') &&
         !input.disabled && !send.disabled
       );
@@ -312,7 +312,7 @@ async function sendPrompt(page, text) {
       sendDisabled: document.getElementById('send').disabled,
       hint: document.getElementById('composer-hint').textContent.trim(),
       gateUp: !document.getElementById('workspace-gate').classList.contains('hidden'),
-      models: [...document.querySelectorAll('#model-select option')].length,
+      models: document.getElementById('model-select')?.searchSelect?.snapshot().options ?? 0,
     }))()`);
     throw new Error(`composer did not take the prompt (value: ${JSON.stringify(value)}) ${JSON.stringify(why)}`);
   }
@@ -334,9 +334,11 @@ const clickRaise = (page, next) =>
 /** The models the top bar offers — the user-visible proof that a model was adopted. */
 const topBarModels = (page) =>
   page.evaluate(`(() => {
-    const select = document.getElementById('model-select');
-    if (!select) return null;
-    return { value: select.value, labels: [...select.options].map((o) => o.textContent.trim()) };
+    const host = document.getElementById('model-select');
+    const picker = host && host.searchSelect;
+    if (!picker) return null;
+    const shot = picker.snapshot();
+    return { value: shot.value, labels: shot.choices };
   })()`);
 
 /* -------------------------------------------------------------- scratch home */
@@ -550,7 +552,9 @@ async function phaseWizard() {
     await app.stop();
     app = await launch({ home, port });
     await dismissWhatsNew(app.page);
-    await until(app.page, `!!document.getElementById('model-select')`, { label: 'the model picker' });
+    await until(app.page, `!!document.getElementById('model-select')?.searchSelect`, {
+      label: 'the model picker',
+    });
     // The picker element is in the markup from the start; its options only arrive once the
     // renderer has finished its bulk load, which it announces on body.dataset.ready.
     await until(app.page, `document.body.dataset.ready === 'true'`, {

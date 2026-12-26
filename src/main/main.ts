@@ -1120,16 +1120,17 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
         })(),
         // The picker: one group per configured provider, and a title that says what is on.
         modelPicker: await (async () => {
-          const select = document.getElementById('model-select');
-          const groups = Array.from((select && select.querySelectorAll('optgroup')) || []);
-          const options = Array.from((select && select.options) || []);
+          const host = document.getElementById('model-select');
+          const picker = host && host.searchSelect;
+          const shot = picker ? picker.snapshot() : { groups: 0, labels: [], options: 0, value: '' };
+          const trigger = host && host.querySelector('.search-select-trigger');
           return {
-            select: !!select,
-            titled: !!select && select.title.length > 0,
-            groups: groups.length,
-            labels: groups.map((g) => g.getAttribute('label') || ''),
-            options: options.length,
-            selected: select ? select.value : '',
+            picker: !!picker,
+            titled: !!trigger && trigger.title.length > 0,
+            groups: shot.groups,
+            labels: shot.labels,
+            options: shot.options,
+            selected: shot.value,
           };
         })(),
         // The + button: a plain click starts a session, holding it down asks which workspace

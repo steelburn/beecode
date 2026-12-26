@@ -37,6 +37,19 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Changed
 
+- **A long model list is picked through a searchable picker instead of a native dropdown.**
+  A provider can advertise 400+ models, and a native `<select>` popup can neither be typed into
+  nor scanned — reaching `deepseek/deepseek-r1-0528` meant scrolling past everything above it.
+  Every model field — the top-bar picker, the Models page and the wizard, and the media model
+  override — now opens a panel with a filter box over the same list. The query is split into
+  words, the matched runs are highlighted, groups with no hit drop out (a group whose name the
+  query spells out stays whole), and the ranking is fixed — exact id, id prefix, name after the
+  namespace, substring, scattered words — rather than the order the endpoint returned. ↑/↓,
+  PageUp/PageDown, Enter, Esc and Tab drive it from the keyboard, the panel flips above the
+  trigger when there is no room below, and a footer reports `12 of 431` (or how many of the total
+  the 500-row cap is showing, so even a five-thousand-entry catalogue stays usable). Because the
+  trigger is a button now, the catalogue is fetched when the picker opens instead of on every
+  repaint.
 - **Chat model pickers list only chat models.**
 - **Shortcuts reach the desktop again.** The curated CUA driver is now launched as
   `cua-driver mcp --foreground --grant existing-profile`: without `--foreground` the driver

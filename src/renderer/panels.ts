@@ -60,6 +60,8 @@ import { renderWalletCard } from './walletPanel';
 import { workspaceGuideList } from './workspaceGuide';
 import { providerSignInRow } from './providerSignIn';
 import { modelPicker, type ModelProbe } from './modelField';
+import type { SearchGroup } from './optionSearch';
+import { searchSelect } from './searchSelect';
 import {
   LOCAL_MEDIA_PRESET,
   LOCAL_TTS_ENGINES,
@@ -492,13 +494,40 @@ function mediaModelField(
     applyMediaModel(capability, { choice, custom });
     onChange();
   };
-  const select = h('select', { class: 'settings-input' });
-  select.addEventListener('change', () => {
-    touched = true;
-    choice = select.value;
-    custom = choice === 'custom' ? capability.model ?? '' : '';
-    input.value = custom;
-    apply();
+  /** The ids the endpoint advertised, re-read by the picker every time it opens. */
+  let models: ReadonlyArray<string> = row.models ?? [];
+  /** The picker's options: the preset default, the advertised ids, and the override. */
+  const modelOptions = (): SearchGroup[] => [
+    {
+      label: '',
+      options: [
+        {
+          value: '',
+          label: row.defaultModel ? `preset default (${row.defaultModel})` : 'preset default',
+        },
+        ...models.map((model) => ({ value: model, label: model })),
+        { value: 'custom', label: 'custom…' },
+      ],
+    },
+  ];
+  const select = h('span');
+  const selectHandle = searchSelect({
+    mount: select,
+    list: modelOptions,
+    value: () => choice,
+    triggerClass: 'settings-input',
+    title: 'The model this capability uses',
+    searchLabel: 'Filter models',
+    searchPlaceholder: 'Filter models…',
+    emptyText: 'No model matches',
+    onPick: (value) => {
+      touched = true;
+      choice = value;
+      custom = choice === 'custom' ? capability.model ?? '' : '';
+      input.value = custom;
+      selectHandle.refresh();
+      apply();
+    },
   });
   const input = settingsText(
     row.modelCustom,
@@ -506,31 +535,18 @@ function mediaModelField(
       touched = true;
       custom = next;
       choice = next ? 'custom' : '';
-      select.value = choice;
+      selectHandle.refresh();
       apply();
     },
     'custom — overrides the list',
   );
   /**
-   * Rebuild the options from what the endpoint advertised. A configured value the endpoint
-   * turns out to list becomes a dropdown pick instead of an override — unless the user is
-   * typing one right now, which a probe landing mid-keystroke must not overwrite.
+   * Re-read what the endpoint advertised. A configured value the endpoint turns out to list
+   * becomes a picker pick instead of an override — unless the user is typing one right now,
+   * which a probe landing mid-keystroke must not overwrite.
    */
-  const fill = (models: ReadonlyArray<string>): void => {
-    clear(select);
-    const options: Array<{ value: string; label: string }> = [
-      {
-        value: '',
-        label: row.defaultModel ? `preset default (${row.defaultModel})` : 'preset default',
-      },
-      ...models.map((model) => ({ value: model, label: model })),
-      { value: 'custom', label: 'custom…' },
-    ];
-    for (const option of options) {
-      const el = h('option', { text: option.label });
-      el.value = option.value;
-      select.append(el);
-    }
+  const fill = (next: ReadonlyArray<string>): void => {
+    models = next;
     const value = capability.model ?? '';
     if (touched && choice === 'custom' && custom) {
       // the user's own override — the box they are typing in is left alone
@@ -544,7 +560,7 @@ function mediaModelField(
       choice = '';
       custom = '';
     }
-    select.value = choice;
+    selectHandle.refresh();
     input.value = custom;
   };
   fill(row.models);

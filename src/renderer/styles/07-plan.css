@@ -179,5 +179,9 @@
 }
 
 /* The model picker names an endpoint, which can be arbitrarily long: it gets to keep a
-   little more room than the mode picker, whose options are fixed and short. */
-#model-select { min-width: 76px; }
+   little more room than the mode picker, whose options are fixed and short. It is a picker
+   mounted in a span rather than a <select>, so the box `.field select` used to give it —
+   shrink to fit, cap at the width of a long model id — is restated on the host. */
+#model-select {
+  display: inline-flex; flex: 0 1 auto; min-width: 76px; max-width: 230px;
+}
