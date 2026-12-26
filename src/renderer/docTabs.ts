@@ -27,6 +27,11 @@ export const SLATE_TAB = 'slate';
  * catalogs publish, and installing from it opens a wizard rather than a tab.
  */
 export const GALLERY_TAB = 'gallery';
+/**
+ * The Voice Gallery is a singleton page as well, and it exists only while the TTS engine is
+ * one with a voice catalogue to browse (piper). Like the gallery it is a tab, not a document.
+ */
+export const VOICES_TAB = 'voices';
 
 /** One open document, holding the text the service already read for the preview. */
 export interface DocTab {
@@ -125,6 +130,7 @@ export function activateTab(state: DocTabsState, id: string): DocTabsState {
     id === BROWSER_TAB ||
     id === SLATE_TAB ||
     id === GALLERY_TAB ||
+    id === VOICES_TAB ||
     id === HELP_TAB
   ) {
     return { ...state, active: id };

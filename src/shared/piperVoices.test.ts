@@ -12,7 +12,7 @@ import {
 const HEX = /^[0-9a-f]{64}$/;
 
 test('every voice pins its weights, its config and its sample to the byte', () => {
-  assert.ok(PIPER_VOICES.length >= 18, 'the gallery offers a real choice, not two rows');
+  assert.ok(PIPER_VOICES.length >= 70, 'the gallery offers a real choice, not two rows');
   const ids = new Set<string>();
   const files = new Set<string>();
   for (const voice of PIPER_VOICES) {
@@ -21,13 +21,13 @@ test('every voice pins its weights, its config and its sample to the byte', () =
     // The engine resolves the weight file by the name given, so the id cannot be a label.
     assert.match(
       voice.voice,
-      /^[a-z]{2}_[A-Z]{2}-[a-z0-9_]+-(low|medium|high)$/,
+      /^[a-z]{2}_[A-Z]{2}-[a-z0-9_]+-(x_low|low|medium|high)$/,
       `${voice.voice} is not a piper voice name`,
     );
     assert.ok(voice.folder.startsWith(`${voice.voice.slice(0, 5)}/`), `${voice.voice} sits in the wrong folder`);
     assert.ok(voice.name.trim().length > 0);
     // The gallery groups and sorts by this string, so it is spelled once, for everybody.
-    assert.match(voice.language, /^English \((US|GB)\)$/);
+    assert.match(voice.language, /^[A-Z][A-Za-z]*( [A-Za-z]+)* \([A-Z]{2}\)$/);
     for (const pin of [voice.weights, voice.config, voice.sample]) {
       assert.ok(pin.bytes > 0, `${voice.voice} declares a file of no size`);
       assert.match(pin.sha256, HEX, `${voice.voice} has no digest`);
@@ -90,5 +90,22 @@ test('a voice URL sits under its language group, which is what the repository fi
       `${voice.voice} is filed under its language group`,
     );
   }
-  assert.ok(piperVoiceUrl(PIPER_VOICES[0], 'weights').startsWith(`${PIPER_VOICE_BASE}/en/en_`));
+  const english = findPiperVoice(PIPER_DEFAULT_VOICE);
+  assert.ok(english);
+  assert.ok(piperVoiceUrl(english, 'weights').startsWith(`${PIPER_VOICE_BASE}/en/en_US/`));
+});
+
+test('the catalogue speaks many languages, not English alone', () => {
+  const languages = new Set(PIPER_VOICES.map((voice) => voice.language));
+  assert.ok(languages.size >= 25, `only ${languages.size} languages are offered`);
+  // The label is derived from the locale the voice id carries, so a German voice cannot be
+  // filed under English: the gallery groups what the user sees by it.
+  for (const voice of PIPER_VOICES) {
+    const region = voice.voice.split('-')[0].split('_')[1];
+    assert.ok(voice.language.endsWith(`(${region})`), `${voice.voice} is grouped by the wrong region`);
+  }
+  const german = PIPER_VOICES.filter((voice) => voice.language === 'German (DE)');
+  assert.ok(german.length >= 3, 'German offers a choice of voices');
+  assert.ok(PIPER_VOICES.some((voice) => voice.language.startsWith('Chinese')));
+  assert.ok(PIPER_VOICES.some((voice) => voice.language.startsWith('Arabic')));
 });

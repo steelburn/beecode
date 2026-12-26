@@ -62,3 +62,6 @@
 /* Copy controls on an already-painted message: a bar per code/output block and table, a
    chip per picture, a row for the message itself. */
 @import url("./styles/41-copyables.css") layer(components);
+
+/* The Voices page: piper's voice catalogue, heard before it is downloaded. */
+@import url("./styles/42-voices-page.css") layer(components);

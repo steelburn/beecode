@@ -99,8 +99,10 @@ import type { SlateDiff } from '../shared/slateDiff';
 import { slateDocFromPath, slateExportName } from './slateDoc';
 import { copyText } from './clipboard';
 import type { DocTab } from './docTabs';
-import { GALLERY_TAB, HELP_TAB, activeDoc, SLATE_TAB } from './docTabs';
+import { GALLERY_TAB, HELP_TAB, VOICES_TAB, activeDoc, SLATE_TAB } from './docTabs';
 import { readGalleryOpen, readGalleryReturn, writeGalleryOpen, writeGalleryReturn } from './galleryTab';
+import { voiceGalleryPage } from './voicesPage';
+import { readVoicesOpen, readVoicesReturn, writeVoicesOpen, writeVoicesReturn } from './voicesTab';
 import { readHelpOpen, readHelpReturn, writeHelpOpen, writeHelpReturn } from './helpTab';
 import { docLiveHoldsLive, fileDocLiveTarget, slateDocLiveTarget } from './slateDocLive';
 import type { SlateLiveState } from '../shared/slateSandbox';
@@ -579,6 +581,7 @@ const els = {
   settingsNav: document.getElementById('settings-nav') as HTMLElement,
   settingsBody: document.getElementById('settings-body') as HTMLElement,
   openGallery: document.getElementById('open-gallery') as HTMLButtonElement,
+  openVoices: document.getElementById('open-voices') as HTMLButtonElement,
   openHelp: document.getElementById('open-help') as HTMLButtonElement,
   openSettings: document.getElementById('open-settings') as HTMLButtonElement,
   closeSettings: document.getElementById('close-settings') as HTMLButtonElement,
@@ -604,7 +607,14 @@ let split: Split | undefined;
 let browserShown = false;
 // Read from storage at load: the tab is a layout choice and outlives the window.
 let galleryShown = readGalleryOpen();
+let voicesShown = readVoicesOpen();
 let helpShown = readHelpOpen();
+/**
+ * Whether the TTS engine has a voice catalogue to browse. Only piper does: a python pack ships
+ * its voices in one file and a hosted provider has none, so the Voices button stays hidden
+ * until `media.voiceGallery` says the engine is one of them (docs/voice-mode.md).
+ */
+let voiceCatalogue = false;
 /** The dock mode to restore when the user leaves the browser tab. */
 let dockModeBeforeTab: DockMode = 'normal';
 
@@ -699,6 +709,7 @@ async function boot(): Promise<void> {
   // switch included; the chat stays the landing view unless the gallery was the tab on screen.
   // The Help tab is restored the same way, and its own switch is painted with the gallery's.
   if (galleryShown && readGalleryReturn()) state.docs = activateTab(state.docs, GALLERY_TAB);
+  if (voicesShown && readVoicesReturn()) state.docs = activateTab(state.docs, VOICES_TAB);
   if (helpShown && readHelpReturn()) state.docs = activateTab(state.docs, HELP_TAB);
 
   // Read the catalogue before the first paint, so a remembered palette does not flash its
@@ -707,6 +718,7 @@ async function boot(): Promise<void> {
   paintTheme();
   bindUi();
   paintGalleryToggle();
+  paintVoicesToggle();
   paintHelpToggle();
   bindTheme();
   // A parked chip is a workspace switch, so the dock needs the renderer’s own switch path:
@@ -726,6 +738,26 @@ async function boot(): Promise<void> {
       renderGallery: (host: HTMLElement) => {
         // The tab instance never offers to open itself.
         host.append(renderGalleryCard({ ...galleryCallbacks, openGallery: undefined }));
+      },
+      renderVoices: (host: HTMLElement) => {
+        host.append(
+          voiceGalleryPage({
+            voiceGallery: () => api.invoke('media.voiceGallery', {}),
+            voicePreview: (voice) => api.invoke('media.voicePreview', { voice }),
+            voiceInstall: async (voice) => {
+              const outcome = await api.invoke('media.toolchain.install', { id: 'piper', voice });
+              await refreshVoice(); // the composer's picker reads the same toolchain
+              return outcome;
+            },
+            // The same pick the composer's picker makes, so the two cannot disagree, and the
+            // picker is repainted at once: a voice installed on this page is usable there.
+            voicePick: (voice) => {
+              pickVoice(voice);
+              void refreshVoice();
+            },
+            voiceInUse: () => readVoiceName() || voiceLimits.voice
+          }),
+        );
       },
       renderHelp: (host: HTMLElement) => {
         host.append(renderHelpCard({ close: closeHelpTab }));
@@ -771,6 +803,7 @@ async function boot(): Promise<void> {
       openSlateLiveExternal: () => api.slateLive.external(),
       close: closeDocTab,
       closeGallery: closeGalleryTab,
+      closeVoices: closeVoicesTab,
       closeHelp: closeHelpTab,
       setView: setDocTabView,
       copyDoc: (path) => void copyDocToClipboard(path),
@@ -1274,6 +1307,7 @@ function bindUi(): void {
   }
 
   els.openGallery.addEventListener('click', () => toggleGalleryTab());
+  els.openVoices.addEventListener('click', () => toggleVoicesTab());
   els.openHelp.addEventListener('click', () => toggleHelpTab());
   els.openSettings.addEventListener('click', () => setSettingsOpen(!state.settings.open));
   els.closeSettings.addEventListener('click', () => setSettingsOpen(false));
@@ -2222,6 +2256,8 @@ async function refreshVoice(): Promise<void> {
   // ...and a conversation the user left on picks up again where it stopped.
   else if (bothHalves && !voice.conversing() && readConverseMode()) voice.setConversation(true);
   paintVoice(voice.phase());
+  // The Voice Gallery page exists only while the TTS engine publishes a catalogue of voices.
+  void refreshVoiceCatalogue();
 }
 
 /**
@@ -4036,6 +4072,73 @@ function paintHelpToggle(): void {
 }
 
 /**
+ * Show the Voice Gallery in the main area: a page of its own, the way the Skills & MCP gallery is.
+ *
+ * The page needs room — a catalogue of voices with a Hear button each does not fit in a settings
+ * card — so it takes the main area and the topbar's Voices button toggles it back out.
+ */
+function openVoicesTab(): void {
+  voicesShown = true;
+  writeVoicesOpen(true);
+  if (state.settings.open) setSettingsOpen(false);
+  activateMainTab(VOICES_TAB);
+  paintVoicesToggle();
+}
+
+/** Take the Voice Gallery away again, landing on the chat when it was the tab on screen. */
+function closeVoicesTab(): void {
+  if (!voicesShown) return;
+  voicesShown = false;
+  writeVoicesOpen(false);
+  if (state.docs.active === VOICES_TAB) activateMainTab(CHAT_TAB);
+  else renderMainArea();
+  paintVoicesToggle();
+}
+
+/** The Voices button is the page's switch, not its opener: pressed again it takes the tab away. */
+function toggleVoicesTab(): void {
+  if (voicesShown && state.docs.active === VOICES_TAB) closeVoicesTab();
+  else openVoicesTab();
+}
+
+/**
+ * The button exists only while the TTS engine has a catalogue to browse. It reads as on while the
+ * page is the tab on screen, the same way the gallery's switch does.
+ */
+function paintVoicesToggle(): void {
+  els.openVoices.classList.toggle('hidden', !voiceCatalogue);
+  els.openVoices.classList.toggle('on', voicesShown && state.docs.active === VOICES_TAB);
+  els.openVoices.setAttribute('aria-pressed', String(voicesShown && state.docs.active === VOICES_TAB));
+}
+
+/**
+ * Ask the service whether the local TTS engine publishes a voice catalogue — piper does, a pack
+ * like kokoro (every voice in one file) and a hosted endpoint do not (docs/voice-mode.md). The
+ * Voices button is shown only then, and the page is taken away if the engine stops qualifying.
+ */
+async function refreshVoiceCatalogue(): Promise<void> {
+  let offered = false;
+  try {
+    const gallery = await api.invoke('media.voiceGallery', {});
+    offered = gallery.engine !== '' && gallery.voices.length > 0;
+  } catch {
+    offered = false;
+  }
+  if (offered === voiceCatalogue) {
+    paintVoicesToggle();
+    return;
+  }
+  voiceCatalogue = offered;
+  if (!voiceCatalogue && voicesShown) {
+    voicesShown = false;
+    writeVoicesOpen(false);
+    if (state.docs.active === VOICES_TAB) activateMainTab(CHAT_TAB);
+  }
+  paintVoicesToggle();
+  renderMainArea();
+}
+
+/**
  * The provider sign-in callbacks, shared by Settings → Models and the setup wizard's model page.
  *
  * The service owns the flow and the token; the renderer starts it, opens the page it hands back
@@ -4154,15 +4257,6 @@ function renderPanels(): void {
     // picker reads, so the two surfaces cannot offer different voices.
     voicePack: () => voiceLimits.pack,
     auditionVoice: (voiceName?: string) => void voice.audition(voiceName),
-    // Settings → TTS Voice Gallery (docs/voice-mode.md): the piper voices the app could
-    // install, piper's own sample per voice, and a Get that adds just that voice.
-    voiceGallery: () => api.invoke('media.voiceGallery', {}),
-    voicePreview: (voiceName: string) => api.invoke('media.voicePreview', { voice: voiceName }),
-    voiceInstall: async (voiceName: string) => {
-      const outcome = await api.invoke('media.toolchain.install', { id: 'piper', voice: voiceName });
-      await refreshVoice(); // the pack picker above reads the same toolchain
-      return outcome;
-    },
     openDevTools: () => api.openDevTools(),
     listModels: (input: {
       presetId?: string;
@@ -5375,6 +5469,8 @@ function renderMainArea(): void {
   mainArea?.render(state.docs, {
     browserVisible: browserShown,
     galleryVisible: galleryShown,
+    // The page is offered only while the engine has a catalogue; the tab goes with the button.
+    voicesVisible: voicesShown && voiceCatalogue,
     helpVisible: helpShown,
     slates: state.slates,
     error: state.slateError,
@@ -5404,6 +5500,8 @@ function activateMainTab(id: string): void {
   // from storage.
   if (id === GALLERY_TAB) writeGalleryReturn(true);
   else if (id === CHAT_TAB) writeGalleryReturn(false);
+  if (id === VOICES_TAB) writeVoicesReturn(true);
+  else if (id === CHAT_TAB) writeVoicesReturn(false);
   if (id === HELP_TAB) writeHelpReturn(true);
   else if (id === CHAT_TAB) writeHelpReturn(false);
   if (dock && previous !== state.docs.active) {

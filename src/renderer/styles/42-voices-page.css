@@ -1,0 +1,104 @@
+/* 42-voices-page.css — layer: components
+   The Voices page (docs/voice-mode.md): piper's whole voice catalogue as a page of its own,
+   the way the Skills & MCP gallery is. Every voice the app could install, one row each, with
+   a Hear button that plays the publisher's own sample before anything is downloaded, a Use
+   that makes an installed voice the one replies are spoken in, and a Get that fetches just
+   that voice. Grouped by language, and 77 rows scroll as one column rather than 77 cards.
+*/
+
+.voice-gallery-page {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-height: 0;
+  padding: var(--space-12) var(--space-16);
+  overflow-y: auto;
+}
+
+/* ------------------------------------------------------------------ the header */
+
+.voice-gallery-head {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.voice-gallery-title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--font-size-17);
+}
+
+.voice-gallery-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.voice-gallery-filter {
+  flex: 0 1 280px;
+  min-width: 0;
+  padding: var(--space-4) var(--space-8);
+  font: inherit;
+  color: var(--text);
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-6);
+}
+
+.voice-gallery-filter:focus-visible { border-color: var(--accent); outline: none; }
+
+.voice-gallery-count { flex: none; margin-left: auto; }
+
+/* ------------------------------------------------------------------ the list */
+
+.voice-gallery-rows {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.voice-gallery-lang {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding-top: var(--space-6);
+  color: var(--text-dim);
+  font-size: var(--font-size-12);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.voice-gallery-row { display: flex; align-items: center; gap: var(--space-4); min-width: 0; }
+
+.voice-gallery-what {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.voice-gallery-name {
+  color: var(--text);
+  font-size: var(--font-size-13);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.voice-gallery-meta { color: var(--text-dim); font-size: var(--font-size-12); }
+
+.voice-gallery-have {
+  flex: none;
+  padding: var(--space-4) var(--space-8);
+  color: var(--text-dim);
+  font-size: var(--font-size-12);
+}
+
+.voice-gallery-note { flex: none; }

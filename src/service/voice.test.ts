@@ -87,7 +87,7 @@ function mediaConfig(preset: Record<string, unknown>, on: boolean): Record<strin
   };
 }
 
-test('voice mode: media.voice reports the gates and the calls refuse while they are shut', async () => {
+test('voice mode: media.voice reports the gates and the calls refuse while they are shut', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'beecode-voice-'));
   const workspace = join(home, 'workspace');
   await mkdir(workspace, { recursive: true });
@@ -99,6 +99,10 @@ test('voice mode: media.voice reports the gates and the calls refuse while they 
     const { startHttpTransport } = await import('./transports/http');
     const service = await BeeCodeService.create({ transport: 'http', version: 'test', workspace });
     const transport = await startHttpTransport(service, { port: 0, token: 'test-token' });
+    t.after(async () => {
+      await transport.close();
+      await service.shutdown();
+    });
     const rpc = async (method: string, params: unknown = {}) => {
       const res = await fetch(`http://127.0.0.1:${transport.port}/rpc`, {
         method: 'POST',
@@ -203,8 +207,6 @@ test('voice mode: media.voice reports the gates and the calls refuse while they 
     assert.match(refusedText.error?.message ?? '', /too long/i);
     assert.equal(provider.seen.length, callsBefore, 'a refused payload never calls the provider');
 
-    await transport.close();
-    await service.shutdown();
   } finally {
     provider.server.close();
     if (previousHome === undefined) delete process.env.BEECODE_HOME;
@@ -213,7 +215,7 @@ test('voice mode: media.voice reports the gates and the calls refuse while they 
   }
 });
 
-test('voice mode: a capability set to Local asks for the toolchain, not for a preset', async () => {
+test('voice mode: a capability set to Local asks for the toolchain, not for a preset', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'beecode-voice-local-'));
   const workspace = join(home, 'workspace');
   await mkdir(workspace, { recursive: true });
@@ -225,6 +227,10 @@ test('voice mode: a capability set to Local asks for the toolchain, not for a pr
     const { startHttpTransport } = await import('./transports/http');
     const service = await BeeCodeService.create({ transport: 'http', version: 'test', workspace });
     const transport = await startHttpTransport(service, { port: 0, token: 'test-token' });
+    t.after(async () => {
+      await transport.close();
+      await service.shutdown();
+    });
     const rpc = async (method: string, params: unknown = {}) => {
       const res = await fetch(`http://127.0.0.1:${transport.port}/rpc`, {
         method: 'POST',
@@ -266,8 +272,6 @@ test('voice mode: a capability set to Local asks for the toolchain, not for a pr
     assert.deepEqual({ asr: ttsOnly.asr, tts: ttsOnly.tts }, { asr: true, tts: false });
     assert.match(ttsOnly.reason ?? '', /piper is not installed yet/);
 
-    await transport.close();
-    await service.shutdown();
   } finally {
     provider.server.close();
     if (previousHome === undefined) delete process.env.BEECODE_HOME;
@@ -320,6 +324,10 @@ test('voice mode: an installed voice pack reports the voices it can say', async 
     const { startHttpTransport } = await import('./transports/http');
     const service = await BeeCodeService.create({ transport: 'http', version: 'test', workspace });
     const transport = await startHttpTransport(service, { port: 0, token: 'test-token' });
+    t.after(async () => {
+      await transport.close();
+      await service.shutdown();
+    });
     const rpc = async (method: string, params: unknown = {}) => {
       const res = await fetch(`http://127.0.0.1:${transport.port}/rpc`, {
         method: 'POST',
@@ -351,8 +359,6 @@ test('voice mode: an installed voice pack reports the voices it can say', async 
       'the default is one the pack can actually say',
     );
 
-    await transport.close();
-    await service.shutdown();
   } finally {
     if (previousHome === undefined) delete process.env.BEECODE_HOME;
     else process.env.BEECODE_HOME = previousHome;
@@ -364,7 +370,7 @@ test('voice mode: an installed voice pack reports the voices it can say', async 
 });
 
 
-test('voice mode: the gallery lists every piper voice and marks the one on disk', async () => {
+test('voice mode: the gallery lists every piper voice and marks the one on disk', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'beecode-voice-gallery-'));
   const media = await mkdtemp(join(tmpdir(), 'beecode-voice-gallery-media-'));
   const workspace = join(home, 'workspace');
@@ -377,7 +383,7 @@ test('voice mode: the gallery lists every piper voice and marks the one on disk'
   const piper = toolchainComponent('piper');
   assert.ok(piper, 'the manifest must declare the piper engine');
   // One voice downloaded: the gallery has to report it as there without pretending the
-  // other seventeen are, because Get would then have nothing left to do.
+  // other seventy-six are, because Get would then have nothing left to do.
   const models = join(home, 'toolchain', 'models');
   mkdirSync(models, { recursive: true });
   const weights = (piper.models ?? []).find((model) => model.file === `${PIPER_DEFAULT_VOICE}.onnx`);
@@ -391,6 +397,10 @@ test('voice mode: the gallery lists every piper voice and marks the one on disk'
     const { startHttpTransport } = await import('./transports/http');
     const service = await BeeCodeService.create({ transport: 'http', version: 'test', workspace });
     const transport = await startHttpTransport(service, { port: 0, token: 'test-token' });
+    t.after(async () => {
+      await transport.close();
+      await service.shutdown();
+    });
     const rpc = async (method: string, params: unknown = {}) => {
       const res = await fetch(`http://127.0.0.1:${transport.port}/rpc`, {
         method: 'POST',
@@ -425,15 +435,16 @@ test('voice mode: the gallery lists every piper voice and marks the one on disk'
     assert.equal(gallery.voices.filter((offer) => offer.isDefault).length, 1);
     for (const offer of gallery.voices) {
       assert.ok(offer.bytes > 0, 'every row says what Get would download');
-      assert.ok(offer.language.startsWith('English'), 'the gallery groups rows by language');
+      assert.ok(offer.language.length > 2, 'the gallery groups rows by language');
+      assert.ok(offer.name.length > 0, 'and names each voice for a human to pick');
     }
+    const languages = new Set(gallery.voices.map((offer) => offer.language));
+    assert.ok(languages.size >= 20, `a multilingual catalogue, not English only (${languages.size})`);
 
     // A sample is fetched by id, and nothing off the catalogue is a sample.
     const refused = await rpc('media.voicePreview', { voice: 'en_US-nobody-medium' });
     assert.match(refused.error?.message ?? '', /is not a voice the gallery offers/);
 
-    await transport.close();
-    await service.shutdown();
   } finally {
     if (previousHome === undefined) delete process.env.BEECODE_HOME;
     else process.env.BEECODE_HOME = previousHome;

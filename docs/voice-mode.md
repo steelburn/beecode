@@ -102,15 +102,17 @@ to the config.
 - **Kokoro** reads its names out of the pack's manifest (`python.voices`, `defaultVoice`) —
   the same list the engine loads.
 - **piper** has one weight file per voice, so the names are the `*.onnx` files that are
-  actually on disk. The manifest pins the whole catalogue the engine can load — 18
-  voices, `src/shared/piperVoices.ts` — and marks three `required`:
+  actually on disk. The manifest pins the whole catalogue the engine can load — 77 voices
+  across 30 languages, `src/shared/piperVoices.ts` — and marks three `required`:
   `en_US-lessac-medium` (the default), `en_US-kristin-medium` and `en_US-john-medium`.
-  The other 15 are `optional`, so one Install stays ~190 MB instead of ~1.2 GB; the Voice
+  The other 74 are `optional`, so one Install stays ~190 MB instead of ~5 GB; the Voice
   Gallery adds one voice afterwards. The manifest lists the default first, which is why
   the picker's *Default* option and its first row are the same voice.
-- A voice that is pinned but not on disk is not offered at all, and 23 of rhasspy's 41
-  English voices are not in the catalogue: their phoneme map gives a diphthong two
-  codepoints, which the piper build the manifest pins refuses at load time.
+- A voice that is pinned but not on disk is not offered at all, and 116 of rhasspy's 193
+  published voices are not in the catalogue: their phoneme map gives a diphthong two
+  codepoints, which the piper build the manifest pins refuses at load time. The catalogue
+  is what a loadable voice *is* — which is also what lets the gallery mark a voice
+  `audible: false` instead of offering a Hear button that fails.
 - Nothing is reported while the component the pack belongs to is unavailable (`undefined`,
   not an empty list): a name offered then would silently fall back to the engine default,
   which is worse than not offering it.
@@ -130,26 +132,37 @@ A voice is a sound, so every place that offers one also speaks it:
   until the picker or the radio row changes it.
 
 
-### The Voice Gallery
+### The Voice Gallery page
 
 A voice that is already on disk is heard through the pack picker. A voice that has not
-been downloaded yet needs something to hear *first* — that is the Voice Gallery, and it
-exists for piper, whose voices are separate downloads:
+been downloaded yet needs something to hear *first* — that is the Voice Gallery, a page of
+its own on the main area beside the Skills & MCP gallery (`VOICES_TAB`), opened from the
+**Voices** button in the topbar. It exists for piper, whose voices are separate downloads:
 
+- The button and the page appear only when the service reports a gallery — a local piper
+  engine with a catalogue. A kokoro pack (all 54 voices in one file) and a hosted endpoint
+  report none, so nothing in the topbar changes and a page already open is taken away when
+  the engine stops qualifying: there is nothing to browse for an engine with nothing to
+  download.
 - `media.voiceGallery` returns every catalogue voice with its language, quality, size,
-  `installed`, `isDefault` and `audible`. Only a *file-per-voice* engine has one: a python
-  pack (kokoro) carries all 54 of its voices in a single file, so the call returns an empty
-  gallery and a `reason`, and the panel shows that sentence instead of an empty list.
+  `installed`, `isDefault` and `audible`. Rows are grouped under a language heading with
+  its count, a filter box narrows them by name, language or voice id, and the header
+  counts the voices, the languages and how many are installed already.
 - `media.voicePreview` returns piper's own published sample for one voice as base64 mp3.
-  The sample is pinned like the weights (`sample.bytes` + `sample.sha256`), fetched once,
+  The sample is pinned like the weights (`sample.bytes` + `sample.sha256`), fetched once
   and kept in memory: it is ~90 KB and is never written into the models folder, because it
-  is not a weight file.
+  is not a weight file. One clip plays at a time; a second press on the same voice stops
+  it.
+- **Hear** is painted only for a voice the pinned engine can load. One it would refuse is
+  labelled `not loadable` rather than given a button that fails.
 - **Get** installs exactly one voice: `media.toolchain.install` with `{ id: 'piper', voice }`
   fetches that voice's `.onnx` and the `.onnx.json` naming its sample rate and phoneme set,
-  and nothing else. The pack picker then lists it without a restart.
-- The card sits in Settings → Experimental → TTS, below the pack picker, grouped by
-  language. Each row carries **Hear** — painted only for a voice the engine can load — and
-  either **Get** with the size it would download or `Installed`.
+  and nothing else. The page reloads afterwards, so the row flips to `Installed` and the
+  composer picker lists the voice without a restart.
+- **Use** speaks replies with an installed voice — the same pick the composer's dropdown
+  makes, so the two surfaces cannot disagree. The voice in use reads `In use`; the others
+  offer `Use`.
+
 ## Conversation mode
 
 The third composer button (`#converse`) turns the two halves into a loop: the microphone

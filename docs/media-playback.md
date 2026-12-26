@@ -188,11 +188,12 @@ A binary on its own transcribes and speaks nothing. A component in the manifest 
 | piper | `en_US-lessac-medium.onnx` — the voice it speaks with by default | 63,201,294 | pinned |
 | piper | `en_US-kristin-medium.onnx` | 63,531,379 | pinned |
 | piper | `en_US-john-medium.onnx` | 63,531,379 | pinned |
-| piper | 15 more catalogue voices, `optional` | 63,104,526 – 136,673,811 | pinned |
+| piper | 74 more catalogue voices, `optional` | 20,628,813 – 136,673,811 | pinned |
 | piper | one `*.onnx.json` per voice — its sample rate and phoneme set | a few KB each | pinned |
 
 Piper publishes hundreds of voices and each is its own pair of files, so the manifest pins
-**the catalogue the pinned build can load** — 18 voices, `src/shared/piperVoices.ts`, each
+**the catalogue the pinned build can load** — 77 voices across 30 languages,
+`src/shared/piperVoices.ts`, each
 with its weights, its config and piper's own sample — and marks three of them `required`
 (`en_US-lessac-medium`, `en_US-kristin-medium`, `en_US-john-medium`). One Install therefore
 fetches ~190 MB; the other 15 are `optional` and are added one at a time from the Voice
@@ -204,7 +205,7 @@ into its two manifest models, so the catalogue is the only place a voice is decl
 Settings rows and the gallery all read that one list.
 
 Voices whose phoneme map gives a diphthong two codepoints are left out: the piper build the
-manifest pins refuses them at load time, which is 23 of rhasspy's 41 English voices.
+manifest pins refuses them at load time, which is 116 of rhasspy's 193 published voices.
 
 Each weight is streamed into the component's own folder under its file name, aborted if the
 server sends more bytes than the manifest allows, and **discarded unless its SHA-256 matches

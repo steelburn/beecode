@@ -6,6 +6,7 @@ import {
   GALLERY_TAB,
   HELP_TAB,
   SLATE_TAB,
+  VOICES_TAB,
   activeDoc,
   docId,
   middleClickCloses,
@@ -52,6 +53,8 @@ export interface MainAreaHandlers {
   setView(path: string, view: FileView): void;
   /** Take the gallery tab away again: the gallery is a toggle, not a tab you are stuck in. */
   closeGallery(): void;
+  /** Take the Voice Gallery away again: it toggles the same way the gallery does. */
+  closeVoices(): void;
   /** Take the help away again: Help is a toggle too, not a tab you are stuck in. */
   closeHelp(): void;
   /** Open one version of a slate as a document tab; without a version, the current one. */
@@ -93,6 +96,8 @@ diffSlate(id: string, from: number, to: number): Promise<SlateDiff>;
   downloadDoc(path: string): void;
   /** Paint the Skills & MCP gallery into the pane; the tab owns nothing else. */
   renderGallery?(host: HTMLElement): void;
+  /** Paint the Voice Gallery into the pane; the tab owns nothing else. */
+  renderVoices?(host: HTMLElement): void;
   /** Paint the help card into the pane; the tab owns nothing else. */
   renderHelp?(host: HTMLElement): void;
 }
@@ -102,6 +107,8 @@ export interface MainAreaView extends SlateGalleryView {
   browserVisible: boolean;
   /** The Skills & MCP gallery is the open tab: a singleton page, not a document. */
   galleryVisible?: boolean;
+  /** The Voice Gallery is the open tab: a singleton page, and only with a voice catalogue. */
+  voicesVisible?: boolean;
   /** The Help tab is the open tab: the manual, a singleton page like the gallery. */
   helpVisible?: boolean;
   /**
@@ -164,32 +171,38 @@ export function mountMainArea(host: MainAreaHost, handlers: MainAreaHandlers): M
       const doc = activeDoc(state);
       const slateActive = state.active === SLATE_TAB;
       const galleryActive = state.active === GALLERY_TAB && view.galleryVisible === true;
+      const voicesActive = state.active === VOICES_TAB && view.voicesVisible === true;
       const helpActive = state.active === HELP_TAB && view.helpVisible === true;
       const browserActive = state.active === BROWSER_TAB && view.browserVisible;
       renderStrip(host.strip, state, view, handlers);
       host.workspace.classList.toggle(
         'view-doc',
-        Boolean(doc) || slateActive || galleryActive || helpActive,
+        Boolean(doc) || slateActive || galleryActive || voicesActive || helpActive,
       );
       host.workspace.classList.toggle('view-browser', browserActive);
       host.workspace.classList.toggle(
         'view-chat',
-        !doc && !slateActive && !browserActive && !galleryActive && !helpActive,
+        !doc && !slateActive && !browserActive && !galleryActive && !voicesActive && !helpActive,
       );
       host.onView?.(
         browserActive
           ? 'browser'
-          : doc || slateActive || galleryActive || helpActive
+          : doc || slateActive || galleryActive || voicesActive || helpActive
             ? 'doc'
             : 'chat',
       );
-      host.pane.hidden = !doc && !slateActive && !galleryActive && !helpActive;
+      host.pane.hidden = !doc && !slateActive && !galleryActive && !voicesActive && !helpActive;
       if (doc) renderDoc(host.pane, doc, state, view, handlers);
       else if (galleryActive) {
         liveStage?.stop();
         liveStage = null;
         clear(host.pane);
         handlers.renderGallery?.(host.pane);
+      } else if (voicesActive) {
+        liveStage?.stop();
+        liveStage = null;
+        clear(host.pane);
+        handlers.renderVoices?.(host.pane);
       } else if (helpActive) {
         liveStage?.stop();
         liveStage = null;
@@ -230,6 +243,7 @@ function renderStrip(
     state.tabs.length === 0 &&
     !view.browserVisible &&
     !view.galleryVisible &&
+    !view.voicesVisible &&
     !view.helpVisible &&
     view.slates.length === 0;
   if (strip.hidden) return;
@@ -247,6 +261,18 @@ function renderStrip(
             state.active === GALLERY_TAB,
             () => handlers.activate(GALLERY_TAB),
             () => handlers.closeGallery(),
+          ),
+        ]
+      : []),
+    ...(view.voicesVisible
+      ? [
+          tabButton(
+            VOICES_TAB,
+            'Voices',
+            'The Voice Gallery: hear a piper voice, then install it — the ✕ hides the tab again',
+            state.active === VOICES_TAB,
+            () => handlers.activate(VOICES_TAB),
+            () => handlers.closeVoices(),
           ),
         ]
       : []),

@@ -71,12 +71,8 @@ import {
   type LocalTtsEngine,
 } from '../shared/mediaToolchain';
 import { mediaToolchainCard, type MediaToolchainCallbacks } from './mediaToolchainPanel';
-import { voiceGalleryCard, type VoiceGalleryCallbacks } from './voiceGalleryPanel';
 
-export interface PanelCallbacks
-  extends MediaToolchainCallbacks,
-    CuaDriverCallbacks,
-    VoiceGalleryCallbacks {
+export interface PanelCallbacks extends MediaToolchainCallbacks, CuaDriverCallbacks {
   savePolicy(next: PolicyDocument): Promise<void>;
   /**
    * The voices the installed local TTS voice pack can speak in, or undefined when there is no
@@ -4043,8 +4039,8 @@ export function renderSettings(
       host.append(mediaCard);
       /* ----- local media toolchain (docs/media-playback.md) ----- */
       host.append(mediaToolchainCard(cb));
-      /* ----- Voice Gallery (docs/voice-mode.md) ----- */
-      host.append(voiceGalleryCard(cb));
+      // The Voice Gallery is a page of its own now (the topbar's Voices button), not a card
+      // here: a catalogue of 77 voices needs the room a settings card cannot give it.
     }
 
     if (tab === 'workspace') {

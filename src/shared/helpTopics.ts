@@ -483,9 +483,10 @@ are on disk:
 | ffmpeg | format conversion | downloaded on first use — H.264/AAC sit under the MPEG-LA patent pools |
 
 Piper's Install brings three starter voices (en_US-lessac-medium, en_US-kristin-medium,
-en_US-john-medium) at about 63 MB each, and the **Voice Gallery** right below the voice
-picker lists all 18 voices the pinned piper build can load, plays piper's own sample for
-each one before anything is downloaded, and adds one voice at a time. Kokoro brings all
+en_US-john-medium) at about 63 MB each, and the **Voices** button in the top bar opens the
+**Voice Gallery** page: it lists all 77 voices the pinned piper build can load across 30
+languages, plays piper's own sample for each one before anything is downloaded, and adds
+one voice at a time. Kokoro brings all
 54 of its voices in a single pack. None of this is shipped inside the installer on
 purpose: the licences do not allow redistributing it with the app. **Install** fetches an executable into your own user folder
 (\`~/.beecode/toolchain\`) — only when you ask — and with it the model weights it runs

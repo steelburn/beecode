@@ -15,6 +15,8 @@ export class FakeText {
 export class FakeElement {
   readonly tagName: string;
   className = '';
+  /** An input's text, empty until a test (or `h`) sets it — paint loops read it every time. */
+  value = '';
   dataset: Record<string, string> = {};
   attributes: Record<string, string> = {};
   children: Array<FakeElement | FakeText> = [];
@@ -108,6 +110,14 @@ export class FakeElement {
     const at = parent.children.indexOf(this);
     if (at >= 0) parent.children.splice(at, 1);
     this.parentNode = null;
+  }
+
+  /** `clear()` empties a container by taking its first child away until there is none left. */
+  removeChild(node: FakeElement | FakeText): void {
+    const at = this.children.indexOf(node);
+    if (at < 0) return;
+    this.children.splice(at, 1);
+    if (node instanceof FakeElement) node.parentNode = null;
   }
 
   matches(selector: string): boolean {

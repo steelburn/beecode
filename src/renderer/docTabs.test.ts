@@ -7,6 +7,7 @@ import {
   GALLERY_TAB,
   HELP_TAB,
   SLATE_TAB,
+  VOICES_TAB,
   activateTab,
   activeDoc,
   closeDoc,
@@ -104,11 +105,12 @@ test('tab ids distinguish documents from the fixed views', () => {
   assert.equal(isDocId(BROWSER_TAB), false);
   assert.equal(isDocId(SLATE_TAB), false);
   assert.equal(isDocId(GALLERY_TAB), false);
+  assert.equal(isDocId(VOICES_TAB), false);
   assert.equal(activeDoc(emptyDocTabs()), undefined);
 });
 
 test('the fixed views can be activated by id, and only those', () => {
-  for (const id of [CHAT_TAB, BROWSER_TAB, SLATE_TAB, GALLERY_TAB, HELP_TAB]) {
+  for (const id of [CHAT_TAB, BROWSER_TAB, SLATE_TAB, GALLERY_TAB, HELP_TAB, VOICES_TAB]) {
     assert.equal(activateTab(emptyDocTabs(), id).active, id);
   }
   // An id that is not an open document falls back to chat instead of a blank pane.
