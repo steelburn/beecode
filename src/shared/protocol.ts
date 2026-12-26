@@ -1271,6 +1271,8 @@ export interface MediaVoiceOffer {
   language: string;
   /** The quality tier the publisher labels it: `x_low`, `low`, `medium`, `high`. */
   quality: string;
+  /** The rate the voice synthesises at, in Hz — 16000, 22050 or 44100. */
+  sampleRate: number;
   /** What fetching it costs: the weight file plus the config beside it. */
   bytes: number;
   /** True when the weight file is on disk already — Get then has nothing left to do. */

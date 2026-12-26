@@ -146,14 +146,22 @@ It exists for piper, whose voices are separate downloads:
   the engine stops qualifying: there is nothing to browse for an engine with nothing to
   download. When it reports none it also reports a `reason`, which the page shows centred
   in the place the list would have been.
-- `media.voiceGallery` returns every catalogue voice with its language, quality, size,
-  `installed`, `isDefault` and `audible`. The header stays put while the catalogue scrolls
+- `media.voiceGallery` returns every catalogue voice with its language, quality, `sampleRate`,
+  size, `installed`, `isDefault` and `audible`. The header stays put while the catalogue scrolls
   under it — crest, title, the filter and the count of voices, languages and installed —
   and the list is one card per language, its heading counting the voices under it. A row
   carries the name with its quality, `default`, `Installed` and `not loadable` chips, the
   size and the voice id on a dim monospaced line, and the verbs on the right. The filter
   narrows by name, language or voice id, adds the number kept to the count, and gains a
   clear (×) button once it holds text.
+- **The rate is the voice's own, not the tier's.** `sampleRate` is read out of the pinned
+  `.onnx.json` and shown as its own chip on the row (`16 kHz`, `22.05 kHz`, `44.1 kHz`),
+  because the tier only *implies* it: `fr_FR-tom-medium` is 44.1 kHz while
+  `es_MX-ald-x_low` is 22.05 kHz. A one-line legend at the foot of the header names the
+  four tiers and explains the chip; its tooltip says what each tier costs — `x_low` and
+  `low` are 20–67 MB and usually 16 kHz, `medium` and `high` 60–130 MB and usually
+  22.05 kHz, fuller prosody and more CPU per sentence — and names the two voices that
+  depart from the rule.
 - `media.voicePreview` returns piper's own published sample for one voice as base64 mp3.
   The sample is pinned like the weights (`sample.bytes` + `sample.sha256`), fetched once
   and kept in memory: it is ~90 KB and is never written into the models folder, because it

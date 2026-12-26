@@ -45,6 +45,12 @@ const SEARCH_GLYPH = {
   paths: ['M10.8 4.8a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z', 'M15.2 15.2 19.4 19.4'],
 };
 
+/** The one-line legend under the header, and the tooltip behind it. */
+export const TIER_LEGEND = 'kHz is the rate that voice speaks at · higher tier sounds fuller, lower tier is faster';
+export const TIER_TOOLTIP =
+  'A voice is a trained checkpoint. x_low and low are small (20–67 MB) and usually 16 kHz — quickest to synthesise, thinner and more robotic. medium and high are larger (60–130 MB) and usually 22.05 kHz, with fuller prosody and more CPU per sentence. Not every speaker ships in every tier, and a few depart from the rule (fr_FR-tom-medium speaks at 44.1 kHz, es_MX-ald-x_low at 22.05 kHz), so the kHz chip on a row is that voice’s own rate rather than the tier’s.';
+const TIERS = ["x_low", "low", "medium", "high"];
+
 export function voiceGalleryPage(cb: VoiceGalleryCallbacks): HTMLElement {
   const list = h('div', { class: 'voice-gallery-rows', hidden: true });
   const note = h('p', { class: 'sub voice-gallery-note', text: 'Looking for voices…' });
@@ -69,6 +75,15 @@ export function voiceGalleryPage(cb: VoiceGalleryCallbacks): HTMLElement {
     { class: 'voice-gallery-empty', hidden: true },
     h('span', { class: 'voice-gallery-empty-crest' }, svgIcon(WAVE_GLYPH)),
     emptyText,
+  );
+  const legend = h(
+    'p',
+    { class: 'voice-gallery-legend', title: TIER_TOOLTIP },
+    h('span', { class: 'voice-gallery-legend-label', text: 'Tiers' }),
+    ...TIERS.map((tier) =>
+      h('span', { class: 'voice-gallery-legend-tier', text: tier, title: TIER_TOOLTIP }),
+    ),
+    h('span', { class: 'voice-gallery-legend-note', text: TIER_LEGEND }),
   );
   const page = h(
     'div',
@@ -98,6 +113,7 @@ export function voiceGalleryPage(cb: VoiceGalleryCallbacks): HTMLElement {
         h('div', { class: 'voice-gallery-search' }, svgIcon(SEARCH_GLYPH), filter, clearFilter),
         count,
       ),
+      legend,
     ),
     list,
     empty,
@@ -254,6 +270,11 @@ export function voiceGalleryPage(cb: VoiceGalleryCallbacks): HTMLElement {
           { class: 'voice-gallery-name-row' },
           h('span', { class: 'voice-gallery-name', text: offer.name }),
           h('span', { class: 'voice-gallery-tag', text: offer.quality }),
+          h('span', {
+            class: 'voice-gallery-tag voice-gallery-tag-rate',
+            text: kilohertz(offer.sampleRate),
+            title: `Synthesises at ${offer.sampleRate} Hz`,
+          }),
           offer.isDefault
             ? h('span', { class: 'voice-gallery-tag voice-gallery-tag-default', text: 'default' })
             : null,
@@ -364,6 +385,13 @@ export function voiceGalleryPage(cb: VoiceGalleryCallbacks): HTMLElement {
 /** Bytes as whole megabytes — a voice is ~63 MB, so a decimal would only be noise. */
 function megabytes(bytes: number): string {
   return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
+
+/** `16000` → `16 kHz`, `22050` → `22.05 kHz`, `44100` → `44.1 kHz`. */
+export function kilohertz(rate: number): string {
+  const kilo = rate / 1000;
+  const shown = Number.isInteger(kilo) ? String(kilo) : kilo.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+  return `${shown} kHz`;
 }
 
 function errorText(error: unknown): string {

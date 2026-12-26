@@ -235,6 +235,7 @@ export class LocalMedia {
         name: voice.name,
         language: voice.language,
         quality: voice.quality,
+        sampleRate: voice.sampleRate,
         bytes: voice.weights.bytes + voice.config.bytes,
         installed: onDisk.has(voice.voice),
         isDefault: voice.voice === PIPER_DEFAULT_VOICE,

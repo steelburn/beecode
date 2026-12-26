@@ -435,6 +435,7 @@ test('voice mode: the gallery lists every piper voice and marks the one on disk'
     assert.equal(gallery.voices.filter((offer) => offer.isDefault).length, 1);
     for (const offer of gallery.voices) {
       assert.ok(offer.bytes > 0, 'every row says what Get would download');
+      assert.ok(offer.sampleRate >= 16000, 'and the rate it speaks at travels with it');
       assert.ok(offer.language.length > 2, 'the gallery groups rows by language');
       assert.ok(offer.name.length > 0, 'and names each voice for a human to pick');
     }

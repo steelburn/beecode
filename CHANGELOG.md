@@ -27,7 +27,11 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   and **Get** calls `media.toolchain.install` with a `voice`, fetching that voice's `.onnx` and
   its `.onnx.json` and nothing else before the picker lists it. Voices whose phoneme map maps
   a diphthong to two codepoints are left out: the pinned piper build refuses them at load
-  time, which is 116 of rhasspy's 193 published voices.
+  time, which is 116 of rhasspy's 193 published voices. Each row also names the rate its
+  voice speaks at — `16 kHz`, `22.05 kHz`, `44.1 kHz` — read from the voice's own config
+  rather than the quality tier, which does not decide it (`fr_FR-tom-medium` is 44.1 kHz,
+  `es_MX-ald-x_low` 22.05 kHz), and a one-line legend in the header explains what the
+  tiers and that chip mean.
 - **An installed voice pack says which voices it can speak, and every one of them can be heard
   before it is picked.** `media.voice` now reports the local pack as
   `MediaVoiceState.pack` — Kokoro's manifest names, or the piper weight files actually on

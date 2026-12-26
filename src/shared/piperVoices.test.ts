@@ -109,3 +109,20 @@ test('the catalogue speaks many languages, not English alone', () => {
   assert.ok(PIPER_VOICES.some((voice) => voice.language.startsWith('Chinese')));
   assert.ok(PIPER_VOICES.some((voice) => voice.language.startsWith('Arabic')));
 });
+
+test('every voice carries the rate its own config names, which the tier does not decide', () => {
+  const rates = new Set<number>();
+  for (const voice of PIPER_VOICES) {
+    assert.ok(
+      [16000, 22050, 44100].includes(voice.sampleRate),
+      `${voice.voice} speaks at ${voice.sampleRate} Hz`,
+    );
+    rates.add(voice.sampleRate);
+  }
+  assert.deepEqual([...rates].sort((a, b) => a - b), [16000, 22050, 44100]);
+  assert.equal(findPiperVoice('en_US-lessac-medium')?.sampleRate, 22050);
+  assert.equal(findPiperVoice('en_US-lessac-low')?.sampleRate, 16000);
+  // The two that prove the number is read from the config: neither follows its tier.
+  assert.equal(findPiperVoice('fr_FR-tom-medium')?.sampleRate, 44100, 'a medium voice at 44.1 kHz');
+  assert.equal(findPiperVoice('es_MX-ald-x_low')?.sampleRate, 22050, 'an x_low voice at 22.05 kHz');
+});

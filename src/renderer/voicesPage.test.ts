@@ -7,7 +7,7 @@ import type {
   MediaVoicePreviewResult,
 } from '../shared/protocol';
 import { FakeElement, installFakeDocument } from './testDom';
-import { voiceGalleryPage } from './voicesPage';
+import { TIER_LEGEND, TIER_TOOLTIP, kilohertz, voiceGalleryPage } from './voicesPage';
 
 installFakeDocument();
 
@@ -70,6 +70,7 @@ function offer(over: Partial<MediaVoiceOffer> & { voice: string }): MediaVoiceOf
     name: 'Lessac',
     language: 'English (US)',
     quality: 'medium',
+    sampleRate: 22050,
     bytes: 63 * 1024 * 1024,
     installed: false,
     isDefault: false,
@@ -395,3 +396,77 @@ test('an engine with no gallery shows its reason in the place of the list', asyn
   );
 });
 
+
+test('the header carries a one-line legend for the tiers, with the detail in its tooltip', async () => {
+  const page = voiceGalleryPage({ voiceGallery: async () => GALLERY });
+  await settle();
+
+  const legend = as<FakeElement>(page.querySelector('.voice-gallery-legend'));
+  assert.deepEqual(
+    (legend.querySelectorAll('.voice-gallery-legend-tier') as unknown as FakeElement[]).map(
+      (node) => node.textContent,
+    ),
+    ['x_low', 'low', 'medium', 'high'],
+    'the four tiers a row can wear',
+  );
+  assert.equal(legend.title, TIER_TOOLTIP, 'the line carries the explanation as a tooltip');
+  assert.match(TIER_TOOLTIP, /16 kHz/, 'the tooltip names the usual rate per tier');
+  assert.match(TIER_TOOLTIP, /22\.05 kHz/);
+  assert.match(TIER_TOOLTIP, /fr_FR-tom-medium/, 'and admits the voices that break the rule');
+  assert.equal(
+    as<FakeElement>(legend.querySelector('.voice-gallery-legend-note')).textContent,
+    TIER_LEGEND,
+  );
+  assert.match(TIER_LEGEND, /kHz is the rate that voice speaks at/, 'the kHz chip is explained too');
+  assert.ok(
+    as<FakeElement>(page.querySelector('.voice-gallery-head')).children.includes(legend),
+    'the legend sits in the fixed header, not in the scrolling list',
+  );
+});
+
+test('each row wears the rate its voice speaks at, as its own chip', async () => {
+  const page = voiceGalleryPage({
+    voiceGallery: async () => ({
+      engine: 'piper',
+      voices: [
+        offer({ voice: 'en_US-lessac-medium', name: 'Lessac', sampleRate: 22050 }),
+        offer({
+          voice: 'en_GB-alan-low',
+          name: 'Alan',
+          language: 'English (GB)',
+          quality: 'low',
+          sampleRate: 16000,
+        }),
+        offer({
+          voice: 'fr_FR-tom-medium',
+          name: 'Tom',
+          language: 'French (FR)',
+          sampleRate: 44100,
+        }),
+      ],
+    }),
+  });
+  await settle();
+
+  const chips = rows(page).map((row) =>
+    as<FakeElement>(row.querySelector('.voice-gallery-tag-rate')));
+  assert.deepEqual(
+    chips.map((chip) => chip.textContent),
+    ['22.05 kHz', '16 kHz', '44.1 kHz'],
+    'the rate from the voice config, not a guess from the tier',
+  );
+  assert.equal(chips[2]?.title, 'Synthesises at 44100 Hz');
+  // The tier keeps its own chip: a medium voice can be 22.05 kHz or 44.1 kHz, and an
+  // x_low one 16 kHz or 22.05 kHz — which is the whole reason the rate is shown.
+  assert.deepEqual(
+    rows(page).map((row) => as<FakeElement>(row.querySelector('.voice-gallery-tag')).textContent),
+    ['medium', 'low', 'medium'],
+  );
+});
+
+test('kilohertz trims the number it prints', () => {
+  assert.equal(kilohertz(16000), '16 kHz');
+  assert.equal(kilohertz(22050), '22.05 kHz');
+  assert.equal(kilohertz(44100), '44.1 kHz');
+  assert.equal(kilohertz(24000), '24 kHz');
+});
