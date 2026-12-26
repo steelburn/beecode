@@ -11,7 +11,9 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 ### Added
 
 - **Anything in a message copies in one click — text, a code or output block, a table, a picture,
-  a chart or a diagram.** Each block now carries a bar naming what it holds and a Copy button
+  a chart or a diagram.** Each block now carries a bar naming what it holds and a copy button
+  that paints a glyph — a check when the copy landed, a cross when the clipboard refused it —
+  with the words kept as the button's accessible name, so one square does not reflow the bar
   (`output` for a fence with no language), a table copies as tab-separated rows a spreadsheet
   pastes without a dialog, a figure copies as a PNG — an `<svg>` chart or diagram has its
   computed paint inlined before rasterizing, so the picture is not black — and every message

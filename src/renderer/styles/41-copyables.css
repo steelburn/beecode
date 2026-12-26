@@ -33,8 +33,11 @@
   letter-spacing: .06em; text-transform: uppercase; color: var(--text-faint);
 }
 
+/* One square in every state: the glyph is what the reader sees, so the control keeps its
+   width while it reports a result (the `position` is the clip box for the spoken label). */
 .copy-bar .copy-btn, .msg-copy-row .copy-btn, .copy-inline-chip .copy-btn {
-  padding: var(--space-1) var(--space-6); font-size: var(--font-size-12); color: var(--text-dim);
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  padding: var(--space-4); color: var(--text-dim);
 }
 
 .copy-bar .copy-btn:hover, .msg-copy-row .copy-btn:hover, .copy-inline-chip .copy-btn:hover {
@@ -48,6 +51,17 @@
 
 .copy-bar .copy-btn.failed, .msg-copy-row .copy-btn.failed, .copy-inline-chip .copy-btn.failed {
   color: var(--danger-text); border-color: var(--line-danger);
+}
+
+/* The glyph fills the square. The label beside it is the button’s accessible name and
+   never shows: clipped to a pixel, out of the layout, still read aloud. */
+.copy-glyph { display: block; width: 15px; height: 15px; }
+
+.copy-glyph svg { display: block; width: 100%; height: 100%; }
+
+.copy-label {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
 
 /* ----------------------------------------------------------------- figures */

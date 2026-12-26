@@ -4,8 +4,8 @@
  *
  * `renderMarkdown` emits plain markup with no controls, so the affordances are bolted on
  * afterwards by walking what it produced. One pass serves a finished message, a streaming
- * one (re-rendered on every delta) and a tool card. Each control is a real button with a
- * label — a block carries a bar naming what it holds and a Copy action, so the faint `text`
+ * one (re-rendered on every delta) and a tool card. Each control is a real button showing a
+ * glyph — a block carries a bar naming what it holds plus the copy square, so the faint `text`
  * chip that used to sit in the corner of a code block is now the thing you press.
  *
  * Pictures go out through the main process (`copyImage`) because the renderer's own
@@ -69,8 +69,19 @@ function lineCount(text: string): number {
 
 // ------------------------------------------------------------------ buttons
 
+/** What a copy button paints: the control itself, then a check or a cross for the result.
+ *  A glyph keeps the button one square in every state, where a word reflowed the bar. */
+const COPY_GLYPH = {
+  copy: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M15 5.6H7A2.6 2.6 0 0 0 4.4 8.2v8.2"/></svg>',
+  done: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M5.6 12.6l4.2 4.2 8.6-9.4"/></svg>',
+  failed: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M7.4 7.4l9.2 9.2"/><path d="M16.6 7.4l-9.2 9.2"/></svg>',
+};
+
 interface Flash {
   button: HTMLButtonElement;
+  /** The square the glyph is painted into. */
+  glyph: HTMLSpanElement;
+  /** The spoken name — visually clipped, but it is what a screen reader announces. */
   label: HTMLSpanElement;
   text: string;
   /** The pending label-restore timer, so a second press cancels the first one. */
@@ -78,14 +89,16 @@ interface Flash {
 }
 
 /**
- * A button that copies, then says so for a moment. The label is restored on a timer so the
- * row keeps its width and the reader can press it again without aiming.
+ * A button that copies, then says so for a moment with a check or a cross. The glyph is
+ * restored on a timer, and being a fixed square it never moves under the reader's aim.
  */
 function copyButton(text: string, run: () => Promise<boolean>, notice?: CopyablesOptions['notice']): Flash {
+  const glyph = h('span', { class: 'copy-glyph' });
+  glyph.innerHTML = COPY_GLYPH.copy;
   const label = h('span', { class: 'copy-label', text });
   const button = h('button', { type: 'button', class: 'btn ghost small copy-btn', title: 'Copy to the clipboard' });
-  button.append(label);
-  const flash: Flash = { button, label, text, timer: 0 };
+  button.append(glyph, label);
+  const flash: Flash = { button, glyph, label, text, timer: 0 };
   button.addEventListener('click', () => {
     void run().then((ok) => flashResult(flash, ok, notice));
   });
@@ -94,6 +107,7 @@ function copyButton(text: string, run: () => Promise<boolean>, notice?: Copyable
 
 function flashResult(flash: Flash, ok: boolean, notice?: CopyablesOptions['notice']): void {
   flash.label.textContent = ok ? 'Copied' : 'Copy failed';
+  flash.glyph.innerHTML = ok ? COPY_GLYPH.done : COPY_GLYPH.failed;
   flash.button.classList.toggle('copied', ok);
   flash.button.classList.toggle('failed', !ok);
   if (!ok) notice?.('The clipboard refused the copy.', 'warn');
@@ -101,6 +115,7 @@ function flashResult(flash: Flash, ok: boolean, notice?: CopyablesOptions['notic
   window.clearTimeout(flash.timer);
   flash.timer = window.setTimeout(() => {
     flash.label.textContent = flash.text;
+    flash.glyph.innerHTML = COPY_GLYPH.copy;
     flash.button.classList.remove('copied', 'failed');
   }, 1400);
 }
@@ -238,7 +253,7 @@ function dressCodeBlock(pre: HTMLElement, notice?: CopyablesOptions['notice']): 
   const text = pre.textContent ?? '';
   if (!text.trim()) return;
   const lang = pre.dataset.lang ?? pre.closest('figure')?.getAttribute('data-lang') ?? '';
-  const flash = copyButton('Copy', async () => {
+  const flash = copyButton('Copy code', async () => {
     return copyText(text);
   }, notice);
   flash.button.title = `Copy ${lineCount(text)} ${lineCount(text) === 1 ? 'line' : 'lines'} to the clipboard`;

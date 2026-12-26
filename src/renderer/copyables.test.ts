@@ -150,3 +150,22 @@ test('the pass is re-runnable, so a streaming message never stacks duplicate con
   assert.equal(body.querySelectorAll('.copy-btn').length, 1);
   assert.equal(root.querySelectorAll('.msg-copy-row').length, 1);
 });
+
+test('a control paints an icon and keeps its words as the spoken name only', () => {
+  const { root, body } = messageWith(el('pre', { class: 'md-pre', dataset: { lang: 'ts' }, text: 'const a = 1;' }));
+
+  decorateCopyables(root as unknown as HTMLElement, { source: 'const a = 1;' });
+
+  const blockButton = body.querySelector('.copy-bar')?.querySelector('.copy-btn');
+  const messageButton = root.querySelector('.msg-copy-row')?.querySelector('.copy-btn');
+  for (const button of [blockButton, messageButton]) {
+    assert.ok(button, 'both controls were built');
+    assert.match(button.querySelector('.copy-glyph')?.innerHTML ?? '', /^<svg /, 'what is drawn is a glyph');
+    assert.ok(button.querySelector('.copy-label'), 'the label outlives the icon so it can be announced');
+  }
+
+  // The glyph itself is never text: the button reads as one square, not as a word.
+  assert.equal(blockButton?.querySelector('.copy-glyph')?.textContent, '');
+  assert.equal(body.querySelector('.copy-bar')?.querySelector('.copy-label')?.textContent, 'Copy code');
+  assert.equal(root.querySelector('.msg-copy-row')?.querySelector('.copy-label')?.textContent, 'Copy message');
+});

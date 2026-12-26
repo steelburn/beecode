@@ -46,7 +46,9 @@ window.__probeDiagramCopy = async () => {
   decorateCopyables(body, { source: TEXT, notice: (text, level) => notices.push((level || 'info') + ': ' + text) });
 
   const figure = body.querySelector('figure.diagram-block');
-  const svg = figure ? figure.querySelector('svg') : null;
+  // The drawing, not the copy button's own glyph — the bar lives inside the figure and its
+  // icon is an svg element too, so the two have to be told apart.
+  const svg = figure ? Array.from(figure.querySelectorAll('svg')).find((s) => !s.closest('.copy-bar')) : null;
   const bar = figure ? figure.querySelector('.copy-bar') : null;
   const button = bar ? bar.querySelector('button') : null;
   const kind = bar ? bar.querySelector('.copy-kind') : null;
@@ -61,6 +63,7 @@ window.__probeDiagramCopy = async () => {
     barKind: kind ? (kind.textContent || '').trim() : '',
     buttonLabel: button ? (button.textContent || '').trim() : '',
     buttonTitle: button ? button.title : '',
+    glyphIdle: button ? (button.querySelector('.copy-glyph')?.innerHTML || '') : '',
     painted: '',
     dpr: window.devicePixelRatio,
   };
@@ -81,6 +84,7 @@ window.__probeDiagramCopy = async () => {
   }
   out.className = button.className;
   out.labelAfter = (button.textContent || '').trim();
+  out.glyphAfter = button.querySelector('.copy-glyph')?.innerHTML || '';
   out.notices = notices;
   return out;
 };
@@ -200,6 +204,9 @@ function judge({ theme, code, output, report }) {
     'the bar offers Copy image naming the drawing': shot.buttonLabel === 'Copy image' && /flowchart/.test(shot.buttonTitle ?? ''),
     'the stylesheet painted the svg before the clone was taken': /stroke rgb/.test(shot.painted ?? ''),
     'the button reported success': String(shot.className ?? '').includes('copied'),
+    'the button swapped its glyph for a check': /<svg/.test(shot.glyphIdle ?? '')
+      && /<svg/.test(shot.glyphAfter ?? '')
+      && shot.glyphIdle !== shot.glyphAfter,
     'no failure notice was raised': (shot.notices ?? []).length === 0,
     'the bridge received one png data url': writes.length === 1 && String(write.prefix).startsWith('data:image/png;base64') && write.empty === false,
     'a picture landed on the clipboard': !!pixels,
