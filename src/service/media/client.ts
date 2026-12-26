@@ -1,6 +1,6 @@
 import type { MediaCapability, MediaConfig, ModelPreset } from '../../shared/protocol';
 import { isLocalMediaPreset } from '../../shared/mediaToolchain';
-import type { LocalMedia } from './local';
+import type { LocalMedia, LocalVoices } from './local';
 import { normalizeBaseUrl, resolveApiKey } from '../llm/types';
 
 /**
@@ -211,6 +211,16 @@ export class MediaClient {
     if (!settings?.enabled || !settings.presetId) return false;
     if (isLocalMediaPreset(settings.presetId)) return this.localAvailable(capability);
     return this.presets.some((preset) => preset.id === settings.presetId);
+  }
+
+  /**
+   * The voices a local speaker can say, when text to speech runs on this machine and the
+   * pack that holds them is installed. Absent for an endpoint, whose names are the fixed
+   * OpenAI-compatible set, and for a local engine whose files are not on disk yet.
+   */
+  voicePack(): LocalVoices | undefined {
+    if (!this.usesLocal('tts')) return undefined;
+    return this.local?.voices('tts', this.config.tts);
   }
 
   /** Capabilities the tools should be registered for. */

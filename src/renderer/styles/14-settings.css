@@ -153,3 +153,53 @@ textarea.settings-input { resize: vertical; min-height: 88px; }
 
 /* Nothing to show until the first line arrives — an empty box would just be noise. */
 .card .cua-driver-output:empty { display: none; }
+
+/* ---------------------------------------------------- voice pack field */
+/* Settings → TTS when a local voice pack is installed (docs/voice-mode.md): the voices the pack
+   can actually say, one row each, with a Hear button beside it so a voice is picked by ear. The
+   list scrolls on its own — a pack ships a dozen or more voices, and the card has other fields. */
+.voice-pack { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+
+.voice-pack-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.voice-pack-row { display: flex; align-items: center; gap: var(--space-4); min-width: 0; }
+
+.voice-pack-name {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-6);
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.voice-pack-name:hover { border-color: var(--line-soft); background: var(--bg-hover); color: var(--text); }
+
+/* The voice replies will be read in — the one row the picker marks. */
+.voice-pack-name.is-picked { border-color: var(--accent); background: var(--bg-active); color: var(--text); }
+
+.voice-pack-hear {
+  flex: none;
+  padding: var(--space-4) var(--space-10);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-6);
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  cursor: pointer;
+}
+
+.voice-pack-hear:hover { border-color: var(--accent); background: var(--bg-active); color: var(--text); }

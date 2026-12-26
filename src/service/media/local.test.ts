@@ -312,6 +312,30 @@ test('local: a kokoro voice is used only when the voice pack has it', async (t) 
   });
 });
 
+test('local: the pack names the voices a picker may offer, and stays quiet when it cannot', async (t) => {
+  if (!pythonRuntime()) {
+    t.skip('no vendored runtime in this checkout (npm run python:fetch)');
+    return;
+  }
+  await withMachine({ python: true, weights: true }, async () => {
+    const local = new LocalMedia({ run: fakeKokoro([]) });
+    const settings = { presetId: LOCAL_MEDIA_PRESET, localEngine: 'kokoro' };
+    const pack = local.voices('tts', settings);
+    const python = toolchainComponent('kokoro')?.python;
+    assert.ok(pack, 'an installed Kokoro pack reports its voices');
+    assert.equal(pack.engine, 'kokoro');
+    assert.deepEqual(pack.voices, python?.voices, 'every manifest voice, in manifest order');
+    assert.equal(pack.defaultVoice, python?.defaultVoice);
+
+    // Piper keeps a file per voice: without one of its weights there is nothing to offer,
+    // and offering a name the engine would then refuse is worse than offering none.
+    assert.equal(
+      local.voices('tts', { presetId: LOCAL_MEDIA_PRESET, localEngine: 'piper' }),
+      undefined,
+    );
+  });
+});
+
 test('local: the engine switch picks the speaker, and a legacy preset id still speaks Kokoro', async (t) => {
   if (!pythonRuntime()) {
     t.skip('no vendored runtime in this checkout (npm run python:fetch)');

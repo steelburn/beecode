@@ -46,6 +46,20 @@ export interface LocalMediaState {
   missing?: string;
 }
 
+/**
+ * The voices a local speech engine can be told to use, out of the pack its install put on
+ * disk (docs/voice-mode.md). Reported so Settings and the composer picker can say which
+ * names exist instead of leaving the user to guess one that silently falls back.
+ */
+export interface LocalVoices {
+  /** The engine that speaks: `kokoro` (a python pack) or `piper` (a file per voice). */
+  engine: string;
+  /** Every voice name the pack offers, in the order the manifest declares them. */
+  voices: string[];
+  /** The voice spoken with when the caller names none. */
+  defaultVoice: string;
+}
+
 /** One finished command. */
 export interface RunResult {
   code: number;
@@ -155,6 +169,33 @@ export class LocalMedia {
   /** True when this capability can run on this machine right now. */
   available(capability: LocalCapability, settings?: LocalMediaSettings): boolean {
     return this.state(capability, settings).available;
+  }
+
+  /**
+   * The voices this machine can speak with, once the files that hold them are installed.
+   * Undefined while anything the engine needs is missing: a name that cannot load would
+   * only fall back to the default, so the picker stays with the endpoint's own list.
+   */
+  voices(capability: LocalCapability, settings?: LocalMediaSettings): LocalVoices | undefined {
+    const component = toolchainComponent(componentFor(capability, settings));
+    if (!component) return undefined;
+    if (!this.available(capability, settings)) return undefined;
+
+    // A python pack carries its voices inside one file; the manifest names them, because
+    // reading them back out of the weights is a job with no payoff at this size.
+    const python = component.python;
+    if (python && python.voices.length > 0) {
+      return { engine: component.id, voices: [...python.voices], defaultVoice: python.defaultVoice };
+    }
+
+    // A plain engine carries one weight file per voice: the names are what is on disk.
+    const suffix = WEIGHT_SUFFIX[capability];
+    const voices = modelsFor(component)
+      .filter((model) => model.file.toLowerCase().endsWith(suffix))
+      .filter((model) => modelPresent(model))
+      .map((model) => model.file.replace(/\.[^.]+$/, ''));
+    if (voices.length === 0) return undefined;
+    return { engine: component.id, voices, defaultVoice: voices[0] as string };
   }
 
   /**

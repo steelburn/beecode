@@ -1235,6 +1235,24 @@ export interface MediaVoiceState {
   voice?: string;
   /** One line saying why a half that is off cannot be used. */
   reason?: string;
+  /**
+   * The voice pack this machine speaks with, when speech runs locally and the files that
+   * hold the voices are installed. An endpoint has its own fixed list and reports none.
+   */
+  pack?: MediaVoicePack;
+}
+
+/**
+ * The voices a local speech engine can be told to use (docs/voice-mode.md). A name like
+ * `af_heart` says nothing about how it sounds, so the renderer offers to play one.
+ */
+export interface MediaVoicePack {
+  /** The engine that speaks: `kokoro` (a python pack) or `piper` (one file per voice). */
+  engine: string;
+  /** Every voice name the pack offers, in the order its manifest declares them. */
+  voices: string[];
+  /** The voice spoken with when the caller names none. */
+  defaultVoice: string;
 }
 
 export interface MediaTranscribeResult {

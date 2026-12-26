@@ -554,6 +554,7 @@ const els = {
   speak: document.getElementById('speak') as HTMLButtonElement,
   converse: document.getElementById('converse') as HTMLButtonElement,
   voicePick: document.getElementById('voice-pick') as HTMLSelectElement,
+  voiceHear: document.getElementById('voice-hear') as HTMLButtonElement,
   attachments: document.getElementById('composer-attachments') as HTMLElement,
   serviceDot: document.getElementById('service-dot') as HTMLElement,
   serviceText: document.getElementById('service-text') as HTMLElement,
@@ -1092,6 +1093,11 @@ function bindUi(): void {
   els.speak.addEventListener('click', () => toggleSpeakReplies());
   els.converse.addEventListener('click', () => toggleConversation());
   els.voicePick.addEventListener('change', () => pickVoice(els.voicePick.value));
+  // Hear the picked voice, not the remembered one: the select already holds the live choice
+  // (pickVoice runs on change), so the audition and the label agree.
+  els.voiceHear.addEventListener('click', () => {
+    void voice.audition(els.voicePick.value || undefined);
+  });
   bindDragAndDrop();
   bindPaste();
 
@@ -2208,6 +2214,7 @@ async function refreshVoice(): Promise<void> {
   els.speak.classList.toggle('hidden', !voiceLimits.tts);
   els.converse.classList.toggle('hidden', !bothHalves);
   els.voicePick.classList.toggle('hidden', !voiceLimits.tts);
+  els.voiceHear.classList.toggle('hidden', !voiceLimits.tts);
   voice.setVoice(readVoiceName());
   paintVoicePick();
   // A gate switched off in Settings ends a conversation that was under way.
@@ -2219,11 +2226,12 @@ async function refreshVoice(): Promise<void> {
 
 /**
  * Fill the composer's voice picker: the provider default, the name Settings configures and the
- * common OpenAI-compatible voices, with the remembered choice selected.
+ * voices on offer — a local voice pack's own voices when one is installed, otherwise the common
+ * OpenAI-compatible names — with the remembered choice selected.
  */
 function paintVoicePick(): void {
   const chosen = readVoiceName();
-  const options = voiceChoices(voiceLimits.voice, chosen);
+  const options = voiceChoices(voiceLimits.voice, chosen, voiceLimits.pack);
   els.voicePick.replaceChildren(
     ...options.map((option) => {
       const node = document.createElement('option');
@@ -2237,7 +2245,9 @@ function paintVoicePick(): void {
     ? `Replies are spoken in "${chosen}" — pick another voice here`
     : voiceLimits.voice
       ? `Replies are spoken in "${voiceLimits.voice}" (Settings -> Media) — pick another voice here`
-      : "Replies are spoken in the provider's default voice — pick one here";
+      : voiceLimits.pack?.defaultVoice
+        ? `Replies are spoken in the pack's default voice "${voiceLimits.pack.defaultVoice}" — pick another voice here`
+        : "Replies are spoken in the provider's default voice — pick one here";
 }
 
 /**
@@ -4139,6 +4149,11 @@ const housekeepingCallbacks: HousekeepingCallbacks = {
 function renderPanels(): void {
   const callbacks = {
     savePolicy,
+    // The installed voice pack, so Settings → TTS lists the voices it can really say, and a
+    // Hear button per voice (docs/voice-mode.md). Both ride the same state the composer's
+    // picker reads, so the two surfaces cannot offer different voices.
+    voicePack: () => voiceLimits.pack,
+    auditionVoice: (voiceName?: string) => void voice.audition(voiceName),
     openDevTools: () => api.openDevTools(),
     listModels: (input: {
       presetId?: string;

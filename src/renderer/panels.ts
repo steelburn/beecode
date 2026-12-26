@@ -20,6 +20,7 @@ import type {
   LoginProviderInfo,
   McpServerConfig,
   McpServerStatus,
+  MediaVoicePack,
   MemoryListing,
   MemoryNoteInfo,
   ModelPreset,
@@ -73,6 +74,13 @@ import { mediaToolchainCard, type MediaToolchainCallbacks } from './mediaToolcha
 
 export interface PanelCallbacks extends MediaToolchainCallbacks, CuaDriverCallbacks {
   savePolicy(next: PolicyDocument): Promise<void>;
+  /**
+   * The voices the installed local TTS voice pack can speak in, or undefined when there is no
+   * pack (docs/voice-mode.md). Settings lists them and offers a Hear button for each.
+   */
+  voicePack?(): MediaVoicePack | undefined;
+  /** Say the sample sentence in one voice, so a voice can be picked by ear. */
+  auditionVoice?(voice?: string): void;
   /** Safe Wallet: save, forget or try one stored credential (see walletPanel.ts). */
   saveWallet?(input: WalletEntryInput): Promise<void>;
   removeWallet?(id: string): Promise<void>;
@@ -2845,6 +2853,60 @@ function settingsChoice<T extends string>(
   return select;
 }
 
+/**
+ * The voice field of a local voice pack (docs/voice-mode.md): the voices that were actually
+ * installed, each with a Hear button so the choice is made by ear rather than by name. A
+ * pack's voices are a closed list — what ships in its manifest — so this replaces the free
+ * text field rather than sitting beside it; a typed name it cannot say would only fall back.
+ */
+function packVoiceField(input: {
+  voices: readonly string[];
+  defaultVoice: string;
+  value: string;
+  onPick: (name: string) => void;
+  onHear: (name: string) => void;
+}): HTMLElement {
+  const list = h('div', { class: 'voice-pack' });
+  const pick = h('div', { class: 'voice-pack-rows', role: 'radiogroup', 'aria-label': 'Reply voice' });
+  const rows: HTMLButtonElement[] = [];
+  const paint = (picked: string): void => {
+    for (const row of rows) {
+      const on = row.dataset.voice === picked;
+      row.classList.toggle('is-picked', on);
+      row.setAttribute('aria-checked', String(on));
+    }
+  };
+  for (const voice of input.voices) {
+    const name = h('button', {
+      class: 'voice-pack-name',
+      type: 'button',
+      role: 'radio',
+      text: voice,
+      title: voice === input.defaultVoice ? `${voice} — the pack's default` : voice,
+    });
+    name.dataset.voice = voice;
+    name.addEventListener('click', () => {
+      // The default voice is written as "no name", the same way the text field left it empty.
+      const next = voice === input.defaultVoice && input.value !== voice ? '' : voice;
+      input.onPick(next);
+      paint(voice);
+    });
+    rows.push(name);
+    const hear = h('button', {
+      class: 'voice-pack-hear',
+      type: 'button',
+      text: 'Hear',
+      title: `Hear ${voice}`,
+      'aria-label': `Hear ${voice}`,
+    });
+    hear.addEventListener('click', () => input.onHear(voice));
+    pick.append(h('div', { class: 'voice-pack-row' }, name, hear));
+  }
+  list.append(pick);
+  paint(input.value.trim() || input.defaultVoice);
+  return list;
+}
+
 /** Which Settings page a config card belongs to. General used to hold all of them. */
 export type ConfigTab = 'general' | 'models' | 'workspace' | 'desktop' | 'agents' | 'experimental';
 
@@ -3918,19 +3980,37 @@ export function renderSettings(
         if (row.warning) mediaCard.append(h('p', { class: 'sub warn', text: row.warning }));
 
         if (row.id === 'tts') {
+          // A local voice pack knows which voices it can actually say, so those replace the
+          // free text field and each one can be heard (docs/voice-mode.md).
+          const pack = cb.voicePack?.();
+          const packed = pack?.voices.filter((voice) => voice.trim()) ?? [];
           mediaCard.append(
             settingsField(
               'Voice',
-              settingsText(
-                capability.voice ?? '',
-                (next) => {
-                  if (next) capability.voice = next;
-                  else delete capability.voice;
-                  setNote('unsaved changes');
-                },
-                'alloy',
-              ),
-              'The voice name sent to the speech endpoint; empty lets the provider use alloy.',
+              packed.length && pack
+                ? packVoiceField({
+                    voices: packed,
+                    defaultVoice: pack.defaultVoice,
+                    value: capability.voice ?? '',
+                    onPick: (next) => {
+                      if (next) capability.voice = next;
+                      else delete capability.voice;
+                      setNote('unsaved changes');
+                    },
+                    onHear: (voice) => cb.auditionVoice?.(voice),
+                  })
+                : settingsText(
+                    capability.voice ?? '',
+                    (next) => {
+                      if (next) capability.voice = next;
+                      else delete capability.voice;
+                      setNote('unsaved changes');
+                    },
+                    'alloy',
+                  ),
+              packed.length && pack
+                ? `The voices the ${pack.engine} pack installed. Press Hear to compare; leaving the default voice picked lets the pack choose (${pack.defaultVoice}).`
+                : 'The voice name sent to the speech endpoint; empty lets the provider use alloy.',
             ),
           );
           // Which engine speaks is its own switch, so trying Kokoro never costs the `local`

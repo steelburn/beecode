@@ -4,8 +4,13 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { mkdirSync, truncateSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { VOICE_MAX_AUDIO_BASE64, VOICE_MAX_SPEAK_CHARS } from '../shared/protocol';
+import { LOCAL_MEDIA_PRESET, toolchainComponent } from '../shared/mediaToolchain';
+import { resetExecutableCache } from './executables';
+import { distInfoName, pythonHome } from './media/toolchain';
+import { pythonRuntime } from './python';
 import type {
   BeeCodeConfig,
   MediaSpeakResult,
@@ -121,6 +126,9 @@ test('voice mode: media.voice reports the gates and the calls refuse while they 
     });
     const open = (await rpc('media.voice')).result as MediaVoiceState;
     assert.deepEqual({ asr: open.asr, tts: open.tts, voice: open.voice }, { asr: true, tts: true, voice: 'alloy' });
+    // An endpoint picks voices by whatever name its own service defines, so beeCode has no
+    // pack to list: the picker keeps the OpenAI-compatible names instead.
+    assert.equal(open.pack, undefined, 'a hosted voice has no local pack to offer');
 
     // Speech to text: the clip arrives as a multipart upload, the transcript comes back.
     const transcript = (
@@ -263,5 +271,92 @@ test('voice mode: a capability set to Local asks for the toolchain, not for a pr
     if (previousHome === undefined) delete process.env.BEECODE_HOME;
     else process.env.BEECODE_HOME = previousHome;
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+/**
+ * The local pack (docs/voice-mode.md): once Kokoro's files are installed, the voices it can
+ * speak with come back with the state, so Settings and the composer can name them instead of
+ * leaving the user to guess a name that would only fall back to the default in silence.
+ */
+test('voice mode: an installed voice pack reports the voices it can say', async (t) => {
+  if (!pythonRuntime()) {
+    t.skip('no vendored runtime in this checkout (npm run python:fetch)');
+    return;
+  }
+  const home = await mkdtemp(join(tmpdir(), 'beecode-voice-pack-'));
+  const media = await mkdtemp(join(tmpdir(), 'beecode-voice-pack-media-'));
+  const workspace = join(home, 'workspace');
+  await mkdir(workspace, { recursive: true });
+  const previousHome = process.env.BEECODE_HOME;
+  const previousMedia = process.env.BEECODE_MEDIA_HOME;
+  process.env.BEECODE_HOME = home;
+  process.env.BEECODE_MEDIA_HOME = media;
+
+  const kokoro = toolchainComponent('kokoro');
+  assert.ok(kokoro?.python, 'the manifest must declare the Kokoro python pack');
+  // What the installer leaves behind: a dist-info folder per wheel, and the weight files.
+  const site = pythonHome(kokoro);
+  mkdirSync(site, { recursive: true });
+  for (const requirement of kokoro.python.packages) {
+    const distInfo = distInfoName(requirement);
+    assert.ok(distInfo, `${requirement} is not pinned to an exact version`);
+    mkdirSync(join(site, distInfo), { recursive: true });
+    writeFileSync(join(site, distInfo, 'RECORD'), '');
+  }
+  const models = join(home, 'toolchain', 'models');
+  mkdirSync(models, { recursive: true });
+  for (const model of kokoro.models ?? []) {
+    const file = join(models, model.file);
+    writeFileSync(file, '');
+    truncateSync(file, model.bytes);
+  }
+  resetExecutableCache();
+
+  try {
+    const { BeeCodeService } = await import('./service');
+    const { startHttpTransport } = await import('./transports/http');
+    const service = await BeeCodeService.create({ transport: 'http', version: 'test', workspace });
+    const transport = await startHttpTransport(service, { port: 0, token: 'test-token' });
+    const rpc = async (method: string, params: unknown = {}) => {
+      const res = await fetch(`http://127.0.0.1:${transport.port}/rpc`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer test-token' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      });
+      return (await res.json()) as { result?: unknown; error?: { message: string } };
+    };
+
+    const base = (await rpc('config.get')).result as BeeCodeConfig;
+    const config = mediaConfig(voicePreset('http://127.0.0.1:1/v1'), true);
+    const sections = config.media as Record<string, Record<string, unknown>>;
+    sections.asr = { enabled: false };
+    sections.tts = {
+      enabled: true,
+      presetId: LOCAL_MEDIA_PRESET,
+      localEngine: 'kokoro',
+      model: 'kokoro',
+    };
+    await rpc('config.set', { config: { ...base, ...config } as BeeCodeConfig });
+
+    const state = (await rpc('media.voice')).result as MediaVoiceState;
+    assert.equal(state.tts, true, 'the local speaker is ready');
+    assert.equal(state.pack?.engine, 'kokoro');
+    assert.deepEqual(state.pack?.voices, kokoro.python.voices, 'every voice the pack declares');
+    assert.equal(state.pack?.defaultVoice, kokoro.python.defaultVoice);
+    assert.ok(
+      state.pack?.voices.includes(state.pack?.defaultVoice ?? ''),
+      'the default is one the pack can actually say',
+    );
+
+    await transport.close();
+    await service.shutdown();
+  } finally {
+    if (previousHome === undefined) delete process.env.BEECODE_HOME;
+    else process.env.BEECODE_HOME = previousHome;
+    if (previousMedia === undefined) delete process.env.BEECODE_MEDIA_HOME;
+    else process.env.BEECODE_MEDIA_HOME = previousMedia;
+    await rm(home, { recursive: true, force: true });
+    await rm(media, { recursive: true, force: true });
   }
 });

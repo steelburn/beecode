@@ -10,6 +10,14 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **An installed voice pack says which voices it can speak, and every one of them can be heard
+  before it is picked.** `media.voice` now reports the local pack as
+  `MediaVoiceState.pack` — Kokoro's manifest names, or the piper weight files actually on
+  disk — so the composer picker and the *Voice* row in Settings offer real voices instead of
+  the OpenAI-compatible guess, and offer nothing while the component is missing. A **Hear**
+  button beside the picker and on each Settings row speaks a sample sentence in that voice
+  (`voice.audition`), cutting off whatever was playing; hearing a voice never changes the
+  saved choice.
 - **Anything in a message copies in one click — text, a code or output block, a table, a picture,
   a chart or a diagram.** Each block now carries a bar naming what it holds and a copy button
   that paints a glyph — a check when the copy landed, a cross when the clipboard refused it —

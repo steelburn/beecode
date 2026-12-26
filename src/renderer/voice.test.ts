@@ -30,6 +30,7 @@ import {
   VAD_SPEECH_RMS,
   type MicSensitivity,
   VOICE_CHOICES,
+  VOICE_SAMPLE,
   resampleLinear,
   speechText,
   takeSpeakableSentences,
@@ -209,6 +210,43 @@ test('voice choice: the picker lists the default once and every name once', () =
     'a name Settings configured and the user also picked appears once',
   );
   assert.ok(VOICE_CHOICES.includes('nova'), 'the OpenAI-compatible names are on offer');
+});
+
+test('voice choice: a local voice pack offers its own voices instead of the OpenAI list', () => {
+  const pack = { engine: 'kokoro', voices: ['af_heart', 'am_echo', 'bf_emma'], defaultVoice: 'af_heart' };
+
+  const offered = voiceChoices(undefined, undefined, pack);
+  assert.deepEqual(
+    offered.map((option) => option.value),
+    ['', 'af_heart', 'am_echo', 'bf_emma'],
+    'the pack voices are the list — nothing the engine cannot say is offered',
+  );
+  assert.deepEqual(
+    offered[0],
+    { value: '', label: 'Default (af_heart)' },
+    'with no name configured the pack says which voice its default is',
+  );
+
+  const picked = voiceChoices('am_echo', 'bf_emma', pack);
+  assert.deepEqual(
+    picked.map((option) => option.value),
+    ['', 'af_heart', 'am_echo', 'bf_emma'],
+    'a configured and a picked name are already in the pack, so neither is listed twice',
+  );
+  assert.deepEqual(picked[0], { value: '', label: 'Default (am_echo)' });
+
+  const outside = voiceChoices('voice-not-in-pack', undefined, pack);
+  assert.equal(
+    outside.filter((option) => option.value === 'voice-not-in-pack').length,
+    1,
+    'a name Settings names still shows, so the picker can show what is set',
+  );
+
+  const empty = voiceChoices('nova', undefined, { engine: 'kokoro', voices: [], defaultVoice: '' });
+  assert.ok(
+    empty.some((option) => option.value === 'nova'),
+    'a pack that names no voices keeps the OpenAI-compatible list',
+  );
 });
 
 test('speech text: what the reducer produces is always a payload the service accepts', () => {
@@ -526,6 +564,55 @@ test('speaking: the picked voice rides along with the line, and clearing it hand
     assert.equal(sent[0].voice, undefined, 'no pick: the service uses the configured voice');
     assert.equal(sent[1].voice, 'nova', 'the picked voice is sent with the line');
     assert.equal(sent[2].voice, undefined, 'clearing the pick hands the choice back');
+  } finally {
+    scope.Audio = previous;
+  }
+});
+
+test('hearing a voice: the audition says the sample in that voice and leaves the pick alone', async () => {
+  const scope = globalThis as unknown as { Audio?: unknown };
+  const previous = scope.Audio;
+  FakeAudio.created = [];
+  scope.Audio = FakeAudio;
+  const sent: Record<string, unknown>[] = [];
+  const invoke = (async (_method: string, params: Record<string, unknown>) => {
+    sent.push(params);
+    return { audioBase64: btoa('RIFF'), mime: 'audio/wav', voice: 'af_heart', model: 'kokoro' };
+  }) as unknown as VoiceInvoke;
+  try {
+    const voice = createVoice({ invoke });
+    const hear = async (name: string | undefined): Promise<void> => {
+      const said = voice.audition(name);
+      await settlePlayback();
+      FakeAudio.created[FakeAudio.created.length - 1]?.fire('ended');
+      await said;
+    };
+
+    voice.setVoice('af_heart');
+    await hear('am_echo');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].text, VOICE_SAMPLE, 'the sample sentence is what a Hear button says');
+    assert.equal(sent[0].voice, 'am_echo', 'and it says it in the voice that was auditioned');
+
+    await hear(undefined);
+    assert.equal(
+      sent[1].voice,
+      'af_heart',
+      'hearing nothing in particular falls back to the picked voice, not the provider default',
+    );
+
+    // A reply being read out gives way: an audition must not queue behind it.
+    const replyText = 'Something long that is still being read out.';
+    const reply = voice.speak(replyText);
+    await settlePlayback();
+    const before = FakeAudio.created.length;
+    await hear('bf_emma');
+    assert.equal(sent[2].text, replyText, 'the reply was sent first, as any spoken line is');
+    assert.equal(sent[3].text, VOICE_SAMPLE, 'the second Hear is heard at once');
+    assert.equal(sent[3].voice, 'bf_emma', 'and in the voice it asked for');
+    assert.ok(FakeAudio.created.length > before, 'a new clip was played for it');
+    FakeAudio.created[FakeAudio.created.length - 1]?.fire('ended');
+    await reply;
   } finally {
     scope.Audio = previous;
   }

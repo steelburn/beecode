@@ -78,7 +78,7 @@ utterance, and in conversation mode from the next time the microphone is armed.
 replies alone — the media tools keep the configured voice, because nothing is written back
 to the config.
 
-- The options come from `voiceChoices(configured, chosen)`: `Default (…)` first, then the
+- The options come from `voiceChoices(configured, chosen, pack)`: `Default (…)` first, then the
   offered names, the configured one and the remembered one — each exactly once, so a preset
   that already names a voice shows in the default label instead of hiding behind it.
 - Picking a name stores it under `beecode.voice.name` and hands it to the controller
@@ -88,9 +88,38 @@ to the config.
 - The service validates the name **before** the gate, like the other payloads: at most
   `VOICE_MAX_NAME_CHARS` (40) letters, digits, dot, dash or underscore. Anything else is
   refused with a message naming the offending value and never reaches a paid endpoint.
-- There is no voice-list endpoint to ask, so the offered names are the OpenAI-compatible
-  set. A provider that answers to other names is configured in Settings → Experimental → Media (experimental), and that
-  name then appears in the picker as well.
+- There is no voice-list endpoint to ask, so a hosted provider is offered the
+  OpenAI-compatible set; one that answers to other names is configured in Settings →
+  Experimental → Media, and that name then appears in the picker as well.
+- An installed voice pack replaces that guess. `media.voice` reports it as
+  `MediaVoiceState.pack` (`{ engine, voices, defaultVoice }`) and `voiceChoices` takes it as
+  a third argument and prefers it: a pack is a closed set of weights already on disk, so the
+  OpenAI-compatible names would offer names the engine cannot say. `Default (…)` then names
+  `pack.defaultVoice`.
+
+### The installed voice pack
+
+- **Kokoro** reads its names out of the pack's manifest (`python.voices`, `defaultVoice`) —
+  the same list the engine loads.
+- **piper** has one weight file per voice, so the names are the `*.onnx` files actually
+  present in the pack directory.
+- Nothing is reported while the component the pack belongs to is unavailable (`undefined`,
+  not an empty list): a name offered then would silently fall back to the engine default,
+  which is worse than not offering it.
+- A hosted provider has no pack (`pack` absent) — its voice list is the fixed set above.
+
+### Hearing the difference
+
+A voice is a sound, so every place that offers one also speaks it:
+
+- `#voice-hear` beside the composer picker calls `voice.audition(pick.value || undefined)`.
+- The *Voice* row in Settings → Experimental → Media lists the pack's voices as a radio row,
+  each with a **Hear** button, replacing the free-text voice box while a pack exists; its
+  help text names the engine and the pack default.
+- `VoiceController.audition(voice?)` clears the queue, cuts off whatever is speaking and
+  speaks `VOICE_SAMPLE` in the named voice. It never queues behind a reply in flight and
+  never stores the pick — hearing a voice is not choosing it, so the remembered name stays
+  until the picker or the radio row changes it.
 
 ## Conversation mode
 

@@ -2470,7 +2470,10 @@ export class BeeCodeService {
     }
     const asr = client.enabled('asr');
     const tts = client.enabled('tts');
-    if (asr && tts) return { asr, tts, voice: this.config.media.tts.voice };
+    // The pack's voices travel with the state: the picker cannot offer a name it was never
+    // told about, and a name it guesses falls back to the default without saying so.
+    const pack = client.voicePack();
+    if (asr && tts) return { asr, tts, voice: this.config.media.tts.voice, pack };
     // A local capability that is still missing its toolchain has nothing to pick — say so
     // instead of pointing at a preset page that already shows it is set to Local.
     const silent = this.config.media.tts.enabled ? this.localSpeechHint('tts') : undefined;
@@ -2479,6 +2482,7 @@ export class BeeCodeService {
       asr,
       tts,
       voice: tts ? this.config.media.tts.voice : undefined,
+      pack,
       reason: asr
         ? silent ?? 'Pick a text-to-speech preset in Settings -> Experimental to hear replies.'
         : deaf ?? 'Pick a speech-to-text preset in Settings -> Experimental to talk to the agent.',

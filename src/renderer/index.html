@@ -176,9 +176,7 @@
                   <button type="button" id="speak" class="tool-btn hidden"
                     title="Speak replies out loud" aria-label="Speak replies" aria-pressed="false">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M4 9.5h3l4.5-3.5v12L7 14.5H4Z"/>
-                      <path d="M15.5 9.2a4.2 4.2 0 0 1 0 5.6"/>
-                      <path d="M18.2 6.8a7.6 7.6 0 0 1 0 10.4"/>
+                      <path d="M9 7.5v9l7.5-4.5z"/>
                     </svg>
                   </button>
                   <!-- The voice replies are read in (docs/voice-mode.md): the provider default,
@@ -186,6 +184,16 @@
                        choice rides along with each media.speak call, so the next sentence uses
                        it. Hidden with the speaker, because a voice nothing speaks in is noise. -->
                   <select id="voice-pick" class="voice-pick hidden" title="Voice replies are spoken in" aria-label="Reply voice"></select>
+                  <!-- Audition (docs/voice-mode.md): say one sample sentence in the voice the
+                       picker names, so the choice is made by ear instead of by name. -->
+                  <button type="button" id="voice-hear" class="tool-btn hidden"
+                    title="Hear the picked voice" aria-label="Hear the picked voice">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M4 9.5h3l4.5-3.5v12L7 14.5H4Z"/>
+                      <path d="M15.5 9.2a4.2 4.2 0 0 1 0 5.6"/>
+                      <path d="M18.2 6.8a7.6 7.6 0 0 1 0 10.4"/>
+                    </svg>
+                  </button>
                   <!-- Conversation mode (docs/voice-mode.md): the microphone stays open, a
                        pause sends what was said, the answer is read back — needs both halves. -->
                   <button type="button" id="converse" class="tool-btn hidden"

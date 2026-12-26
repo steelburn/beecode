@@ -1,5 +1,5 @@
 import { VOICE_MAX_CLIP_SECONDS } from '../shared/protocol';
-import type { MediaVoiceState, RpcMethod, RpcRequests } from '../shared/protocol';
+import type { MediaVoicePack, MediaVoiceState, RpcMethod, RpcRequests } from '../shared/protocol';
 
 /**
  * Voice mode (docs/voice-mode.md): talk to the agent, and hear it answer.
@@ -77,6 +77,12 @@ export const VOICE_CHOICES: readonly string[] = [
   'shimmer',
   'verse',
 ];
+
+/**
+ * What a "Hear" button says: one sentence, long enough to carry the timbre of a voice and
+ * short enough that comparing two of them is not a wait.
+ */
+export const VOICE_SAMPLE = 'Hello — this is how I sound when beeCode reads a reply.';
 
 /**
  * Conversation mode is listened to on the spot, not read: a spoken answer is cut after a
@@ -207,16 +213,21 @@ export function writeVoiceName(name: string | undefined): void {
 export function voiceChoices(
   configured?: string,
   chosen?: string,
+  pack?: MediaVoicePack,
 ): { value: string; label: string }[] {
   const names: string[] = [];
   const add = (name?: string): void => {
     const trimmed = name?.trim();
     if (trimmed && !names.includes(trimmed)) names.push(trimmed);
   };
+  // A local voice pack is a closed list — the weights that were installed — so its voices are
+  // the choices, and the OpenAI-compatible names would offer what the engine cannot say.
+  // An endpoint has no pack and keeps the list VOICE_CHOICES describes.
+  const packed = pack?.voices?.filter((voice) => voice.trim()) ?? [];
+  for (const name of packed.length ? packed : VOICE_CHOICES) add(name);
   add(configured);
   add(chosen);
-  for (const name of VOICE_CHOICES) add(name);
-  const fallback = configured?.trim();
+  const fallback = configured?.trim() || pack?.defaultVoice?.trim();
   return [
     { value: '', label: fallback ? `Default (${fallback})` : 'Default voice' },
     ...names.map((name) => ({ value: name, label: name })),
@@ -554,6 +565,12 @@ export interface VoiceController {
   toggleListening(): Promise<string | undefined>;
   /** Say one reply out loud, silencing whatever was still speaking. */
   speak(text: string): Promise<void>;
+  /**
+   * Say the sample sentence in one voice so two of them can be compared, leaving the voice
+   * replies use alone. Cuts off what was speaking: an audition is a deliberate "let me hear
+   * this one now", so it must not queue behind a reply being read out.
+   */
+  audition(voice?: string): Promise<void>;
   /** Cut off the current reply (and any audio still downloading). */
   hush(): void;
   /** The voice to speak the next line in; undefined keeps what Settings configures. */
@@ -860,12 +877,13 @@ export function createVoice(options: VoiceOptions): VoiceController {
    * turn (drainSpeech) rather than cutting it off: a mid-turn update and the final answer are
    * both worth hearing, in the order the agent said them.
    */
-  async function playLine(said: string): Promise<void> {
+  async function playLine(said: string, override?: string): Promise<void> {
     stopAudio();
     const mine = ++generation;
     setPhase('speaking');
     try {
-      const result = await invoke('media.speak', voiceName ? { text: said, voice: voiceName } : { text: said });
+      const voice = override?.trim() || voiceName;
+      const result = await invoke('media.speak', voice ? { text: said, voice } : { text: said });
       if (mine !== generation) return;
       audioUrl = URL.createObjectURL(new Blob([fromBase64(result.audioBase64)], { type: result.mime }));
       const player = new Audio(audioUrl);
@@ -926,6 +944,16 @@ export function createVoice(options: VoiceOptions): VoiceController {
       if (!said) return;
       speechQueue.push(said);
       await drainSpeech();
+    },
+
+    async audition(voice?: string): Promise<void> {
+      // Clear the deck first: a reply still downloading would otherwise play over the sample,
+      // and a second Hear (the usual way of comparing) must cut the first one off.
+      generation += 1;
+      speechQueue = [];
+      finishPlayback();
+      stopAudio();
+      await playLine(VOICE_SAMPLE, voice);
     },
 
     hush(): void {
