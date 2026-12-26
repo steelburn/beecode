@@ -118,6 +118,10 @@ and geometry are pinned by `scripts/probes/probe-ai-cursor.mjs`, which drives ea
 actions and reads back — over CDP, through the closed shadow root — which glyph is displayed,
 what colour it paints in and where it landed.
 
+The desktop AI marker (`src/main/desktopMarkerPage.ts`) draws the same five glyphs inside its
+ring, so one shape means one action on both sides of the browser dock; a test compares the two
+sets and fails if they drift apart.
+
 That closed root is a trap worth naming: `element.shadowRoot` is `null` for it, even for the
 script that attached it. Reading the root back off the host element found nothing, every
 `move()` returned early, and the cursor never drew at all until the root was kept in the

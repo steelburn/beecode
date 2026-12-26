@@ -312,9 +312,21 @@ window is reused for every click, and it is placed with `screen.screenToDipPoint
 click coordinates are virtual-desktop pixels while window bounds are DIP: on a 1.5x display a
 naive placement lands exactly a third of the way to the target.
 
+What the window draws lives in `src/main/desktopMarkerPage.ts`: the ring in the kind's
+accent, and inside it one glyph per action kind — an arrow to travel, a crosshair to click, an
+I-beam to type, a mouse to scroll, a keycap to press a key. An accent on its own was not
+enough: a red ring and a purple ring are the same ring in one glance, which is all the marker
+gets. The five are the browser cursor's five (`src/main/browser/agentScript.ts`), so a shape
+means one thing on both sides of the browser dock, and a test compares the two sets. The kind
+travels with the marker (`DesktopMarkerKind` in `src/shared/browser.ts`): the driver passes
+`'click'` with the click it announces, and a kind the page has never heard of falls back to
+the crosshair instead of drawing nothing.
+
 `scripts/probes/probe-desktop-marker.mjs` measures what a screenshot could not show: centred
 on the point at the display's scale factor, always on top, not focusable, the same window id
-on a second click, and invisible again when its time is up.
+on a second click, invisible again when its time is up — and, per kind, which glyph the page
+actually displays (computed `display`, read back over the page, so a CSS rule that never
+matched fails the probe).
 
 `desktop.pointerMarker: false` (Settings → Desktop) turns the marker off and leaves the glide
 in place; older configs are backfilled to `true`, since a marker is the half of a click that

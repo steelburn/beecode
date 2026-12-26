@@ -9,7 +9,10 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { app, screen } from 'electron';
+import type { BrowserWindow } from 'electron';
 import { DesktopMarker } from '../../src/main/desktopMarker';
+import { MARKER_ACCENTS } from '../../src/main/desktopMarkerPage';
+import type { DesktopMarkerKind } from '../../src/shared/browser';
 
 const flag = (name: string): string => {
   const hit = process.argv.find((value) => value.startsWith(`--${name}=`));
@@ -69,6 +72,25 @@ app.whenReady().then(async () => {
   await sleep(600);
   const hiddenAfterSecond = internal.win ? !internal.win.isVisible() : true;
 
+  /* The glyph is the point of a kind: read back which `.glyph` the page actually displays,
+     and in what accent — computed display, so a CSS rule that never matched fails here. */
+  const page = (internal.win as unknown as BrowserWindow | null)?.webContents;
+  const drawn: Record<string, { glyphs: string[]; accent: string; expected: string }> = {};
+  for (const [kind, accent] of Object.entries(MARKER_ACCENTS)) {
+    await marker.show({ ...second, ms: 300, kind: kind as DesktopMarkerKind });
+    const read = (await page?.executeJavaScript(
+      `(() => { const root = document.getElementById('root');
+        return { glyphs: [...document.querySelectorAll('.glyph')]
+            .filter((g) => getComputedStyle(g).display !== 'none')
+            .map((g) => g.getAttribute('data-k')),
+          accent: getComputedStyle(root).getPropertyValue('--accent').trim() }; })()`,
+    )) as { glyphs: string[]; accent: string } | undefined;
+    drawn[kind] = { glyphs: read?.glyphs ?? [], accent: read?.accent ?? '', expected: accent };
+  }
+  const shaped = Object.entries(drawn).every(
+    ([kind, seen]) => seen.glyphs.length === 1 && seen.glyphs[0] === kind && seen.accent === seen.expected,
+  );
+
   marker.dispose();
   const destroyed = window.isDestroyed();
 
@@ -80,6 +102,8 @@ app.whenReady().then(async () => {
     hiddenAfterTimeout: !visibleAfterTimeout,
     hiddenAfterSecond,
     disposed: destroyed,
+    glyphs: drawn,
+    shaped,
     ok:
       shown.ok &&
       again.ok &&
@@ -91,6 +115,7 @@ app.whenReady().then(async () => {
       firstId === secondId &&
       moved &&
       hiddenAfterSecond &&
+      shaped &&
       destroyed,
   };
 

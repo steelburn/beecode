@@ -85,6 +85,10 @@ if (!report) {
     `  hiddenAfterTimeout=${report.hiddenAfterTimeout} hiddenAfterSecond=${report.hiddenAfterSecond} ` +
       `disposed=${report.disposed}`,
   );
+  const drawn = Object.entries(report.glyphs ?? {})
+    .map(([kind, seen]) => `${kind}:${seen.glyphs.join('+') || 'none'}${seen.accent === seen.expected ? '' : '!'}`)
+    .join(' ');
+  console.log(`  shaped=${report.shaped} glyphs ${drawn}`);
   console.log(`[probe-desktop-marker] ${report.ok ? 'PASS' : 'FAIL'}`);
   process.exitCode = report.ok ? 0 : 1;
 }

@@ -10,6 +10,17 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **The desktop AI marker draws a different glyph per action kind, not only a different
+  colour.** A red ring and a purple ring are the same ring in one glance, so the marker now
+  carries the browser cursor's five shapes — an arrow to travel, a crosshair to click, an
+  I-beam to type, a mouse to scroll and a keycap to press a key — anchored on the point the
+  action hits and drawn in the same accents. The page moved to
+  `src/main/desktopMarkerPage.ts`, a plain string module, so a test can compare its glyph set
+  with the browser cursor's and fail if the two ever drift apart. The kind now travels with
+  the marker: the driver passes `'click'` with the click it announces, and a kind the page
+  does not know falls back to the crosshair rather than drawing nothing.
+  `scripts/probes/probe-desktop-marker.*` reads back, per kind, which glyph the page really
+  displays.
 - **Every browser action now has its own AI cursor glyph, in its own colour.** The overlay was
   a single blue arrow that pulsed for `click` and `type` only; it now changes shape and accent
   with the action — an arrow to travel (`#4c8dff`), a crosshair to click (`#ff4d6d`), an

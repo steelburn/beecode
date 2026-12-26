@@ -1,6 +1,7 @@
 import { basename, join } from 'node:path';
 import { findExecutable } from '../executables';
 import type { AuditEntry, DesktopAction } from '../../shared/protocol';
+import type { DesktopMarkerKind } from '../../shared/browser';
 import type { AuditLog } from '../audit';
 import type { PolicyDecision, PolicyEngine } from '../policy';
 import { CuaDriver, type CuaDriverOptions } from './cuaDriver';
@@ -53,7 +54,7 @@ export interface DesktopControllerOptions {
    * Raised on the click target before the pointer travels, so the user sees where the agent is
    * about to act. Absent when no host window is attached to draw it.
    */
-  marker?: (point: { x: number; y: number }, ms: number) => Promise<void>;
+  marker?: (point: { x: number; y: number }, ms: number, kind: DesktopMarkerKind) => Promise<void>;
   /**
    * `cua` hands every call to an external `cua-driver` MCP server (macOS, Windows, Linux);
    * `windows` is this repo's own PowerShell + UI Automation driver; `mock` is for tests and CI.

@@ -10,6 +10,7 @@ import type {
   UiTreeResult,
   WindowInfo,
 } from './types';
+import type { DesktopMarkerKind } from '../../shared/browser';
 import { clampSize, isPlausibleBounds, BOUNDS_LIMIT, MAX_TYPED_CHARS, TEXT_PREFIX_LIMIT } from './types';
 import { assertSafeKeyChord, chunkSendKeys, parseJsonOutput, PowerShellError, runPowerShell } from './powershell';
 
@@ -630,8 +631,10 @@ export interface WindowsDriverOptions {
   /**
    * Draw the AI marker on the click target. The OS pointer itself cannot be restyled, so this is
    * the only thing on the desktop that says where the agent is about to act.
+   * `kind` picks the glyph the marker draws, so the shape itself says which action is coming —
+   * a crosshair for a click, an I-beam for typing, a keycap for a key, a mouse for a scroll.
    */
-  marker?: (point: { x: number; y: number }, ms: number) => Promise<void>;
+  marker?: (point: { x: number; y: number }, ms: number, kind: DesktopMarkerKind) => Promise<void>;
 }
 
 /** Longest one pointer glide may take, in milliseconds — a full-screen crossing, no more. */
@@ -761,7 +764,7 @@ if (-not [BeeNative]::IsWindow($h)) { throw 'window handle is no longer valid' }
     // Raised before the pointer travels: a marker that arrives with the click explains nothing.
     // Cosmetics never fail a click, so a host that cannot draw it is not an error here.
     try {
-      await this.options.marker?.({ x: px, y: py }, this.glideBudgetMs() + 500);
+      await this.options.marker?.({ x: px, y: py }, this.glideBudgetMs() + 500, 'click');
     } catch {
       /* the marker is a courtesy, not part of the click */
     }
