@@ -318,6 +318,11 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **A PDF now fills the box it is opened in instead of stopping 62vh down.** `.doc-pdf-frame`
+  carried a viewport-relative height, so in a tall document pane the viewer ended 256 px above
+  the pane's bottom edge and left a band of empty background under it. The cap is gone: the
+  frame fills whatever holds it — the pane body becomes a column, its bottom inset matching the
+  top one — and 320px is only the floor for a host that gives it no height.
 - **A window with no automation tree now says which state it is in, in one line.**
   `desktop_invoke` and `desktop_set_value` were the only UI Automation calls that did not wait
   for a lazily realised tree, so a WinUI window that had not finished laying out failed at once

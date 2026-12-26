@@ -222,9 +222,11 @@
 
 .doc-pdf-name { color: var(--text-dim); }
 
+/* No viewport-relative cap: the frame fills whatever box holds it — in the document pane that
+   is the pane's flex column. 320px is only the floor for a host that gives it no height. */
 .doc-pdf-frame {
   width: 100%;
-  height: 62vh;
+  flex: 1 1 auto;
   min-height: 320px;
   border: 1px solid var(--line);
   border-radius: var(--radius-8);

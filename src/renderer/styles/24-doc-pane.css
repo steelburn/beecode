@@ -34,6 +34,25 @@
   min-height: 0;
 }
 
+/* The same for the PDF frame, which carries no height of its own: the body becomes a column and
+   the frame grows until its bottom edge is the pane's — no dead band of background underneath
+   it. min-height is released so a short pane can still shrink the frame. */
+.doc-body:has(> .doc-pdf) {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 14px;
+}
+
+.doc-body:has(> .doc-pdf) > .doc-pdf {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.doc-body:has(> .doc-pdf) > .doc-pdf > .doc-pdf-frame {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .doc-head {
   display: flex;
   align-items: center;
