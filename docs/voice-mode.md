@@ -286,6 +286,7 @@ the gate, without a provider call.
 | Recording / busy / speak-on / conversation-on states | `src/renderer/styles/11-composer.css` |
 | Microphone permission | `src/main/main.ts` (`setPermissionRequestHandler`) |
 | Tests | `src/service/voice.test.ts`, `src/renderer/voice.test.ts`, `src/renderer/micSettings.test.ts`, `src/renderer/settingsNav.test.ts` |
+| Live proof of the pack | `scripts/probes/probe-voice-pack.mjs` (+ `.main.ts`): boots the real app twice — TTS on, then off — against a scratch home whose `toolchain` is a junction onto the installed one, and judges the picker options, the Settings rows and the measured WAV that Hear produces. Needs `npm run media:fetch` first |
 | User-facing manual | the `voice` topic in `src/shared/helpTopics.ts` |
 
 The recorder path itself cannot be covered by unit tests — `MediaRecorder` and an audio
