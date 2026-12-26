@@ -556,10 +556,12 @@ The `＋` at the head of the rail starts a session in the current workspace. Hol
 right-click it) and beeCode lists every workspace it knows instead: pick one and it
 switches to that workspace and starts the session there.
 
-The transcript follows the newest output only while you are at the tail. Scroll up to read
-something earlier and the column stays where you are; output that arrives meanwhile raises
-a **New messages** pill over the transcript, and clicking it — or sending a prompt — glides
-back to the bottom and arms the auto-follow again.
+The transcript is locked to the newest entry: output scrolls into view as it arrives, and
+opening a conversation — or starting a new one — arms the lock again. Scroll up to read
+something earlier and the lock comes off: the column stays where you are and a **Jump to
+the latest message** pill floats over the transcript, turning into **New messages** once
+output lands meanwhile. Clicking it — or sending a prompt — glides back to the bottom and
+locks the column to the latest entry again.
 
 The fork button on a session row — a branch glyph, one node fanning out to two — **forks** it: a
 new session that starts from a copy of the parent's transcript, goal and to-dos, with folder,

@@ -3,9 +3,10 @@
 */
 
 /* ------------------------------------------------------- transcript tail */
-/* The transcript and the "new messages" pill share one box, so the pill floats over the
-   bottom of the scroll area without taking a row of its own. It is only visible while the
-   reader is scrolled up and output has arrived since (renderer/main.ts). */
+/* The transcript and the "jump to the latest" pill share one box, so the pill floats over
+   the bottom of the scroll area without taking a row of its own. It is visible whenever the
+   reader is scrolled up — the follow lock is off — and reads "New messages" once output has
+   landed since (renderer/main.ts). */
 .transcript-wrap {
   position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; min-width: 0;
 }

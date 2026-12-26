@@ -230,6 +230,14 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Changed
 
+- **The transcript stays locked to its newest entry, and the pill over it is the lock's off switch.**
+  Following new output used to be forgotten on a session switch — scroll up in one conversation, open
+  another, and the new one sat frozen mid-history with the lock off — while a column scrolled up with
+  nothing new arriving offered no way back at all. Opening or starting a conversation now arms the
+  lock again, and the pill appears the moment the reader scrolls up: it reads "Jump to the latest
+  message" while nothing has arrived, turns into "New messages" once output lands meanwhile, and one
+  click — or sending a prompt — glides to the bottom and locks the column to the latest entry again
+  (`renderer/tailPill.ts`).
 - **The workspace terminal is a tab on the main area, not a drawer under the chat.** It hung below the
   composer, so opening it stole height from the conversation and the scrollback was pinned to a
   fixed 280px strip. It now opens beside the gallery, the browser and the help: the tab strip carries
@@ -318,6 +326,13 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **The transcript stays locked to its newest entry while it grows, not only when a new entry
+  lands.** Conversation mode made it obvious: an answer streaming into a bubble that is already
+  on screen, the reader's own message, a tool card filling in, an image decoding after it
+  arrived — none of those fire a scroll event or resize the box, so the lock claimed to be on
+  while the view sat a screen behind and no pill came up to say otherwise. The transcript is now
+  watched for growth, and growth re-pins the view while the lock is on; a reader who has already
+  scrolled up in the same frame is left where they are, and their scroll turns the lock off.
 - **A PDF now fills the box it is opened in instead of stopping 62vh down.** `.doc-pdf-frame`
   carried a viewport-relative height, so in a tall document pane the viewer ended 256 px above
   the pane's bottom edge and left a band of empty background under it. The cap is gone: the

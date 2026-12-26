@@ -107,6 +107,7 @@ import { readHelpOpen, readHelpReturn, writeHelpOpen, writeHelpReturn } from './
 import { docLiveHoldsLive, fileDocLiveTarget, slateDocLiveTarget } from './slateDocLive';
 import type { SlateLiveState } from '../shared/slateSandbox';
 import { initColumns } from './columns';
+import { pinTailWanted, tailPillState } from './tailPill';
 import {
   createVoice,
   readConverseMode,
@@ -527,6 +528,7 @@ const els = {
   sessionSearch: document.getElementById('session-search') as HTMLInputElement,
   transcript: document.getElementById('transcript') as HTMLElement,
   tailPill: document.getElementById('tail-pill') as HTMLButtonElement,
+  tailPillLabel: document.getElementById('tail-pill-label') as HTMLElement | null,
   chatCol: document.getElementById('chat-col') as HTMLElement,
   browserDock: document.getElementById('browser-dock') as HTMLElement,
   workspace: document.querySelector('.workspace') as HTMLElement,
@@ -1126,6 +1128,15 @@ function bindUi(): void {
   fillModeOptions();
   els.tailPill.addEventListener('click', () => jumpToLatest());
   els.transcript.addEventListener('scroll', () => watchTranscriptScroll(), { passive: true });
+  // What lands inside the transcript grows it without resizing the box and without a scroll
+  // event: the answer streaming into a bubble that is already there, the reader's own message,
+  // a tool card filling in, a picture decoding after it arrived. The lock has to follow that
+  // growth too, which is why the list is watched instead of only the appends the app knows of.
+  new MutationObserver(() => pinTailToContent()).observe(els.transcript, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
   // A resize fires no scroll event, so the viewport losing a line to the composer (its hint
   // line appearing, the input wrapping) would otherwise leave the last line below the fold
   // with nothing to bring it back. While the view follows the tail, stay pinned to it.
@@ -1554,6 +1565,8 @@ function startSessionDraft(): void {
   state.liveSlates = {};
   applyLiveSlates(els.docPane, []);
   if (state.panel === 'slates') renderPanels();
+  // A draft is a fresh conversation: it starts locked to its latest entry too.
+  armTailLock();
   // The explorer follows the session; a draft shows the folder the session will start in.
   if (state.panel === 'explorer') void openExplorer(state.workspace.root);
   renderSessions();
@@ -1661,6 +1674,9 @@ async function openSession(sessionId: string): Promise<void> {
     })
     .catch(() => undefined);
   renderHeader();
+  // A conversation opens locked to its latest entries, whatever the reader had scrolled to in
+  // the one they just left.
+  armTailLock();
   renderTranscript(true);
   renderApproval();
   renderQuestion();
@@ -6001,7 +6017,7 @@ const TAIL_SLACK_PX = 24;
 let followingTail = true;
 /** The offset the app last set or observed: a scroll event that leaves it unchanged is a resize. */
 let lastTailScrollTop = 0;
-/** New output arrived while the reader was in the history; the pill is offering the jump. */
+/** Output arrived while the lock was off: the pill announces it rather than only offering the jump. */
 let tailUnseen = false;
 /** A pill click is gliding to the bottom; the scroll events it produces are not the reader's. */
 let tailGliding = false;
@@ -6013,8 +6029,35 @@ function atTail(): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight <= TAIL_SLACK_PX;
 }
 
+/** The pill's wording; which one is due is tailPillState's call (renderer/tailPill.ts). */
+const TAIL_PILL_JUMP = 'Jump to the latest message';
+const TAIL_PILL_UNSEEN = 'New messages';
+
+/**
+ * Arms the follow lock again without scrolling: what the reader is about to see holds the
+ * latest entry, so the next paint lands there and the pill goes away.
+ */
+function armTailLock(): void {
+  followingTail = true;
+  tailUnseen = false;
+  renderTailPill();
+}
+
 function renderTailPill(): void {
-  els.tailPill.classList.toggle('is-hidden', followingTail || !tailUnseen);
+  const pill = tailPillState({ following: followingTail, unseen: tailUnseen });
+  els.tailPill.classList.toggle('is-hidden', pill === null);
+  const label = pill?.label === 'new' ? TAIL_PILL_UNSEEN : TAIL_PILL_JUMP;
+  const caption = tailPillCaption();
+  if (caption && caption.textContent !== label) caption.textContent = label;
+}
+
+/**
+ * The pill's caption. The id is in the markup (index.html) and a test holds the two together,
+ * but the button carries exactly one span — that caption — so a page built from an older copy
+ * still gets the wording instead of a null dereference on the paint that follows every scroll.
+ */
+function tailPillCaption(): HTMLElement | null {
+  return els.tailPillLabel ?? els.tailPill.querySelector('span');
 }
 
 /**
@@ -6031,21 +6074,35 @@ function noteNewOutput(): void {
   renderTailPill();
 }
 
+/**
+ * Content grew while the lock is on: put the tail back in view. Where the growth came from does
+ * not matter to the reader — only that the newest entry is still the one they see.
+ */
+function pinTailToContent(): void {
+  const el = els.transcript;
+  const wanted = pinTailWanted({
+    // A glide to the bottom is already on its way and a rebuild puts the view where it belongs
+    // itself, so neither of those counts as following here.
+    following: followingTail && !tailGliding && !rebuildingTranscript,
+    atTail: atTail(),
+    movedUp: el.scrollTop < lastTailScrollTop,
+  });
+  if (!wanted) return;
+  el.scrollTo({ top: el.scrollHeight, behavior: 'instant' });
+  lastTailScrollTop = el.scrollTop;
+}
+
 /** Scrolls to the tail and re-arms following. Instant even under scroll-behavior: smooth, so
  *  the scroll events it fires land on the tail and are not mistaken for the reader leaving. */
 function scrollToBottom(): void {
-  followingTail = true;
-  tailUnseen = false;
+  armTailLock();
   els.transcript.scrollTo({ top: els.transcript.scrollHeight, behavior: 'instant' });
   lastTailScrollTop = els.transcript.scrollTop;
-  renderTailPill();
 }
 
 /** Pill click: glide to the tail and follow new output again from there. */
 function jumpToLatest(): void {
-  followingTail = true;
-  tailUnseen = false;
-  renderTailPill();
+  armTailLock();
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     scrollToBottom();
     return;
@@ -6055,6 +6112,9 @@ function jumpToLatest(): void {
   window.setTimeout(() => {
     tailGliding = false;
     lastTailScrollTop = els.transcript.scrollTop;
+    // Content that arrived mid-glide sits below the fold: the glide aimed at the tail as it was
+    // when the pill was clicked, not the one that is there now.
+    pinTailToContent();
   }, 700);
 }
 

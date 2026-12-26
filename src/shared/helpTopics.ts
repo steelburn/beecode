@@ -742,9 +742,10 @@ that sit inside the panels. Here they are in the order you meet them.
 The column switch never leaves the window's left edge: it is the \`✕\` at the head of the
 rail while the column is up, and \`☰\` in the topbar's left slot while the column is
 collapsed. The side panel folds away from its own pin — unpin it and click outside it — and
-returns from the slim handle on the right window edge. The **New messages** pill with a
-chevron appears over the bottom of the transcript when you have scrolled up and a later
-message arrived; it jumps to the newest one.
+returns from the slim handle on the right window edge. The **Jump to the latest message**
+pill with a chevron appears over the bottom of the transcript as soon as you scroll up — it
+reads **New messages** once a later message has arrived — and clicking it locks the column
+back to the newest entry.
 
 ## The composer
 
