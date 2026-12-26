@@ -51,6 +51,14 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **`npm test` runs the slate suite again on Node 22.** `src/shared/slateServe.test.ts` imports
+  `node:sqlite` directly, and Node 22.5–23.3 only loads that builtin behind
+  `--experimental-sqlite`, so the bundled test file died at require time with
+  `ERR_UNKNOWN_BUILTIN_MODULE` and took its 13 tests down with it — the slate host, including the
+  submission sink the whole feature exists for, went untested on the very Node version the app
+  ships on. The runner probes its own Node once and adds the flag only where it is needed: a Node
+  from 23.4 on has `node:sqlite` unflagged and gets none, and one older than 22.5 would not gain
+  the module from a flag either, so the real error is still what surfaces there.
 - **A Windows package built on a tree that last built Linux no longer ships the Linux
   whisper.** `scripts/fetch-media.mjs` counted a payload as vendored when *any* of the
   component's known executables was present, and that list holds the Windows and the Linux

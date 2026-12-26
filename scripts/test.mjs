@@ -2,12 +2,25 @@
 // ESM/TS) into CJS and runs the bundle with node:test. No test dependencies.
 import * as esbuild from 'esbuild';
 import { readdir, rm } from 'node:fs/promises';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { join, relative, resolve } from 'node:path';
 import { root, distTestDir } from './paths.mjs';
 
 const outDir = distTestDir;
 const only = process.argv.slice(2).filter((a) => !a.startsWith('-'));
+
+/**
+ * node:sqlite — which slateServe.test.ts imports directly — only loads behind
+ * --experimental-sqlite on Node 22.5…23.3, and needs no flag from 23.4 on. Ask the runtime
+ * instead of hardcoding a version table: a Node with no node:sqlite at all (before 22.5)
+ * then gets no flag, so the run fails with the real error instead of a bad option.
+ */
+const sqliteFlags = (() => {
+  const probe = (flags) =>
+    spawnSync(process.execPath, [...flags, '-e', "require('node:sqlite')"], { stdio: 'ignore' }).status === 0;
+  if (probe([])) return [];
+  return probe(['--experimental-sqlite']) ? ['--experimental-sqlite'] : [];
+})();
 
 async function findTests(dir) {
   const found = [];
@@ -61,7 +74,8 @@ try {
 }
 
 console.log(`[test] running ${outputs.length} test file(s)`);
-const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--test', ...outputs], {
+const nodeArgs = [...sqliteFlags, '--disable-warning=ExperimentalWarning', '--test', ...outputs];
+const child = spawn(process.execPath, nodeArgs, {
   stdio: 'inherit',
   cwd: root,
 });
