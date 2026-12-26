@@ -10,6 +10,7 @@
 import type { TranscriptEntry } from '../shared/protocol';
 import { type ChatVerbosity, CHAT_VERBOSITY_DEFAULT, toolCardStartsOpen } from './chatVerbosity';
 import { formatJsonForDisplay, h } from './dom';
+import { decorateCopyables } from './copyables';
 import { toolMediaHtml, toolMediaOf } from './toolMedia';
 
 /**
@@ -31,7 +32,7 @@ export function buildToolResultCard(
   // instead of only the JSON that points at it (see `toolMedia.ts`). Open, because a
   // preview nobody sees is the same as the path it replaces.
   const media = failed ? undefined : toolMediaHtml(result);
-  return h(
+  const card = h(
     'details',
     {
       class: `tool-card${failed ? ' failed' : ''}`,
@@ -64,6 +65,11 @@ export function buildToolResultCard(
           ]),
     ),
   );
+  // The receipt, the arguments and a media preview are each one click away already, so none
+  // of them needs a hand-rolled button: the walk keys off the markup the card was built with
+  // (`pre` blocks, a `.tool-media` image) and bolts a copy control onto each.
+  decorateCopyables(card);
+  return card;
 }
 
 /**

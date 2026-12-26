@@ -1,0 +1,85 @@
+/* 41-copyables.css — layer: components
+   The controls `renderer/copyables.ts` bolts onto a message that is already painted: a bar
+   naming a code or output block or a table, a chip over a picture, a row for the message
+   itself. Nothing here styles content — only the affordances bolted onto it.
+*/
+
+/* ------------------------------------------------------------------- block */
+
+/* One frame per copyable block with the bar as its header, so the control reads as belonging
+   to the thing under it. The block gives up its own margin, border and radius to the frame. */
+.copy-block {
+  margin: var(--space-10) 0; border: 1px solid var(--line-soft); border-radius: var(--radius-8);
+  background: var(--bg-code-deep); overflow: hidden;
+}
+
+.msg .body .copy-block > pre, .tool-card .copy-block > pre {
+  margin: 0; max-height: none; border: 0; border-radius: 0; background: transparent;
+}
+
+.msg .body .copy-block > .md-table { margin: 0; }
+
+/* --------------------------------------------------------------------- bar */
+
+.copy-bar {
+  display: flex; align-items: center; justify-content: flex-end; gap: var(--space-6);
+  padding: var(--space-4) var(--space-8) var(--space-4) var(--space-10);
+  background: var(--code-head); border-bottom: 1px solid var(--line-soft);
+}
+
+/* What the bar heads: the language of a fence, `output`, `table`, `chart`, `diagram`. */
+.copy-kind {
+  margin-right: auto; font-family: var(--mono); font-size: var(--font-size-12);
+  letter-spacing: .06em; text-transform: uppercase; color: var(--text-faint);
+}
+
+.copy-bar .copy-btn, .msg-copy-row .copy-btn, .copy-inline-chip .copy-btn {
+  padding: var(--space-1) var(--space-6); font-size: var(--font-size-12); color: var(--text-dim);
+}
+
+.copy-bar .copy-btn:hover, .msg-copy-row .copy-btn:hover, .copy-inline-chip .copy-btn:hover {
+  color: var(--text); background: var(--bg-hover);
+}
+
+/* The button reports what happened on itself for a moment (see `flashResult`). */
+.copy-bar .copy-btn.copied, .msg-copy-row .copy-btn.copied, .copy-inline-chip .copy-btn.copied {
+  color: var(--ok-text); border-color: var(--line-ok);
+}
+
+.copy-bar .copy-btn.failed, .msg-copy-row .copy-btn.failed, .copy-inline-chip .copy-btn.failed {
+  color: var(--danger-text); border-color: var(--line-danger);
+}
+
+/* ----------------------------------------------------------------- figures */
+
+/* A figure keeps its own frame, so the bar is lifted out of its padding and spans it as a
+   header band. The frames all keep the same top and side padding (16-charts). */
+.copy-figure > .copy-bar {
+  margin: calc(var(--space-10) * -1) calc(var(--space-12) * -1) var(--space-8);
+  border-radius: var(--radius-10) var(--radius-10) 0 0;
+}
+
+/* ------------------------------------------------------------------ inline */
+
+/* A picture inside a sentence keeps its line; its chip rides in the corner instead of
+   pushing a bar between the words, and shows only while the reader is on the picture. */
+.copy-inline { position: relative; display: inline-block; max-width: 100%; }
+
+.copy-inline-chip {
+  position: absolute; top: var(--space-6); right: var(--space-6);
+  opacity: 0; transition: opacity .12s ease;
+}
+
+.copy-inline:hover .copy-inline-chip, .copy-inline-chip:focus-within { opacity: 1; }
+
+.copy-inline-chip .copy-btn { background: var(--bg-raised); }
+
+/* ----------------------------------------------------------------- message */
+
+/* The one control under a message: copies it whole, as the Markdown behind it. Quiet by
+   default so a transcript of them does not read as a row of buttons. */
+.msg-copy-row { display: flex; justify-content: flex-end; }
+
+.msg-copy-row .copy-btn { opacity: .55; }
+
+.msg-copy-row .copy-btn:hover, .msg-copy-row .copy-btn:focus-visible { opacity: 1; }

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, shell } from 'electron';
 import { readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { changesWorkspace, type BrowserPanelCommand } from '../shared/browser';
@@ -388,6 +388,16 @@ export function registerIpc(deps: IpcDeps): void {
   ipcMain.handle('beecode:clipboard-write-text', (_event, text: string) => {
     if (typeof text !== 'string') throw new Error('clipboard text must be a string');
     clipboard.writeText(text);
+  });
+
+  // The image twin of the text handler above: the renderer hands over a data URL it already
+  // holds (a chat image, a screenshot), and main owns the clipboard write.
+  ipcMain.handle('beecode:clipboard-write-image', (_event, dataUrl: string) => {
+    if (typeof dataUrl !== 'string') throw new Error('clipboard image must be a data URL');
+    const image = nativeImage.createFromDataURL(dataUrl);
+    if (image.isEmpty()) return false;
+    clipboard.writeImage(image);
+    return true;
   });
 
   ipcMain.handle('beecode:open-external', async (_event, url: string) => {

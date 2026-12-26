@@ -86,6 +86,7 @@ import { slateCardVersionLabel, slateRefOf } from './slateRef';
 import { applySlateDelta, clearLiveSlates, liveSlateList, type LiveSlates } from './slateLive';
 import { applyLiveSlates } from './slateGallery';
 import { sameTabCounts, sessionTabCounts } from './sessionMarks';
+import { decorateCopyables } from './copyables';
 import { notify } from './notification';
 import { statusRoute, type StatusLevel } from './status';
 import {
@@ -3527,6 +3528,13 @@ function buildEntry(entry: TranscriptEntry): HTMLElement {
     if (role === 'assistant' || role === 'user') body.innerHTML = renderMarkdown(text);
     else body.textContent = text;
     wrapper.append(body);
+    // Whatever the prose holds — a code or output block, a table, a picture, a chart, a
+    // diagram — gets its own copy control, plus one for the message as a whole. Painted
+    // first, decorated second: the controls are keyed off the markup `renderMarkdown`
+    // produced, and a failure to copy is reported on the button itself.
+    if (role === 'assistant' || role === 'user') {
+      decorateCopyables(wrapper, { source: text, notice: copyNotice });
+    }
   }
   if (entry.attachments?.length) wrapper.append(buildEntryAttachments(entry.attachments));
 
@@ -3699,6 +3707,10 @@ function appendDelta(entryId: string, text: string): void {
   const accumulated = (body.dataset.raw ?? '') + text;
   body.dataset.raw = accumulated;
   body.innerHTML = renderMarkdown(accumulated);
+  // The body is repainted on every chunk, so its blocks lose their controls with it; the
+  // pass is cheap and structurally idempotent. No message-level control here — the raw text
+  // is still growing — the final `session.entry` rebuilds the row with one.
+  decorateCopyables(body);
   rememberDelta(entryId, accumulated);
   speakStream(entryId, text);
   noteNewOutput();
@@ -5839,6 +5851,14 @@ function watchTranscriptScroll(): void {
   followingTail = next;
   if (next) tailUnseen = false;
   renderTailPill();
+}
+
+/**
+ * A copy the clipboard refused. The button turns into `Copy failed` for a moment, which is
+ * easy to miss on a long transcript, so the corner says why in words as well.
+ */
+function copyNotice(text: string, level: StatusLevel = 'info'): void {
+  notify({ title: 'Copy failed', body: text, level });
 }
 
 /**

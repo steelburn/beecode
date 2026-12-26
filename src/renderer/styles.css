@@ -58,3 +58,7 @@
 
 /* The searchable select: the filterable replacement for the long model dropdowns. */
 @import url("./styles/40-search-select.css") layer(components);
+
+/* Copy controls on an already-painted message: a bar per code/output block and table, a
+   chip per picture, a row for the message itself. */
+@import url("./styles/41-copyables.css") layer(components);

@@ -1,60 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TranscriptEntry } from '../shared/protocol';
+import { installFakeDocument } from './testDom';
+import type { FakeElement } from './testDom';
 import { buildToolResultCard, toolEntryHasMedia } from './toolCard';
 
 /**
  * The card a tool result renders as, exercised end to end: a `media_image` result in, a
  * preview in the card out.
  *
- * `buildToolResultCard` builds real elements through `h`, which needs a `document`. This is
- * as much of one as the card touches — tags, children, attributes and the four properties
- * `h` assigns. Not a browser and not meant to be: the assertions are about *what the card
- * was given*, which is the wiring that can silently break. Everything after the fake
- * document below runs through `h` for real, so the preview the card holds is the preview
- * `toolMediaHtml` built.
+ * `buildToolResultCard` builds real elements through `h`, which needs a `document` — the
+ * shared test shim supplies one (see `testDom.ts`). Not a browser and not meant to be: the
+ * assertions are about *what the card was given*, which is the wiring that can silently
+ * break. Everything after the fake document runs through `h` for real, so the preview the
+ * card holds is the preview `toolMediaHtml` built. The copy decorator runs over the card as
+ * well, which is why a block is looked up as a `<pre>` rather than by child index.
  */
-interface FakeElement {
-  tagName: string;
-  className: string;
-  textContent: string;
-  innerHTML: string;
-  open: boolean;
-  dataset: Record<string, string>;
-  attributes: Record<string, string>;
-  children: Array<FakeElement | { text: string }>;
-  setAttribute(name: string, value: string): void;
-  addEventListener(): void;
-  append(child: FakeElement | { text: string }): void;
-}
-
-function fakeElement(tag: string): FakeElement {
-  const el: FakeElement = {
-    tagName: tag.toUpperCase(),
-    className: '',
-    textContent: '',
-    innerHTML: '',
-    open: false,
-    dataset: {},
-    attributes: {},
-    children: [],
-    setAttribute(name, value) {
-      el.attributes[name] = value;
-    },
-    addEventListener() {
-      // the card attaches no listeners; nothing to record
-    },
-    append(child) {
-      el.children.push(child);
-    },
-  };
-  return el;
-}
-
-(globalThis as unknown as { document: unknown }).document = {
-  createElement: (tag: string) => fakeElement(tag),
-  createTextNode: (text: string) => ({ text }),
-};
+installFakeDocument();
 
 const imageResult = JSON.stringify({
   file: 'D:\\Brainstorming-Workspace\\cat-chicken-cosplay.png',
@@ -99,10 +61,12 @@ test('a media_image result renders the picture in the card, and opens the card f
   assert.equal(preview.tagName, 'DIV');
   assert.match(preview.innerHTML, /class="media-block media-image tool-media"/);
   assert.match(preview.innerHTML, /<img class="media-img" src="\/file\?path=D%3A%5CBrainstorming-Workspace%5Ccat-chicken-cosplay\.png"/);
-  // the result itself stays underneath, so the path is still readable
-  const result = tbody.children[2] as FakeElement;
-  assert.equal(result.tagName, 'PRE');
+  // the result itself stays underneath, so the path is still readable — the copy decorator
+  // wraps it in a `.copy-block` bar, which is where the third child now points
+  const result = tbody.querySelector('.copy-block')?.querySelector('pre') as FakeElement | undefined;
+  assert.ok(result, 'the result block keeps its own Copy control');
   assert.match(result.textContent, /cat-chicken-cosplay\.png/);
+  assert.ok(tbody.querySelector('.copy-btn'), 'the block carries its own Copy control');
 });
 
 test('a generated clip and a recording get their players, not an <img>', () => {
@@ -128,7 +92,7 @@ test('a result naming no media file leaves the card as it was', () => {
   assert.equal(childOf(card.children[1] as FakeElement, 'tool-media'), undefined);
   const tbody = card.children[1] as FakeElement;
   assert.equal(tbody.children.length, 2, 'label + result, no preview in between');
-  assert.equal((tbody.children[1] as FakeElement).textContent.includes('notes.txt'), true);
+  assert.equal(tbody.querySelector('pre')?.textContent.includes('notes.txt'), true);
 });
 
 test('the detailed chat verbosity opens a card that carries no preview', () => {

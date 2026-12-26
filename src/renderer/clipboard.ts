@@ -1,10 +1,12 @@
 /**
- * Copying text out of the renderer.
+ * Copying text and pictures out of the renderer.
  *
  * `navigator.clipboard` is the API that actually maintains the clipboard, but it needs a
  * secure context — and a sandboxed `file://` renderer does not always get one. The
  * hidden-textarea + `execCommand` path is the fallback, deprecated as it is, so a Copy
- * button never silently does nothing on a platform that refuses both.
+ * button never silently does nothing on a platform that refuses both. Pictures take the
+ * Electron path only — there is no legacy fallback for image data, so an image copy reports
+ * failure rather than pretending it worked.
  */
 
 /** Put `text` on the clipboard; false when the renderer refused every path. */
@@ -47,5 +49,20 @@ function copyWithTextarea(text: string): boolean {
     return false;
   } finally {
     area.remove();
+  }
+}
+
+/**
+ * Put a PNG on the clipboard, given as a `data:` URL. False when the main process could not
+ * decode it or the bridge is missing — the caller turns that into a notice instead of a
+ * silent no-op.
+ */
+export async function copyImage(dataUrl: string): Promise<boolean> {
+  try {
+    const bridge = window.beeCode;
+    if (!bridge?.writeClipboardImage) return false;
+    return await bridge.writeClipboardImage(dataUrl);
+  } catch {
+    return false;
   }
 }

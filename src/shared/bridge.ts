@@ -382,6 +382,11 @@ export interface BeeCodeBridge {
   openExternal(url: string): Promise<void>;
   /** Put text on the clipboard through the main process — the path that works under WSL. */
   writeClipboardText(text: string): Promise<void>;
+  /**
+   * Put an image on the clipboard, given as a `data:` URL the renderer already holds. Resolves
+   * false when main could not decode it as an image.
+   */
+  writeClipboardImage(dataUrl: string): Promise<boolean>;
   onEvent(listener: (event: ServiceEvent) => void): () => void;
   onServiceStatus(listener: (status: ServiceStatusPayload) => void): () => void;
   /**

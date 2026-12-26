@@ -54,11 +54,3 @@
 
 .msg .body a:hover { text-decoration: underline; }
 
-.msg .body .md-pre { position: relative; }
-
-.msg .body .md-pre[data-lang]::before {
-  content: attr(data-lang); position: absolute; top: 0; right: 0;
-  padding: var(--space-1) var(--space-8); font-family: var(--mono); font-size: var(--font-size-12); color: var(--text-faint);
-  border-left: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft);
-  border-radius: 0 var(--radius-8) 0 var(--radius-6); background: var(--bg-code);
-}

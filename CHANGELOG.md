@@ -10,6 +10,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **Anything in a message copies in one click — text, a code or output block, a table, a picture,
+  a chart or a diagram.** Each block now carries a bar naming what it holds and a Copy button
+  (`output` for a fence with no language), a table copies as tab-separated rows a spreadsheet
+  pastes without a dialog, a figure copies as a PNG — an `<svg>` chart or diagram has its
+  computed paint inlined before rasterizing, so the picture is not black — and every message
+  ends with a "Copy message" row carrying its raw Markdown. Pictures needed a path text did not:
+  a new `writeClipboardImage` bridge method decodes the data URL in the main process and writes
+  it with `clipboard.writeImage`. The pass is re-runnable, so a streaming reply never stacks a
+  second set of controls.
 - **Replies may now be up to 32000 tokens (was 8192).**
 - **Tool arguments are streamed as they are generated, and the system prompt and history are prompt-cached.**
 - **`fs_edit` changes a file in place instead of rewriting it whole.**
