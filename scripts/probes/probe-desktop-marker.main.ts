@@ -75,20 +75,46 @@ app.whenReady().then(async () => {
   /* The glyph is the point of a kind: read back which `.glyph` the page actually displays,
      and in what accent — computed display, so a CSS rule that never matched fails here. */
   const page = (internal.win as unknown as BrowserWindow | null)?.webContents;
-  const drawn: Record<string, { glyphs: string[]; accent: string; expected: string }> = {};
+  type Seen = { glyphs: string[]; box: number[]; size: number[]; accent: string; expected: string };
+  const drawn: Record<string, Seen> = {};
   for (const [kind, accent] of Object.entries(MARKER_ACCENTS)) {
     await marker.show({ ...second, ms: 300, kind: kind as DesktopMarkerKind });
     const read = (await page?.executeJavaScript(
       `(() => { const root = document.getElementById('root');
-        return { glyphs: [...document.querySelectorAll('.glyph')]
-            .filter((g) => getComputedStyle(g).display !== 'none')
-            .map((g) => g.getAttribute('data-k')),
+        const shown = [...document.querySelectorAll('.glyph')]
+          .filter((g) => getComputedStyle(g).display !== 'none');
+        const first = shown[0];
+        const r = first ? first.getBoundingClientRect() : null;
+        return {
+          glyphs: shown.map((g) => g.getAttribute('data-k')),
+          box: r ? [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)] : [],
+          size: [innerWidth, innerHeight],
           accent: getComputedStyle(root).getPropertyValue('--accent').trim() }; })()`,
-    )) as { glyphs: string[]; accent: string } | undefined;
-    drawn[kind] = { glyphs: read?.glyphs ?? [], accent: read?.accent ?? '', expected: accent };
+    )) as { glyphs: string[]; box: number[]; size: number[]; accent: string } | undefined;
+    drawn[kind] = {
+      glyphs: read?.glyphs ?? [],
+      box: read?.box ?? [],
+      size: read?.size ?? [],
+      accent: read?.accent ?? '',
+      expected: accent,
+    };
   }
+  /* The glyph must also paint inside the window: one drawn outside it is a marker nobody sees. */
+  const inWindow = (seen: Seen): boolean =>
+    seen.box.length === 4 &&
+    seen.size.length === 2 &&
+    seen.box[0]! >= 0 &&
+    seen.box[1]! >= 0 &&
+    seen.box[2]! > seen.box[0]! &&
+    seen.box[3]! > seen.box[1]! &&
+    seen.box[2]! <= seen.size[0]! &&
+    seen.box[3]! <= seen.size[1]!;
   const shaped = Object.entries(drawn).every(
-    ([kind, seen]) => seen.glyphs.length === 1 && seen.glyphs[0] === kind && seen.accent === seen.expected,
+    ([kind, seen]) =>
+      seen.glyphs.length === 1 &&
+      seen.glyphs[0] === kind &&
+      seen.accent === seen.expected &&
+      inWindow(seen),
   );
 
   marker.dispose();

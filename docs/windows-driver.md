@@ -326,7 +326,8 @@ the crosshair instead of drawing nothing.
 on the point at the display's scale factor, always on top, not focusable, the same window id
 on a second click, invisible again when its time is up — and, per kind, which glyph the page
 actually displays (computed `display`, read back over the page, so a CSS rule that never
-matched fails the probe).
+matched fails the probe) and that each glyph's box lands inside the 148 DIP window — one
+painted outside it would be a marker nobody sees.
 
 `desktop.pointerMarker: false` (Settings → Desktop) turns the marker off and leaves the glide
 in place; older configs are backfilled to `true`, since a marker is the half of a click that
