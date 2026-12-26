@@ -276,6 +276,19 @@ interface RawLaunch {
  *    substituting a *different window* for the requested handle is not, so
  *    `Get-AutomationRoot` never falls back to "some window of this process".
  */
+/**
+ * The centre of a UIA element in virtual-desktop pixels, or `$null` when it has no usable box —
+ * UIA answers a control it never laid out with the layout sentinel (-2147483648, negative
+ * extents), and a marker drawn there would be worse than none.
+ */
+const PS_POINT_HELPER = `function Read-Point($element) {
+  try {
+    $r = $element.Current.BoundingRectangle
+    if ($r.IsEmpty -or $r.Width -le 0 -or $r.Height -le 0 -or $r.X -le -32000 -or $r.Y -le -32000) { return $null }
+    return @{ x = [int]($r.X + $r.Width / 2); y = [int]($r.Y + $r.Height / 2) }
+  } catch { return $null }
+}`;
+
 const PS_WINDOW_HELPERS = `
 Add-Type -TypeDefinition @'
 using System;
@@ -768,6 +781,113 @@ export class WindowsDriver implements DesktopDriver {
     return this.options.pointerGlide === false ? 0 : POINTER_GLIDE_BUDGET_MS;
   }
 
+  /**
+   * Draw the AI marker where an element- or keyboard-targeted action is about to land, and let
+   * it arrive before the action runs.
+   *
+   * The point has to be resolved before the action, not reported by it: a marker that appears
+   * after the click explains nothing. That costs a tree walk of its own for an element target
+   * and a look at what holds focus for a keystroke — both cheap next to the action itself, and
+   * neither can fail it: no point resolved, or no host to draw it, simply goes unmarked.
+   */
+  private async markPoint(
+    kind: DesktopMarkerKind,
+    handle: string,
+    selector?: ElementSelector,
+  ): Promise<void> {
+    if (!this.options.marker) return;
+    try {
+      const point = selector ? await this.elementPoint(handle, selector) : await this.keyPoint(handle);
+      if (point) await this.options.marker(point, this.glideBudgetMs() + 500, kind, this.glideBudgetMs());
+    } catch {
+      /* the marker is a courtesy, not part of the action */
+    }
+  }
+
+  /** Centre of the element a selector resolves to, in virtual-desktop pixels. */
+  private async elementPoint(
+    handle: string,
+    selector: ElementSelector,
+  ): Promise<{ x: number; y: number } | undefined> {
+    const h = this.handle(handle);
+    return this.pointScript(
+      h,
+      `
+$pt = $null
+if ([BeeNative]::IsWindow($h)) {
+  try {
+    $root = Wait-AutomationRoot $h (Resolve-AppPid $h) 2500
+    $all = Get-TreeList $root
+    ${this.selectorScript(selector)}
+    if ($target -ne $null) { $pt = Read-Point $target }
+  } catch { }
+}
+`,
+    );
+  }
+
+  /**
+   * Where a keystroke lands: the focused element when it lies inside the window, else the control
+   * that answers for this window's text, else the window itself.
+   *
+   * Typing into a window that is not foreground is refused by the action on its own, so focus is
+   * asked for honestly first — but "focused" can also be another app's control, which is why it
+   * only counts inside this window's frame.
+   */
+  private async keyPoint(handle: string): Promise<{ x: number; y: number } | undefined> {
+    const h = this.handle(handle);
+    return this.pointScript(
+      h,
+      `
+$pt = $null
+if ([BeeNative]::IsWindow($h)) {
+  try {
+    # The frame comes from UIA, never from [BeeObserve]::Describe: PowerShell is DPI-unaware, so
+    # GetWindowRect answers in scaled units while UIA answers in real pixels, and a physical
+    # point tested against a scaled frame is how a focused control gets missed.
+    $root = Wait-AutomationRoot $h (Resolve-AppPid $h) 2500
+    $frame = $root.Current.BoundingRectangle
+    $f = [System.Windows.Automation.AutomationElement]::FocusedElement
+    if ($f -ne $null) {
+      $p = Read-Point $f
+      if ($p -ne $null -and $p.x -ge $frame.X -and $p.x -le ($frame.X + $frame.Width) -and $p.y -ge $frame.Y -and $p.y -le ($frame.Y + $frame.Height)) { $pt = $p }
+    }
+    if ($pt -eq $null) {
+      $t = Find-TextElement $root
+      if ($t -ne $null) { $pt = Read-Point $t }
+    }
+    if ($pt -eq $null) { $pt = Read-Point $root }
+  } catch { }
+}
+`,
+    );
+  }
+
+  /**
+   * Run one point-resolution script: the UIA prelude, the body's `$pt`, and `{}` when there is
+   * no point to draw. A failure is a missing marker, never a thrown error.
+   */
+  private async pointScript(h: string, body: string): Promise<{ x: number; y: number } | undefined> {
+    try {
+      const raw = await runPowerShell(
+        `
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+${PS_WINDOW_HELPERS}
+${PS_POINT_HELPER}
+$h = [IntPtr][int64]${h}
+${body}
+if ($pt -eq $null) { '{}' } else { $pt | ConvertTo-Json -Compress }
+`,
+        { timeoutMs: 15_000 },
+      );
+      const p = parseJsonOutput<{ x?: number; y?: number }>(raw);
+      return typeof p.x === 'number' && typeof p.y === 'number' ? { x: p.x, y: p.y } : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   private assertPlatform(): void {
     if (!isWindows) throw new PowerShellError('The Windows driver is only available on win32', '');
   }
@@ -1160,6 +1280,7 @@ ConvertTo-Json -InputObject @{
   async invoke(handle: string, selector: ElementSelector): Promise<{ ok: boolean; detail: string }> {
     this.assertPlatform();
     const h = this.handle(handle);
+    await this.markPoint('click', handle, selector);
     const raw = await runPowerShell(`
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -1193,6 +1314,7 @@ ConvertTo-Json -InputObject @{ ok = ($done -ne ''); detail = $detail } -Compress
   async setValue(handle: string, selector: ElementSelector, value: string): Promise<{ ok: boolean; detail: string }> {
     this.assertPlatform();
     const h = this.handle(handle);
+    await this.markPoint('type', handle, selector);
     const raw = await runPowerShell(`
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -1275,6 +1397,7 @@ ConvertTo-Json -InputObject $read -Compress -Depth 4
         '',
       );
     }
+    await this.markPoint('type', handle);
     const before = await this.tryReadText(h);
     const chunks = chunkSendKeys(text);
     await runPowerShell(
@@ -1311,6 +1434,7 @@ foreach ($chunk in $chunks) {
   async sendKeys(handle: string, keys: string): Promise<TypeResult> {
     this.assertPlatform();
     assertSafeKeyChord(keys);
+    await this.markPoint('key', handle);
     const h = this.handle(handle);
     const before = await this.tryReadText(h);
     await runPowerShell(

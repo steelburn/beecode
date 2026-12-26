@@ -10,6 +10,18 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **The AI marker now covers typing, hotkeys and invokes, not only clicks and drags.** The three
+  desktop actions that name a control rather than a coordinate raised no marker at all, so an
+  agent filling a field or pressing a key looked like nothing happening. Each now resolves its
+  target first and marks it with its own glyph: the arrow on the button `desktop_invoke`
+  presses, the I-beam on the element `desktop_set_value` fills or on the control that holds
+  focus when `desktop_type` starts typing, the keycap for `desktop_hotkey`. The marker still
+  arrives before the action — the point is resolved by a script of its own, since the acting
+  script cannot report a point until it is already running — and a point that cannot be
+  resolved, or a host that cannot draw, costs the marker rather than the action. The keystroke
+  marker measures its window with UIA's bounding rectangle rather than `GetWindowRect`:
+  PowerShell is DPI-unaware, so the latter answers in scaled units on a high-DPI display, and the
+  first version missed the focused control and marked the window's scaled centre instead.
 - **The desktop AI marker travels to what it is about to act on.** It used to be dropped on the
   target, so it explained no more than the click did: a cursor that has always been there is not
   a cursor you saw move. `DesktopMarker.show` now walks its window from where it was left — or

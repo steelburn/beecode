@@ -322,12 +322,22 @@ never seen before explains nothing. The one exception is the trail on the drag a
 travel, release is a gesture an arrow shape alone cannot say. The six are the browser cursor's
 six (`src/main/browser/agentScript.ts`), so a shape means one thing on both sides of the
 browser dock, and a test compares the two sets. The kind travels with the marker
-(`DesktopMarkerKind` in `src/shared/browser.ts`): the driver passes `'click'` with the click it
-announces and `'drag'` with the drag, and a kind the page has never heard of falls back to the
-click arrow instead of drawing nothing. The other four kinds are wired and proven but nothing
-on the desktop raises them yet: `desktop_type`, `desktop_hotkey` and `desktop_invoke` target a
-control rather than a point, so only a click and a drag — the two actions that name a screen
-coordinate — have a place to put the marker.
+(`DesktopMarkerKind` in `src/shared/browser.ts`): the driver passes `'click'` with the click and
+the invoke it announces, `'drag'` with the drag, `'type'` with a value being set or text being
+typed, `'key'` with a hotkey, and a kind the page has never heard of falls back to the click
+arrow instead of drawing nothing.
+
+The actions that target a *control* rather than a coordinate raise the marker as well.
+`desktop_invoke` and `desktop_set_value` resolve the selector to the element and mark the centre
+of its bounding rectangle; `desktop_type` and `desktop_hotkey` mark where a keystroke lands — the
+focused element when it lies inside the window, else the control that answers for the window's
+text, else the window itself. That point is resolved by a script of its own, because the marker
+has to arrive before the action and the acting script cannot report a point until it is already
+running; and it is allowed to fail, since a missing marker beats a failed action. The frame it
+tests the focused element against comes from UIA's own root, never from
+`[BeeObserve]::Describe`: PowerShell is DPI-unaware, so `GetWindowRect` answers in scaled units
+while UIA answers real pixels — the first version checked a physical point against a frame
+two-thirds of its real size, missed the focused text box and marked the window's scaled centre.
 
 The marker is not dropped on the target, it *travels* to it. `DesktopMarker.show` walks the
 window from where it was left — or from the real pointer, on its first journey — to the target
@@ -349,6 +359,13 @@ page
 actually displays (computed `display`, read back over the page, so a CSS rule that never
 matched fails the probe) and that each glyph's box lands inside the 148 DIP window — one
 painted outside it would be a marker nobody sees.
+
+`scripts/probes/probe-desktop-marker-actions.mjs` covers the element- and keyboard-targeted
+half. Against a WinForms form it records the marker callback and asks of each action that a mark
+appeared, carrying that action's own glyph, on the control it acted on — the arrow on the button
+invoked, the I-beam on the text box filled and on the one focused when typing starts, the keycap
+in the window — and that a selector matching nothing leaves no mark and still fails the way it
+always did.
 
 `desktop.pointerMarker: false` (Settings → Desktop) turns the marker off and leaves the glide
 in place; older configs are backfilled to `true`, since a marker is the half of a click that

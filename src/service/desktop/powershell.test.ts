@@ -59,3 +59,50 @@ test('the no-tree error names the state the window is in', () => {
   assert.match(src, /elseif \(-not \[BeeNative\]::IsWindowVisible\(\$h\)\) \{ \$state = 'the window is hidden' \}/);
   assert.doesNotMatch(src, /the window is hidden, minimized or has not been laid out yet/);
 });
+
+test('every element- and keyboard-targeted desktop action raises the marker before it acts', () => {
+  // A click names a pixel the marker can land on. invoke, set_value, type and hotkey name a
+  // control or a window instead — and the marker has to arrive there *before* the action, since
+  // a mark drawn after the fact explains nothing.
+  const src = readFileSync('src/service/desktop/windowsDriver.ts', 'utf8');
+  const cases: Array<[string, string]> = [
+    ['invoke', 'click'],
+    ['setValue', 'type'],
+    ['typeText', 'type'],
+    ['sendKeys', 'key'],
+  ];
+  for (const [method, kind] of cases) {
+    const start = src.indexOf(`  async ${method}(`);
+    assert.ok(start >= 0, `${method} not found in the driver`);
+    const rest = src.slice(start + 1);
+    const end = rest.search(/\n {2}(?:async|private|public) /);
+    const body = rest.slice(0, end < 0 ? undefined : end);
+    const mark = body.indexOf(`await this.markPoint('${kind}'`);
+    assert.ok(mark >= 0, `${method} never raises its marker`);
+    const acts = ['await runPowerShell(', 'await this.tryReadText(']
+      .map((s) => body.indexOf(s))
+      .filter((i) => i >= 0);
+    assert.ok(acts.length > 0, `${method} no longer acts`);
+    assert.ok(mark < Math.min(...acts), `${method} raises its marker after it acts`);
+  }
+});
+
+test('a marker that cannot be placed never fails the action it announces', () => {
+  const src = readFileSync('src/service/desktop/windowsDriver.ts', 'utf8');
+  assert.match(src, /if \(!this\.options\.marker\) return;/);
+  assert.match(src, /if \(\$pt -eq \$null\) \{ '\{\}' \} else \{ \$pt \| ConvertTo-Json -Compress \}/);
+  const point = src.slice(src.indexOf('private async pointScript('));
+  assert.match(point.slice(0, 900), /catch \{\r?\n\s+return undefined;/);
+});
+
+test('a keystroke is pointed at with UIA frame pixels, not the DPI-virtualised ones', () => {
+  // PowerShell is DPI-unaware: [BeeObserve]::Describe answers GetWindowRect in scaled units while
+  // UIA answers real pixels. A physical point tested against a scaled frame put the marker on the
+  // window's scaled centre and missed the focused control entirely.
+  const src = readFileSync('src/service/desktop/windowsDriver.ts', 'utf8');
+  const from = src.indexOf('private async keyPoint(');
+  const body = src.slice(from, src.indexOf('private async pointScript('));
+  assert.ok(from >= 0 && body.length > 180);
+  assert.match(body, /\$frame = \$root\.Current\.BoundingRectangle/);
+  assert.doesNotMatch(body, /\$st = \[BeeObserve\]::Describe/);
+});
