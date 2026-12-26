@@ -1199,6 +1199,10 @@ export function renderPermissions(
           if (!cb.saveConfig) return;
           void cb.saveConfig({ ...config, desktop: { ...config.desktop, pointerGlide: checked } });
         }),
+        toggle('Mark where a click is about to land', config.desktop.pointerMarker, (checked) => {
+          if (!cb.saveConfig) return;
+          void cb.saveConfig({ ...config, desktop: { ...config.desktop, pointerMarker: checked } });
+        }),
         h('p', {
           class: 'sub',
           text: 'On means the mouse pointer travels to its target and settles before the click lands, so you can see where beeCode is about to act. Off means it appears there and clicks at once.',

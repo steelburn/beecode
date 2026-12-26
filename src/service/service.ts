@@ -903,11 +903,13 @@ export class BeeCodeService {
       pointerGlide: this.config.desktop.pointerGlide,
       // Main owns the overlay window, so the marker is a host request. Without a host (tests,
       // headless runs) there is nothing to draw on and the click goes ahead unmarked.
-      marker: async (point, ms) => {
-        const call = this.hostCall;
-        if (!call) return;
-        await call('desktop/marker', { x: point.x, y: point.y, ms, kind: 'click' });
-      },
+      marker: this.config.desktop.pointerMarker
+        ? async (point, ms) => {
+            const call = this.hostCall;
+            if (!call) return;
+            await call('desktop/marker', { x: point.x, y: point.y, ms, kind: 'click' });
+          }
+        : undefined,
       driver: this.deviceDriver(),
       // The absolute path when there is one: a GUI session's PATH rarely reaches the
       // installer's directory (~/.local/bin on macOS and Linux).

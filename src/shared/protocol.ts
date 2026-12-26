@@ -790,6 +790,12 @@ export interface DesktopConfig {
    * pointer's travel is the visible sign of intent, and a jump has none.
    */
   pointerGlide: boolean;
+  /**
+   * Draw the AI marker on a click target before the pointer travels there. The OS pointer cannot
+   * be restyled, so this overlay is the only thing on the desktop that says where the agent is
+   * about to act — the desktop counterpart of the browser's per-action cursor.
+   */
+  pointerMarker: boolean;
 }
 
 export interface BrowserConfig {

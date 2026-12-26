@@ -21,7 +21,9 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   cursor cannot be restyled, so `src/main/desktopMarker.ts` draws the marker as a transparent,
   always-on-top, click-through window centred on the point, coloured per kind and hidden again
   once the travel plus a short hold has passed. It crosses the process line as the
-  `desktop/marker` host request, because the service owns the click and main owns the window.
+  `desktop/marker` host request, because the service owns the click and main owns the window,
+  and `desktop.pointerMarker` (Settings → Desktop) switches it off — backfilled to on for
+  configs written before the field existed.
 - **The pointer is seen before it acts: a desktop click glides the real mouse to its target,
   and the internal browser's AI cursor now leads every pointer-ish action.** A click used to
   teleport the OS pointer and press in the same instant, leaving the click itself as the only

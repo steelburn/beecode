@@ -101,7 +101,13 @@ export function defaultConfig(): BeeCodeConfig {
       workingDir: '',
       verbosity: VERBOSITY_DEFAULT,
     },
-    desktop: { enabled: true, driver: 'windows', allowInput: true, pointerGlide: true },
+    desktop: {
+      enabled: true,
+      driver: 'windows',
+      allowInput: true,
+      pointerGlide: true,
+      pointerMarker: true,
+    },
     browser: {
       enabled: true,
       maxTabs: 4,
@@ -594,14 +600,18 @@ function normalizeApiKeyEnv(raw: ModelPreset, strict: boolean): string | undefin
 }
 
 /**
- * Repairs the desktop block of a config written by an older build (missing keys). Only the
- * pointer glide needs a default, and it has to be the on-default: the glide is the visible
- * half of a click, so an upgraded config keeps it instead of silently reverting to the
- * teleport it was written before.
+ * Repairs the desktop block of a config written by an older build (missing keys). The two
+ * pointer keys need a default, and it has to be the on-default: the glide and the marker are
+ * the visible half of a click, so an upgraded config keeps them instead of silently reverting
+ * to a teleport nobody can see coming.
  */
 function normalizeDesktop(input: DesktopConfig | undefined, fallback: DesktopConfig): DesktopConfig {
   const merged = { ...fallback, ...(input ?? {}) };
-  return { ...merged, pointerGlide: merged.pointerGlide !== false };
+  return {
+    ...merged,
+    pointerGlide: merged.pointerGlide !== false,
+    pointerMarker: merged.pointerMarker !== false,
+  };
 }
 
 /**

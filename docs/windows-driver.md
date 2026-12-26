@@ -316,6 +316,10 @@ naive placement lands exactly a third of the way to the target.
 on the point at the display's scale factor, always on top, not focusable, the same window id
 on a second click, and invisible again when its time is up.
 
+`desktop.pointerMarker: false` (Settings → Desktop) turns the marker off and leaves the glide
+in place; older configs are backfilled to `true`, since a marker is the half of a click that
+says where it is going.
+
 ## Controls: UI Automation, not pixel hunting
 
 `desktop_ui_tree` walks the window's automation tree and returns `UiNode`s:

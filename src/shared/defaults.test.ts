@@ -189,6 +189,17 @@ test('normalizeConfig keeps the pointer glide on for a config written before the
   assert.equal(normalizeConfig(off).desktop.pointerGlide, false, 'an explicit off is respected');
 });
 
+test('normalizeConfig keeps the desktop marker on for a config written before the flag existed', () => {
+  // The marker is the desktop counterpart of the browser cursor: without it a click on an
+  // upgraded install is the same teleport nobody can see coming.
+  const raw = configWith([{ id: 'first', label: 'First', provider: 'openai', model: 'gpt-4o' }]);
+  delete (raw.desktop as { pointerMarker?: boolean }).pointerMarker;
+  assert.equal(normalizeConfig(raw).desktop.pointerMarker, true);
+
+  const off = { ...defaultConfig(), desktop: { ...defaultConfig().desktop, pointerMarker: false } };
+  assert.equal(normalizeConfig(off).desktop.pointerMarker, false, 'an explicit off is respected');
+});
+
 test('normalizeConfig gives an older config a portal block it can turn on', () => {
   const raw = configWith([{ id: 'first', label: 'First', provider: 'openai', model: 'gpt-4o' }]);
   delete (raw as Partial<BeeCodeConfig>).portal;
