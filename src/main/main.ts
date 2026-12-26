@@ -4,6 +4,7 @@ import { USER_THEME_DIR } from '../shared/themes';
 import { UPDATE_CHECK_INTERVAL_MS, UPDATE_REPO, formatUpdateSize, updateNotice } from '../shared/update';
 import { UpdateChecker, githubJsonFetcher } from './updateCheck';
 import { UpdateDownloader } from './updateDownload';
+import { installLogTimestamps } from './appLog';
 import type { RunNotice } from './runNotify';
 import { ThemeRegistry } from './themeRegistry';
 import { WindowTheme } from './windowTheme';
@@ -17,10 +18,11 @@ import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import type { BrowserExecParams, BrowserState } from '../shared/browser';
 import { defaultConfig } from '../shared/defaults';
-import type { BrowserConfig } from '../shared/protocol';
+import type { BrowserConfig, ServiceEvent } from '../shared/protocol';
 import { beeCodeHome, paths } from '../shared/tools';
 import { MEDIA_TYPES, contentRange, parseRange } from './mediaRange';
 import { BrowserHost } from './browser/host';
+import { closeBrowserChoice, closeBrowserPrompt } from './browser/closePrompt';
 import { pipeServiceEvents, registerIpc } from './ipc';
 import { SLATE_LIVE_SCHEME_PRIVILEGES, SlateLiveHost, serveSlateLive } from './slate/host';
 import type { SlateLiveDocument } from '../shared/slateSandbox';
@@ -103,6 +105,15 @@ let browserConfig: BrowserConfig = defaultConfig().browser;
  * the host can read it synchronously; a change resets the tabs into a fresh partition.
  */
 let browserWorkspace = workspace;
+/**
+ * Sessions the service reports as working right now.
+ *
+ * The browser host asks this before flushing an inactive workspace's tabs to disk: waking a
+ * tab reloads its url, and a reload mid-run would throw away the page an agent is filling in.
+ */
+const busySessions = new Set<string>();
+/** Statuses that mean "this session may still touch its page". */
+const SESSION_BUSY: ReadonlySet<string> = new Set(['thinking', 'running-tool', 'awaiting-approval']);
 
 /**
  * The workspace terminal: the one place that spawns a shell. It is created with the app so
@@ -117,6 +128,10 @@ const terminal = new WorkspaceTerminal({
     }
   },
 });
+
+// This process's stdout *is* the app log, so stamp every line before the first one is written
+// (including the single-instance refusal just below).
+installLogTimestamps();
 
 app.setName('beeCode');
 
@@ -157,6 +172,14 @@ async function bootstrap(): Promise<void> {
   // The host is created before the IPC handlers so the renderer can drive the panel as
   // soon as it mounts, and it answers the service's host requests (the agent's browser tools).
   browserHost = createBrowserHost();
+  // Mirror the service's session status so the host knows when a page is still being worked on.
+  supervisor.on('event', (event) => {
+    const serviceEvent = event as ServiceEvent | undefined;
+    if (serviceEvent?.type !== 'session.status') return;
+    const { sessionId, status } = serviceEvent.payload;
+    if (SESSION_BUSY.has(status)) busySessions.add(sessionId);
+    else busySessions.delete(sessionId);
+  });
   // Kept in a local too: the module-level binding is a mutable let, so it does not narrow
   // inside the callback below.
   const bridge = createPluginHostBridge();
@@ -678,10 +701,23 @@ function createBrowserHost(): BrowserHost {
     config: () => browserConfig,
     workspaceRoot: () => browserWorkspace,
     onState: sendBrowserState,
+    // Hibernation waits for the session that opened a page to stop working, so a flush never
+    // reloads the page out from under a run that is still filling it in.
+    sessionBusy: (sessionId) => busySessions.has(sessionId),
     // The renderer turns a mark into a prompt; main only carries it across.
     onAnnotation: (event) => {
       const win = mainWindow;
       if (win && !win.isDestroyed()) win.webContents.send('beecode:browser-annotation', event);
+    },
+    // The tab-strip ✕ asks through a real dialog; the wording and the button-index to
+    // decision mapping live in `closePrompt.ts`, so they stay testable without a window.
+    askCloseBrowser: async (pages) => {
+      const options = closeBrowserPrompt(pages);
+      const win = mainWindow;
+      const result = win && !win.isDestroyed()
+        ? await dialog.showMessageBox(win, options)
+        : await dialog.showMessageBox(options);
+      return closeBrowserChoice(result.response);
     },
     log: (level, message) => console.log(`[${level}]`, message),
   });

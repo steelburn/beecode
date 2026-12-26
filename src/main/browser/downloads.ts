@@ -76,6 +76,34 @@ export function uniqueDownloadPath(
  * is a file write on the user's machine, and without a workspace there is no folder the user
  * agreed beeCode may write to.
  */
+/**
+ * A download ceiling in bytes, from the configured megabyte figure.
+ *
+ * 0 means "no ceiling", which is the honest reading of an absent or zero setting: the sandbox
+ * does not invent a limit here and then have to explain it. `config.browser.maxDownloadMb` is
+ * clamped to a sane range when the config is normalised, so this only ever sees a real number.
+ */
+export function downloadCapBytes(maxDownloadMb: number | undefined): number {
+  const mb = Number(maxDownloadMb);
+  if (!Number.isFinite(mb) || mb <= 0) return 0;
+  return Math.round(mb) * 1024 * 1024;
+}
+
+/**
+ * True once a download has streamed past the ceiling.
+ *
+ * Checked on `updated` rather than on `done` on purpose: "the file that landed is too big" is
+ * too late — the disk has already taken it.
+ */
+export function exceedsDownloadCap(receivedBytes: number, capBytes: number): boolean {
+  return capBytes > 0 && receivedBytes > capBytes;
+}
+
+/** Why a download was cut off, in words that read the same in the dock and in a tool result. */
+export function downloadCapReason(capBytes: number): string {
+  return `larger than the ${Math.round(capBytes / (1024 * 1024))} MB download ceiling`;
+}
+
 export function reserveDownloadPath(workspace: string | undefined, filename: string): string | undefined {
   const root = (workspace ?? '').trim();
   if (!root) return undefined;

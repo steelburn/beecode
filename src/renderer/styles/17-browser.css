@@ -47,6 +47,10 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
 
 .browser-tab.active { background: var(--bg-inset); border-color: var(--line); color: var(--text); }
 
+/* A hibernated tab's page is on disk, not in memory: dimmed, wearing the moon marker in its
+   label, until selecting it wakes the page again. */
+.browser-tab.hibernated { color: var(--text-faint); }
+
 .browser-tab-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .browser-tab-close {
@@ -55,6 +59,26 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
 }
 
 .browser-tab-close:hover { background: var(--line); color: var(--text); }
+
+/* The tab label is a real button (role=tab) inside the tab box, so the part that activates is
+   focusable and the close button beside it is not an ARIA child of a tab. It carries the
+   strip's focus ring itself — pulled inside, because the strip clips what overflows. */
+.browser-tab-select {
+  display: inline-flex; flex: 1 1 auto; align-items: center; min-width: 0; padding: 0;
+  border: 0; border-radius: var(--radius-4); background: transparent; color: inherit;
+  font: inherit; text-align: left; cursor: pointer;
+}
+
+.browser-tab-select:focus-visible,
+.browser-workspace:focus-visible {
+  outline: 2px solid var(--focus-ring); outline-offset: -2px;
+}
+
+/* Stop/reload and the three zoom steps are one small cluster of glyphs beside the address
+   bar, not seven full-size buttons. */
+.browser-chrome-btn { padding: var(--space-2) var(--space-6); font-variant-numeric: tabular-nums; }
+
+.browser-chrome-btn[hidden] { display: none; }
 
 /* "3/8": how many tabs the agent has open and which one is on screen, so a strip that
    scrolls past the bar width never looks like it holds only the tabs that fit. */
@@ -92,6 +116,12 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
   border: 1px solid var(--line-soft); border-radius: var(--radius-6);
   background: var(--bg-inset); color: var(--text-dim); font-size: var(--font-size-12); font-family: var(--mono);
 }
+
+/* Read-only while the agent drives: the field is an indicator, not an input, so it must not
+   look like somewhere a click can type. Handed over, it becomes an address bar. */
+.browser-url.readonly { color: var(--text-faint); border-color: transparent; cursor: default; }
+
+.browser-url:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 
 .browser-surface { flex: 1 1 auto; min-height: 0; background: var(--bg-inset); }
 

@@ -804,6 +804,7 @@ async function boot(): Promise<void> {
       annotateSlateLive: (enabled) => api.slateLive.annotate(enabled),
       openSlateLiveExternal: () => api.slateLive.external(),
       close: closeDocTab,
+      closeBrowser: () => api.browser.command({ kind: 'close-browser' }),
       closeGallery: closeGalleryTab,
       closeVoices: closeVoicesTab,
       closeHelp: closeHelpTab,

@@ -106,6 +106,13 @@ const ok =
   (report.plainPopup?.newFiles ?? []).length === 0 &&
   report.plainPopup?.windowsAfter === report.baselineWindows &&
   (report.noGesture?.newFiles ?? []).length === 0 &&
-  report.noGesture?.windowsAfter === report.baselineWindows;
+  report.noGesture?.windowsAfter === report.baselineWindows &&
+  // Real input on the view makes the page's window request open a tab of our own.
+  report.userClick?.armInput === true &&
+  report.userClick?.openedAsTab === true &&
+  report.userClick?.tabsAfter === (report.userClick?.tabsBefore ?? -1) + 1 &&
+  /\/plain$/.test(report.userClick?.activeUrl ?? '') &&
+  // …and the same page with no input stays blocked.
+  report.scriptOnly?.tabsAfter === report.scriptOnly?.tabsBefore;
 console.log(ok ? '[probe-popup] PASS' : '[probe-popup] FAIL');
 process.exit(ok ? 0 : 1);

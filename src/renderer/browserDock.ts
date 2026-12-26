@@ -88,6 +88,60 @@ export function mountBrowserDock(
     text: 'cursor',
     title: 'Show or hide the AI cursor over the page',
   });
+  // Stop and reload share one slot: a page is either coming or it is there, and the dock has
+  // no room for two buttons that are never both useful.
+  const reloadBtn = h('button', {
+    type: 'button',
+    class: 'btn ghost small browser-chrome-btn',
+    text: '\u27f3',
+    title: 'Reload the page',
+  });
+  reloadBtn.setAttribute('aria-label', 'Reload the page');
+  const stopBtn = h('button', {
+    type: 'button',
+    class: 'btn ghost small browser-chrome-btn',
+    text: '\u2715',
+    title: 'Stop loading',
+  });
+  stopBtn.setAttribute('aria-label', 'Stop loading');
+  stopBtn.hidden = true;
+  const zoomOutBtn = h('button', {
+    type: 'button',
+    class: 'btn ghost small browser-chrome-btn',
+    text: '\u2212',
+    title: 'Zoom out',
+  });
+  zoomOutBtn.setAttribute('aria-label', 'Zoom out');
+  const zoomBtn = h('button', {
+    type: 'button',
+    class: 'btn ghost small browser-chrome-btn',
+    text: '100%',
+    title: 'Reset the page zoom to 100%',
+  });
+  zoomBtn.setAttribute('aria-label', 'Reset page zoom');
+  const zoomInBtn = h('button', {
+    type: 'button',
+    class: 'btn ghost small browser-chrome-btn',
+    text: '+',
+    title: 'Zoom in',
+  });
+  zoomInBtn.setAttribute('aria-label', 'Zoom in');
+  // Take-over hands the page to the user: the address bar becomes editable and the agent's
+  // mutating actions are refused until it is handed back.
+  const takeOverBtn = h('button', {
+    type: 'button',
+    class: 'btn ghost small',
+    text: 'take over',
+    title: 'Drive the page yourself — the agent stops clicking until you give it back',
+  });
+  takeOverBtn.setAttribute('aria-pressed', 'false');
+  const clearBtn = h('button', {
+    type: 'button',
+    class: 'btn ghost small',
+    text: 'clear',
+    title: 'Clear the internal browser\u2019s cookies, storage and cache',
+  });
+  clearBtn.setAttribute('aria-label', 'Clear the internal browser\u2019s cookies, storage and cache');
   const closeBtn = h('button', {
     type: 'button',
     class: 'btn ghost small browser-window-btn',
@@ -123,7 +177,24 @@ export function mountBrowserDock(
     'div',
     { class: 'browser-bar' },
     h('div', { class: 'browser-tab-row' }, tabsEl, tabCounter),
-    h('div', { class: 'browser-actions' }, downloadNote, urlEl, markBtn, cursorBtn, minBtn, maxBtn, closeBtn),
+    h(
+      'div',
+      { class: 'browser-actions' },
+      downloadNote,
+      urlEl,
+      stopBtn,
+      reloadBtn,
+      zoomOutBtn,
+      zoomBtn,
+      zoomInBtn,
+      takeOverBtn,
+      markBtn,
+      cursorBtn,
+      clearBtn,
+      minBtn,
+      maxBtn,
+      closeBtn,
+    ),
   );
 
   clear(host);
@@ -284,20 +355,45 @@ export function mountBrowserDock(
       const active = tab.active || tab.id === next.activeTabId;
       const name = tabLabel(tab);
       const closeTab = h('button', { type: 'button', class: 'browser-tab-close', text: '\u2715', title: 'Close tab' });
+      // Named for a screen reader and never a tab stop of its own: it is reached with Delete
+      // from the tab it belongs to, so the strip reads as N tabs, not 2N stops.
+      closeTab.setAttribute('aria-label', `Close tab: ${name}`);
+      closeTab.tabIndex = -1;
       closeTab.addEventListener('click', (event) => {
         event.stopPropagation();
         api.command({ kind: 'close-tab', tabId: tab.id });
       });
-      const el = h(
-        'div',
-        { class: `browser-tab${active ? ' active' : ''}`, role: 'tab', title: tab.url ? `${name} — ${tab.url}` : name },
+      // A real button with `role="tab"`, a *sibling* of its close button rather than its
+      // parent: a control nested inside a tab is not reachable ARIA, and a div would need a
+      // hand-rolled keyboard story. Roving tabindex — 0 on the selected tab, -1 on the rest —
+      // keeps the strip to one stop; the arrow keys move inside it (see the keydown below).
+      const select = h(
+        'button',
+        {
+          type: 'button',
+          class: 'browser-tab-select',
+          role: 'tab',
+          'aria-selected': active ? 'true' : 'false',
+          tabindex: active ? '0' : '-1',
+          'data-tab-id': tab.id,
+        },
         h('span', { class: 'browser-tab-name', text: name }),
-        closeTab,
       );
-      el.addEventListener('click', () => {
+      select.addEventListener('click', () => {
         if (!active) api.command({ kind: 'activate-tab', tabId: tab.id });
         else api.command({ kind: 'focus' });
       });
+      const el = h(
+        'div',
+        {
+          class: `browser-tab${active ? ' active' : ''}${tab.hibernated ? ' hibernated' : ''}`,
+          title: tab.hibernated
+            ? `${name} — hibernated, select to wake`
+            : tab.url ? `${name} — ${tab.url}` : name,
+        },
+        select,
+        closeTab,
+      );
       // Middle-click closes the tab, like a desktop browser. `auxclick` rather than `click`:
       // the close is decided on release, and the press itself is swallowed so Windows does not
       // start autoscrolling the strip under the pointer.
@@ -353,6 +449,36 @@ export function mountBrowserDock(
     },
     { passive: false },
   );
+
+  // Arrow keys move along the strip from wherever focus is, Home/End jump to the ends, and
+  // Delete closes the tab the focused tab names — the keyboard story a tablist owes. Delegated
+  // from the strip because the tabs are rebuilt whenever the state changes.
+  tabsEl.addEventListener('keydown', (event) => {
+    const target = event.target as HTMLElement | null;
+    const from = target?.closest<HTMLElement>('.browser-tab-select, .browser-workspace');
+    if (!from) return;
+    const items = [...tabsEl.querySelectorAll<HTMLElement>('.browser-tab-select, .browser-workspace')];
+    const index = items.indexOf(from);
+    if (index < 0) return;
+    const focusAt = (next: number): void => {
+      const el = items[next];
+      el?.focus();
+      el?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    };
+    if (event.key === 'ArrowRight') focusAt(Math.min(index + 1, items.length - 1));
+    else if (event.key === 'ArrowLeft') focusAt(Math.max(index - 1, 0));
+    else if (event.key === 'Home') focusAt(0);
+    else if (event.key === 'End') focusAt(items.length - 1);
+    else if (event.key === 'Delete' || event.key === 'Backspace') {
+      const id = from.dataset.tabId;
+      if (!id) return;
+      api.command({ kind: 'close-tab', tabId: id });
+      // Focus moves to the tab that takes over: the next one along, else the previous one.
+      const survivor = items[Math.min(index + 1, items.length - 1)] ?? items[index - 1];
+      survivor?.focus();
+    } else return;
+    event.preventDefault();
+  });
 
   /** Announce a page download (it always lands in `<workspace>/Downloads`) for a few seconds. */
   const showDownload = (download: BrowserState['lastDownload']): void => {
@@ -415,8 +541,26 @@ export function mountBrowserDock(
     }
     renderTabs(next);
     const active = next.tabs.find((tab) => tab.id === next.activeTabId && tab.active) ?? next.tabs.find((tab) => tab.active);
-    urlEl.value = active?.url ?? '';
-    urlEl.title = active?.title ? `${active.title} — ${active.url}` : active?.url ?? '';
+    const userDriving = next.driver === 'user';
+    // Never rewrite the field while it has focus — the user may be typing a url into it and a
+    // state push (a title change, the agent's own navigation) must not eat what they wrote.
+    if (document.activeElement !== urlEl) urlEl.value = active?.url ?? '';
+    urlEl.readOnly = !userDriving;
+    urlEl.title = userDriving
+      ? 'You have the page — type a url and press Enter'
+      : 'The page the agent has open — take over to drive it yourself';
+    urlEl.classList.toggle('readonly', !userDriving);
+    const loading = Boolean(active?.loading);
+    stopBtn.hidden = !loading;
+    reloadBtn.hidden = loading;
+    const zoom = next.zoom && next.zoom > 0 ? next.zoom : 1;
+    zoomBtn.textContent = `${Math.round(zoom * 100)}%`;
+    zoomBtn.classList.toggle('active', Math.abs(zoom - 1) > 0.001);
+    stopBtn.title = active?.url ? `Stop loading ${active.url}` : 'Stop loading';
+    reloadBtn.title = active?.url ? `Reload ${active.url}` : 'Reload the page';
+    takeOverBtn.textContent = userDriving ? 'give back' : 'take over';
+    takeOverBtn.classList.toggle('active', userDriving);
+    takeOverBtn.setAttribute('aria-pressed', String(userDriving));
     const cursorOn = Boolean(next.cursor?.enabled);
     cursorBtn.classList.toggle('active', cursorOn);
     cursorBtn.setAttribute('aria-pressed', String(cursorOn));
@@ -503,6 +647,35 @@ export function mountBrowserDock(
 
   cursorBtn.addEventListener('click', () => {
     api.command({ kind: 'toggle-cursor', enabled: !current?.cursor?.enabled });
+  });
+  reloadBtn.addEventListener('click', () => api.command({ kind: 'reload' }));
+  stopBtn.addEventListener('click', () => api.command({ kind: 'stop' }));
+  zoomOutBtn.addEventListener('click', () => api.command({ kind: 'zoom', delta: -0.1 }));
+  zoomInBtn.addEventListener('click', () => api.command({ kind: 'zoom', delta: 0.1 }));
+  zoomBtn.addEventListener('click', () => api.command({ kind: 'zoom', delta: 0 }));
+  clearBtn.addEventListener('click', () => api.command({ kind: 'clear-data' }));
+  // Take-over is a toggle the host owns: the click only asks, and the state that comes back
+  // decides what the button says — the agent can give the page back from its own side too.
+  takeOverBtn.addEventListener('click', () => {
+    api.command({ kind: 'take-over', enabled: current?.driver !== 'user' });
+  });
+  // The address bar is read-only while the agent drives (typing there would look like a
+  // navigation the user made but silently drop the agent's page). With the page handed over it
+  // becomes a real address bar: a submitted url loads in the tab that is on screen.
+  urlEl.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      urlEl.value = current?.tabs.find((tab) => tab.active)?.url ?? '';
+      urlEl.blur();
+      return;
+    }
+    if (event.key !== 'Enter' || urlEl.readOnly) return;
+    const url = urlEl.value.trim();
+    if (!url) return;
+    api.command({ kind: 'navigate', url });
+    urlEl.blur();
+  });
+  urlEl.addEventListener('focus', () => {
+    if (!urlEl.readOnly) urlEl.select();
   });
 
   // Marked-area feedback. The dock only arms the mode: the page draws the overlay and

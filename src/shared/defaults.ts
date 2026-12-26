@@ -110,6 +110,8 @@ export function defaultConfig(): BeeCodeConfig {
       middleClickClosesTabs: true,
       allowScripts: true,
       userAgent: 'chrome',
+      maxDownloadMb: 256,
+      hibernateInactiveWorkspaces: true,
     },
     subagents: {
       enabled: true,
@@ -597,6 +599,7 @@ function normalizeApiKeyEnv(raw: ModelPreset, strict: boolean): string | undefin
 function normalizeBrowser(input: BrowserConfig | undefined, fallback: BrowserConfig): BrowserConfig {
   const merged = { ...fallback, ...(input ?? {}) };
   const requested = Math.round(Number(merged.maxTabs));
+  const downloads = Math.round(Number(merged.maxDownloadMb));
   return {
     ...merged,
     maxTabs: Number.isFinite(requested) ? Math.min(Math.max(requested, 1), 12) : fallback.maxTabs,
@@ -605,6 +608,10 @@ function normalizeBrowser(input: BrowserConfig | undefined, fallback: BrowserCon
     // An unknown preset would leave every tab on Electron's own UA, which is the failure
     // this setting exists to avoid — so junk falls back to 'chrome' rather than through.
     userAgent: isBrowserUserAgentPreset(merged.userAgent) ? merged.userAgent : fallback.userAgent,
+    // A download ceiling of 0 would refuse every file and a missing one would let a page fill
+    // the disk, so the range is enforced here rather than trusted from a hand-edited config.
+    maxDownloadMb: Number.isFinite(downloads) ? Math.min(Math.max(downloads, 1), 4096) : fallback.maxDownloadMb,
+    hibernateInactiveWorkspaces: merged.hibernateInactiveWorkspaces !== false,
   };
 }
 

@@ -10,6 +10,34 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **The internal browser closes from its own tab, and asks whether to hibernate the pages or
+  drop them.** The Browser tab in the top strip carries the same ✕ as every other tab; while
+  the workspace still holds live pages the host asks first — *Hibernate pages* writes each
+  page to `<userData>/browser-tabs/<workspace digest>/tab-<id>.json` (url, title, zoom,
+  scroll, owning session) and parks the view, *Close browser* drops them, *Cancel* does
+  nothing. There is nothing to ask when the set is empty (the dock just closes) or already
+  asleep (the records are simply dropped). Hibernated tabs are marked in the dock strip, and
+  reopening the browser rebuilds them on demand.
+- **A workspace's pages hibernate to disk when you switch away, and come back when you
+  return** (`browser.hibernateInactiveWorkspaces`, default on). A set is not flushed while
+  anything is still using it — an agent action in flight, its session still working, the page
+  loading, the user driving the page, or a tab touched in the last 20 seconds — and the flush
+  retries every 5 s until it is safe. Returning to the workspace adopts the records into
+  whatever free tab slots the cap leaves, so a restored set can never push a workspace past
+  `browser.maxTabs`.
+- **You can take the page back: the address bar, reload, stop and zoom are in the dock.** *Take
+  over* turns the address field into a real one (Enter navigates, Esc restores what the agent
+  had open) and refuses mutating agent actions until you hand the page back. The reload slot
+  doubles as stop while a page is loading, zoom steps 10% at a time with the percentage as a
+  reset, and *clear data* wipes the partition's storage and cache — the same thing the new
+  `browser_clear` service tool does.
+- **The browser's tab strip is a real tablist.** Tabs are `<button role="tab">` with
+  `aria-selected`, a roving tab index, ←/→/Home/End to move and Delete or Backspace to close,
+  and the close button sits beside the tab instead of inside it; `17-browser.css` gains the
+  focus styles they need.
+- **`docs/browser.md` describes the sandbox model, the `browser_*` tools, the policy knobs and
+  where hibernated tabs live.**
+
 - **A Voice Gallery page: hear any piper voice before downloading it, then install just that one.**
   Piper ships one weight file per voice, so the previous pin of a single voice left a
   one-entry picker. `src/shared/piperVoices.ts` now carries the catalogue the pinned piper
@@ -78,6 +106,21 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Changed
 
+- **A download into the workspace has a ceiling** (`browser.maxDownloadMb`, default 256 MB).
+  A download past it is cancelled while it is still being written, the partial file is
+  removed, and the refusal is reported once with the limit that stopped it.
+- **Opening one tab too many says which tab it cost.** `browser_open` returns the evicted tab
+  ids with a note naming the cap, and a later call on an evicted id says the cap is why it is
+  gone instead of a bare `unknown tab`.
+- **Waiting for a page to settle is event driven.** `did-start-loading` / `did-stop-loading`
+  (with a grace period, a quiet window and a timeout) replace the 100 ms poll, and the fixed
+  200 ms sleep after typing is gone, so a snapshot no longer depends on how fast the page is.
+- **The app log stamps every line with an ISO timestamp**, and the stamp no longer takes the
+  place of the printf format string.
+- **Every browser session re-arms its own sinks.** The download callbacks belonged to
+  whichever caller created the partition first, so a second host on the same partition was
+  never told about downloads.
+
 - **The composer's reply-voice controls moved into one voice popup behind a chevron beside the
   microphone, leaving the tool strip four controls instead of seven.** The speak button,
   the voice picker, its Hear button and conversation mode all crowded the same row as the
@@ -133,6 +176,12 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   rather than a raw stream error.
 
 ### Fixed
+
+- **A link that opens a new window opens as a tab.** The user-gesture arm is taken from
+  input the main process actually saw, so a click on a `target=_blank` link becomes a tab
+  while a page opening a window on its own is still blocked.
+- **A navigation that fails says why.** Chromium's `did-fail-load` code and description reach
+  the tab state as `error` instead of an empty view.
 
 - **Pressing Hear no longer throws the Voice Gallery back up the catalogue.** Every state
   change on the page — the sample being fetched, the clip starting, the clip ending, a voice

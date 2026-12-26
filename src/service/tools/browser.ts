@@ -451,6 +451,20 @@ export function browserTools(deps: BrowserToolDeps): ToolDefinition[] {
         return run(ctx, 'browser_close', { action: 'close', tabId: str(args, 'tabId') });
       },
     },
+    {
+      name: 'browser_clear',
+      description:
+        'Clear the cookies, storage and cache of the internal browser and close its connections. ' +
+        'Nothing else on the machine is touched; open tabs stay open and reload clean.',
+      mutating: true,
+      group: 'browser',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      async handler(_args, ctx) {
+        const blocked = unavailable(controller);
+        if (blocked) return blocked;
+        return run(ctx, 'browser_clear', { action: 'clear' });
+      },
+    },
   ];
 }
 

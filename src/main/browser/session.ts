@@ -19,52 +19,19 @@
  * Node integration is off and the view is sandboxed at construction (see `host.ts`); that
  * combination is what makes "the page cannot touch the OS" true rather than aspirational.
  */
-import { createHash } from 'node:crypto';
+import { unlinkSync } from 'node:fs';
 import { app, session, type Session } from 'electron';
-import { reserveDownloadPath } from './downloads';
-import { workspaceKey } from './workspaceScope';
+import { downloadCapBytes, downloadCapReason, exceedsDownloadCap, reserveDownloadPath } from './downloads';
+import {
+  ALLOWED_SCHEME,
+  browserPartition,
+  sessionSinks,
+  type BrowserSessionOptions,
+} from './sessionPolicy';
 import { browserUserAgent, type BrowserDownloadInfo, type BrowserUserAgentPreset } from '../../shared/browser';
 
-/** Schemes a page may load. Everything else is cancelled before it hits the network. */
-const ALLOWED_SCHEME = /^(https?|wss?|data|blob|about):/i;
-
-const hardened = new Set<string>();
-
-export interface BrowserSessionOptions {
-  /** Keep cookies and storage between runs. Default false: an ephemeral session. */
-  persistSession: boolean;
-  /**
-   * Workspace the cookies belong to. Each workspace gets its own partition, so a run in one
-   * folder never sees the logins of another: persistence is per workspace, not per app.
-   */
-  workspace?: string;
-  /**
-   * User agent the partition presents. `chrome` unless the user kept Electron's own string;
-   * the agent may still switch a single tab at runtime (`browser_user_agent`).
-   */
-  userAgent?: BrowserUserAgentPreset;
-  /**
-   * Called once per page download. A download is the only way a page writes to the machine,
-   * so it is reported rather than performed silently, and the UI/agent can say where the file
-   * landed.
-   */
-  onDownload?: (download: BrowserDownloadInfo) => void;
-}
-
-
-
-/**
- * Partition name for a workspace: the root is hashed rather than embedded, which keeps the
- * name short and free of path separators and colons. No workspace means the plain default.
- */
-export function browserPartition(options: BrowserSessionOptions): string {
-  // The same normalizer the tab sets use: a workspace whose path the two disagreed about would
-  // hand a tab a cookie jar it does not download into.
-  const root = workspaceKey(options.workspace);
-  const key = root ? createHash('sha1').update(root).digest('hex').slice(0, 12) : '';
-  const name = key ? `beecode-browser-${key}` : 'beecode-browser';
-  return options.persistSession ? `persist:${name}` : name;
-}
+// Re-exported so callers keep importing the policy from `./session`.
+export * from './sessionPolicy';
 
 export function browserSession(options: BrowserSessionOptions): Session {
   const partition = browserPartition(options);
@@ -72,13 +39,13 @@ export function browserSession(options: BrowserSessionOptions): Session {
   // Kept outside `harden` on purpose: hardening is once per partition, but the UA follows the
   // config and the agent's per-tab switches, so it is re-applied on every call.
   ses.setUserAgent(browserUserAgent(options.userAgent ?? 'chrome', app.userAgentFallback));
-  if (hardened.has(partition)) return ses;
-  hardened.add(partition);
-  harden(ses, options);
+  // The listeners go on once per partition; the options they read are refreshed every call,
+  // so a second host — or a config change that lands on the same partition — still reports.
+  if (sessionSinks.set(partition, options)) harden(ses, partition);
   return ses;
 }
 
-function harden(ses: Session, options: BrowserSessionOptions): void {
+function harden(ses: Session, partition: string): void {
   // Deny everything, silently: answering "no" is the whole policy, and the agent cannot
   // grant permissions on the user's behalf because there is no UI path to do so.
   ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
@@ -89,6 +56,13 @@ function harden(ses: Session, options: BrowserSessionOptions): void {
   // there is no folder the user agreed to write into, so the download is dropped.
   ses.on('will-download', (event, item) => {
     const filename = item.getFilename();
+    const options = sessionSinks.get(partition);
+    if (!options) {
+      // No live browser host owns this partition, so nobody would ever be told where the file
+      // went — which is reason enough not to write it.
+      event.preventDefault();
+      return;
+    }
     let target: string | undefined;
     let reason: string | undefined;
     try {
@@ -104,8 +78,41 @@ function harden(ses: Session, options: BrowserSessionOptions): void {
       return;
     }
     item.setSavePath(target);
+
+    const cap = downloadCapBytes(options.maxDownloadMb);
+    // One attempt is reported once: whichever of the ceiling check and the done event fires
+    // first owns the report, and the loser stays quiet.
+    let reported = false;
+    const report = (info: BrowserDownloadInfo): void => {
+      if (reported) return;
+      reported = true;
+      // Read the sink again rather than reusing `options`: the host that started the download
+      // may have been replaced while the bytes were in flight.
+      sessionSinks.get(partition)?.onDownload?.(info);
+    };
+
+    item.on('updated', (_updatedEvent, state) => {
+      if (state !== 'progressing' || !exceedsDownloadCap(item.getReceivedBytes(), cap)) return;
+      // Cancel first, delete second: the ceiling is a promise about the disk, so the part
+      // already streamed goes away instead of being left as a half-written file.
+      item.cancel();
+      try {
+        unlinkSync(target);
+      } catch {
+        /* the cancel took the partial file with it, which is the outcome we wanted */
+      }
+      report({ filename, state: 'refused', reason: downloadCapReason(cap), at: new Date().toISOString() });
+    });
+
     item.once('done', (_doneEvent, state) => {
-      options.onDownload?.({ filename, path: target, state, at: new Date().toISOString() });
+      report({
+        filename,
+        // A path only means something when bytes actually landed: a cancelled or interrupted
+        // download has no file the agent or the user could open.
+        ...(state === 'completed' ? { path: target } : {}),
+        state,
+        at: new Date().toISOString(),
+      });
     });
   });
 
@@ -116,12 +123,20 @@ function harden(ses: Session, options: BrowserSessionOptions): void {
   ses.setSpellCheckerEnabled(false);
 }
 
-/** Exposed for tests: is this URL something the sandboxed session may request? */
-export function isAllowedRequestUrl(url: string): boolean {
-  return ALLOWED_SCHEME.test(url);
-}
-
-/** Exposed for tests: the scheme check used for top-level navigation. */
-export function isAllowedNavigation(url: string): boolean {
-  return /^(https?):/i.test(url) || url === 'about:blank';
+/**
+ * Forget everything this browser session learned: cookies, local storage, caches, and any
+ * connection still open.
+ *
+ * `closeAllConnections` matters as much as the storage: a page holding an EventSource or a
+ * websocket would otherwise keep its identity after the cookie jar was emptied. Called by the
+ * dock's clear control and by the agent's `browser_clear`.
+ */
+export async function clearBrowserData(options: BrowserSessionOptions): Promise<void> {
+  // Deliberately not `browserSession()`: that would register this caller as the partition's
+  // sink, and there is no host behind it to report a download to.
+  const ses = session.fromPartition(browserPartition(options));
+  await ses.clearStorageData();
+  await ses.clearCache();
+  await ses.clearAuthCache().catch(() => undefined);
+  await ses.closeAllConnections();
 }

@@ -810,6 +810,17 @@ export interface BrowserConfig {
    * The agent may switch it per tab at runtime through `browser_user_agent`.
    */
   userAgent: BrowserUserAgentPreset;
+  /**
+   * Ceiling for one page download, in megabytes. A download that crosses it is cancelled and
+   * reported as refused, so a page cannot fill the workspace disk by streaming forever.
+   */
+  maxDownloadMb: number;
+  /**
+   * Flush the tabs of a workspace to disk when the app switches to another one, freeing their
+   * renderer processes, and rebuild them when they are needed again. Off keeps every tab live
+   * for the whole run, at the cost of a renderer per parked workspace.
+   */
+  hibernateInactiveWorkspaces: boolean;
 }
 
 /** One external coding-agent CLI as persisted in config.json. */

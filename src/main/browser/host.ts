@@ -42,15 +42,25 @@ import type {
   BrowserReveal,
   BrowserTabInfo,
   BrowserUserAgentPreset,
+  BrowserDriver,
 } from '../../shared/browser';
-import { browserUserAgent, isBrowserUserAgentPreset } from '../../shared/browser';
+import { browserUserAgent, isBrowserUserAgentPreset, isMutatingBrowserAction } from '../../shared/browser';
 import { OFFSCREEN_ORIGIN, OFFSCREEN_SIZE, SURFACE_ACTIONS, surfaceTarget } from './surface';
 import type { BrowserConfig } from '../../shared/protocol';
 import { agentBootstrapSource, AGENT_WORLD_ID } from './agentScript';
 import { annotateSource, cancelAnnotateSource } from './annotator';
 import type { AnnotationDraft } from '../../shared/browserAnnotation';
 import { cropMarks } from './annotationShots';
-import { browserSession, isAllowedNavigation } from './session';
+import { decidePopup, popupWantsBackground } from './popups';
+import { browserSession, clearBrowserData } from './session';
+// The scheme/host policy is Electron-free and lives in its own module (unit-tested there);
+// session.ts only *uses* it. Importing it from here directly keeps that split visible.
+import { isAllowedNavigation } from './sessionPolicy';
+import { HibernateStore } from './hibernate';
+import { LoadWatch, loadErrorText } from './loading';
+import type { CloseBrowserChoice } from './closePrompt';
+import { adoptableRecords, evictionVictims, nextSequence, tabInfo, type Tab } from './tabs';
+import { join } from 'node:path';
 import { workspaceKey, workspaceLabel } from './workspaceScope';
 import { tabMenuItems, type TabMenuCommand } from './tabMenu';
 import { attachStage, detachStage, stageCovered, stageRect } from '../nativeStage';
@@ -70,31 +80,39 @@ export interface BrowserHostOptions {
    * which turns it into a prompt — the host itself never talks to the chat.
    */
   onAnnotation?: (event: BrowserAnnotationEvent) => void;
+  /**
+   * Whether the session that opened a tab is still working. Hibernation waits for `false`:
+   * flushing a page to disk reloads it later, and a reload under an agent mid-task would take
+   * the page state it is working with (a filled form, an open menu) away from it.
+   */
+  sessionBusy?: (sessionId: string) => boolean;
+  /**
+   * Ask what the tab-strip `✕` should do with pages that still hold a renderer. Resolves to
+   * the user's answer; without it (tests, headless) the answer is `hibernate`, the one that
+   * cannot lose a page.
+   */
+  askCloseBrowser?: (pages: number) => Promise<CloseBrowserChoice>;
   log?: (level: 'info' | 'warn' | 'error', message: string) => void;
 }
 
-interface Tab {
-  id: string;
-  view: WebContentsView;
-  url: string;
-  title: string;
-  loading: boolean;
-  lastUsed: number;
-  /** Tab set this tab belongs to — see `workspaceScope.ts`. Fixed at birth, never reassigned. */
-  owner: string;
-  /** The workspace root as the app spells it: display name and session-partition input. */
-  root?: string;
-  /** Session that opened the tab, so an abandoned tab can be traced to its run. */
-  sessionId?: string;
-  /** UA preset this tab presents; the agent can change it, closing the tab resets it. */
-  userAgentPreset: BrowserUserAgentPreset;
-  /**
-   * Timestamp until which the page counts as "just driven": set by a click or key the host
-   * injected itself, so the window-open policy can tell a real gesture from page spam.
-   */
-  gestureUntil: number;
-}
+/**
+ * How long a tab waits for a load a click started before the action reports back.
+ * The wait itself is event-driven (`loading.ts`); this is only the ceiling.
+ */
+const LOAD_TIMEOUT_MS = 5000;
 
+/** How long a hibernating tab waits for its scroll position before flushing anyway. */
+const SCROLL_PROBE_MS = 250;
+/** A tab set is flushed only after its pages have been left alone for this long. */
+const HIBERNATE_QUIET_MS = 20_000;
+/** How often a deferred flush looks again for a quiet moment. */
+const HIBERNATE_RETRY_MS = 5_000;
+/**
+ * Floor between two "deferred" lines for one tab set. The reason flips as a run moves between
+ * an action in flight and its session still working, and deduping on the reason alone put a
+ * line in the log every 5 s for the whole run.
+ */
+const DEFER_LOG_INTERVAL_MS = 60_000;
 interface Point {
   x: number;
   y: number;
@@ -113,26 +131,8 @@ const CURSOR_LEAD_MS = 260;
 /** Resolves after `ms`; the browser is a UI, so a few waits are part of the contract. */
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** Minimal structural type for `webContents.debugger`, which is only used for `sendCommand`. */
-interface CdpClient {
-  sendCommand(method: string, params?: Record<string, unknown>): Promise<unknown>;
-}
-
-const KEY_CODES: Record<string, { key: string; code: string; vk: number; text?: string }> = {
-  Enter: { key: 'Enter', code: 'Enter', vk: 13, text: '\r' },
-  Tab: { key: 'Tab', code: 'Tab', vk: 9 },
-  Escape: { key: 'Escape', code: 'Escape', vk: 27 },
-  Backspace: { key: 'Backspace', code: 'Backspace', vk: 8 },
-  Delete: { key: 'Delete', code: 'Delete', vk: 46 },
-  ArrowUp: { key: 'ArrowUp', code: 'ArrowUp', vk: 38 },
-  ArrowDown: { key: 'ArrowDown', code: 'ArrowDown', vk: 40 },
-  ArrowLeft: { key: 'ArrowLeft', code: 'ArrowLeft', vk: 37 },
-  ArrowRight: { key: 'ArrowRight', code: 'ArrowRight', vk: 39 },
-  PageUp: { key: 'PageUp', code: 'PageUp', vk: 33 },
-  PageDown: { key: 'PageDown', code: 'PageDown', vk: 34 },
-  Home: { key: 'Home', code: 'Home', vk: 36 },
-  End: { key: 'End', code: 'End', vk: 35 },
-};
+// CdpClient and the KEY_CODES table live in input.ts, where they are unit-tested.
+import { keyInfo, sendClick, sendKey, type CdpClient } from './input';
 
 /** Actions whose result carries a fresh snapshot, so the agent sees the effect immediately. */
 const SNAPSHOT_ACTIONS = new Set(['open', 'navigate', 'click', 'type', 'key', 'back', 'forward', 'reload', 'user-agent']);
@@ -191,15 +191,42 @@ export class BrowserHost {
   private lastAction?: BrowserState['lastAction'];
   private lastDownload?: BrowserState['lastDownload'];
   private disposed = false;
+  /** Who is driving each tab set: `user` once the dock hands the page over. */
+  private readonly driverByOwner = new Map<string, 'agent' | 'user'>();
+  /** Load state per tab — is it loading, did it fail — awaitable instead of polled. */
+  private readonly loads = new Map<string, LoadWatch>();
+  /** Where a hibernated tab lives while it holds no renderer process. */
+  private readonly store = new HibernateStore(join(app.getPath('userData'), 'browser-tabs'));
+  /** Workspace that was on screen last, so a switch knows which set just went out of sight. */
+  private lastOwner = '';
+  /** Tabs closed by the cap during the call in flight, reported on its result. */
+  private evictedOnOpen: string[] = [];
+  /** Agent actions inside `exec` right now — a page must not be flushed out from under one. */
+  private execDepth = 0;
+  /** Tab-set flushes put off because something was still using the pages, by owner. */
+  private readonly deferredFlush = new Map<string, NodeJS.Timeout>();
+  /** Last reason logged per workspace, so a retry loop does not repeat itself. */
+  private readonly deferLogged = new Map<string, string>();
+
+  /** When that reason was last logged, so a changing reason cannot flood the log either. */
+  private readonly deferLoggedAt = new Map<string, number>();
+
+  /** Tab sets whose flushed records have been read back this run. */
+  private readonly adopted = new Set<string>();
 
   constructor(private readonly opts: BrowserHostOptions) {
     this.target = this.owner;
+    this.lastOwner = this.owner;
   }
 
   /* ------------------------------------------------------------------- state */
 
   /** State of the tab set the dock is showing. */
   state(): BrowserState {
+    // Opening the dock is the first time a workspace is read. The constructor already counts
+    // the starting workspace as current, so `resetWorkspace` never fires for it and the set
+    // the previous run flushed stayed invisible until the user switched away and back.
+    this.ensureAdopted(this.owner);
     return this.stateFor(this.owner);
   }
 
@@ -211,7 +238,8 @@ export class BrowserHost {
    */
   private stateFor(owner: string): BrowserState {
     const active = this.activeByOwner.get(owner);
-    const tabs = this.tabsOf(owner).map((tab) => this.tabInfo(tab, active));
+    const tabs = this.tabsOf(owner).map((tab) => tabInfo(tab, active));
+    const shown = active ? this.tabs.get(active) : undefined;
     const root = this.tabs.get(active ?? '')?.root;
     const parked = this.parkedSets(owner);
     return {
@@ -220,6 +248,9 @@ export class BrowserHost {
       middleClickClosesTabs: this.opts.config().middleClickClosesTabs,
       tabs,
       activeTabId: active,
+      driver: this.driverByOwner.get(owner) ?? 'agent',
+      zoom: shown?.zoom ?? 1,
+      ...(shown?.error ? { error: shown.error } : {}),
       ...(root ? { workspace: root } : {}),
       otherTabs: this.tabs.size - tabs.length,
       ...(parked.length ? { parked } : {}),
@@ -231,16 +262,8 @@ export class BrowserHost {
   }
 
   /** Tabs of one set, oldest use first — the order the strip paints. */
-  /** One `BrowserTabInfo` — the shape both the strip and `browser_state` read a tab as. */
-  private tabInfo(tab: Tab, activeId: string | undefined): BrowserTabInfo {
-    return {
-      id: tab.id,
-      url: tab.url,
-      title: tab.title,
-      loading: tab.loading,
-      active: tab.id === activeId,
-      ...(tab.sessionId ? { sessionId: tab.sessionId } : {}),
-    };
+  private tabsOf(owner: string): Tab[] {
+    return [...this.tabs.values()].filter((tab) => tab.owner === owner);
   }
 
   /**
@@ -265,7 +288,7 @@ export class BrowserHost {
       sets.push({
         workspace: root,
         label: workspaceLabel(root),
-        tabs: tabs.map((tab) => this.tabInfo(tab, activeId)),
+        tabs: tabs.map((tab) => tabInfo(tab, activeId)),
         ...(activeId && tabs.some((tab) => tab.id === activeId) ? { activeTabId: activeId } : {}),
       });
     }
@@ -281,10 +304,6 @@ export class BrowserHost {
     const tab = this.tabs.get(pending.tabId);
     if (!tab || tab.owner !== this.owner) return;
     this.activate(tab.id);
-  }
-
-  private tabsOf(owner: string): Tab[] {
-    return [...this.tabs.values()].filter((tab) => tab.owner === owner);
   }
 
   /** Active tab id of a set — `this.target` by default: the call in flight. */
@@ -335,12 +354,60 @@ export class BrowserHost {
       case 'open':
         this.openFromUser(command.url);
         return;
+      case 'reload': {
+        const tab = this.activeTab(this.owner);
+        if (tab) this.page(tab).webContents.reload();
+        return;
+      }
+      case 'stop': {
+        const tab = this.activeTab(this.owner);
+        if (tab?.view && !tab.hibernated) tab.view.webContents.stop();
+        return;
+      }
+      case 'close-browser': {
+        // The tab-strip `✕`: hiding is not enough — the pages still hold a renderer, and what
+        // becomes of them is the question `closeBrowser` asks.
+        void this.closeBrowser();
+        return;
+      }
+      case 'zoom': {
+        const tab = this.activeTab(this.owner);
+        if (tab) this.setZoom(tab, command.delta);
+        return;
+      }
+      case 'take-over':
+        this.setDriver(this.owner, command.enabled ? 'user' : 'agent');
+        return;
+      case 'clear-data':
+        void this.clearData();
+        return;
+      case 'navigate': {
+        // The address bar, once the user has taken the page over. No tab open means the dock is
+        // empty, which is an `open`; otherwise the url replaces the page that is on screen.
+        let target: string;
+        try {
+          target = this.normalizeUrl(command.url.trim());
+        } catch (error) {
+          this.opts.log?.('warn', `[browser] ${messageOf(error)}`);
+          return;
+        }
+        const tab = this.activeTab(this.owner);
+        if (!tab) {
+          this.openFromUser(target);
+          return;
+        }
+        void this.load(tab, target)
+          .catch((error) => this.opts.log?.('warn', `[browser] ${messageOf(error)}`))
+          .finally(() => this.emit());
+        this.emit();
+        return;
+      }
       case 'set-bounds':
         this.setBounds(command.bounds);
         return;
       case 'focus': {
         const tab = this.activeTab(this.owner);
-        tab?.view.webContents.focus();
+        if (tab) this.page(tab).webContents.focus();
         return;
       }
       case 'close':
@@ -389,10 +456,15 @@ export class BrowserHost {
   }
 
   /**
-   * Open a tab because the user asked for one (dock button, shortcut). Fire and forget: the
-   * renderer learns the result from the state event, not from a reply.
+   * Open a tab because the user asked for one (dock button, shortcut, or a link that asked for a
+   * new window). Fire and forget: the renderer learns the result from the state event, not from a
+   * reply.
    */
-  private openFromUser(url?: string): void {
+  private openFromUser(url?: string, background = false): void {
+    // The button and the shortcut mean "bring the browser back": with pages asleep in the set
+    // that is the set, not a home tab piled on top of what the user was keeping. An explicit
+    // url still opens that page.
+    if (!url?.trim() && this.showExisting()) return;
     let target: string;
     try {
       target = this.normalizeUrl(url?.trim() || this.opts.config().homeUrl);
@@ -403,11 +475,33 @@ export class BrowserHost {
     const tab = this.createTab(target, this.opts.workspaceRoot?.());
     this.visible = true;
     this.revealedBy = 'user';
-    this.activate(tab.id);
+    // A ctrl-clicked link opens behind the tab the person is looking at; everything else takes
+    // the focus, the way a browser's own strip behaves.
+    if (!background) this.activate(tab.id);
     void this.load(tab, target)
       .catch((error) => this.opts.log?.('warn', `[browser] ${messageOf(error)}`))
       .finally(() => this.emit());
     this.emit();
+  }
+
+  /**
+   * Bring the dock back to the set it already has, sleeping tabs included, waking the active
+   * one. False when the set is empty, so the caller opens a home tab instead.
+   */
+  private showExisting(): boolean {
+    const tabs = this.tabsOf(this.owner);
+    if (tabs.length === 0) return false;
+    const tab = this.activeTab(this.owner) ?? tabs[tabs.length - 1];
+    this.visible = true;
+    this.revealedBy = 'user';
+    this.activeByOwner.set(this.owner, tab.id);
+    tab.lastUsed = Date.now();
+    // Waking has to happen before the sync: `syncView` attaches only the views it finds, and a
+    // sleeper has none yet.
+    this.page(tab);
+    this.syncView();
+    this.emit();
+    return true;
   }
 
   /* -------------------------------------------------------------------- exec */
@@ -417,10 +511,21 @@ export class BrowserHost {
     // One tab set for the whole call: the workspace of the session that asked. Fixed here, once,
     // so no helper below can address the set the dock happens to be showing instead.
     this.target = workspaceKey(params.workspace ?? this.opts.workspaceRoot?.());
+    this.execDepth += 1;
     try {
       if (this.disposed) return { ok: false, action, error: 'the internal browser is closed' };
       if (!this.opts.config().enabled) {
         return { ok: false, action, error: 'the internal browser is disabled (config.browser.enabled = false)' };
+      }
+      if (this.driverByOwner.get(this.target) === 'user' && isMutatingBrowserAction(action)) {
+        // The user has the page. An agent click would land on whatever they are reading, or
+        // worse on the field they are typing into, so the call is refused with a reason
+        // instead. Reading the page still works: that is not a fight.
+        return {
+          ok: false,
+          action,
+          error: 'the user has taken this page over from the dock, so browser input is paused — read-only actions (snapshot, screenshot, tabs) still work',
+        };
       }
       // A surface-bound action parks the tab on the offscreen holder first (see
       // `withSurface`); everything else runs against the page where it already is.
@@ -430,6 +535,8 @@ export class BrowserHost {
     } catch (error) {
       this.emit();
       return { ok: false, action, tabId: this.activeIdOf(this.target), error: messageOf(error) };
+    } finally {
+      this.execDepth -= 1;
     }
   }
 
@@ -491,7 +598,7 @@ export class BrowserHost {
       case 'back':
       case 'forward': {
         const tab = this.requireActive(params.tabId);
-        const history = tab.view.webContents.navigationHistory;
+        const history = this.page(tab).webContents.navigationHistory;
         const can = action === 'back' ? history.canGoBack() : history.canGoForward();
         if (!can) return { ok: false, action, tabId: tab.id, error: `cannot go ${action}: no history` };
         if (action === 'back') history.goBack();
@@ -501,7 +608,7 @@ export class BrowserHost {
       }
       case 'reload': {
         const tab = this.requireActive(params.tabId);
-        tab.view.webContents.reload();
+        this.page(tab).webContents.reload();
         await this.settle(tab);
         return await this.result(params, tab, `reloaded ${tab.url}`);
       }
@@ -519,17 +626,17 @@ export class BrowserHost {
           };
         }
         tab.userAgentPreset = preset;
-        tab.view.webContents.setUserAgent(browserUserAgent(preset, app.userAgentFallback));
+        this.page(tab).webContents.setUserAgent(browserUserAgent(preset, app.userAgentFallback));
         // navigator.userAgent is fixed per document, so the switch only takes effect on the
         // next load. A reload is not enough: it re-creates the document from the cached block
         // page and leaves it on screen (measured), so the tab is re-navigated instead.
-        await tab.view.webContents.loadURL(tab.url);
+        await this.page(tab).webContents.loadURL(tab.url);
         await this.settle(tab);
         return await this.result(params, tab, `user agent is now ${preset}`);
       }
       case 'screenshot': {
         const tab = this.requireActive(params.tabId);
-        const image = await tab.view.webContents.capturePage();
+        const image = await this.page(tab).webContents.capturePage();
         const dataBase64 = image.toPNG().toString('base64');
         return {
           ok: true,
@@ -539,6 +646,14 @@ export class BrowserHost {
           screenshot: { mimeType: 'image/png', dataBase64 },
           message: `captured ${image.getSize().width}x${image.getSize().height} px`,
         };
+      }
+      case 'clear': {
+        await this.clearData();
+        return await this.result(
+          params,
+          undefined,
+          'cleared the browser session: cookies, storage, cache, open connections and flushed tabs',
+        );
       }
       case 'tabs':
         return {
@@ -635,23 +750,11 @@ export class BrowserHost {
     const key = params.key ?? 'Enter';
     const client = await this.cdp(tab);
     let ok = false;
-    if (client && KEY_CODES[key]) {
-      const info = KEY_CODES[key];
-      await client.sendCommand('Input.dispatchKeyEvent', {
-        type: 'keyDown',
-        key: info.key,
-        code: info.code,
-        windowsVirtualKeyCode: info.vk,
-        nativeVirtualKeyCode: info.vk,
-        ...(info.text ? { text: info.text, unmodifiedText: info.text } : {}),
-      });
-      await client.sendCommand('Input.dispatchKeyEvent', {
-        type: 'keyUp',
-        key: info.key,
-        code: info.code,
-        windowsVirtualKeyCode: info.vk,
-        nativeVirtualKeyCode: info.vk,
-      });
+    // `keyInfo` is alias- and case-tolerant: the model cannot see the table, and a silent
+    // no-op reads like a broken page.
+    const info = keyInfo(params.key);
+    if (client && info) {
+      await sendKey(client, info);
       ok = true;
       this.armGesture(tab);
     } else {
@@ -664,7 +767,9 @@ export class BrowserHost {
       if (!ok) return { ok: false, action: 'key', tabId: tab.id, error: fallback?.error ?? `key "${key}" is not supported` };
       this.armGesture(tab);
     }
-    await delay(200);
+    // A key can start a navigation, so wait for the page to go quiet — the event, not a flat
+    // 200 ms that was wrong for every page at once.
+    await this.settle(tab);
     return await this.result(params, tab, `pressed ${key}`);
   }
 
@@ -716,7 +821,7 @@ export class BrowserHost {
     const started = Date.now();
 
     while (Date.now() - started < timeout) {
-      if (tab.view.webContents.isDestroyed()) break;
+      if (this.page(tab).webContents.isDestroyed()) break;
       if (condition === 'text') {
         const probe = await this.snapshot(tab).catch(() => undefined);
         if (probe && needle && probe.text.toLowerCase().includes(needle)) {
@@ -753,12 +858,20 @@ export class BrowserHost {
     withSnapshot = true,
   ): Promise<BrowserExecResult> {
     this.lastAction = { action: params.action, label: params.label, at: new Date().toISOString() };
+    // A tab closed to stay under `maxTabs` is this call's doing, so this call says so; the
+    // agent should never have to infer it from a later `unknown tab`.
+    const evicted = this.evictedOnOpen;
+    this.evictedOnOpen = [];
+    const evictionNote =
+      evicted.length > 0 ? ` (closed ${evicted.join(', ')} to stay within the tab cap)` : '';
+    message += evictionNote;
     const result: BrowserExecResult = {
       ok: true,
       action: params.action,
       tabId: tab?.id ?? this.activeIdOf(this.target),
       state: this.scopedState(),
       message,
+      ...(evicted.length > 0 ? { evicted } : {}),
     };
     // Reading the page back right after an action saves the agent a round trip and shows it
     // the effect of what it just did. Never fatal: a page mid-navigation has no DOM yet.
@@ -772,6 +885,11 @@ export class BrowserHost {
   /** Remember that the page was just driven, so a popup it opens is treated as user intent. */
   private armGesture(tab: Tab): void {
     tab.gestureUntil = Date.now() + GESTURE_WINDOW_MS;
+  }
+
+  /** Same window, for input the person sent: a popup it causes opens a tab of ours. */
+  private armUserGesture(tab: Tab): void {
+    tab.userGestureUntil = Date.now() + GESTURE_WINDOW_MS;
   }
 
   /**
@@ -866,13 +984,211 @@ export class BrowserHost {
       const tab = this.tabs.get(tabId);
       // A tab id of another workspace is *unknown* here, not merely hidden: an agent must not be
       // able to drive a page — or read its snapshot — outside the workspace it works in.
-      if (!tab || tab.owner !== this.target) throw new Error(`unknown tab "${tabId}"`);
+      if (!tab || tab.owner !== this.target) {
+        // Naming the cap matters here: a tab can vanish because `browser_open` closed it to
+        // stay under `config.browser.maxTabs`, and "unknown tab" alone hides that.
+        const cap = this.opts.config().maxTabs;
+        throw new Error(
+          `unknown tab "${tabId}" — call browser_open, or browser_tabs to list the ` +
+            `open tabs (at most ${cap} are kept; the least recently used one is closed to make room)`,
+        );
+      }
       return tab;
     }
     const tab = this.activeTab();
     if (!tab) throw new Error('no browser tab is open — call browser_open first');
     tab.lastUsed = Date.now();
     return tab;
+  }
+
+  /**
+   * The page behind a tab, rebuilt first if the tab was hibernated.
+   *
+   * Every path that needs `webContents` goes through here, which is what makes hibernation
+   * invisible to the rest of the host: a flushed tab behaves like a live one, at the cost of
+   * the reload that wakes it.
+   */
+  private page(tab: Tab): WebContentsView {
+    const live = this.viewOf(tab);
+    if (live && !tab.hibernated) return live;
+    return this.hydrate(tab);
+  }
+
+  /**
+   * The view a tab holds right now, if any — never wakes a hibernated tab.
+   *
+   * Anything that only *looks* at tabs (the state pushed to the dock, view syncing, the flush
+   * itself) goes through here: `page()` would spend a renderer process to answer.
+   */
+  private viewOf(tab: Tab): WebContentsView | undefined {
+    const view = tab.view;
+    return view && !view.webContents.isDestroyed() ? view : undefined;
+  }
+
+  /** Wake a hibernated tab: new view, same sandbox, url reloaded, zoom and scroll reapplied. */
+  private hydrate(tab: Tab): WebContentsView {
+    const live = this.viewOf(tab);
+    if (live && !tab.hibernated) return live;
+    this.store.remove(tab.root, tab.id);
+    const view = this.attachView(tab);
+    tab.restored = true;
+    view.webContents.setZoomFactor(tab.zoom);
+    const scroll = tab.scroll;
+    tab.scroll = undefined;
+    if (scroll) {
+      view.webContents.once('did-finish-load', () => {
+        void view.webContents
+          .executeJavaScript(`window.scrollTo(${scroll.x}, ${scroll.y})`, true)
+          .catch(() => undefined);
+      });
+    }
+    void view.webContents
+      .loadURL(tab.url)
+      .catch((error) => this.opts.log?.('warn', `[browser] ${messageOf(error)}`));
+    this.emit();
+    return view;
+  }
+
+  /**
+   * Flush a tab to disk and let its renderer go.
+   *
+   * Only ever called for a set that just went out of sight: what is on screen is memory the
+   * user is using. The record keeps what a tab can honestly restore — url, title, zoom,
+   * scroll — and the rest is a fresh load, which `restored` says out loud.
+   */
+  private hibernate(tab: Tab): void {
+    const view = this.viewOf(tab);
+    if (tab.hibernated || !view) return;
+    const contents = view.webContents;
+    const finish = (scroll?: { x: number; y: number }): void => {
+      // Switching back while the round trip was in flight makes this tab live again.
+      if (this.tabs.get(tab.id) !== tab || tab.hibernated) return;
+      this.store.save(tab.root, {
+        id: tab.id,
+        url: tab.url,
+        title: tab.title,
+        zoom: tab.zoom,
+        ...(scroll ? { scroll } : {}),
+        ...(tab.sessionId ? { sessionId: tab.sessionId } : {}),
+        at: Date.now(),
+      });
+      if (this.attached.has(tab.id)) {
+        const win = this.opts.getWindow();
+        if (win && !win.isDestroyed()) {
+          try {
+            detachStage(win, view);
+          } catch {
+            /* never attached */
+          }
+        }
+        this.attached.delete(tab.id);
+      }
+      this.loads.get(tab.id)?.dispose();
+      this.loads.delete(tab.id);
+      tab.hibernated = true;
+      tab.loading = false;
+      tab.view = undefined;
+      try {
+        if (!contents.isDestroyed()) contents.close();
+      } catch {
+        /* already gone */
+      }
+      this.emit();
+    };
+    // Scroll lives in the page, so reading it costs one round trip — and a page that will not
+    // answer (mid-navigation, already gone) is not a reason to hold on to the memory.
+    const probe = contents.isDestroyed()
+      ? Promise.resolve(undefined)
+      : contents
+          .executeJavaScript('[window.scrollX, window.scrollY]', true)
+          .then((value) => {
+            const [x, y] = Array.isArray(value) ? value : [];
+            return Number.isFinite(x) && Number.isFinite(y)
+              ? { x: Math.max(0, Number(x)), y: Math.max(0, Number(y)) }
+              : undefined;
+          })
+          .catch(() => undefined);
+    void Promise.race([probe, delay(SCROLL_PROBE_MS).then(() => undefined)]).then(finish);
+  }
+
+  /**
+   * Bring a workspace's flushed tabs back into its strip — hibernated, so returning to a
+   * workspace costs a title and a url each and nothing else until a page is wanted.
+   */
+  /**
+   * Read a workspace's flushed tabs back — once per run.
+   *
+   * `resetWorkspace` only runs when the workspace changes, and the constructor already counts
+   * the starting one as current, so a set flushed by the previous run was never restored
+   * until the user switched away and back. Every read of a tab set goes through here now.
+   * `owner` comes from the workspace root: if the two disagree the switch is still in
+   * progress, and the next read tries again.
+   */
+  private ensureAdopted(owner: string): void {
+    if (this.disposed || this.adopted.has(owner)) return;
+    if (workspaceKey(this.opts.workspaceRoot?.()) !== owner) return;
+    this.adopted.add(owner);
+    this.adoptFlushed(owner);
+  }
+
+  private adoptFlushed(owner: string): void {
+    const root = this.opts.workspaceRoot?.();
+    if (workspaceKey(root) !== owner) return;
+    const records = this.store.list(root);
+    // Take the id high-water mark from every record on disk, not only from the ones adopted
+    // below: a tab opened after a restart must not reuse the number of a record it did not
+    // adopt, or the live tab and the parked one share one strip entry and one file.
+    this.sequence = Math.max(this.sequence, nextSequence(records.map((record) => record.id)));
+    const live = this.tabsOf(owner);
+    const config = this.opts.config();
+    const adoptable = adoptableRecords(
+      records,
+      live.map((tab) => tab.id),
+      live.length,
+      config.maxTabs,
+    );
+    // The strip needs a page in front of it: the first adopted record is the newest one, so a
+    // restored workspace opens on the tab the user was last looking at.
+    if (adoptable.length > 0 && !this.activeByOwner.get(owner)) {
+      this.activeByOwner.set(owner, adoptable[0].id);
+    }
+    // Say it out loud: a successful restore used to be invisible in the log while every
+    // deferred flush was logged, so the only way to tell whether it had happened was the store.
+    if (adoptable.length > 0) {
+      this.opts.log?.(
+        'info',
+        `[browser] restored ${adoptable.length} tab(s) for this workspace (${records.length} parked, cap ${config.maxTabs})`,
+      );
+    }
+    for (const record of adoptable) {
+      this.tabs.set(record.id, {
+        id: record.id,
+        url: record.url,
+        title: record.title || record.url,
+        loading: false,
+        lastUsed: Date.now(),
+        userAgentPreset: config.userAgent,
+        gestureUntil: 0,
+        userGestureUntil: 0,
+        owner,
+        zoom: record.zoom,
+        hibernated: true,
+        restored: true,
+        ...(record.scroll ? { scroll: record.scroll } : {}),
+        ...(record.sessionId ? { sessionId: record.sessionId } : {}),
+        ...(root ? { root } : {}),
+      });
+    }
+  }
+
+  /** Load state of one tab, created on first use. */
+  private watch(tab: Tab): LoadWatch {
+    let watch = this.loads.get(tab.id);
+    if (!watch) {
+      watch = new LoadWatch();
+      this.loads.set(tab.id, watch);
+    }
+    return watch;
   }
 
   /**
@@ -887,6 +1203,39 @@ export class BrowserHost {
     // value feeds both, which is what keeps `<workspace>/Downloads` and the cookie jar in step.
     const workspace = root ?? this.opts.workspaceRoot?.();
     const owner = workspaceKey(workspace);
+    const config = this.opts.config();
+    const tab: Tab = {
+      id: `tab-${++this.sequence}`,
+      url,
+      title: '',
+      loading: false,
+      lastUsed: Date.now(),
+      userAgentPreset: config.userAgent,
+      gestureUntil: 0,
+      userGestureUntil: 0,
+      owner,
+      zoom: 1,
+      hibernated: false,
+      ...(workspace ? { root: workspace } : {}),
+      ...(sessionId ? { sessionId } : {}),
+    };
+    this.tabs.set(tab.id, tab);
+    this.attachView(tab);
+    // The slot that was just taken is this tab's own: without saying so the cap arithmetic
+    // counts the new tab as a sibling and an already-full set loses two tabs instead of one.
+    this.evictedOnOpen = this.enforceTabCap(owner, tab.id);
+    return tab;
+  }
+
+  /**
+   * Build (or rebuild) the page behind a tab.
+   *
+   * Called once when the tab is created and again every time a hibernated tab is woken: the
+   * sandbox settings, the session wiring and the listeners are the same either way, which is
+   * the whole point of keeping them in one place.
+   */
+  private attachView(tab: Tab): WebContentsView {
+    const workspace = tab.root ?? this.opts.workspaceRoot?.();
     const config = this.opts.config();
     const view = new WebContentsView({
       webPreferences: {
@@ -917,31 +1266,63 @@ export class BrowserHost {
       },
     });
     view.setBackgroundColor('#111318');
-
-    const tab: Tab = {
-      id: `tab-${++this.sequence}`,
-      view,
-      url,
-      title: '',
-      loading: false,
-      lastUsed: Date.now(),
-      userAgentPreset: config.userAgent,
-      gestureUntil: 0,
-      owner,
-      ...(workspace ? { root: workspace } : {}),
-      ...(sessionId ? { sessionId } : {}),
-    };
+    tab.view = view;
+    tab.hibernated = false;
+    tab.restored = false;
+    tab.loading = false;
     const contents = view.webContents;
 
     // A page never navigates itself to a non-web scheme and never replaces the tab the agent
-    // is driving with a custom protocol handler. Windows are the exception, narrowly: job
-    // boards and document portals hand files out through `window.open`, and with the popup
-    // denied outright the request dies before it can become a download, so the click reports
-    // success and nothing is saved. A popup is therefore allowed only inside the window opened
-    // by a click or key the host injected itself — page script running on its own never gets
-    // one. It is never shown; see `reapPopup` for how quickly it is taken away again.
+    // is driving with a custom protocol handler. New windows are the exception, narrowly, and
+    // who asked decides what happens — `decidePopup` in popups.ts owns that decision:
+    //
+    //   courier  the agent clicked. Job boards and document portals hand files out through
+    //            `window.open`, and with the window denied outright the request dies before it
+    //            can become a download, so the click reports success and nothing is saved. It
+    //            gets a hidden carrier window, never shown — see `reapPopup`.
+    //   tab      the person clicked. A `target="_blank"` link belongs in the dock strip, not
+    //            in a throwaway Chromium window (and not in the bin: denying it is what made
+    //            every search-result click do nothing at all).
+    //   block    the page opened a window on its own from a timer. A page may not invent
+    //            windows for the user.
+    //
+    // Both "somebody meant this" signals are deadlines the host arms, never claims the page
+    // makes: `gestureUntil` from an action the host injected, `userGestureUntil` from the real
+    // input seen below. Chromium *consumes* transient activation when a page opens a window,
+    // so `navigator.userActivation.isActive` already reads false by the time the handler runs
+    // (measured), and page script must not be able to assert a click it never had.
+    //
+    // Only a press arms the human window: `mouseMove` fires on every hover, and arming on it
+    // would keep the window open whenever the pointer rests over the page — a page's timer
+    // could then open tabs as if someone had clicked.
+    contents.on('before-mouse-event', (_event, mouse) => {
+      if (mouse.type === 'mouseDown' || mouse.type === 'mouseUp') this.armUserGesture(tab);
+    });
+    contents.on('before-input-event', () => {
+      this.armUserGesture(tab);
+    });
     contents.setWindowOpenHandler((details) => {
-      if (!isAllowedNavigation(details.url) || Date.now() >= tab.gestureUntil) {
+      // Three callers reach this and they must not be answered alike — see `decidePopup`. The
+      // old single test (`allowed && agent gesture`) collapsed them into "deny", which is how a
+      // person clicking a `target="_blank"` link ended up with nothing happening at all.
+      const verdict = decidePopup({
+        navigationAllowed: isAllowedNavigation(details.url),
+        agentGestureUntil: tab.gestureUntil,
+        userGestureUntil: tab.userGestureUntil,
+        now: Date.now(),
+      });
+      if (verdict === 'tab') {
+        // A link a person followed that asks for a new window belongs in the strip, not in a
+        // throwaway Chromium window.
+        if (tab.owner !== this.owner) {
+          this.opts.log?.('info', `[browser] refused a ${details.disposition} popup to ${details.url}: its tab set is not on screen`);
+          return { action: 'deny' };
+        }
+        this.opts.log?.('info', `[browser] opened a ${details.disposition} link as a tab: ${details.url}`);
+        this.openFromUser(details.url, popupWantsBackground(details.disposition));
+        return { action: 'deny' };
+      }
+      if (verdict !== 'courier') {
         this.opts.log?.('info', `[browser] blocked a ${details.disposition} popup to ${details.url}`);
         return { action: 'deny' };
       }
@@ -954,7 +1335,7 @@ export class BrowserHost {
         overrideBrowserWindowOptions: {
           show: false,
           webPreferences: {
-            session: tab.view.webContents.session,
+            session: this.page(tab).webContents.session,
             sandbox: true,
             contextIsolation: true,
             nodeIntegration: false,
@@ -983,12 +1364,30 @@ export class BrowserHost {
       tab.title = title;
       this.emit();
     });
+    // The three load events are the whole of the "is it ready yet" story: `LoadWatch` turns
+    // them into the thing `settle()` awaits, so nothing polls and nothing sleeps for luck.
+    const watch = this.watch(tab);
     contents.on('did-start-loading', () => {
+      watch.start();
       tab.loading = true;
+      // A new load is a new attempt: the previous failure is no longer what this tab shows.
+      tab.error = undefined;
       this.emit();
     });
     contents.on('did-stop-loading', () => {
+      watch.stop();
       tab.loading = false;
+      this.emit();
+    });
+    contents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      // -3 is ERR_ABORTED: a navigation the page replaced itself (a redirect, a download, the
+      // user pressing stop). Reporting it would train the agent to ignore real failures.
+      if (!isMainFrame || errorCode === -3) return;
+      const description = loadErrorText(errorCode, errorDescription);
+      watch.fail(description);
+      tab.error = description;
+      tab.loading = false;
+      this.opts.log?.('warn', `[browser] ${validatedURL} did not load: ${description}`);
       this.emit();
     });
     contents.on('did-navigate', (_event, target) => {
@@ -1007,24 +1406,26 @@ export class BrowserHost {
       void this.paintCursor(tab).catch(() => undefined);
     });
 
-    this.tabs.set(tab.id, tab);
-    this.enforceTabCap(owner);
-    return tab;
+    return view;
   }
 
-  /** Close the least recently used inactive tab when the cap is exceeded. */
-  private enforceTabCap(owner = this.target): void {
+  /**
+   * Close the least recently used inactive tabs when the cap is exceeded, and say which.
+   *
+   * The ids come back so the call that caused the eviction can report it: the agent used to
+   * learn about it later, as `unknown tab "tab-2"` on some unrelated action, which reads like
+   * a bug rather than the documented cap.
+   */
+  private enforceTabCap(owner = this.target, opening?: string): string[] {
     // The cap is per tab set: a busy workspace must not evict the tabs another one keeps open.
     const cap = Math.max(1, this.opts.config().maxTabs || 4);
-    let owned = this.tabsOf(owner);
-    while (owned.length > cap) {
-      const victim = owned
-        .filter((tab) => tab.id !== this.activeByOwner.get(owner))
-        .sort((a, b) => a.lastUsed - b.lastUsed)[0];
-      if (!victim) break;
-      this.closeTab(victim.id);
-      owned = this.tabsOf(owner);
-    }
+    // `evictionVictims` reserves one slot for the tab being opened, so it has to be told which
+    // tab that is. Falling back to the active tab alone was enough while every set had one —
+    // a restored set has none until the first click, and then the arithmetic evicted two.
+    const keep = opening ?? this.activeByOwner.get(owner);
+    const victims = evictionVictims(this.tabsOf(owner), owner, cap, keep ? { keep } : {});
+    for (const id of victims) this.closeTab(id);
+    return victims;
   }
 
   private activate(tabId: string): void {
@@ -1036,10 +1437,14 @@ export class BrowserHost {
     // the page the user is looking at.
     this.activeByOwner.set(tab.owner, tabId);
     tab.lastUsed = Date.now();
+    // A hibernated tab has no view for `syncView` to attach, so wake it first: selecting a
+    // sleeping tab would otherwise leave the pane empty until the next bounds report.
+    const onScreen = this.visible && tab.owner === this.owner;
+    if (onScreen) this.page(tab);
     this.syncView();
     // Only a page the user can actually see may take the keyboard: in a silent drive the view
     // is detached, and focusing it would pull every keystroke out of the composer.
-    if (this.visible && tab.owner === this.owner) tab.view.webContents.focus();
+    if (onScreen) this.page(tab).webContents.focus();
   }
 
   /**
@@ -1098,15 +1503,60 @@ export class BrowserHost {
   }
 
   /**
-   * The workspace changed: bring its tab set forward and park the previous one.
+   * The tab-strip `✕` on the browser tab.
    *
-   * Nothing is destroyed. A tab keeps the partition it was born with, so the old set simply stays
-   * attached to nothing — its cookies, page state and download folder remain that workspace's own
-   * — and comes back exactly as it was left when the user returns to it.
+   * The dock goes away either way; what becomes of the pages that still hold a renderer is the
+   * user's call. Hibernate writes each tab's record under `<userData>/browser-tabs/` and closes
+   * its view — the tab stays in the strip, asleep, and comes back when the dock is opened
+   * again. Close drops the tabs for good.
+   *
+   * A set that is already asleep has nothing to decide, so no question is asked; and a tab a
+   * session is still working in is not flushed — the retry `flushOwner` arms finishes the job
+   * once the run has let go of it, instead of reloading the page mid-run.
+   */
+  private async closeBrowser(): Promise<void> {
+    const owner = this.owner;
+    const tabs = this.tabsOf(owner);
+    const live = tabs.filter((tab) => tab.view && !tab.hibernated);
+    if (live.length === 0) {
+      this.hide();
+      return;
+    }
+    const choice = (await this.opts.askCloseBrowser?.(tabs.length)) ?? 'hibernate';
+    if (this.disposed || choice === 'cancel') return;
+    if (choice === 'close') {
+      // The workspace can have changed while the dialog was up: close the set the ✕ was on.
+      if (owner === this.owner) this.closeAll();
+      else this.hide();
+      return;
+    }
+    this.hide();
+    this.flushOwner(owner, true);
+  }
+
+  /**
+   * The workspace changed: bring its tab set forward and let go of the one that left.
+   *
+   * A tab keeps the partition it was born with — its cookies, page state and download folder
+   * stay that workspace's own — but a set nobody is looking at is memory nobody is using, so
+   * with `config.browser.hibernateInactiveWorkspaces` on its tabs are flushed to disk
+   * (`hibernate.ts`) and their renderers closed. Coming back picks the flushed tabs up again,
+   * still asleep: a workspace costs a title and a url until a page is actually wanted.
    */
   resetWorkspace(): void {
-    // The set on screen follows the workspace root, so a switch is only a re-render: the previous
-    // set is left detached with its cookies, page state and download folder untouched.
+    const previous = this.lastOwner;
+    const current = this.owner;
+    this.lastOwner = current;
+    if (previous && previous !== current) {
+      if (this.opts.config().hibernateInactiveWorkspaces) this.flushOwner(previous);
+      // The set is back on screen: a flush that was waiting for it is moot.
+      const pending = this.deferredFlush.get(current);
+      if (pending) {
+        clearTimeout(pending);
+        this.deferredFlush.delete(current);
+      }
+      this.ensureAdopted(current);
+    }
     if (!this.activeTab(this.owner)) {
       this.visible = false;
       this.revealedBy = undefined;
@@ -1114,6 +1564,125 @@ export class BrowserHost {
     // The set that just came on screen is where a click on a parked entry lands.
     this.settlePendingActivation();
     this.syncView();
+    this.emit();
+  }
+
+  /**
+   * Send a tab set to disk — unless a session is still working in it.
+   *
+   * Hibernation is only invisible while nobody is looking at the page: waking a tab reloads
+   * its url, so a switch of workspace during a run would reset the page an agent is filling
+   * in. The flush therefore waits for the set to go quiet — no agent action in flight, nothing
+   * loading, the session that opened a tab no longer working, and the page untouched for
+   * `HIBERNATE_QUIET_MS` — and tries again on a timer until it can go through.
+   */
+  private flushOwner(owner: string, explicit = false): void {
+    if (this.deferredFlush.has(owner)) return;
+    const tabs = this.tabsOf(owner);
+    if (tabs.length === 0) return;
+    // A tab that is already asleep has no renderer left to free and nothing a session can
+    // still be holding: only the live ones are hibernateable, and only they can hold it back.
+    const live = tabs.filter((tab) => tab.view && !tab.hibernated);
+    const busy = live.filter((tab) => this.busyReason(tab, explicit));
+    if (busy.length === 0) {
+      this.deferLogged.delete(owner);
+      this.deferLoggedAt.delete(owner);
+      for (const tab of live) this.hibernate(tab);
+      if (live.length > 0) {
+        this.opts.log?.('info', `[browser] hibernated ${live.length} tab(s) to disk`);
+      }
+      return;
+    }
+    const timer = setTimeout(() => {
+      this.deferredFlush.delete(owner);
+      if (this.disposed) return;
+      // On screen with the dock open: the flush was for a set nobody is looking at — or for a
+      // ✕ the user has since undone by reopening — and that is over. With the dock *shut* it
+      // is the ✕'s "hibernate pages" still waiting for the run in the tab to let go, so it
+      // keeps trying.
+      if (owner === this.owner && this.visible) return;
+      if (owner !== this.owner && !this.opts.config().hibernateInactiveWorkspaces) return;
+      this.flushOwner(owner, explicit);
+    }, HIBERNATE_RETRY_MS);
+    timer.unref?.();
+    this.deferredFlush.set(owner, timer);
+    // One line per distinct reason — and at most one a minute: the reason flips between an
+    // action in flight and its session still working, and a retry every 5 s for an hour would
+    // bury the log.
+    const reason = this.busyReason(busy[0], explicit) ?? 'it is in use';
+    const now = Date.now();
+    if (
+      this.deferLogged.get(owner) !== reason &&
+      now - (this.deferLoggedAt.get(owner) ?? 0) >= DEFER_LOG_INTERVAL_MS
+    ) {
+      this.deferLogged.set(owner, reason);
+      this.deferLoggedAt.set(owner, now);
+      this.opts.log?.(
+        'info',
+        `[browser] hibernation of ${busy.length} tab(s) deferred: ${reason}`,
+      );
+    }
+  }
+
+  /**
+   * Why a tab must stay in memory right now, or `undefined` when it is safe to flush.
+   *
+   * `explicit` is the user closing the browser from the strip's ✕: that is not the surprise the
+   * last two guards exist for (a background workspace yanking a page out from under whoever is
+   * using it), so a page they were looking at — or driving — a moment ago still gets flushed.
+   * A load in flight and a session still working hold it back either way.
+   */
+  private busyReason(tab: Tab, explicit = false): string | undefined {
+    if (this.execDepth > 0) return 'an agent action is in flight';
+    if (tab.loading) return 'the page is still loading';
+    if (tab.sessionId && this.opts.sessionBusy?.(tab.sessionId)) return 'its session is still working';
+    if (explicit) return undefined;
+    if ((this.driverByOwner.get(tab.owner) ?? 'agent') === 'user') return 'the user is driving it';
+    if (Date.now() - tab.lastUsed < HIBERNATE_QUIET_MS) return 'it was used moments ago';
+    return undefined;
+  }
+
+  /** Step (or reset) one tab's zoom. The value lives on the tab, so a switch keeps it. */
+  private setZoom(tab: Tab, delta: number): void {
+    const next = delta === 0 ? 1 : Math.min(Math.max(tab.zoom + delta, 0.25), 5);
+    tab.zoom = Math.round(next * 100) / 100;
+    // Only a live view is told: zooming a hibernated tab would have to wake it first.
+    if (tab.view && !tab.hibernated) tab.view.webContents.setZoomFactor(tab.zoom);
+    this.emit();
+  }
+
+  /** Hand the page to the user from the dock, or take it back for the agent. */
+  private setDriver(owner: string, driver: BrowserDriver): void {
+    if ((this.driverByOwner.get(owner) ?? 'agent') === driver) return;
+    this.driverByOwner.set(owner, driver);
+    this.opts.log?.(
+      'info',
+      `[browser] ${driver === 'user' ? 'the user took the page over' : 'the agent drives again'}`,
+    );
+    this.emit();
+  }
+
+  /**
+   * Forget everything this browser session learned: cookies, storage, cache, open sockets.
+   *
+   * Tabs on screen are closed first — a live page would keep writing the storage being emptied
+   * — and flushed records go with it, so a cleared browser does not repopulate its strip from
+   * disk on the next workspace switch.
+   */
+  private async clearData(): Promise<void> {
+    const config = this.opts.config();
+    for (const tab of this.tabsOf(this.owner)) this.closeTab(tab.id);
+    this.store.clear(this.opts.workspaceRoot?.());
+    try {
+      await clearBrowserData({
+        workspace: this.opts.workspaceRoot?.(),
+        persistSession: config.persistSession,
+        userAgent: config.userAgent,
+        maxDownloadMb: config.maxDownloadMb,
+      });
+    } catch (error) {
+      this.opts.log?.('warn', `[browser] clear failed: ${messageOf(error)}`);
+    }
     this.emit();
   }
 
@@ -1138,18 +1707,26 @@ export class BrowserHost {
     if (this.annotation?.tabId === tabId) this.cancelAnnotation();
     this.tabs.delete(tabId);
     this.attached.delete(tabId);
-    const win = this.opts.getWindow();
-    if (win && !win.isDestroyed()) {
-      try {
-        detachStage(win, tab.view);
-      } catch {
-        /* view was never attached */
+    // A closed tab is gone for good: drop the record, or it would come back next workspace
+    // switch as a tab nobody asked for any more.
+    this.store.remove(tab.root, tabId);
+    this.loads.get(tabId)?.dispose();
+    this.loads.delete(tabId);
+    const view = tab.view;
+    if (view) {
+      const win = this.opts.getWindow();
+      if (win && !win.isDestroyed()) {
+        try {
+          detachStage(win, view);
+        } catch {
+          /* view was never attached */
+        }
       }
-    }
-    try {
-      tab.view.webContents.close();
-    } catch {
-      /* already gone */
+      try {
+        view.webContents.close();
+      } catch {
+        /* already gone */
+      }
     }
     if (this.activeByOwner.get(tab.owner) === tabId) {
       // Hand the set over to its LRU survivor — inside that set, never across workspaces.
@@ -1170,6 +1747,9 @@ export class BrowserHost {
     const win = this.opts.getWindow();
     if (!win || win.isDestroyed()) return;
     for (const tab of this.tabs.values()) {
+      // A hibernated tab has no view to attach, and waking one just to hide it again would
+      // undo the whole point of having flushed it.
+      if (tab.hibernated || !tab.view) continue;
       // A parked tab is on loan to an agent action; re-attaching it here would pull the
       // surface out from under the click that is about to land.
       if (this.parked.has(tab.id)) continue;
@@ -1177,14 +1757,14 @@ export class BrowserHost {
       const show = this.visible && isActive && !stageCovered(this.bounds);
       const alreadyAttached = this.attached.has(tab.id);
       if (show && !alreadyAttached) {
-        attachStage(win, tab.view);
+        attachStage(win, this.page(tab));
         this.attached.add(tab.id);
       } else if (!show && alreadyAttached) {
-        detachStage(win, tab.view);
+        detachStage(win, this.page(tab));
         this.attached.delete(tab.id);
       }
       if (show) {
-        tab.view.setBounds(stageRect(this.bounds));
+        this.page(tab).setBounds(stageRect(this.bounds));
       }
     }
   }
@@ -1194,10 +1774,11 @@ export class BrowserHost {
     // A gesture does not survive a page load: whoever navigated the tab last cannot hand the
     // new document permission to open windows.
     tab.gestureUntil = 0;
+    tab.userGestureUntil = 0;
     tab.loading = true;
     this.emit();
     try {
-      await tab.view.webContents.loadURL(url);
+      await this.page(tab).webContents.loadURL(url);
     } catch (error) {
       const message = messageOf(error);
       // A redirect aborts the original load; that is navigation, not failure.
@@ -1208,10 +1789,15 @@ export class BrowserHost {
     }
   }
 
-  /** Give a navigation started by a click/reload a moment to commit before reading the DOM. */
-  private async settle(tab: Tab, timeoutMs = 3000): Promise<void> {
-    const started = Date.now();
-    while (tab.loading && Date.now() - started < timeoutMs) await delay(100);
+  /**
+   * Wait for the page to go quiet before reading the DOM back.
+   *
+   * This used to be a 100 ms poll with a flat 200 ms sleep bolted on after keys. Both were
+   * guesses: the fast case paid the guess, the slow case lost the race. `did-stop-loading`
+   * is the real answer, and `LoadWatch` is what turns it into something to await.
+   */
+  private async settle(tab: Tab, timeoutMs = LOAD_TIMEOUT_MS): Promise<void> {
+    await this.watch(tab).settled({ timeoutMs });
   }
 
 
@@ -1239,7 +1825,7 @@ export class BrowserHost {
     // call being served, so outside a call it is stale or empty and the mark would be lost
     // with an immediate `ended` — the button flicking back with no overlay to be seen.
     const tab = this.activeTab(this.owner);
-    if (!tab || tab.view.webContents.isDestroyed()) {
+    if (!tab || this.page(tab).webContents.isDestroyed()) {
       this.opts.onAnnotation?.({ kind: 'ended' });
       return;
     }
@@ -1256,7 +1842,7 @@ export class BrowserHost {
 
   /** Run one mark to its end. Never rejects: a lost overlay is an event, not an error. */
   private runAnnotation(tab: Tab): Promise<BrowserAnnotationEvent> {
-    const contents = tab.view.webContents;
+    const contents = this.page(tab).webContents;
     return new Promise<BrowserAnnotationEvent>((resolve) => {
       let settled = false;
       const finish = (event: BrowserAnnotationEvent): void => {
@@ -1299,7 +1885,7 @@ export class BrowserHost {
     draft: AnnotationDraft,
   ): Promise<BrowserAnnotationEvent> {
     if (!draft.ok) return { kind: 'ended' };
-    const contents = tab.view.webContents;
+    const contents = this.page(tab).webContents;
     const annotations = await cropMarks(contents, draft, {
       // The drag is in page CSS pixels; capturePage wants device-independent pixels of the
       // view, and those differ by the page zoom factor.
@@ -1321,7 +1907,7 @@ export class BrowserHost {
    * single round trip both guarantees the API exists and runs the action.
    */
   private async run<T>(tab: Tab, body: string, opts: { gesture?: boolean } = {}): Promise<T> {
-    const contents = tab.view.webContents;
+    const contents = this.page(tab).webContents;
     if (contents.isDestroyed()) throw new Error('the tab was closed');
     const code = `${agentBootstrapSource()}\n;(function(){var B=globalThis.__beeCodeBrowser;${body}})();`;
     // `userGesture` gives the snippet transient activation. Without it a `window.open` the
@@ -1356,24 +1942,25 @@ export class BrowserHost {
       windowPainting: !!win && !win.isDestroyed() && !win.isMinimized() && win.isVisible(),
     });
     if (target === 'live') return await fn();
+    const view = this.page(tab);
     this.parked.add(tab.id);
     try {
       if (this.attached.has(tab.id) && win) {
-        detachStage(win, tab.view);
+        detachStage(win, view);
         this.attached.delete(tab.id);
       }
       const holder = this.surfaceHolder();
       // The holder is a separate off-screen window, not the app window: nothing can be
       // painted over it, so the native-page stage rule does not apply here.
-      holder.contentView.addChildView(tab.view);
-      tab.view.setBounds(this.offscreenBounds());
+      holder.contentView.addChildView(view);
+      view.setBounds(this.offscreenBounds());
       await delay(OFFSCREEN_SETTLE_MS);
       return await fn();
     } finally {
       const holder = this.holder;
       if (holder && !holder.isDestroyed()) {
         try {
-          holder.contentView.removeChildView(tab.view);
+          holder.contentView.removeChildView(view);
         } catch {
           /* the holder is gone */
         }
@@ -1485,7 +2072,7 @@ export class BrowserHost {
   /* --------------------------------------------------------------- trusted input */
 
   private async cdp(tab: Tab): Promise<CdpClient | undefined> {
-    const contents = tab.view.webContents;
+    const contents = this.page(tab).webContents;
     if (contents.isDestroyed()) return undefined;
     try {
       const debuggerClient = contents.debugger;
@@ -1500,10 +2087,7 @@ export class BrowserHost {
   private async dispatchClick(tab: Tab, point: Point): Promise<boolean> {
     const client = await this.cdp(tab);
     if (!client) return false;
-    const base = { x: Math.round(point.x), y: Math.round(point.y), button: 'left', clickCount: 1 };
-    await client.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: base.x, y: base.y, button: 'none' });
-    await client.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', ...base });
-    await client.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...base });
+    await sendClick(client, point);
     return true;
   }
 
@@ -1511,9 +2095,37 @@ export class BrowserHost {
 
   dispose(): void {
     this.disposed = true;
+    for (const timer of this.deferredFlush.values()) clearTimeout(timer);
+    this.deferredFlush.clear();
     this.holder?.destroy();
-    for (const id of [...this.tabs.keys()]) this.closeTab(id);
+    // A quit parks the set, it does not close it: `closeTab` drops the tab's record, and those
+    // records are exactly what the next run reads back at startup. Closing on the way out wiped
+    // every parked set, so only a killed process — which never reaches here — left any behind.
+    if (this.opts.config().hibernateInactiveWorkspaces) this.parkAll();
+    else for (const id of [...this.tabs.keys()]) this.closeTab(id);
     this.emit();
+  }
+
+  /**
+   * Write every tab's record and let its view go, synchronously.
+   *
+   * `hibernate` is the same idea, but it waits on a round trip into the page for the scroll
+   * offset, which a shutting-down process does not get to finish — so the record is written from
+   * what the tab already knows.
+   */
+  private parkAll(): void {
+    for (const tab of [...this.tabs.values()]) {
+      this.closeTab(tab.id);
+      this.store.save(tab.root, {
+        id: tab.id,
+        url: tab.url,
+        title: tab.title,
+        zoom: tab.zoom,
+        ...(tab.scroll ? { scroll: tab.scroll } : {}),
+        ...(tab.sessionId ? { sessionId: tab.sessionId } : {}),
+        at: Date.now(),
+      });
+    }
   }
 }
 

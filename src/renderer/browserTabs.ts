@@ -18,8 +18,18 @@ export function middleClickClosesTab(state: BrowserState, button: number): boole
  * keeps that logic testable: the renderer tests run without a DOM.
  */
 
+/**
+ * Marker a hibernated tab wears in the strip. Its page was flushed to disk and its renderer
+ * closed, so the title is the one captured at flush time until selecting the tab wakes it.
+ */
+export const HIBERNATED_MARK = '\u263d';
+
 /** Label shown inside a tab: the page title, falling back to the URL, marked while loading. */
 export function tabLabel(tab: BrowserTabInfo): string {
+  if (tab.hibernated) {
+    const asleep = tab.title || tab.url || 'untitled';
+    return `${HIBERNATED_MARK} ${asleep}`;
+  }
   if (tab.loading) return `${tab.title || tab.url || 'loading\u2026'}\u2026`;
   return tab.title || tab.url || 'untitled';
 }
@@ -30,7 +40,11 @@ export function tabLabel(tab: BrowserTabInfo): string {
  */
 export function tabsSignature(state: BrowserState): string {
   const tabs = state.tabs.map((tab) =>
-    [tab.id, tab.title, tab.url, tab.loading ? 1 : 0, tab.active ? 1 : 0].join('\u0001'),
+    // `hibernated` belongs in the signature: a tab that falls asleep (or wakes) changes what
+    // the strip draws without its title, url or loading state moving.
+    [tab.id, tab.title, tab.url, tab.loading ? 1 : 0, tab.active ? 1 : 0, tab.hibernated ? 1 : 0].join(
+      '\u0001',
+    ),
   );
   // `otherTabs` is part of the signature: a tab opening in another workspace changes the label
   // without changing this strip, and the strip has to repaint for it.

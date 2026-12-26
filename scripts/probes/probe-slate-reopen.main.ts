@@ -11,8 +11,8 @@
  */
 import { app, BrowserWindow, webContents } from 'electron';
 import { writeFileSync } from 'node:fs';
-import { SlateLiveHost } from '../src/main/slate/host';
-import type { SlateLiveState } from '../src/shared/slateSandbox';
+import { SlateLiveHost } from '../../src/main/slate/host';
+import type { SlateLiveState } from '../../src/shared/slateSandbox';
 
 const flag = (name: string): string => {
   const hit = process.argv.find((arg) => arg.startsWith(`--${name}=`));
@@ -52,6 +52,10 @@ async function main(): Promise<void> {
     getWindow: () => win,
     onState: (state) => states.push(state),
     log: (level, message) => logs.push(`${level}: ${message}`),
+    // The probe never submits a slate, but the dependency became required when submissions were
+    // added — without it this file stopped compiling. It was never typechecked either: tsconfig
+    // only included `src/`, which is how the broken `../src/...` imports went unnoticed.
+    recordSubmission: async () => ({ ok: false, errors: [] }),
   });
 
   const show = (): Promise<SlateLiveState> =>

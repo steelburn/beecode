@@ -20,8 +20,8 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BrowserHost } from '../src/main/browser/host';
-import { defaultConfig } from '../src/shared/defaults';
+import { BrowserHost } from '../../src/main/browser/host';
+import { defaultConfig } from '../../src/shared/defaults';
 
 const flag = (name: string): string => {
   const hit = process.argv.find((value) => value.startsWith(`--${name}=`));
@@ -66,6 +66,22 @@ function startServer(): Promise<{ server: Server; url: string }> {
     '/plain': {
       type: 'text/html; charset=utf-8',
       body: '<!doctype html><meta charset="utf-8"><title>plain</title><p>plain page</p>',
+    },
+    // A link that asks for a new window, at a fixed spot so a synthesised mouse click can
+    // land on it. This is the case a person hits on every search result page.
+    // Opens a window on a timer — no click, so only a gesture armed from outside the page can
+    // make it a tab.
+    '/blankPop': {
+      type: 'text/html; charset=utf-8',
+      body: `<!doctype html><meta charset="utf-8"><title>blank popup</title>
+        <p id="marker">a timer opens a window</p>
+        <script>setTimeout(function () { window.open('/plain'); }, 200);</script>`,
+    },
+    '/links': {
+      type: 'text/html; charset=utf-8',
+      body: `<!doctype html><meta charset="utf-8"><title>links</title>
+        <a id="blank" href="/plain" target="_blank"
+          style="display:block;position:absolute;left:40px;top:40px;width:260px;height:70px">open in a new window</a>`,
     },
     '/cv1.txt': {
       type: 'application/octet-stream',
@@ -206,7 +222,6 @@ async function main(): Promise<void> {
     logs: popupLogs(),
   };
 
-  // 4 — no gesture: page script opening a window on its own must never get one.
   // 3 — no gesture: page script opening a window on its own must never get one.
   await sleep(2_500); // let the gesture window from the clicks above lapse
   const before3 = files();
@@ -218,6 +233,62 @@ async function main(): Promise<void> {
     newFiles: files().filter((file) => !before3.some((old) => old.name === file.name)),
     windowsAfter: windows(),
     newLogs: popupLogs().slice(popupLogCountBefore),
+  };
+
+  // 4 — a person clicks a `target="_blank"` link. The click itself opens the window from the
+  // page (case 1 proves a real click drives the page, and the app log of the reported bug shows
+  // the window-open request arriving), so what is pinned here is the decision: real mouse input
+  // on the view arms the gesture window from the main process, and the request that follows is
+  // turned into a tab of ours instead of the old blanket `blocked` — which is why the click
+  // appeared to do nothing at all.
+  //
+  // `sendInputEvent` goes through the same `before-mouse-event` hook a real mouse does, and it
+  // is delivered even to a window that is not shown, so the case is deterministic.
+  const openedIt = await host.exec({ action: 'open', url: `${url}/blankPop` });
+  await waitFor(() => {
+    const tab = host.state().tabs.find((entry) => entry.active);
+    return tab !== undefined && tab.url.endsWith('/blankPop') && !tab.loading;
+  }, 15_000);
+  // Counted *after* the open above: that call adds a tab of its own, and the page's timer fires
+  // a moment after the load settles, so the baseline has to be the post-open state.
+  const tabsBefore = host.state().tabs.length;
+  const logCountBefore = logs.length;
+  const popTab = host.state().tabs.find((entry) => entry.active);
+  // `page`/`tabs` are private: the probe reaches in on purpose, there is no public way to get at
+  // the WebContents the input has to be sent to.
+  const internals = host as unknown as {
+    tabs: Map<string, { id: string }>;
+    page: (tab: unknown) => {
+      webContents: { sendInputEvent: (event: Record<string, unknown>) => void };
+    };
+  };
+  const contents = popTab ? internals.page(internals.tabs.get(popTab.id))?.webContents : undefined;
+  if (contents) {
+    contents.sendInputEvent({ type: 'mouseDown', x: 20, y: 20, button: 'left', clickCount: 1 });
+    contents.sendInputEvent({ type: 'mouseUp', x: 20, y: 20, button: 'left', clickCount: 1 });
+  }
+  const openedAsTab = await waitFor(() => host.state().tabs.length === tabsBefore + 1, 15_000);
+  report.userClick = {
+    armInput: contents !== undefined,
+    openOk: openedIt.ok,
+    tabsBefore,
+    tabsAfter: host.state().tabs.length,
+    openedAsTab,
+    activeUrl: host.state().tabs.find((entry) => entry.active)?.url ?? '',
+    tabs: host.state().tabs.map((entry) => ({ url: entry.url, active: entry.active })),
+    newLogs: logs.slice(logCountBefore),
+  };
+
+  // 5 — the same page with no input at all: the timer's `window.open` must still be refused.
+  // The wait comes first: the gesture window the input above opened has to lapse before the page
+  // is even loaded, or its timer would ride the same window and this case would prove nothing.
+  await sleep(2_500);
+  const tabsBeforeNoInput = host.state().tabs.length;
+  await host.exec({ action: 'open', url: `${url}/blankPop` });
+  await sleep(1_500);
+  report.scriptOnly = {
+    tabsBefore: tabsBeforeNoInput,
+    tabsAfter: host.state().tabs.length,
   };
 
   host.dispose();

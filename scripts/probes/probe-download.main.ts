@@ -17,9 +17,9 @@
 import { app, BrowserWindow, WebContentsView } from 'electron';
 import { createServer, type Server } from 'node:http';
 import { existsSync, readdirSync, statSync, writeFileSync, readFileSync } from 'node:fs';
-import { browserSession } from '../src/main/browser/session';
-import { downloadsDir } from '../src/main/browser/downloads';
-import type { BrowserDownloadInfo } from '../src/shared/browser';
+import { browserSession } from '../../src/main/browser/session';
+import { downloadsDir } from '../../src/main/browser/downloads';
+import type { BrowserDownloadInfo } from '../../src/shared/browser';
 
 function arg(name: string): string {
   const hit = process.argv.find((value) => value.startsWith(`--${name}=`));

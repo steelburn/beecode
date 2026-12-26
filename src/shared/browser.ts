@@ -34,7 +34,8 @@ export type BrowserAction =
   | 'user-agent'
   | 'screenshot'
   | 'tabs'
-  | 'close';
+  | 'close'
+  | 'clear';
 
 export const BROWSER_ACTIONS: BrowserAction[] = [
   'open',
@@ -53,6 +54,7 @@ export const BROWSER_ACTIONS: BrowserAction[] = [
   'screenshot',
   'tabs',
   'close',
+  'clear',
 ];
 
 /** Actions that change the page or the user's session — audited as `browser-act`. */
@@ -68,6 +70,7 @@ export const BROWSER_MUTATING_ACTIONS: BrowserAction[] = [
   'reload',
   'user-agent',
   'close',
+  'clear',
 ];
 
 export function isMutatingBrowserAction(action: BrowserAction): boolean {
@@ -167,6 +170,13 @@ export interface BrowserTabInfo {
   /** True for the tab the agent is currently driving. */
   active: boolean;
   /**
+   * Flushed to disk and holding no renderer process: the tab keeps its place, title and url,
+   * and is rebuilt the moment something needs the page itself.
+   */
+  hibernated?: boolean;
+  /** Last navigation failure for this tab; absent once a load succeeds. */
+  error?: string;
+  /**
    * The chat session whose run opened the tab. Absent for a page the user opened by hand,
    * which belongs to the workspace rather than to a conversation — and so is unmarked in
    * the rail.
@@ -197,6 +207,16 @@ export interface BrowserParkedSet {
  * opens one *because* the conversation continues, the user opens one to browse instead of it.
  */
 export type BrowserReveal = 'agent' | 'user';
+
+/**
+ * Who is driving the page.
+ *
+ * `agent` is the default and the only state the agent can put a tab back into. `user` is set
+ * when the user takes the page over from the dock: the address bar becomes editable, an AI
+ * cursor is hidden, and the agent's own clicks/typing are refused with a reason rather than
+ * fighting the user for the same field.
+ */
+export type BrowserDriver = 'agent' | 'user';
 
 export interface BrowserState {
   visible: boolean;
@@ -241,6 +261,16 @@ export interface BrowserState {
    * is how the UI — and the agent reading `browser_state` — finds the file that was written.
    */
   lastDownload?: BrowserDownloadInfo;
+  /** Who is driving the active tab; `agent` unless the user took the page over. */
+  driver: BrowserDriver;
+  /** Zoom of the active tab, 1 = 100%. Restored per tab, so a switch keeps it. */
+  zoom: number;
+  /**
+   * Last navigation failure of the active tab (a `did-fail-load` description). Cleared by the
+   * next load that succeeds, so its presence means "the page you are looking at is an error
+   * page, not the site".
+   */
+  error?: string;
 }
 
 export interface BrowserDownloadInfo {
@@ -306,6 +336,13 @@ export interface BrowserExecResult {
   message?: string;
   /** Set with `ok: false`; the service turns this into an `{ "error": ... }` result. */
   error?: string;
+  /**
+   * Tabs closed to stay under `config.browser.maxTabs`, reported on the call that caused it.
+   * The agent is told instead of finding out when a later call fails on a dead id.
+   */
+  evicted?: string[];
+  /** Description of the last load failure, when the page being read is an error page. */
+  loadError?: string;
 }
 
 /* ------------------------------------------------------------- plugin host */
@@ -379,9 +416,17 @@ export interface BrowserBounds {
 export type BrowserPanelCommand =
   /** Open a tab because the user asked for one (dock button / shortcut), not the agent. */
   | { kind: 'open'; url?: string }
+  /** Load a url in the tab that is on screen — the address bar, once the user has taken over. */
+  | { kind: 'navigate'; url: string }
   | { kind: 'focus' }
   | { kind: 'close' }
   | { kind: 'close-all' }
+  /**
+   * The tab-strip `✕` on the Browser tab: close the browser. With pages still holding a
+   * renderer the host asks whether to hibernate them (flushed to disk, back on the next open)
+   * or to drop them.
+   */
+  | { kind: 'close-browser' }
   | { kind: 'activate-tab'; tabId: string; workspace?: string }
   | { kind: 'close-tab'; tabId: string }
   /** Right-click menu on a dock tab; main pops a native menu for it. */
@@ -392,6 +437,15 @@ export type BrowserPanelCommand =
    * the result arrives on `onAnnotation`, never as a return value.
    */
   | { kind: 'annotate'; enabled: boolean }
+  /** Reload (or stop a load) from the dock's own buttons — the user, not the agent. */
+  | { kind: 'reload' }
+  | { kind: 'stop' }
+  /** Step the active tab's zoom; `delta: 0` resets it to 100%. */
+  | { kind: 'zoom'; delta: number }
+  /** Hand the page to the user (address bar editable) or take it back for the agent. */
+  | { kind: 'take-over'; enabled: boolean }
+  /** Forget everything this browser session learned: cookies, storage, cache, live sockets. */
+  | { kind: 'clear-data' }
   | { kind: 'set-bounds'; bounds: BrowserBounds };
 
 /** Renderer-facing surface exposed on the preload bridge. */

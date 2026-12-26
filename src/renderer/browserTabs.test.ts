@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  HIBERNATED_MARK,
   activeTabPosition,
   middleClickClosesTab,
   parkedChipTitle,
@@ -101,4 +102,26 @@ test('a parked tab set repaints the strip even while the visible tabs do not cha
 test('a parked entry names the workspace it switches to and what waits there', () => {
   const set = { workspace: 'D:/work/client-app', label: 'client-app', tabs: [tab('a'), tab('b')] };
   assert.equal(parkedChipTitle(set), 'Switch to client-app — Page a, Page b');
+});
+
+test('a hibernated tab says so in the strip', () => {
+  // The page is on disk and its renderer is gone: the label has to say so, or a sleeping tab
+  // reads as a live one that happens to be blank.
+  assert.equal(tabLabel(tab('a', { hibernated: true })), `${HIBERNATED_MARK} Page a`);
+  // Sleeping wins over loading: a hibernated tab has no load to be watching.
+  assert.equal(
+    tabLabel(tab('a', { hibernated: true, loading: true })),
+    `${HIBERNATED_MARK} Page a`,
+  );
+  assert.equal(
+    tabLabel(tab('a', { hibernated: true, title: '', url: '' })),
+    `${HIBERNATED_MARK} untitled`,
+  );
+  assert.equal(tabLabel(tab('a')), 'Page a');
+});
+
+test('a tab falling asleep repaints the strip', () => {
+  const awake = state([tab('a', { active: true })], 'a');
+  const asleep = state([tab('a', { active: true, hibernated: true })], 'a');
+  assert.notEqual(tabsSignature(awake), tabsSignature(asleep));
 });

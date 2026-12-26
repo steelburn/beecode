@@ -184,6 +184,8 @@ test('controller: an interaction is judged against the page the tab is on', asyn
               middleClickClosesTabs: true,
               tabs: [{ id: 'tab-1', url: 'https://blocked.test/', title: 'Blocked', loading: false, active: true }],
               activeTabId: 'tab-1',
+              driver: 'agent',
+              zoom: 1,
               cursor: { enabled: true },
             },
           }

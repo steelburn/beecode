@@ -51,6 +51,11 @@ export interface MainAreaHandlers {
   activate(id: string): void;
   close(path: string): void;
   setView(path: string, view: FileView): void;
+  /**
+   * The `✕` on the Browser tab: closes the dock, asking what becomes of the pages when there
+   * are any still in memory.
+   */
+  closeBrowser(): void;
   /** Take the gallery tab away again: the gallery is a toggle, not a tab you are stuck in. */
   closeGallery(): void;
   /** Take the Voice Gallery away again: it toggles the same way the gallery does. */
@@ -310,8 +315,13 @@ function renderStrip(
   ];
   if (view.browserVisible) {
     tabs.push(
-      tabButton(BROWSER_TAB, 'Browser', 'The embedded browser page', state.active === BROWSER_TAB, () =>
-        handlers.activate(BROWSER_TAB),
+      tabButton(
+        BROWSER_TAB,
+        'Browser',
+        'The embedded browser page',
+        state.active === BROWSER_TAB,
+        () => handlers.activate(BROWSER_TAB),
+        () => handlers.closeBrowser(),
       ),
     );
   }
