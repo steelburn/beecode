@@ -110,8 +110,10 @@ of the viewport, which is where the wheel event lands. The travel is a CSS trans
 pointer's transform, and `click`/`type` add a pulse so the gesture is legible.
 
 Each action has its own glyph and accent, so the shape says what is about to happen before it
-does: an arrow to travel (`#4c8dff`), a crosshair to click (`#ff4d6d`), an I-beam to type
-(`#22d3a6`), a mouse to scroll (`#ffb020`) and a keycap to press a key (`#a78bfa`). Every kind
+does: the default arrow to travel (`#4c8dff`), the same arrow in another colour to click
+(`#ff4d6d`), an I-beam to type (`#22d3a6`), a mouse to scroll (`#ffb020`) and a keycap to press
+a key (`#a78bfa`) — every glyph a cursor you already recognise, drawn in the accent of the
+action it announces. Every kind
 sits inside the same halo ring, every kind but `move` fires the pulse, the label carries the
 accent as a left bar, and each glyph is anchored on the pixel the action will hit. The colours
 and geometry are pinned by `scripts/probes/probe-ai-cursor.mjs`, which drives each of the five

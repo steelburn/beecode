@@ -275,13 +275,10 @@ app.whenReady().then(async () => {
         // the pointer carries this action's accent and paints it on the glyph's shapes
         shot.accent.trim().toLowerCase() === expected.hex &&
         // the accent actually reaches painted pixels — on the halo every kind carries, and on
-        // the glyph itself for the four action kinds (the travel arrow stays white on purpose)
+        // the glyph itself: every glyph is drawn in the accent of the action it announces, the
+        // two arrows included (the same pointer shape, in two colours)
         shot.haloBorder.replace(/\s+/g, ' ') === expected.rgb &&
-        painted.some((value) =>
-          entry.kind === 'move'
-            ? value.replace(/\s+/g, ' ') === 'rgb(255, 255, 255)'
-            : value.replace(/\s+/g, ' ') === expected.rgb,
-        ) &&
+        painted.some((value) => value.replace(/\s+/g, ' ') === expected.rgb) &&
         // and the glyph sits on the point the action hits
         landedAt !== null &&
         Math.abs(landedAt.x - point.x) <= 1 &&

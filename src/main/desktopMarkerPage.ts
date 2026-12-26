@@ -3,9 +3,11 @@
  * glyph per action kind so the *shape* says what it is about to do.
  *
  * The glyphs are the same five the browser's AI cursor draws (see browser/agentScript.ts) and
- * for the same reason: an arrow to travel, a crosshair to click, an I-beam to type, a mouse to
- * scroll and a keycap to press a key. Accent colour alone was not enough — a red ring and a
- * purple ring are the same ring at a glance, and the ring has to be readable in one glance.
+ * for the same reason: an arrow to travel, the same arrow in another colour to click, an I-beam
+ * to type, a mouse to scroll and a keycap to press a key. Every one of them is a cursor you
+ * already recognise, drawn in the accent of the action it announces. Accent colour alone was
+ * not enough — a red ring and a purple ring are the same ring at a glance — and a shape you
+ * have never seen before explains nothing at all, so the shape stays the one the system uses.
  *
  * Plain strings with no Electron import, so a test can assert on the markup.
  */
@@ -31,8 +33,9 @@ export const MARKER_PAGE = `<!doctype html><meta charset="utf-8"><style>
   .pulse{position:absolute;left:-30px;top:-30px;width:60px;height:60px;border-radius:50%;
     border:3px solid var(--accent);animation:pulse 900ms ease-out infinite}
   @keyframes pulse{0%{opacity:.85;transform:scale(.55)}100%{opacity:0;transform:scale(1.45)}}
-  /* One glyph per action, anchored on the point the action hits: the arrow's tip, the
-     crosshair's centre, the middle of the I-beam, the wheel, the keycap's spacebar. */
+  /* One glyph per action, anchored on the point the action hits: the arrow's tip (both arrows —
+     a click is the default pointer, in the click accent), the middle of the I-beam, the wheel,
+     the keycap's spacebar. */
   .glyph{position:absolute;display:none;filter:drop-shadow(0 2px 6px rgba(0,0,0,.6))}
   #root[data-kind="move"] .glyph[data-k="move"],
   #root[data-kind="click"] .glyph[data-k="click"],
@@ -49,14 +52,9 @@ export const MARKER_PAGE = `<!doctype html><meta charset="utf-8"><style>
   <div class="pulse"></div>
   <div class="ring"></div>
   <svg class="glyph" data-k="move" style="left:0;top:0" width="20" height="26" viewBox="0 0 20 26" xmlns="http://www.w3.org/2000/svg">
-    <path d="M2 1.5 L2 20 L6.6 15.6 L9.6 23.4 L12.6 22.2 L9.7 14.7 L16 14.2 Z" fill="#ffffff" stroke="#1b1f2a" stroke-width="1.6" stroke-linejoin="round"/></svg>
-  <svg class="glyph" data-k="click" style="left:-14px;top:-14px" width="28" height="28" viewBox="0 0 28 28" xmlns="http://www.w3.org/2000/svg">
-    <circle cx="14" cy="14" r="9.5" fill="none" stroke="#0b0f18" stroke-width="5"/>
-    <circle cx="14" cy="14" r="9.5" fill="none" stroke="#ff4d6d" stroke-width="2.5"/>
-    <path d="M14 1v5M14 22v5M1 14h5M22 14h5" stroke="#0b0f18" stroke-width="4.6" stroke-linecap="round"/>
-    <path d="M14 1v5M14 22v5M1 14h5M22 14h5" stroke="#ff4d6d" stroke-width="2.2" stroke-linecap="round"/>
-    <circle cx="14" cy="14" r="3.6" fill="#0b0f18"/>
-    <circle cx="14" cy="14" r="2.2" fill="#ff4d6d"/></svg>
+    <path d="M2 1.5 L2 20 L6.6 15.6 L9.6 23.4 L12.6 22.2 L9.7 14.7 L16 14.2 Z" fill="#4c8dff" stroke="#1b1f2a" stroke-width="1.6" stroke-linejoin="round"/></svg>
+  <svg class="glyph" data-k="click" style="left:0;top:0" width="20" height="26" viewBox="0 0 20 26" xmlns="http://www.w3.org/2000/svg">
+    <path d="M2 1.5 L2 20 L6.6 15.6 L9.6 23.4 L12.6 22.2 L9.7 14.7 L16 14.2 Z" fill="#ff4d6d" stroke="#1b1f2a" stroke-width="1.6" stroke-linejoin="round"/></svg>
   <svg class="glyph" data-k="type" style="left:-7px;top:-12px" width="14" height="24" viewBox="0 0 14 24" xmlns="http://www.w3.org/2000/svg">
     <path d="M3 3h8M3 21h8M7 3v18" stroke="#0b0f18" stroke-width="4.6" stroke-linecap="round"/>
     <path d="M3 3h8M3 21h8M7 3v18" stroke="#22d3a6" stroke-width="2.2" stroke-linecap="round"/></svg>

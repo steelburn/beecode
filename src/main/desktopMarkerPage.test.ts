@@ -39,3 +39,47 @@ test('an unknown kind falls back to the click glyph', () => {
   assert.match(MARKER_PAGE, /<div id="root" data-kind="click">/, 'the page has no default glyph');
   assert.match(MARKER_PAGE, /var k = accents\[kind\] \? kind : 'click'/, 'no fallback for a new kind');
 });
+
+/**
+ * A click used to be drawn as a crosshair — a shape neither Windows nor a web page ever shows
+ * you, so it read as "something is being aimed at" rather than "something is being clicked".
+ * Every glyph is now a cursor you already recognise, carrying the accent of the action it
+ * announces: the two arrows are the same pointer shape in two colours, and a click is one of
+ * them.
+ */
+test('every glyph is a known cursor in its own accent, and a click is the arrow', () => {
+  const ARROW = 'M2 1.5 L2 20 L6.6 15.6 L9.6 23.4 L12.6 22.2 L9.7 14.7 L16 14.2 Z';
+
+  // The browser builds its markup from concatenated literals; joining them makes the two
+  // sources comparable as the pages they end up as.
+  const glyphsIn = (source: string): Map<string, string> => {
+    const glyphs = new Map<string, string>();
+    const flat = source.replace(/'\s*\+\s*'/g, '');
+    for (const m of flat.matchAll(/<svg class="glyph" data-k="([a-z]+)"[^>]*>([\s\S]*?)<\/svg>/g)) {
+      glyphs.set(m[1] ?? '', m[2] ?? '');
+    }
+    return glyphs;
+  };
+  const fillOf = (markup: string): string => /fill="(#[0-9a-f]{6})"/.exec(markup)?.[1] ?? '';
+
+  for (const [name, source] of [
+    ['desktop marker', MARKER_PAGE],
+    ['browser cursor', agentBootstrapSource()],
+  ] as const) {
+    const glyphs = glyphsIn(source);
+    assert.ok(!source.includes('M14 1v5M14 22v5'), `${name}: the crosshair is still drawn`);
+    for (const kind of MARKER_KINDS) {
+      const markup = glyphs.get(kind) ?? '';
+      assert.ok(markup, `${name}: no markup for "${kind}"`);
+      assert.ok(
+        markup.includes(MARKER_ACCENTS[kind] ?? ''),
+        `${name}: the "${kind}" glyph is not drawn in its own accent`,
+      );
+    }
+    assert.ok(glyphs.get('move')?.includes(ARROW), `${name}: move is not the arrow pointer`);
+    assert.ok(glyphs.get('click')?.includes(ARROW), `${name}: a click is not the arrow pointer`);
+    // the same shape twice, so the colour has to be what tells the two arrows apart
+    assert.equal(fillOf(glyphs.get('click') ?? ''), MARKER_ACCENTS.click);
+    assert.notEqual(fillOf(glyphs.get('move') ?? ''), fillOf(glyphs.get('click') ?? ''));
+  }
+});

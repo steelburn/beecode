@@ -168,9 +168,11 @@ function installAgentBridge(): void {
       '<style>' +
       '.pointer{position:fixed;left:0;top:0;--accent:#4c8dff;transform:translate3d(-120px,-120px,0);' +
       'transition:transform 240ms cubic-bezier(.22,.61,.36,1);will-change:transform}' +
-      // One glyph per action, so the shape itself says what is about to happen: an arrow to
-      // travel, a crosshair to click, an I-beam to type, a mouse to scroll and a keycap to
-      // press a key. Each is anchored on the exact point the action will hit.
+      // One glyph per action, so the shape itself says what is about to happen — but every
+      // shape is a cursor you already know: an arrow to travel, the same arrow in another
+      // colour to click, an I-beam to type, a mouse to scroll and a keycap to press a key.
+      // Each is anchored on the exact point the action will hit — the arrow on its tip, the
+      // I-beam on its middle.
       '.glyph{position:absolute;display:none;filter:drop-shadow(0 2px 6px rgba(0,0,0,.6))}' +
       '.pointer[data-kind="move"] .glyph[data-k="move"],' +
       '.pointer[data-kind="click"] .glyph[data-k="click"],' +
@@ -195,14 +197,10 @@ function installAgentBridge(): void {
       '<div class="ripple"></div>' +
       '<svg class="glyph" data-k="move" style="left:0;top:0" width="20" height="26" viewBox="0 0 20 26" xmlns="http://www.w3.org/2000/svg">' +
       '<path d="M2 1.5 L2 20 L6.6 15.6 L9.6 23.4 L12.6 22.2 L9.7 14.7 L16 14.2 Z" ' +
-      'fill="#ffffff" stroke="#1b1f2a" stroke-width="1.6" stroke-linejoin="round"/></svg>' +
-      '<svg class="glyph" data-k="click" style="left:-14px;top:-14px" width="28" height="28" viewBox="0 0 28 28" xmlns="http://www.w3.org/2000/svg">' +
-      '<circle cx="14" cy="14" r="9.5" fill="none" stroke="#0b0f18" stroke-width="5"/>' +
-      '<circle cx="14" cy="14" r="9.5" fill="none" stroke="#ff4d6d" stroke-width="2.5"/>' +
-      '<path d="M14 1v5M14 22v5M1 14h5M22 14h5" stroke="#0b0f18" stroke-width="4.6" stroke-linecap="round"/>' +
-      '<path d="M14 1v5M14 22v5M1 14h5M22 14h5" stroke="#ff4d6d" stroke-width="2.2" stroke-linecap="round"/>' +
-      '<circle cx="14" cy="14" r="3.6" fill="#0b0f18"/>' +
-      '<circle cx="14" cy="14" r="2.2" fill="#ff4d6d"/></svg>' +
+      'fill="#4c8dff" stroke="#1b1f2a" stroke-width="1.6" stroke-linejoin="round"/></svg>' +
+      '<svg class="glyph" data-k="click" style="left:0;top:0" width="20" height="26" viewBox="0 0 20 26" xmlns="http://www.w3.org/2000/svg">' +
+      '<path d="M2 1.5 L2 20 L6.6 15.6 L9.6 23.4 L12.6 22.2 L9.7 14.7 L16 14.2 Z" ' +
+      'fill="#ff4d6d" stroke="#1b1f2a" stroke-width="1.6" stroke-linejoin="round"/></svg>' +
       '<svg class="glyph" data-k="type" style="left:-7px;top:-12px" width="14" height="24" viewBox="0 0 14 24" xmlns="http://www.w3.org/2000/svg">' +
       '<path d="M3 3h8M3 21h8M7 3v18" stroke="#0b0f18" stroke-width="4.6" stroke-linecap="round"/>' +
       '<path d="M3 3h8M3 21h8M7 3v18" stroke="#22d3a6" stroke-width="2.2" stroke-linecap="round"/></svg>' +
