@@ -64,6 +64,11 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **`npm run verify:installer`, `verify:driver` and `verify:llm` run again.** The three npm
+  scripts still pointed at the flat `scripts/verify-*.mjs` paths the harnesses had while they
+  sat next to the build scripts; grouping the one-off harnesses under `scripts/verify/` moved
+  the files but left `package.json` behind, so each script died at once with
+  `MODULE_NOT_FOUND` and the packaged installer went unverified.
 - **`npm test` runs the slate suite again on Node 22.** `src/shared/slateServe.test.ts` imports
   `node:sqlite` directly, and Node 22.5–23.3 only loads that builtin behind
   `--experimental-sqlite`, so the bundled test file died at require time with
