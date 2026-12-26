@@ -225,7 +225,7 @@ function writeShims(dir) {
   // The interpreter path is quoted on its own so arguments stay arguments: a shim that quoted
   // `"%~dp0python.exe -m pip"` made cmd look for a file named after the whole command line.
   const shim = (file, args) =>
-    writeFileSync(join(dir, file), `@echo off\r\n"%~dp0python.exe" ${args}%*`);
+    writeFileSync(join(dir, file), `@echo off\r\n"%~dp0python.exe" ${args}%*\r\n`);
   shim('python3.cmd', '');
   shim('py.cmd', '');
   shim('pip.cmd', '-m pip ');

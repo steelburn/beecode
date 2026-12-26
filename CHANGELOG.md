@@ -80,6 +80,10 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   anything was installed. That one call is now spliced to upstream's `-AutoConfirm` switch —
   the y/n question disappears, while the UAC dialog still appears so the user still consents
   to the kill.
+- **The bundled Python shims are written with a trailing newline again.** The Linux port of
+  `fetch-python.mjs` dropped the `\r\n` that ended each `python3.cmd` / `pip.cmd` shim, and
+  `python.test.ts` caught it: every shim in `resources/python/` ended mid-line. The writer emits
+  it again and the four shims on disk were rewritten to match.
 - **The cua driver installer can no longer act on half a download on macOS and Linux.**
   beeCode ran upstream's `curl … | /bin/bash` one-liner as-is, which is right in a terminal and
   wrong under a spawn with no TTY: a connection that dropped mid-download left bash executing the
