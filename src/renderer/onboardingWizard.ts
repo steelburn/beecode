@@ -25,6 +25,7 @@ import {
   type OnboardingStepId,
 } from '../shared/onboarding';
 import type { AgentMode, LoginProviderId, ProviderId } from '../shared/protocol';
+import { clampVerbosity, verbosityLabel } from '../shared/verbosity';
 import { clear, h } from './dom';
 import { modelPicker } from './modelField';
 import type { ModelProbe } from './modelField';
@@ -32,7 +33,11 @@ import { themeChoiceGrid, themeChoiceLabel, type ThemeControl } from './themeCho
 import { fontScaleSlider, type FontScaleControl } from './fontScale';
 import { workspaceGuideList } from './workspaceGuide';
 import { providerSignInRow, type SignInCallbacks } from './providerSignIn';
-import { VERBOSITY_MAX, VERBOSITY_MIN, clampVerbosity, verbosityLabel } from '../shared/verbosity';
+import {
+  type ChatVerbosityControl,
+  chatVerbosityLabel,
+  verbositySlider,
+} from './chatVerbosity';
 
 /**
  * What the model page hands the app once the user is done deciding: either the sign-in that
@@ -90,6 +95,12 @@ export interface OnboardingDeps extends SignInCallbacks {
   verbosity(): number;
   /** Persist the verbosity choice. Resolves to an error message, or undefined on success. */
   saveVerbosity(level: number): Promise<string | undefined>;
+  /**
+   * Chat verbosity — the control Settings → Appearance paints. The reply-verbosity slider also
+   * drives it, so one answer in setup moves both knobs: the number instructs the model, the
+   * level decides how much of a turn the Chat tab paints.
+   */
+  chat: ChatVerbosityControl;
   /** Origin to prefill on the sign-in page: the portal host this app would talk to. */
   portalOrigin(): string;
   /**
@@ -535,33 +546,16 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
         ),
       );
     }
-    const range = h('input', {
-      class: 'onboarding-range',
-      type: 'range',
-      min: String(VERBOSITY_MIN),
-      max: String(VERBOSITY_MAX),
-      step: '1',
-    }) as HTMLInputElement;
-    range.value = String(draft.verbosity);
-    const rangeValue = h('span', {
-      class: 'onboarding-range-value',
-      text: verbosityLabel(draft.verbosity),
-    });
-    range.addEventListener('input', () => {
-      draft.verbosity = clampVerbosity(Number(range.value));
-      rangeValue.textContent = verbosityLabel(draft.verbosity);
-    });
+    // One slider, two knobs: the number is the reply style, the chat level is what the
+    // transcript paints, and the widget applies both and names the level it landed on.
     wrap.append(
-      h(
-        'div',
-        { class: 'onboarding-verbosity' },
-        h('span', { class: 'onboarding-field-label', text: 'Reply verbosity' }),
-        h('div', { class: 'onboarding-range-wrap' }, range, rangeValue),
-        h('span', {
-          class: 'onboarding-choice-hint',
-          text: 'How much detail answers carry: 1 terse, 5 verbose.',
-        }),
-      ),
+      verbositySlider({
+        level: draft.verbosity,
+        chat: deps.chat,
+        onChange: (next) => {
+          draft.verbosity = next;
+        },
+      }),
     );
     return wrap;
   };
@@ -576,6 +570,7 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
       ['Model', deps.modelSummary()],
       ['Starts in', MODE_LABELS[draft.mode].label],
       ['Reply verbosity', verbosityLabel(draft.verbosity)],
+      ['Chat shows', chatVerbosityLabel(deps.chat.current())],
       ['Colour scheme', schemeLabel()],
     ];
     const wrap = h('div', { class: 'onboarding-stack' });

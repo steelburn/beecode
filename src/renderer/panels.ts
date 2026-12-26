@@ -44,6 +44,7 @@ import type {
 import { MODE_LABELS } from '../shared/modes';
 import { cuaDriverCard, type CuaDriverCallbacks } from './cuaDriverCard';
 import { VERBOSITY_MAX, VERBOSITY_MIN, clampVerbosity, verbosityLabel } from '../shared/verbosity';
+import { type ChatVerbosityControl, chatVerbosityRow } from './chatVerbosity';
 import {
   DESKTOP_ACTIONS,
   type MediaCapability,
@@ -74,6 +75,12 @@ import { mediaToolchainCard, type MediaToolchainCallbacks } from './mediaToolcha
 
 export interface PanelCallbacks extends MediaToolchainCallbacks, CuaDriverCallbacks {
   savePolicy(next: PolicyDocument): Promise<void>;
+  /**
+   * Chat verbosity — how much of a turn the Chat tab paints. A display preference beside the
+   * colour scheme rather than a config value, so the Agents page applies it on press instead
+   * of waiting for Save.
+   */
+  chat: ChatVerbosityControl;
   /**
    * The voices the installed local TTS voice pack can speak in, or undefined when there is no
    * pack (docs/voice-mode.md). Settings lists them and offers a Hear button for each.
@@ -3022,6 +3029,11 @@ function renderConfigCards(
         (level) => verbosityLabel(level),
       ),
       'How much detail answers carry: 1 terse, 5 verbose.',
+    ),
+    settingsField(
+      'Chat verbosity',
+      chatVerbosityRow(cb.chat),
+      'What the Chat tab paints: how many tool cards appear, and whether they start open. Applied on press — a display setting beside the colour scheme, not a config.json value.',
     ),
     settingsField(
       'Agent working directory',

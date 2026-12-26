@@ -10,6 +10,23 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **Chat verbosity has a picker in Configuration → Agents, and the help names the level setup
+  picks.** The three levels (Quiet, Normal, Detailed) lived only in Settings → Appearance, so a
+  user who went looking for verbosity where reply verbosity lives — Configuration → Agents, the
+  card setup's slider writes to — found the reply slider and no chat equivalent. The Agents card
+  now paints the row Appearance paints, from the same control, applying on press instead of on
+  Save: it is a display preference, not a config.json value. The settings help topic names the
+  second picker and spells out the wizard mapping — 1 or 2 **Quiet**, 3 **Normal**, 4 or 5
+  **Detailed** — so the help cannot promise something the slider does not do.
+- **Setup's verbosity slider now moves the Chat tab as well as the replies.** It wrote
+  `agent.verbosity` and nothing else, so a user who dragged it to "Verbose" still saw every tool card
+  collapsed to its one-line head — what decides that is chat verbosity, a separate knob the wizard
+  never mentioned. The one answer now sets both: 1–2 leaves the transcript quiet (answers, slates and
+  failures), 3 is the transcript the app has always painted, 4–5 opens the tool cards. The level is
+  applied on every tick, like the colour scheme, so the app behind the dialog repaints while the
+  slider is dragged; the page names the chat level it is setting and the last page summarises it as
+  `Chat shows`. Settings → Appearance still offers the three levels on their own, and a slider left
+  untouched leaves the stored chat level alone.
 - **Text size is a setting, not a design constant** (`beecode.fontScale`, 85%–160%). Every rung of the
   type scale is now a multiplier on `--font-scale` written on `<html>`, so one slider moves the rail, the
   transcript, panels and dialogs together — the app is legible to a young reader and to a reader who

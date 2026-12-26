@@ -242,6 +242,23 @@ const verbosityOk =
   verbosity.repainted === true &&
   verbosity.restored === true;
 
+// The same picker is offered in Configuration → Agents, right under Reply verbosity, and it
+// applies on press: the row has to be labelled, keep its nodes, and leave the draft clean.
+const configVerbosity = report.dom?.chatVerbosityConfig ?? {};
+const configVerbosityOk =
+  configVerbosity.dialog === true &&
+  (configVerbosity.options ?? 0) >= 3 &&
+  configVerbosity.labelled === true &&
+  configVerbosity.hinted === true &&
+  configVerbosity.oneActive === true &&
+  configVerbosity.underReply === true &&
+  configVerbosity.flipped === true &&
+  configVerbosity.persisted === true &&
+  configVerbosity.repainted === true &&
+  configVerbosity.clean === true &&
+  configVerbosity.stable === true &&
+  configVerbosity.restored === true;
+
 const guide = report.dom?.workspaceGuide ?? {};
 const guideOk =
   guide.dialog === true &&
@@ -983,6 +1000,7 @@ const ok =
   toolsOk &&
   appearanceOk &&
   verbosityOk &&
+  configVerbosityOk &&
   guideOk &&
   permissionsOk &&
   integrationsOk &&
@@ -1049,6 +1067,8 @@ if (!appearanceOk)
   console.error(`[smoke] appearance section check failed: ${JSON.stringify(appearance)}`);
 if (!verbosityOk)
   console.error(`[smoke] chat verbosity check failed: ${JSON.stringify(verbosity)}`);
+if (!configVerbosityOk)
+  console.error(`[smoke] Configuration chat verbosity check failed: ${JSON.stringify(configVerbosity)}`);
 if (!guideOk)
   console.error(`[smoke] workspace guide check failed: ${JSON.stringify(guide)}`);
 if (!permissionsOk)

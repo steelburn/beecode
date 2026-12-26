@@ -1624,6 +1624,71 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           document.getElementById('close-settings')?.click();
           return out;
         })(),
+        // The same three levels are offered in Configuration → Agents, beside Reply verbosity and
+        // through the same control. This is that second door: the row has to be there under the
+        // reply slider, applied on press without dirtying the draft, and it has to keep its nodes.
+        chatVerbosityConfig: await (async () => {
+          const nav = document.querySelector('#settings-nav .modal-nav-item[data-settings="agents"]');
+          if (!nav) return { dialog: false };
+          nav.click();
+          const dialogOpen = await waitFor(
+            () => !document.getElementById('settings-modal')?.classList.contains('hidden'),
+          );
+          await waitFor(
+            () => document.querySelectorAll('#settings-body .chat-verbosity-option').length > 0,
+          );
+          const transcript = document.getElementById('transcript');
+          const sentinel = document.createElement('div');
+          transcript?.append(sentinel);
+          const options = () =>
+            Array.from(document.querySelectorAll('#settings-body .chat-verbosity-option'));
+          const active = () =>
+            document
+              .querySelector('#settings-body .chat-verbosity-option.active')
+              ?.getAttribute('data-chat-verbosity') ?? '';
+          const note = () =>
+            (document.querySelector('#settings-body .settings-note')?.textContent ?? '').trim();
+          const rows = options();
+          const first = rows[0];
+          const before = active();
+          // The fields in page order, so the picker can be shown to follow Reply verbosity.
+          const labels = Array.from(
+            document.querySelectorAll('#settings-body .settings-field > span:first-child'),
+          ).map((el) => (el.textContent ?? '').trim());
+          const replyAt = labels.indexOf('Reply verbosity');
+          const noteBefore = note();
+          options()
+            .find((el) => el.getAttribute('data-chat-verbosity') !== before)
+            ?.click();
+          await waitFor(() => active() !== before, 2000);
+          const after = active();
+          const stored = localStorage.getItem('beecode.chatVerbosity');
+          const out = {
+            dialog: dialogOpen,
+            options: rows.length,
+            labelled: rows.every((el) => (el.textContent ?? '').trim().length > 0),
+            hinted: rows.every(
+              (el) => (el.querySelector('.chat-verbosity-hint')?.textContent ?? '').trim().length > 0,
+            ),
+            oneActive: rows.filter((el) => el.classList.contains('active')).length === 1,
+            current: before,
+            underReply: replyAt >= 0 && labels[replyAt + 1] === 'Chat verbosity',
+            flipped: after !== '' && after !== before,
+            stored,
+            persisted: stored === after,
+            repainted: Boolean(transcript) && !sentinel.isConnected,
+            // No Save: a display preference leaves the draft the footer watches clean.
+            clean: note() === noteBefore,
+            stable: rows.length > 0 && rows[0] === first,
+          };
+          options()
+            .find((el) => el.getAttribute('data-chat-verbosity') === before)
+            ?.click();
+          out.restored = active() === before;
+          sentinel.remove();
+          document.getElementById('close-settings')?.click();
+          return out;
+        })(),
         // The workspace model is written once (src/shared/workspaceGuide.ts) and printed in two
         // places; this is the Settings half — every entry listed, titled and described.
         workspaceGuide: await (async () => {

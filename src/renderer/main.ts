@@ -4285,6 +4285,9 @@ const housekeepingCallbacks: HousekeepingCallbacks = {
 function renderPanels(): void {
   const callbacks = {
     savePolicy,
+    // Configuration → Agents offers the same three levels Appearance does, through the same
+    // control, so both write one setting and repaint the transcript the same way.
+    chat: chatVerbosityControl,
     // The installed voice pack, so Settings → TTS lists the voices it can really say, and a
     // Hear button per voice (docs/voice-mode.md). Both ride the same state the composer's
     // picker reads, so the two surfaces cannot offer different voices.
@@ -4937,6 +4940,7 @@ function openSetupWizard(): { close(): void } {
     portalOrigin: () => state.config?.portal?.origin?.trim() || 'https://enter.ne1.dev',
     theme: themeControl,
     fontScale: fontScaleControl,
+    chat: chatVerbosityControl,
     modelSummary: () => {
       const presets = state.config?.models ?? [];
       const preset = presets.find((entry) => entry.id === state.config?.defaultModelId);

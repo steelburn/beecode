@@ -70,7 +70,9 @@ counting the seconds (`src/renderer/turnActivity.ts`): a tool card reports a cal
 happened, so a long tool call or a long think between two of them still needs something that
 says the turn is moving. It follows the scheme's pattern exactly — press a level, the
 transcript repaints, the choice is remembered in localStorage — and stays out of the service
-config, since nothing about it is the agent's business.
+config, since nothing about it is the agent's business. Configuration → Agents paints the same
+row, from the same `ChatVerbosityControl`, directly under Reply verbosity — one setting with
+two doors rather than a second copy.
 
 Appearance never gates setup: `blockingReason()` in `src/shared/onboarding.ts` returns nothing
 for that step, so no paint choice can hold a profile back from finishing.

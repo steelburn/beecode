@@ -820,7 +820,8 @@ The sections are a list down the left side of the dialog, and each one is a page
 - **Workspace** — the folder in force with **Change…** and **Forget**, the recent folders,
   and how workspaces are managed.
 - **Desktop** — what the agent may see and drive on this machine, and the internal browser.
-- **Agents** — subagents and the external CLI agents beeCode can delegate to.
+- **Agents** — the agent card (default mode, max steps, reply verbosity and the chat
+  verbosity picker), subagents, and the external CLI agents beeCode can delegate to.
 - **Tools** — the whole catalogue, one switch per tool.
 - **Permissions** — the policy edited in place: desktop actions, shell commands, paths.
 - **MCP & skills** — every configured server, skill and plugin with what it contributed.
@@ -850,10 +851,16 @@ The fourteen families come with the app, so the type is right offline too.
 
 ## Chat verbosity
 
-The **Chat verbosity** picker sits under the colour schemes in **Appearance**. It decides
-what the Chat tab paints, not how the assistant writes: how much detail the replies carry
-is the reply verbosity in Configuration (1 terse … 5 verbose), and the two are separate
-settings on purpose.
+The **Chat verbosity** picker sits under the colour schemes in **Appearance**, and a second
+copy sits in **Configuration → Agents**, right below Reply verbosity: one setting, two doors.
+It decides what the Chat tab paints, not how the assistant writes — how much detail the
+replies carry is the reply verbosity (1 terse … 5 verbose), and the two are separate settings
+on purpose.
+
+First-run setup asks for both in one slider. Dragging it sets the reply verbosity and names
+the chat level it lands on: 1 or 2 **Quiet**, 3 **Normal**, 4 or 5 **Detailed**. The level is
+shown under the slider as it moves and repeated on the last page of the wizard, so the
+transcript from then on shows what setup promised.
 
 | Level | What the transcript shows |
 | --- | --- |
