@@ -1,6 +1,8 @@
 // Live proof for the per-action AI cursor: bundle `probe-ai-cursor.main.ts`, run it in a real
-// Electron main process, and judge the report — each of the five actions has to display its own
-// glyph, in its own accent, on the point it hits, with the other four hidden.
+// Electron main process, and judge the report — each of the five browser actions has to display
+// its own glyph, in its own accent, on the point it hits, with the others hidden. The sixth glyph
+// (drag) has no browser action behind it — a drag is a desktop gesture — so the probe shows it the
+// way the page itself does and reads it back the same way.
 //
 // Same shell quirks as scripts/smoke.mjs: ELECTRON_RUN_AS_NODE turns Electron into Node and
 // VS Code's compile cache makes Chromium children abort inside V8.
@@ -86,7 +88,7 @@ if (!report) {
     }
   }
 
-  const ok = (report.results ?? []).length === 5 && report.results.every((result) => result.ok);
+  const ok = (report.results ?? []).length === 6 && report.results.every((result) => result.ok);
   console.log(`[probe-ai-cursor] ${ok ? 'PASS' : 'FAIL'}`);
   process.exitCode = ok ? 0 : 1;
 }

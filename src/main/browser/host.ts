@@ -127,7 +127,7 @@ interface Located {
 }
 
 /** Which gesture the AI cursor is announcing; the page draws a glyph and accent per kind. */
-type CursorKind = 'click' | 'type' | 'move' | 'scroll' | 'key';
+type CursorKind = 'click' | 'type' | 'move' | 'scroll' | 'key' | 'drag';
 
 /** How long the cursor rests on a target before the input fires, so the move is visible. */
 const CURSOR_LEAD_MS = 260;

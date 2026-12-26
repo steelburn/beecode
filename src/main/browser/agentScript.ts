@@ -170,7 +170,8 @@ function installAgentBridge(): void {
       'transition:transform 240ms cubic-bezier(.22,.61,.36,1);will-change:transform}' +
       // One glyph per action, so the shape itself says what is about to happen — but every
       // shape is a cursor you already know: an arrow to travel, the same arrow in another
-      // colour to click, an I-beam to type, a mouse to scroll and a keycap to press a key.
+      // colour to click, that arrow with a dotted trail to drag, an I-beam to type, a mouse to
+      // scroll and a keycap to press a key.
       // Each is anchored on the exact point the action will hit — the arrow on its tip, the
       // I-beam on its middle.
       '.glyph{position:absolute;display:none;filter:drop-shadow(0 2px 6px rgba(0,0,0,.6))}' +
@@ -178,7 +179,8 @@ function installAgentBridge(): void {
       '.pointer[data-kind="click"] .glyph[data-k="click"],' +
       '.pointer[data-kind="type"] .glyph[data-k="type"],' +
       '.pointer[data-kind="scroll"] .glyph[data-k="scroll"],' +
-      '.pointer[data-kind="key"] .glyph[data-k="key"]{display:block}' +
+      '.pointer[data-kind="key"] .glyph[data-k="key"],' +
+      '.pointer[data-kind="drag"] .glyph[data-k="drag"]{display:block}' +
       '.halo{position:absolute;left:-15px;top:-15px;width:30px;height:30px;border-radius:50%;' +
       'border:1.5px solid var(--accent);box-shadow:0 0 12px var(--accent);opacity:.5}' +
       '.ripple{position:absolute;left:-18px;top:-18px;width:36px;height:36px;border-radius:50%;' +
@@ -213,6 +215,12 @@ function installAgentBridge(): void {
       '<rect x="3" y="3" width="24" height="18" rx="5" fill="#0b0f18" stroke="#0b0f18" stroke-width="2"/>' +
       '<rect x="3" y="3" width="24" height="18" rx="5" fill="rgba(16,12,32,.94)" stroke="#a78bfa" stroke-width="2"/>' +
       '<path d="M20 8v6h-8m0 0l3.2-3.2M12 14l3.2 3.2" fill="none" stroke="#a78bfa" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+      '<svg class="glyph" data-k="drag" style="left:0;top:0" width="34" height="28" viewBox="0 0 34 28" xmlns="http://www.w3.org/2000/svg">' +
+      '<path d="M2 1.5 L2 20 L6.6 15.6 L9.6 23.4 L12.6 22.2 L9.7 14.7 L16 14.2 Z" ' +
+      'fill="#a3e635" stroke="#1b1f2a" stroke-width="1.6" stroke-linejoin="round"/>' +
+      '<circle cx="22.4" cy="9.4" r="2.3" fill="#a3e635" stroke="#1b1f2a" stroke-width=".8" opacity=".9"/>' +
+      '<circle cx="27" cy="13.2" r="1.7" fill="#a3e635" stroke="#1b1f2a" stroke-width=".8" opacity=".7"/>' +
+      '<circle cx="30.4" cy="16.6" r="1.2" fill="#a3e635" stroke="#1b1f2a" stroke-width=".7" opacity=".5"/></svg>' +
       '<div class="label"></div>' +
       '</div>';
 
@@ -228,6 +236,7 @@ function installAgentBridge(): void {
     type: '#22d3a6',
     scroll: '#ffb020',
     key: '#a78bfa',
+    drag: '#a3e635',
   };
 
   const cursorApi = {

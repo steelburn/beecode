@@ -83,3 +83,31 @@ test('every glyph is a known cursor in its own accent, and a click is the arrow'
     assert.notEqual(fillOf(glyphs.get('move') ?? ''), fillOf(glyphs.get('click') ?? ''));
   }
 });
+
+/**
+ * A drag is the one gesture a cursor shape alone cannot say: press, travel, release. It draws the
+ * default pointer again — with a dotted trail behind it — so it reads as "this pointer is being
+ * moved while the button is held" rather than as another click in another colour.
+ */
+test('the drag glyph is the arrow pointer with a dotted trail behind it', () => {
+  const ARROW = 'M2 1.5 L2 20 L6.6 15.6 L9.6 23.4 L12.6 22.2 L9.7 14.7 L16 14.2 Z';
+  const flat = (source: string): string => source.replace(/'\s*\+\s*'/g, '');
+  const accents = Object.values(MARKER_ACCENTS);
+  assert.equal(new Set(accents).size, accents.length, 'two kinds share an accent');
+
+  for (const [name, source] of [
+    ['desktop marker', MARKER_PAGE],
+    ['browser cursor', agentBootstrapSource()],
+  ] as const) {
+    const markup =
+      /<svg class="glyph" data-k="drag"[^>]*>([\s\S]*?)<\/svg>/.exec(flat(source))?.[1] ?? '';
+    assert.ok(markup.includes(ARROW), `${name}: a drag is not the arrow pointer`);
+    assert.equal(/fill="(#[0-9a-f]{6})"/.exec(markup)?.[1], MARKER_ACCENTS.drag);
+    assert.ok((markup.match(/<circle /g) ?? []).length >= 2, `${name}: no trail behind the arrow`);
+  }
+
+  // The trail is the only thing telling a drag from a click — the arrows are the same shape — so
+  // the two accents must not meet.
+  assert.notEqual(MARKER_ACCENTS.drag, MARKER_ACCENTS.click);
+  assert.notEqual(MARKER_ACCENTS.drag, MARKER_ACCENTS.move);
+});

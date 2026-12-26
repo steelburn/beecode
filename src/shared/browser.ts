@@ -391,8 +391,8 @@ export interface PdfRenderResult {
  * The OS pointer cannot be restyled, so the marker is the only thing on the desktop that says
  * "the agent is about to act here" — it is raised before the pointer travels, not with the click.
  */
-/** The glyphs the desktop marker can draw: the same five the browser's AI cursor draws. */
-export type DesktopMarkerKind = 'move' | 'click' | 'type' | 'scroll' | 'key';
+/** The glyphs the desktop marker can draw: the same six the browser's AI cursor draws. */
+export type DesktopMarkerKind = 'move' | 'click' | 'drag' | 'type' | 'scroll' | 'key';
 
 export interface DesktopMarkerParams {
   x: number;

@@ -314,15 +314,20 @@ naive placement lands exactly a third of the way to the target.
 
 What the window draws lives in `src/main/desktopMarkerPage.ts`: the ring in the kind's
 accent, and inside it one glyph per action kind — the default arrow to travel, the same arrow
-in another colour to click, an I-beam to type, a mouse to scroll, a keycap to press a key.
-Every glyph is a cursor you already know; only the colour changes, because a red ring and a
-purple ring are the same ring in one glance — which is all the marker gets — and a shape you
-have never seen before explains nothing. The five are the browser cursor's five
-(`src/main/browser/agentScript.ts`), so a shape means one thing on both sides of the browser
-dock, and a test compares the two sets. The kind travels with the marker
+in another colour to click, that arrow again with a dotted trail behind it to drag, an I-beam
+to type, a mouse to scroll, a keycap to press a key.
+Every glyph is a cursor you already know; only the colour changes — because a red ring and a
+purple ring are the same ring in one glance, which is all the marker gets, and a shape you have
+never seen before explains nothing. The one exception is the trail on the drag arrow: press,
+travel, release is a gesture an arrow shape alone cannot say. The six are the browser cursor's
+six (`src/main/browser/agentScript.ts`), so a shape means one thing on both sides of the
+browser dock, and a test compares the two sets. The kind travels with the marker
 (`DesktopMarkerKind` in `src/shared/browser.ts`): the driver passes `'click'` with the click it
-announces, and a kind the page has never heard of falls back to the click arrow instead of
-drawing nothing.
+announces and `'drag'` with the drag, and a kind the page has never heard of falls back to the
+click arrow instead of drawing nothing. The other four kinds are wired and proven but nothing
+on the desktop raises them yet: `desktop_type`, `desktop_hotkey` and `desktop_invoke` target a
+control rather than a point, so only a click and a drag — the two actions that name a screen
+coordinate — have a place to put the marker.
 
 `scripts/probes/probe-desktop-marker.mjs` measures what a screenshot could not show: centred
 on the point at the display's scale factor, always on top, not focusable, the same window id

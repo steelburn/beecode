@@ -25,6 +25,16 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   logs every mouse message and paints what it receives: one press held for the whole crossing,
   the delivered moves heading for the target (Windows coalesces 84 steps into ~12 messages),
   and ink along the line with none on a parallel control line.
+- **`desktop_drag` announces itself with its own glyph: the pointer with a dotted trail.** It
+  was raising the click arrow, which says "one click is coming" about a gesture that is three —
+  press, travel, release. The drag glyph is the same default pointer in an accent of its own
+  (`#a3e635`) with three fading dots trailing behind it, so it reads at a glance as a pointer
+  being moved while the button is held; the arrow alone cannot say that, which is why this is
+  the one kind that adds to the shared vocabulary's shape as well as its colour. It is the
+  sixth glyph the browser cursor and the desktop marker both carry — the browser has no drag
+  action yet, so there it is drawn and proven but never raised. `DesktopMarkerKind` gains
+  `'drag'` and the driver passes it with the drag; `probe-desktop-marker` reads the drag glyph
+  back off the page with the other five.
 - **The AI cursor's click glyph is the default pointer in its own colour, not a crosshair.** A
   crosshair is a shape neither Windows nor a web page ever shows you, so it read as "something
   is being aimed at" rather than "something is being clicked". Every glyph is now a cursor you

@@ -664,8 +664,8 @@ export interface WindowsDriverOptions {
    * Draw the AI marker on the click target. The OS pointer itself cannot be restyled, so this is
    * the only thing on the desktop that says where the agent is about to act.
    * `kind` picks the glyph the marker draws, so the shape itself says which action is coming —
-   * the default arrow for a click, an I-beam for typing, a keycap for a key, a mouse for a
-   * scroll.
+   * the default arrow for a click, that same arrow with a dotted trail for a drag, an I-beam for
+   * typing, a keycap for a key, a mouse for a scroll.
    */
   marker?: (point: { x: number; y: number }, ms: number, kind: DesktopMarkerKind) => Promise<void>;
 }
@@ -919,7 +919,7 @@ ConvertTo-Json -InputObject @{ x = $x; y = $y } -Compress
       await this.options.marker?.(
         { x: x1, y: y1 },
         this.glideBudgetMs() + steps * DRAG_STEP_MS + 400,
-        'click',
+        'drag',
       );
     } catch {
       /* the marker is a courtesy, not part of the gesture */

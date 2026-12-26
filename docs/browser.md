@@ -111,18 +111,23 @@ pointer's transform, and `click`/`type` add a pulse so the gesture is legible.
 
 Each action has its own glyph and accent, so the shape says what is about to happen before it
 does: the default arrow to travel (`#4c8dff`), the same arrow in another colour to click
-(`#ff4d6d`), an I-beam to type (`#22d3a6`), a mouse to scroll (`#ffb020`) and a keycap to press
-a key (`#a78bfa`) — every glyph a cursor you already recognise, drawn in the accent of the
-action it announces. Every kind
+(`#ff4d6d`), that arrow again with a dotted trail behind it to drag (`#a3e635`), an I-beam to
+type (`#22d3a6`), a mouse to scroll (`#ffb020`) and a keycap to press a key (`#a78bfa`) — every
+glyph a cursor you already recognise, drawn in the accent of the action it announces. Every kind
 sits inside the same halo ring, every kind but `move` fires the pulse, the label carries the
 accent as a left bar, and each glyph is anchored on the pixel the action will hit. The colours
 and geometry are pinned by `scripts/probes/probe-ai-cursor.mjs`, which drives each of the five
 actions and reads back — over CDP, through the closed shadow root — which glyph is displayed,
-what colour it paints in and where it landed.
+what colour it paints in and where it landed. It also shows the sixth (`drag`) directly, the way
+the page itself does, since no browser action raises it yet. And it waits for the pointer to come
+to rest before reading it: a window that is never shown has the 240 ms cursor transition
+throttled, so a single fixed sleep caught the pointer halfway there now and then.
 
-The desktop AI marker (`src/main/desktopMarkerPage.ts`) draws the same five glyphs inside its
+The desktop AI marker (`src/main/desktopMarkerPage.ts`) draws the same six glyphs inside its
 ring, so one shape means one action on both sides of the browser dock; a test compares the two
-sets and fails if they drift apart.
+sets and fails if they drift apart. The `drag` glyph is the one the browser has no action for
+yet — a drag is a desktop gesture today (`desktop_drag`) — but the vocabulary is shared, so the
+shape is drawn and proven on both sides.
 
 That closed root is a trap worth naming: `element.shadowRoot` is `null` for it, even for the
 script that attached it. Reading the root back off the host element found nothing, every

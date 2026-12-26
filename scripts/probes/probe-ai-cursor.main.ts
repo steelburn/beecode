@@ -13,6 +13,7 @@
  * what the compositor draws.
  */
 import { createServer } from 'node:http';
+import { AGENT_WORLD_ID } from '../../src/main/browser/agentScript';
 import type { AddressInfo } from 'node:net';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { app, BrowserWindow, webContents, type WebContents } from 'electron';
@@ -41,7 +42,7 @@ async function waitFor<T>(probe: () => T | Promise<T>, timeoutMs: number): Promi
 /** Past the 640 ms pulse, so the glyph measured is the resting one. */
 const SETTLE_MS = 820;
 
-type Kind = 'move' | 'click' | 'type' | 'scroll' | 'key';
+type Kind = 'move' | 'click' | 'type' | 'scroll' | 'key' | 'drag';
 
 /** Must match CURSOR_ACCENTS in src/main/browser/agentScript.ts. */
 const ACCENTS: Record<Kind, { hex: string; rgb: string }> = {
@@ -50,6 +51,7 @@ const ACCENTS: Record<Kind, { hex: string; rgb: string }> = {
   type: { hex: '#22d3a6', rgb: 'rgb(34, 211, 166)' },
   scroll: { hex: '#ffb020', rgb: 'rgb(255, 176, 32)' },
   key: { hex: '#a78bfa', rgb: 'rgb(167, 139, 250)' },
+  drag: { hex: '#a3e635', rgb: 'rgb(163, 230, 53)' },
 };
 const KINDS = Object.keys(ACCENTS) as Kind[];
 
@@ -120,6 +122,25 @@ interface Snapshot {
   glyphAccents: Record<string, string[]>;
   label: string;
   ripplePulsing: boolean;
+}
+
+/**
+ * The snapshot once the pointer has come to rest. The 240 ms cursor transition runs on the
+ * compositor, and a window that is never shown has it throttled: the fixed settle sleep alone was
+ * occasionally short and the reading caught the pointer halfway there (a landed position that was
+ * neither the previous target nor this one). Polling until two readings agree is the real test of
+ * "it has arrived".
+ */
+async function resting(page: WebContents, timeoutMs = 3000): Promise<Snapshot> {
+  let shot = await snapshot(page);
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    await sleep(140);
+    const next = await snapshot(page);
+    if (next.transform === shot.transform) return next;
+    shot = next;
+  }
+  return shot;
 }
 
 /** What the page is actually showing: which glyph is displayed, in what colour, where. */
@@ -242,13 +263,31 @@ app.whenReady().then(async () => {
     // Typing above leaves the field focused, which is what a keystroke aims at.
     { kind: 'key', aim: '#field', run: () => host.exec({ action: 'key', key: 'End' }) },
     { kind: 'scroll', aim: null, run: () => host.exec({ action: 'scroll', deltaY: 240 }) },
+    // A drag is a desktop gesture (desktop_drag), so no browser action raises this glyph. It is
+    // shown the way the page itself shows it — the same call the host makes — so the sixth shape
+    // is still proved live: displayed, in its own accent, on the point it names.
+    {
+      kind: 'drag',
+      // Past the scroll, so #btn is above the viewport: the point is the viewport centre, the
+      // same place the scroll case aims at.
+      aim: null,
+      run: async () => {
+        const spot = { x: 450, y: 300, label: 'drag', kind: 'drag' };
+        const shown = await page.executeJavaScriptInIsolatedWorld(AGENT_WORLD_ID, [
+          {
+            code: `(function(){var B=globalThis.__beeCodeBrowser;return B.cursor.move(${JSON.stringify(spot)});})()`,
+          },
+        ]);
+        return { ok: shown === true };
+      },
+    },
   ];
 
   const results: CaseReport[] = [];
   for (const entry of cases) {
     const result = await entry.run();
     await sleep(SETTLE_MS);
-    const shot = await snapshot(page);
+    const shot = await resting(page);
     const point = entry.aim ? await centreOf(page, entry.aim) : { x: 450, y: 300 };
     const landedAt = translationOf(shot.transform);
     const expected = ACCENTS[entry.kind];

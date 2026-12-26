@@ -25,10 +25,10 @@ test('the AI cursor keeps its closed shadow root in scope instead of reading it 
 test('the AI cursor declares a glyph and an accent for every action kind', () => {
   const source = agentBootstrapSource();
 
-  for (const kind of ['move', 'click', 'type', 'scroll', 'key']) {
+  for (const kind of ['move', 'click', 'drag', 'type', 'scroll', 'key']) {
     assert.ok(source.includes(`data-k="${kind}"`), `no glyph markup for "${kind}"`);
   }
-  for (const accent of ['#4c8dff', '#ff4d6d', '#22d3a6', '#ffb020', '#a78bfa']) {
+  for (const accent of ['#4c8dff', '#ff4d6d', '#a3e635', '#22d3a6', '#ffb020', '#a78bfa']) {
     assert.ok(source.includes(accent), `no accent ${accent} in the cursor palette`);
   }
 });
