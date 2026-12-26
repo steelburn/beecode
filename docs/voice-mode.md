@@ -30,7 +30,7 @@ ever offers a control the service would honour.
   in the composer, which then leaves through the ordinary send path. Every guard a typed
   prompt meets — workspace, model, attachments, mode — applies to a spoken one unchanged,
   because it *is* the same path.
-- **Voice picker** (`#voice-pick`, appears with the speaker). A select holding the provider
+- **Voice picker** (`#voice-pick`, inside the voice popup). A select holding the provider
   default, the voice `media.tts.voice` configures and the common OpenAI-compatible names
   (`alloy`, `nova`, …). The choice lives per window as `beecode.voice.name` and travels
   with every `media.speak` call as its `voice` argument, so the next spoken sentence
@@ -43,8 +43,15 @@ ever offers a control the service would honour.
   while it is still being written, and the two queue instead of replacing each other — so a
   task that takes several steps is not silent while it works. A new user turn hushes
   whatever is still playing and drops what was queued, and so does pressing the microphone.
-- Both buttons sit in the composer's tool row and follow the composer theming. Ready, busy
-  and "speak on" are three distinct states, with the recording pulse dropped under
+- **Voice popup** (`#voice-more`, the chevron beside the microphone). Everything that only
+  shapes the reply voice — *speak replies*, the voice picker, *hear this voice* and
+  conversation mode — opens in one popup instead of sitting in the tool row beside the
+  microphone: a narrow chat column is otherwise eight controls wide, and the widest of them
+  (the picker) had to shorten a voice name to fit.
+- The microphone and the voice button sit in the composer's tool row and follow the composer
+  theming. The button carries the state of the popup's two switches, so "speak replies" —
+  the louder one — still reads as on without opening it. Ready, busy and "speak on" are
+  three distinct states, with the recording pulse dropped under
   `prefers-reduced-motion`.
 
 The capability is re-asked with every reload (`media.voice`) and again whenever a
@@ -122,7 +129,7 @@ to the config.
 
 A voice is a sound, so every place that offers one also speaks it:
 
-- `#voice-hear` beside the composer picker calls `voice.audition(pick.value || undefined)`.
+- `#voice-hear` under the composer picker calls `voice.audition(pick.value || undefined)`.
 - The *Voice* row in Settings → Experimental → Media lists the pack's voices as a radio row,
   each with a **Hear** button, replacing the free-text voice box while a pack exists; its
   help text names the engine and the pack default.
@@ -181,7 +188,8 @@ It exists for piper, whose voices are separate downloads:
 
 ## Conversation mode
 
-The third composer button (`#converse`) turns the two halves into a loop: the microphone
+The third voice control (`#converse`, a row of the voice popup) turns the two halves into a
+loop: the microphone
 stays open, a pause in the speaking sends what was said, and the answer is read back short
 before it listens again. No button press per turn.
 

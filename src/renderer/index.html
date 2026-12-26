@@ -165,8 +165,9 @@
                   <button type="button" id="composer-ext" class="tool-btn" title="Add an MCP server or create a skill (also in Settings → MCP &amp; Skills)" aria-label="MCP servers and skills">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v4M15 3v4M7.5 7h9v3.5a4.5 4.5 0 0 1-9 0Z"/><path d="M12 15v6"/></svg>
                   </button>
-                  <!-- Voice mode (docs/voice-mode.md): both stay hidden until the service
-                       says the capability is on, so the composer never offers a control that
+                  <!-- Voice mode (docs/voice-mode.md): the microphone and the button that
+                       opens the reply-voice popup each stay hidden until the service says
+                       their capability is on, so the composer never offers a control that
                        could only fail. -->
                   <button type="button" id="mic" class="tool-btn hidden"
                     title="Talk to the agent (voice mode)" aria-label="Talk to the agent" aria-pressed="false">
@@ -176,36 +177,44 @@
                       <path d="M12 18v3"/>
                     </svg>
                   </button>
-                  <button type="button" id="speak" class="tool-btn hidden"
-                    title="Speak replies out loud" aria-label="Speak replies" aria-pressed="false">
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M9 7.5v9l7.5-4.5z"/>
-                    </svg>
+                  <!-- The reply-voice controls live in one popup (docs/voice-mode.md): the strip
+                       keeps the microphone and this one button, so a narrow chat column is not
+                       seven controls wide. Hidden unless the service can speak at all. -->
+                  <button type="button" id="voice-more" class="tool-btn hidden"
+                    title="Voice replies, voice and conversation mode" aria-label="Voice options"
+                    aria-haspopup="true" aria-expanded="false">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5 12 15.5 18 9.5"/></svg>
                   </button>
-                  <!-- The voice replies are read in (docs/voice-mode.md): the provider default,
-                       the name Settings configures and the common OpenAI-compatible voices. The
-                       choice rides along with each media.speak call, so the next sentence uses
-                       it. Hidden with the speaker, because a voice nothing speaks in is noise. -->
-                  <select id="voice-pick" class="voice-pick hidden" title="Voice replies are spoken in" aria-label="Reply voice"></select>
-                  <!-- Audition (docs/voice-mode.md): say one sample sentence in the voice the
-                       picker names, so the choice is made by ear instead of by name. -->
-                  <button type="button" id="voice-hear" class="tool-btn hidden"
-                    title="Hear the picked voice" aria-label="Hear the picked voice">
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M4 9.5h3l4.5-3.5v12L7 14.5H4Z"/>
-                      <path d="M15.5 9.2a4.2 4.2 0 0 1 0 5.6"/>
-                      <path d="M18.2 6.8a7.6 7.6 0 0 1 0 10.4"/>
-                    </svg>
-                  </button>
-                  <!-- Conversation mode (docs/voice-mode.md): the microphone stays open, a
-                       pause sends what was said, the answer is read back — needs both halves. -->
-                  <button type="button" id="converse" class="tool-btn hidden"
-                    title="Conversation mode — speak, pause, hear a short answer" aria-label="Conversation mode" aria-pressed="false">
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M4 5.5h16v10.5H10l-6 4.5z"/>
-                      <path d="M8 9.5h8M8 13h5"/>
-                    </svg>
-                  </button>
+                  <div class="voice-menu hidden" id="voice-menu" role="dialog" aria-label="Voice">
+                    <div class="workspace-menu-title">Voice</div>
+                    <!-- Each row's own colour and the check after its name say whether it is
+                         on, so no row needs an icon of its own. -->
+                    <button type="button" id="speak" class="workspace-menu-item voice-item hidden"
+                      title="Speak replies out loud" aria-pressed="false">
+                      <span class="workspace-menu-name">Speak replies</span>
+                    </button>
+                    <!-- The voice replies are read in (docs/voice-mode.md): the provider default,
+                         the name Settings configures and the common OpenAI-compatible voices. The
+                         choice rides along with each media.speak call, so the next sentence uses
+                         it. Hidden with the speak row, because a voice nothing speaks in is noise. -->
+                    <div class="voice-field">
+                      <label class="workspace-menu-label" for="voice-pick">Reply voice</label>
+                      <select id="voice-pick" class="voice-pick hidden" title="Voice replies are spoken in" aria-label="Reply voice"></select>
+                    </div>
+                    <!-- Audition (docs/voice-mode.md): say one sample sentence in the voice the
+                         picker names, so the choice is made by ear instead of by name. -->
+                    <button type="button" id="voice-hear" class="workspace-menu-item voice-item hidden"
+                      title="Hear the picked voice">
+                      <span class="workspace-menu-name">Hear this voice</span>
+                    </button>
+                    <!-- Conversation mode (docs/voice-mode.md): the microphone stays open, a
+                         pause sends what was said, the answer is read back — needs both halves,
+                         so it hides behind the voice popup with the rest of the reply controls. -->
+                    <button type="button" id="converse" class="workspace-menu-item voice-item hidden"
+                      title="Conversation mode — speak, pause, hear a short answer" aria-pressed="false">
+                      <span class="workspace-menu-name">Conversation mode</span>
+                    </button>
+                  </div>
                   <span class="spacer"></span>
                   <button type="button" id="stop" class="tool-btn danger hidden" title="Stop the running turn" aria-label="Stop">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.6"/></svg>

@@ -78,6 +78,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Changed
 
+- **The composer's reply-voice controls moved into one voice popup behind a chevron beside the
+  microphone, leaving the tool strip four controls instead of seven.** The speak button,
+  the voice picker, its Hear button and conversation mode all crowded the same row as the
+  microphone, and in a narrow chat column the picker had to cut a voice name down to
+  `en_US-kristin-m`. *Speak replies*, the full-width picker, *hear this voice* and
+  conversation mode now open above that button, which turns amber while either switch is on,
+  so the strip still answers "is voice on?" without being opened. The controls keep their ids
+  and their capability gates — a mode the service would refuse stays hidden, inside the
+  popup as before.
 - **The Voices page got the gallery layout it was missing: a fixed header, one card per
   language and a row that says what each voice is before what can be done with it.** The
   pane it opens into is often only ~330 px wide, so the header keeps the filter in reach

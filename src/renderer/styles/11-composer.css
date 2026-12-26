@@ -37,16 +37,18 @@
 /* Voice mode (docs/voice-mode.md): the microphone and the speaker sit with the other
    composer controls. Recording is the one state that must be impossible to miss, and
    "speak replies" reads as on through colour rather than a second glyph. */
-#mic, #speak, #converse { border-radius: 50%; }
+#mic, #voice-more { border-radius: 50%; }
 #mic.is-recording {
   background: var(--bg-danger-soft); color: var(--danger-text); border-color: var(--line-danger);
   animation: voice-pulse 1.3s ease-in-out infinite;
 }
 #mic.is-busy { color: var(--amber); }
-#speak.is-on { color: var(--amber); border-color: var(--line); background: var(--bg-active); }
-/* Conversation mode is "on" for as long as it is listening, so it also takes the recording
-   border: the one control whose state a glance across the room should still catch. */
-#converse.is-on { color: var(--amber); border-color: var(--amber); background: var(--bg-active); }
+/* Speak replies and conversation mode are rows inside the voice popup, so their "on" is
+   the tint the menus already use for a chosen row plus the check after its name — and the
+   strip carries the same state on the button that opens the popup. */
+#voice-more.is-on { color: var(--amber); border-color: var(--line); background: var(--bg-active); }
+.voice-item.is-on { background: rgba(122, 208, 255, 0.16); }
+.voice-item.is-on .workspace-menu-name::after { content: ' ✓'; color: var(--amber); }
 
 @keyframes voice-pulse {
   0%, 100% { box-shadow: 0 0 0 0 var(--bg-danger-soft); }
@@ -67,8 +69,9 @@
 
 .tool-btn.danger:hover:not(:disabled) { background: var(--bg-danger-soft); color: var(--danger-text); }
 
-/* The voice picker shares the tool strip with the microphone and the speaker: same height,
-   a quiet border that appears on hover, and it widens only with the name it holds. */
+/* The reply-voice picker: a quiet border that appears on hover, and inside the voice popup
+   it takes the popup's width (see .voice-menu below) rather than widening only with the
+   name it holds. */
 .voice-pick {
   height: 28px; max-width: 104px; padding: 0 var(--space-6); font: inherit; font-size: var(--font-size-12);
   color: var(--text-faint); background: transparent; border: 1px solid transparent; border-radius: var(--radius-7);
@@ -81,9 +84,29 @@
 
 .voice-pick option { color: var(--text); background: var(--bg-panel); }
 
-/* Hear the picked voice (docs/voice-mode.md): a 28px box so it sits on the picker's baseline
-   and reads as part of it, rather than as another of the 32px mode buttons. */
-#voice-hear { width: 28px; height: 28px; }
+/* Everything that only shapes the reply voice (docs/voice-mode.md) opens in here, so the
+   strip keeps the microphone and one button instead of five controls: the microphone is
+   the one a spoken conversation needs at hand. Shaped like every other popup. */
+.voice-menu {
+  position: fixed; z-index: var(--z-popup);
+  display: flex; flex-direction: column; gap: var(--space-2);
+  min-width: 236px; max-width: 300px; padding: var(--space-6);
+  border: 1px solid var(--sheen-strong); border-radius: var(--radius-10);
+  background: var(--bg-menu); box-shadow: var(--shadow-menu);
+}
+
+.voice-field { display: flex; flex-direction: column; gap: var(--space-2); }
+
+/* In the popup the picker takes the whole width: a name the provider publishes should not
+   be cut down to "en_US-kristin-m" to fit between two icons. */
+.voice-menu .voice-pick {
+  width: 100%; max-width: none; height: 30px;
+  color: var(--text); background: var(--bg-panel); border-color: var(--line);
+}
+
+.voice-item { justify-content: space-between; }
+.voice-item.is-on { background: rgba(122, 208, 255, 0.16); }
+.voice-item.is-on .workspace-menu-name::after { content: ' ✓'; color: var(--amber); }
 
 .hint { font-size: var(--font-size-12); color: var(--text-faint); }
 

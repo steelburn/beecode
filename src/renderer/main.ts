@@ -557,6 +557,8 @@ const els = {
   converse: document.getElementById('converse') as HTMLButtonElement,
   voicePick: document.getElementById('voice-pick') as HTMLSelectElement,
   voiceHear: document.getElementById('voice-hear') as HTMLButtonElement,
+  voiceMore: document.getElementById('voice-more') as HTMLButtonElement,
+  voiceMenu: document.getElementById('voice-menu') as HTMLElement,
   attachments: document.getElementById('composer-attachments') as HTMLElement,
   serviceDot: document.getElementById('service-dot') as HTMLElement,
   serviceText: document.getElementById('service-text') as HTMLElement,
@@ -1125,6 +1127,7 @@ function bindUi(): void {
   els.mic.addEventListener('click', () => void toggleVoiceInput());
   els.speak.addEventListener('click', () => toggleSpeakReplies());
   els.converse.addEventListener('click', () => toggleConversation());
+  els.voiceMore.addEventListener('click', () => toggleVoiceMenu());
   els.voicePick.addEventListener('change', () => pickVoice(els.voicePick.value));
   // Hear the picked voice, not the remembered one: the select already holds the live choice
   // (pickVoice runs on change), so the audition and the label agree.
@@ -2249,6 +2252,10 @@ async function refreshVoice(): Promise<void> {
   els.converse.classList.toggle('hidden', !bothHalves);
   els.voicePick.classList.toggle('hidden', !voiceLimits.tts);
   els.voiceHear.classList.toggle('hidden', !voiceLimits.tts);
+  els.voiceMore.classList.toggle('hidden', !voiceLimits.tts);
+  // A popup whose every row just went dark has nothing left to offer: close it instead of
+  // leaving an empty box over the composer.
+  if (!voiceLimits.tts) closeVoiceMenu();
   voice.setVoice(readVoiceName());
   paintVoicePick();
   // A gate switched off in Settings ends a conversation that was under way.
@@ -2318,6 +2325,9 @@ function paintVoice(phase: VoicePhase, note?: string): void {
       : (voiceLimits.reason ?? 'Talk to the agent (voice mode)');
   els.speak.classList.toggle('is-on', speaking);
   els.speak.setAttribute('aria-pressed', String(speaking));
+  // The strip no longer shows speak or converse, so the button that opens them carries
+  // both states — otherwise "is voice on?" would only be answerable by opening the popup.
+  els.voiceMore.classList.toggle('is-on', speaking || conversing);
 
   if (note) setHint(note, 'error');
   else if (phase === 'listening')
@@ -5788,6 +5798,46 @@ function prefillComposer(text: string): void {
   fitInput();
   els.input.focus();
   els.input.setSelectionRange(text.length, text.length);
+}
+
+/**
+ * The composer's voice popup (docs/voice-mode.md): speaking replies, the reply voice, its
+ * audition and conversation mode — the four controls that used to share the tool strip with
+ * the microphone. One button opens them, so a narrow chat column is not eight controls wide.
+ * The controls keep their ids, so `refreshVoice()` and `paintVoice()` still own their state.
+ */
+function toggleVoiceMenu(): void {
+  if (!els.voiceMenu.classList.contains('hidden')) {
+    closeVoiceMenu();
+    return;
+  }
+  // Re-homed at the app root like every popup here, so the composer cannot clip it.
+  els.app.append(els.voiceMenu);
+  els.voiceMenu.classList.remove('hidden');
+  els.voiceMore.setAttribute('aria-expanded', 'true');
+  const rect = els.voiceMore.getBoundingClientRect();
+  placePopup(els.voiceMenu, rect.left, rect.top - els.voiceMenu.offsetHeight - 8);
+  document.addEventListener('click', dismissVoiceMenu, true);
+  document.addEventListener('keydown', onVoiceMenuKey, true);
+}
+
+/** Any click that is neither the popup nor its button dismisses it, like every popup here. */
+function dismissVoiceMenu(event: MouseEvent): void {
+  const target = event.target as Node | null;
+  if (target && (els.voiceMenu.contains(target) || els.voiceMore.contains(target))) return;
+  closeVoiceMenu();
+}
+
+function onVoiceMenuKey(event: KeyboardEvent): void {
+  if (event.key === 'Escape') closeVoiceMenu();
+}
+
+function closeVoiceMenu(): void {
+  if (els.voiceMenu.classList.contains('hidden')) return;
+  els.voiceMenu.classList.add('hidden');
+  els.voiceMore.setAttribute('aria-expanded', 'false');
+  document.removeEventListener('click', dismissVoiceMenu, true);
+  document.removeEventListener('keydown', onVoiceMenuKey, true);
 }
 
 /**

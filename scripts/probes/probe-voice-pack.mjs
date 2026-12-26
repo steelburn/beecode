@@ -94,9 +94,12 @@ if (report.error) {
 
 const voices = report.pack?.voices ?? [];
 const takes = report.takes ?? [];
+// Piper writes 22.05 kHz files and the kokoro pack speaks at 24 kHz, so the rate is the
+// engine's own — checking one against the other only ever proved which engine ran.
+const SPEECH_RATE = engine === 'piper' ? 22050 : 24000;
 const soundIsReal =
   takes.length === 3 &&
-  takes.every((t) => t.seconds > 1 && t.bits === 16 && t.rate === 24000 && t.played);
+  takes.every((t) => t.seconds > 1 && t.bits === 16 && t.rate === SPEECH_RATE && t.played);
 // The control (one voice, twice) has to be tighter than the pair of different voices, or the
 // measurement says nothing about the voice.
 const separates = (c) => Math.abs(c.rmsPercent) < 8 && Math.abs(c.zcrPercent) < 8;
@@ -108,15 +111,19 @@ const checks = {
   'the composer offers every pack voice': voices.every((v) =>
     (report.composer?.pickerOptions ?? []).some((o) => o.value === v),
   ),
-  'the composer Hear button is offered': report.composer?.pickerVisible && report.composer?.hearVisible,
-  'Hear produced real 24 kHz audio, three times': soundIsReal,
+  'the composer offers the voice popup, and the picker and Hear button in it':
+    report.composer?.menuButtonVisible && report.composer?.pickerVisible && report.composer?.hearVisible,
+  [`Hear produced real ${SPEECH_RATE / 1000} kHz audio, three times`]: soundIsReal,
   'the same voice twice measures the same': separates(report.compare.control),
   'two voices measure differently': differs(report.compare.voices),
   'Settings lists a Hear button per pack voice':
     report.settings?.rows === voices.length && report.settings?.heard === voices.length,
   'a Settings Hear button speaks': (report.settings?.clip?.seconds ?? 0) > 1,
   'TTS off reports no pack': report.negative?.tts === false && report.negative?.pack == null,
-  'TTS off offers nothing': report.negative?.pickerVisible === false && report.negative?.hearVisible === false,
+  'TTS off offers nothing':
+    report.negative?.menuButtonVisible === false &&
+    report.negative?.pickerVisible === false &&
+    report.negative?.hearVisible === false,
 };
 
 console.log(

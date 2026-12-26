@@ -12,7 +12,7 @@
  * Two boots: TTS on (the feature) and TTS off (the negative — no pack, nothing offered).
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { app } from 'electron';
@@ -36,9 +36,41 @@ const userData = join(scratch, 'user-data');
 const log = (line: string): void => console.log(`[probe-voice-pack] ${line}`);
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Empty the scratch home without touching what its `toolchain` link points at: a recursive rm
+ * walks *through* a Windows junction, so the second boot of this probe used to delete the real
+ * `~/.beecode/toolchain` through the link the first boot had just made. Every entry is dropped
+ * by name instead, the link is removed on its own, and the folder itself only goes once nothing
+ * links out of it any more.
+ */
+function dropScratchHome(): void {
+  const link = join(home, 'toolchain');
+  if (existsSync(home)) {
+    for (const entry of readdirSync(home)) {
+      if (entry === 'toolchain') continue;
+      rmSync(join(home, entry), { recursive: true, force: true });
+    }
+  }
+  try {
+    lstatSync(link);
+    // rmdirSync drops the junction itself; a recursive rm would follow it to the real folder.
+    rmdirSync(link);
+  } catch {
+    // no scratch home yet, or nothing linked in it
+  }
+  let linked = false;
+  try {
+    lstatSync(link);
+    linked = true;
+  } catch {
+    // the link is gone, which is what this wants
+  }
+  if (!linked) rmSync(home, { recursive: true, force: true });
+}
+
 /** The scratch home the app boots against: the user's config, the real toolchain, our own clock. */
 function writeScratchHome(tts: boolean): void {
-  rmSync(home, { recursive: true, force: true });
+  dropScratchHome();
   mkdirSync(join(home, 'workspace'), { recursive: true });
   const real = join(homedir(), '.beecode');
   const base = (
@@ -183,16 +215,25 @@ const STATE = `(async () => {
 })()`;
 
 const COMPOSER = `(() => {
+  const more = document.getElementById('voice-more');
   const pick = document.getElementById('voice-pick');
   const hear = document.getElementById('voice-hear');
   const vis = (el) => !!el && el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden';
-  return {
+  // The reply-voice controls live in one popup behind the microphone's chevron
+  // (docs/voice-mode.md), so the picker is only on screen while it is open: open it the way
+  // a user does, read it, and close it again so the next step sees a clean composer.
+  const menuButtonVisible = vis(more);
+  if (menuButtonVisible && more.getAttribute('aria-expanded') !== 'true') more.click();
+  const report = {
+    menuButtonVisible,
     pickerVisible: vis(pick),
     pickerOptions: pick ? [...pick.options].map((o) => ({ value: o.value, label: o.textContent.trim() })) : [],
     hearVisible: vis(hear),
     hearTitle: hear ? hear.title : '',
     storedPick: localStorage.getItem('beecode.voice.name'),
   };
+  if (more.getAttribute('aria-expanded') === 'true') more.click();
+  return report;
 })()`;
 
 /** Catch the clip on its way to the audio element, and keep the player that got it. */
@@ -456,6 +497,7 @@ async function main(): Promise<void> {
       state,
       pack: state.pack,
       composer: {
+        menuButtonVisible: composer.menuButtonVisible,
         pickerVisible: composer.pickerVisible,
         pickerOptions: composer.pickerOptions,
         hearVisible: composer.hearVisible,
@@ -481,6 +523,7 @@ async function main(): Promise<void> {
       reason: state.reason,
       pack: state.pack,
       pickerVisible: composer.pickerVisible,
+      menuButtonVisible: composer.menuButtonVisible,
       hearVisible: composer.hearVisible,
     };
     log(`TTS off → tts=${state.tts} pack=${state.pack ?? 'none'} picker=${composer.pickerVisible}`);
