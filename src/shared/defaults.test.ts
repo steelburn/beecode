@@ -178,6 +178,17 @@ test('normalizeConfig replaces an unknown browser user agent instead of passing 
   assert.equal(normalizeConfig(kept).browser.userAgent, 'chrome-mobile');
 });
 
+test('normalizeConfig keeps the pointer glide on for a config written before the flag existed', () => {
+  // A DesktopConfig from an older build carries no pointerGlide at all, and the glide is the
+  // visible half of a click — an upgrade must not silently revert to the invisible jump.
+  const raw = configWith([{ id: 'first', label: 'First', provider: 'openai', model: 'gpt-4o' }]);
+  delete (raw.desktop as { pointerGlide?: boolean }).pointerGlide;
+  assert.equal(normalizeConfig(raw).desktop.pointerGlide, true);
+
+  const off = { ...defaultConfig(), desktop: { ...defaultConfig().desktop, pointerGlide: false } };
+  assert.equal(normalizeConfig(off).desktop.pointerGlide, false, 'an explicit off is respected');
+});
+
 test('normalizeConfig gives an older config a portal block it can turn on', () => {
   const raw = configWith([{ id: 'first', label: 'First', provider: 'openai', model: 'gpt-4o' }]);
   delete (raw as Partial<BeeCodeConfig>).portal;

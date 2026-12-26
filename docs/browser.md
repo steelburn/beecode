@@ -99,6 +99,19 @@ see why its click was refused.
 While the user holds the page, hibernation is deferred — a flush would reload the page under
 them.
 
+## Seeing what the agent does
+
+The agent's pointer is drawn into the page as a real DOM node in the isolated world, so the
+page's own scripts cannot move or hide it, and it **leads** the action instead of trailing it.
+`click`, `type`, `key`, `hover` and `scroll` each park it on their target first, wait
+`CURSOR_LEAD_MS` (260 ms) so the travel can be followed, and only then dispatch the input. A
+keystroke parks it on the focused element (`B.focusTarget()`); a scroll parks it in the middle
+of the viewport, which is where the wheel event lands. The travel is a CSS transition on the
+pointer's transform, and `click`/`type` add a pulse so the gesture is legible.
+
+`browser.showCursor: false` (Settings → Browser) removes the overlay entirely; the actions then
+fire with no lead at all.
+
 ## Hibernation
 
 A tab costs a renderer process, and idle workspaces would otherwise keep theirs for the whole

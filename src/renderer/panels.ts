@@ -1195,6 +1195,14 @@ export function renderPermissions(
           class: 'sub',
           text: 'Off means beeCode can look at windows but cannot click or type in them.',
         }),
+        toggle('Glide the pointer to what it clicks', config.desktop.pointerGlide, (checked) => {
+          if (!cb.saveConfig) return;
+          void cb.saveConfig({ ...config, desktop: { ...config.desktop, pointerGlide: checked } });
+        }),
+        h('p', {
+          class: 'sub',
+          text: 'On means the mouse pointer travels to its target and settles before the click lands, so you can see where beeCode is about to act. Off means it appears there and clicks at once.',
+        }),
         toggle('Let beeCode hand work to helper agents', config.subagents.enabled, (checked) => {
           if (!cb.saveConfig) return;
           void cb.saveConfig({ ...config, subagents: { ...config.subagents, enabled: checked } });

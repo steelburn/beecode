@@ -10,6 +10,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **The pointer is seen before it acts: a desktop click glides the real mouse to its target,
+  and the internal browser's AI cursor now leads every pointer-ish action.** A click used to
+  teleport the OS pointer and press in the same instant, leaving the click itself as the only
+  evidence of intent; `BeeMouse.Glide` walks the pointer there in eased steps (0.9 ms per
+  pixel, capped at 520 ms) and the existing 150 ms settle holds it on the target before
+  `Down`. `desktop.pointerGlide` (on by default, Settings → Desktop control) restores the
+  jump. In the browser the AI cursor already led `click` and `type`; `hover` and `scroll` now
+  do too, and a keystroke parks it on the focused element — a scroll puts it in the middle of
+  the viewport, where the wheel event lands.
 - **A right-click inside a browser page is measured rather than assumed: a live probe settles
   whether a native menu is safe before the dock grows one.** Electron emits `webContents`
   `context-menu` only when the page did not claim the event, so a dock menu cannot double up
@@ -185,6 +194,12 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **A desktop click no longer refuses itself over one pixel.** `SendInput` normalises an
+  absolute target into 0..65535 and Windows rounds it back to a pixel, so the click script's
+  arrival check (`Cursor()` must equal `$x,$y`) failed every click on a display layout where
+  that rounding is off by one — with the pointer exactly where it was asked to go. The check
+  now allows a single pixel and still refuses anything further, which is the case where
+  something really did move the pointer.
 - **A link that opens a new window opens as a tab.** The user-gesture arm is taken from
   input the main process actually saw, so a click on a `target=_blank` link becomes a tab
   while a page opening a window on its own is still blocked.

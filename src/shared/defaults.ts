@@ -3,6 +3,7 @@ import { LOGIN_PROVIDER_IDS } from './protocol';
 import type {
   BeeCodeConfig,
   BrowserConfig,
+  DesktopConfig,
   FeaturesConfig,
   KnowledgeFolder,
   KnowledgeRemoteSource,
@@ -100,7 +101,7 @@ export function defaultConfig(): BeeCodeConfig {
       workingDir: '',
       verbosity: VERBOSITY_DEFAULT,
     },
-    desktop: { enabled: true, driver: 'windows', allowInput: true },
+    desktop: { enabled: true, driver: 'windows', allowInput: true, pointerGlide: true },
     browser: {
       enabled: true,
       maxTabs: 4,
@@ -490,6 +491,7 @@ export function normalizeConfig(
       ? input.defaultModelId
       : (models[0]?.id ?? ''),
     mcpServers: normalizeMcpServers(input.mcpServers),
+    desktop: normalizeDesktop(input.desktop, fallback.desktop),
     browser: normalizeBrowser(input.browser, fallback.browser),
     skills: normalizeSkills(input.skills, fallback.skills),
     housekeeping: normalizeHousekeeping(input.housekeeping, fallback.housekeeping),
@@ -589,6 +591,17 @@ function normalizeApiKeyEnv(raw: ModelPreset, strict: boolean): string | undefin
   }
   // Legacy config from a build that allowed it: drop the literal, never write it back.
   return undefined;
+}
+
+/**
+ * Repairs the desktop block of a config written by an older build (missing keys). Only the
+ * pointer glide needs a default, and it has to be the on-default: the glide is the visible
+ * half of a click, so an upgraded config keeps it instead of silently reverting to the
+ * teleport it was written before.
+ */
+function normalizeDesktop(input: DesktopConfig | undefined, fallback: DesktopConfig): DesktopConfig {
+  const merged = { ...fallback, ...(input ?? {}) };
+  return { ...merged, pointerGlide: merged.pointerGlide !== false };
 }
 
 /**

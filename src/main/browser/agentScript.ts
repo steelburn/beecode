@@ -303,6 +303,26 @@ function installAgentBridge(): void {
     };
   };
 
+  /**
+   * Where a keystroke will land: the focused element's box and centre.
+   *
+   * Null when nothing is focused but the document itself — a key then acts on the page as a
+   * whole and there is no element for the AI cursor to point at.
+   */
+  const focusTarget = () => {
+    const el = (document.activeElement as Element) || null;
+    if (!el || el === document.body || el === document.documentElement) return null;
+    const rect = rectOf(el);
+    if (rect.width < 1 || rect.height < 1) return null;
+    return {
+      ok: true,
+      point: { x: rect.x + Math.round(rect.width / 2), y: rect.y + Math.round(rect.height / 2) },
+      rect,
+      role: roleOf(el),
+      name: nameOf(el),
+    };
+  };
+
   /* ------------------------------------------------------- DOM fallbacks for input */
   // Used only when the Chrome DevTools protocol is unavailable; CDP input is preferred in
   // the main process because the events are trusted and behave like a real pointer.
@@ -391,6 +411,7 @@ function installAgentBridge(): void {
     domClick,
     domKey,
     domScroll,
+    focusTarget,
     version: 1,
   };
 }

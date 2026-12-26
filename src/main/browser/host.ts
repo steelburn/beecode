@@ -126,6 +126,9 @@ interface Located {
   editable?: boolean;
 }
 
+/** Which gesture the AI cursor is announcing; the page styles the pointer's pulse per kind. */
+type CursorKind = 'click' | 'type' | 'move';
+
 /** How long the cursor rests on a target before the input fires, so the move is visible. */
 const CURSOR_LEAD_MS = 260;
 /** Resolves after `ms`; the browser is a UI, so a few waits are part of the contract. */
@@ -748,6 +751,14 @@ export class BrowserHost {
   private async pressKey(params: BrowserExecParams): Promise<BrowserExecResult> {
     const tab = this.requireActive(params.tabId);
     const key = params.key ?? 'Enter';
+    // A keystroke lands on whatever holds focus, so the AI cursor is parked on it first: the
+    // user has to see where the key is aimed before it fires, not only afterwards. Nothing
+    // focused means the key acts on the page itself, and there is no element to point at.
+    const focused = await this.run<Located & { ok: boolean }>(tab, 'return B.focusTarget();').catch(() => undefined);
+    if (focused?.ok) {
+      await this.moveCursor(tab, focused, params.label ?? `press ${key}`, 'type');
+      await delay(this.cursorOn() ? CURSOR_LEAD_MS : 0);
+    }
     const client = await this.cdp(tab);
     let ok = false;
     // `keyInfo` is alias- and case-tolerant: the model cannot see the table, and a silent
@@ -779,10 +790,19 @@ export class BrowserHost {
     const client = await this.cdp(tab);
     if (client) {
       const viewport = this.bounds;
-      await client.sendCommand('Input.dispatchMouseEvent', {
-        type: 'mouseWheel',
+      // The wheel turns where the pointer stands, which for a scroll with no target is the
+      // middle of the viewport: the AI cursor goes there first so the scroll has a visible
+      // origin instead of the page moving on its own.
+      const spot = {
         x: Math.max(1, Math.round(viewport.width / 2)),
         y: Math.max(1, Math.round(viewport.height / 2)),
+      };
+      await this.moveCursorTo(tab, spot, null, `scroll ${deltaY < 0 ? 'up' : 'down'}`, 'move');
+      await delay(this.cursorOn() ? CURSOR_LEAD_MS : 0);
+      await client.sendCommand('Input.dispatchMouseEvent', {
+        type: 'mouseWheel',
+        x: spot.x,
+        y: spot.y,
         deltaX: 0,
         deltaY,
       });
@@ -797,6 +817,7 @@ export class BrowserHost {
     const tab = this.requireActive(params.tabId);
     const located = await this.locate(tab, params);
     await this.moveCursor(tab, located, params.label ?? `hover ${located.name ?? 'element'}`, 'move');
+    await delay(this.cursorOn() ? CURSOR_LEAD_MS : 0);
     const client = await this.cdp(tab);
     if (client) {
       await client.sendCommand('Input.dispatchMouseEvent', {
@@ -2051,12 +2072,28 @@ export class BrowserHost {
     return raw;
   }
 
-  private async moveCursor(tab: Tab, located: Located, label: string, kind: 'click' | 'type' | 'move'): Promise<void> {
+  private async moveCursor(tab: Tab, located: Located, label: string, kind: CursorKind): Promise<void> {
+    await this.moveCursorTo(tab, located.point, located.rect ?? null, label, kind);
+  }
+
+  /**
+   * Park the AI cursor on a point of the page and ring the element it belongs to, if any.
+   *
+   * `moveCursor` covers the element case; this one also takes a bare point, because not every
+   * action has an element to aim at — a wheel scroll lands where the pointer is, and that is
+   * the middle of the viewport.
+   */
+  private async moveCursorTo(
+    tab: Tab,
+    point: Point,
+    rect: Located['rect'] | null,
+    label: string,
+    kind: CursorKind,
+  ): Promise<void> {
     if (!this.cursorOn()) return;
-    const spot = { x: located.point.x, y: located.point.y, label, kind };
-    const mark = located.rect ?? null;
+    const spot = { x: point.x, y: point.y, label, kind };
     // Cursor moves are cosmetic: a page that blocks the injection must not fail the action.
-    await this.run(tab, `B.cursor.marker(${JSON.stringify(mark)});return B.cursor.move(${JSON.stringify(spot)});`).catch(
+    await this.run(tab, `B.cursor.marker(${JSON.stringify(rect)});return B.cursor.move(${JSON.stringify(spot)});`).catch(
       () => undefined,
     );
   }

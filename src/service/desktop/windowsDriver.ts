@@ -95,6 +95,40 @@ public static class BeeMouse {
   public static bool Move(int x, int y) {
     return Send(0xC001, x, y);
   }
+  /**
+   * Travel the pointer to (x,y) in eased steps instead of teleporting to it.
+   *
+   * A jump leaves the click itself as the only evidence of intent, and by the time a person
+   * registers the click it has already landed — so there was nothing to see beforehand. The
+   * glide is that missing half: the pointer crosses the screen, then the caller's own settle
+   * pause holds it on the target long enough to be followed. The duration grows with the
+   * distance and stops at budgetMs (0 keeps the old teleport, for callers that must not be
+   * slowed); the last step lands exactly on the target, so the caller's arrival check still
+   * means something.
+   */
+  public static bool Glide(int x, int y, int budgetMs) {
+    int[] from = Cursor();
+    if (budgetMs <= 0 || from[0] < 0) return Move(x, y);
+    int dx = x - from[0];
+    int dy = y - from[1];
+    double distance = Math.Sqrt((double)dx * dx + (double)dy * dy);
+    if (distance < 4) return Move(x, y);
+    int ms = (int)Math.Round(distance * 0.9);
+    if (ms < 160) ms = 160;
+    if (ms > budgetMs) ms = budgetMs;
+    int steps = Math.Max(2, Math.Min(36, ms / 14));
+    System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+    for (int i = 1; i <= steps; i++) {
+      double t = (double)i / steps;
+      double eased = t * t * (3 - 2 * t);
+      if (!Move(from[0] + (int)Math.Round(dx * eased), from[1] + (int)Math.Round(dy * eased))) return false;
+      // Sleep against the wall clock rather than the previous sleep: every SendInput costs a
+      // millisecond or two of its own, and a budget that counts only sleeps overruns.
+      int left = (int)Math.Round(ms * t) - (int)clock.ElapsedMilliseconds;
+      if (left > 0) System.Threading.Thread.Sleep(left);
+    }
+    return Move(x, y);
+  }
   public static bool Down() {
     return Send(0x0002, 0, 0);
   }
@@ -587,8 +621,29 @@ function mutationResult(
  * is a short-lived PowerShell process — no resident helpers, no native modules, and each
  * call is individually abortable and timeout-bounded.
  */
+export interface WindowsDriverOptions {
+  /**
+   * Glide the pointer to the click target instead of teleporting to it, so someone watching
+   * the screen can see where the agent is about to act. False restores the instant jump.
+   */
+  pointerGlide?: boolean;
+}
+
+/** Longest one pointer glide may take, in milliseconds — a full-screen crossing, no more. */
+const POINTER_GLIDE_BUDGET_MS = 520;
+
 export class WindowsDriver implements DesktopDriver {
   readonly name = 'windows';
+
+  constructor(private readonly options: WindowsDriverOptions = {}) {}
+
+  /**
+   * Time the click script may spend travelling to its target. 0 means teleport: the driver
+   * script asks for a glide with a budget and falls back to `Move` when it gets none.
+   */
+  private glideBudgetMs(): number {
+    return this.options.pointerGlide === false ? 0 : POINTER_GLIDE_BUDGET_MS;
+  }
 
   private assertPlatform(): void {
     if (!isWindows) throw new PowerShellError('The Windows driver is only available on win32', '');
@@ -737,9 +792,16 @@ if (-not [BeeMouse]::Belongs($h, $x, $y)) {
   Start-Sleep -Milliseconds 200
   if (-not [BeeMouse]::Belongs($h, $x, $y)) { throw "the pixel $x,$y belongs to another application, refusing to click" }
 }
-if (-not [BeeMouse]::Move($x, $y)) { throw 'could not move the cursor' }
+# The pointer travels to the target rather than appearing on it: a teleport leaves the click
+# itself as the only sign of what the agent was about to do. Budget 0 (desktop.pointerGlide
+# switched off) keeps the instant jump.
+if (-not [BeeMouse]::Glide($x, $y, ${this.glideBudgetMs()})) { throw 'could not move the cursor' }
 $cursor = [BeeMouse]::Cursor()
-if ($cursor[0] -ne $x -or $cursor[1] -ne $y) { throw "cursor ended at $($cursor[0]),$($cursor[1]) instead of $x,$y" }
+# One pixel of slack, because that is what the mapping costs: SendInput normalises the
+# target into 0..65535 and Windows rounds it back to a pixel, so an absolute move can land
+# one off. Anything further away is a pointer that something else moved, which is still a
+# refusal.
+if ([Math]::Abs($cursor[0] - $x) -gt 1 -or [Math]::Abs($cursor[1] - $y) -gt 1) { throw "cursor ended at $($cursor[0]),$($cursor[1]) instead of $x,$y" }
 # Hover first: XAML apps hit-test on WM_MOUSEMOVE, so a down/up in the same tick as the
 # move is swallowed. Pauses are what a human click has and a naive synthetic one lacks.
 Start-Sleep -Milliseconds 150

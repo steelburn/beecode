@@ -257,9 +257,10 @@ page the agent was not allowed to reach cannot be reached by asking nicely.
 
 ## What you see
 
-While the agent works in the page, an AI cursor rests on the element it is about to act
-on, so a click is never invisible. Opening the dock yourself and typing a URL is always
-allowed.
+While the agent works in the page, an AI cursor travels to the element it is about to act on
+— or to the focused field for a keystroke, or the middle of the page for a scroll — and
+rests there for a moment before anything is dispatched, so an action is never invisible.
+Opening the dock yourself and typing a URL is always allowed.
 
 ## Related
 
@@ -277,6 +278,12 @@ allowed.
 beeCode can watch and drive real applications, not only the embedded browser. The
 \`desktop_*\` tools list windows, read a UI tree or a screenshot, click and type — each
 call gated by your policy and an approval.
+
+## You see where it acts
+
+A click does not teleport the pointer: it travels to the target, settles there, and only then
+clicks, so you can follow the mouse to the button before anything happens. **Settings →
+Desktop control** has the switch (\`desktop.pointerGlide\`) if you would rather it jumped.
 
 ## Two ways to reach the machine
 

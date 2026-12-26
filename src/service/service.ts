@@ -900,6 +900,7 @@ export class BeeCodeService {
   private desktopOptions(): DesktopControllerOptions {
     return {
       allowInput: this.config.desktop.allowInput,
+      pointerGlide: this.config.desktop.pointerGlide,
       driver: this.deviceDriver(),
       // The absolute path when there is one: a GUI session's PATH rarely reaches the
       // installer's directory (~/.local/bin on macOS and Linux).

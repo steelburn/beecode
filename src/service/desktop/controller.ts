@@ -45,6 +45,11 @@ type Target = { app?: string; handle?: string };
 export interface DesktopControllerOptions {
   allowInput: boolean;
   /**
+   * Let the pointer travel to a click target instead of appearing on it, so the user can see
+   * where the agent is about to act. Defaults to on; only the Windows driver can show it.
+   */
+  pointerGlide?: boolean;
+  /**
    * `cua` hands every call to an external `cua-driver` MCP server (macOS, Windows, Linux);
    * `windows` is this repo's own PowerShell + UI Automation driver; `mock` is for tests and CI.
    */
@@ -60,7 +65,7 @@ function createDriver(options: DesktopControllerOptions): DesktopDriver {
     ? new CuaDriver(options.cuaDriver)
     : options.driver === 'mock' || process.platform !== 'win32'
       ? new MockDriver()
-      : new WindowsDriver();
+      : new WindowsDriver({ pointerGlide: options.pointerGlide !== false });
 }
 
 /**

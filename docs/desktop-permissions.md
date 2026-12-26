@@ -262,6 +262,7 @@ touch the editor (`src/renderer/panels.ts`):
 | `filesystem.workspaceOnly` | *Only work inside this project folder*, marked as the recommended setting |
 | `filesystem.writable` | *Allow beeCode to change files* — "Off means look but do not touch" |
 | `desktop.allowInput` | *Let beeCode move the mouse and type* |
+| `desktop.pointerGlide` | *Glide the pointer to what it clicks* — on by default, so the pointer is seen to travel to a target before the click lands |
 | `subagents.enabled` | *Let beeCode hand work to helper agents* |
 | `agent.autoApproveTools` | *Advanced: things beeCode may do without asking you first* |
 

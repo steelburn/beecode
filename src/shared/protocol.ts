@@ -784,6 +784,12 @@ export interface DesktopConfig {
   driver: 'windows' | 'mock' | 'cua';
   /** Hard stop for every desktop tool when false. */
   allowInput: boolean;
+  /**
+   * Glide the pointer to the target of a click instead of teleporting to it, so the user can
+   * follow where the agent is about to act. The desktop counterpart of `showCursor`: the
+   * pointer's travel is the visible sign of intent, and a jump has none.
+   */
+  pointerGlide: boolean;
 }
 
 export interface BrowserConfig {

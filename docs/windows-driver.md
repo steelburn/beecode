@@ -277,6 +277,25 @@ The same foreground guard sits in front of `desktop_type` and `desktop_hotkey`, 
 activate the window first: typing into whatever happens to have focus is exactly the failure
 this whole feature is supposed to avoid.
 
+### The pointer is seen to arrive
+
+The move before a click is not a teleport. `BeeMouse.Glide` reads where the pointer is
+(`GetCursorPos`), walks it to the target in eased steps — slow at both ends, so it reads as a
+hand rather than a sweep — and only then do the 150 ms settle, the `Down` and the `Up` follow.
+A click that jumps leaves the click itself as the only evidence of intent, and by the time a
+person registers it, it has already landed.
+
+The travel time grows with the distance (0.9 ms per pixel) and stops at 520 ms, so a
+neighbouring control is reached in a blink and a crossing of the screen is still watchable.
+The last step is placed exactly on the target, and the script's own arrival check — the
+pointer must now be within a pixel of `$x,$y` — is what makes the move trustworthy. That one
+pixel is what the OS itself costs: `SendInput` normalises an absolute target into 0..65535 and
+Windows rounds it back to a pixel, so a strict equality check failed every move on some
+display layouts. A pointer further away than that is one another process moved, which is still
+a refusal. `desktop.pointerGlide` in `config.json` (Settings → Desktop control turns the
+pointer glide off) drops the budget to 0 and restores the instant jump for callers that must
+not be slowed.
+
 ## Controls: UI Automation, not pixel hunting
 
 `desktop_ui_tree` walks the window's automation tree and returns `UiNode`s:
