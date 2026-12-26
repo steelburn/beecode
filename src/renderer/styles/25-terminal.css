@@ -1,29 +1,20 @@
 /* 25-terminal.css — layer: components
-   The terminal drawer.
+   The workspace terminal, a tab on the main area beside the gallery and the browser.
 */
 
-/* -------------------------------------------------------- terminal drawer *//* A shell needs width: the drawer borrows the bottom of the chat column instead of the
-   360px side panel, and the card inside it owns the header (run, stop, clear, fold away). */
-.drawer {
-  flex: 0 1 320px;
+/* -------------------------------------------------------- terminal panel */
+/* The pane is a flex column and the terminal card fills it, so the scrollback takes whatever
+   height the command line leaves instead of the fixed 280px it has in a settings section. The
+   tab strip carries the title; the card keeps the header controls (stop, clear, close). */
+.doc-pane .term {
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  padding: 0 var(--space-14) var(--space-12);
-  border-top: 1px solid var(--line);
-  background: var(--bg-inset);
-}
-
-.drawer-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-
-.drawer .term {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  padding: 0;
+  padding: var(--space-12) var(--space-14);
   border: 0;
+  border-radius: 0;
   background: none;
 }
 
-.drawer .term-scroll { flex: 1; height: auto; min-height: 0; }
+.doc-pane .term-scroll { flex: 1; height: auto; min-height: 0; }

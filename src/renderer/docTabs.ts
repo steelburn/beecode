@@ -14,6 +14,11 @@ import { canSwitchView, defaultView, fileKind, type FileKind, type FileView } fr
 export const CHAT_TAB = 'chat';
 /** The embedded browser is a singleton: the main process owns exactly one page view. */
 export const BROWSER_TAB = 'browser';
+/**
+ * The workspace terminal is a singleton work surface as well — one shell, owned by the main
+ * process. Like the browser it takes a tab on the main area rather than a drawer under the chat.
+ */
+export const TERMINAL_TAB = 'terminal';
 /** The help is a singleton too: one manual, one tab, toggled like the gallery. */
 export const HELP_TAB = 'help';
 /**
@@ -128,6 +133,7 @@ export function activateTab(state: DocTabsState, id: string): DocTabsState {
   if (
     id === CHAT_TAB ||
     id === BROWSER_TAB ||
+    id === TERMINAL_TAB ||
     id === SLATE_TAB ||
     id === GALLERY_TAB ||
     id === VOICES_TAB ||

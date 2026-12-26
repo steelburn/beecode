@@ -49,7 +49,7 @@ check(
   ['Base URL', '+ Add model', 'Working directory', 'Browse'].every((s) => packedRenderer.includes(s)),
 );
 check('Settings dialog in packaged index.html', /id="settings-modal"/.test(packedIndex));
-check('Terminal drawer in packaged index.html', /id="drawer-body"/.test(packedIndex));
+check('Terminal switch in packaged index.html', /id="toggle-terminal"/.test(packedIndex));
 
 // Byte-identity with dist/ rules out shipping a stale build.
 try {

@@ -7,7 +7,7 @@
  * makes two situations invisible to a `ResizeObserver`:
  *
  *   - a *move* with the size unchanged: a panel opening above the box (the goal panel, the
- *     approval or question slot, the terminal drawer) slides it down without resizing it;
+ *     approval or question slot) slides it down without resizing it;
  *   - an overlay (the Settings dialog, any `.modal-backdrop`) painted over the box, which the
  *     native page would otherwise cover, because it sits above every element in this document.
  *

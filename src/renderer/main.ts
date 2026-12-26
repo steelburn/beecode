@@ -168,6 +168,7 @@ import {
 import {
   BROWSER_TAB,
   CHAT_TAB,
+  TERMINAL_TAB,
   activateTab,
   closeDoc,
   emptyDocTabs,
@@ -340,7 +341,7 @@ window.addEventListener('unhandledrejection', (event) => rendererErrors.push(Str
 /**
  * The right column is the session's own surface: what it may touch, who it delegated to, what
  * it did, and the workspace files it can reach. Everything app-wide — models, integrations,
- * scheduled runs — lives in the settings dialog, and the shell in the bottom drawer.
+ * scheduled runs — lives in the settings dialog, and the shell in its own tab.
  */
 type PanelTab = 'subagents' | 'activity' | 'explorer' | 'slates' | 'media' | 'housekeeping';
 
@@ -471,8 +472,6 @@ interface State {
   update: UpdateStatus;
   /** What the app's own installer download is doing — pushed by the main process. */
   download: UpdateDownloadState;
-  /** The terminal drawer at the bottom of the chat column. */
-  terminalOpen: boolean;
   ready: boolean;
 }
 
@@ -519,7 +518,6 @@ const state: State = {
   /** Is there a newer published installer? Painted by `paintUpdates`. */
   update: { state: 'idle' } as UpdateStatus,
   download: { state: 'idle' } as UpdateDownloadState,
-  terminalOpen: false,
   ready: false,
 };
 
@@ -593,8 +591,6 @@ const els = {
   openHelp: document.getElementById('open-help') as HTMLButtonElement,
   openSettings: document.getElementById('open-settings') as HTMLButtonElement,
   closeSettings: document.getElementById('close-settings') as HTMLButtonElement,
-  drawer: document.getElementById('drawer') as HTMLElement,
-  drawerBody: document.getElementById('drawer-body') as HTMLElement,
   toggleTerminal: document.getElementById('toggle-terminal') as HTMLButtonElement,
   toggleBrowser: document.getElementById('toggle-browser') as HTMLButtonElement,
   toggleRail: document.getElementById('toggle-rail') as HTMLButtonElement,
@@ -615,6 +611,11 @@ let split: Split | undefined;
 let browserShown = false;
 // Read from storage at load: the tab is a layout choice and outlives the window.
 let galleryShown = readGalleryOpen();
+/**
+ * Whether the terminal panel exists in the main area. In memory only, exactly like the
+ * browser tab: the topbar switch and Ctrl+` both bring it straight back.
+ */
+let terminalShown = false;
 let voicesShown = readVoicesOpen();
 let helpShown = readHelpOpen();
 /**
@@ -744,6 +745,7 @@ async function boot(): Promise<void> {
   paintGalleryToggle();
   paintVoicesToggle();
   paintHelpToggle();
+  paintTerminalToggle();
   bindTheme();
   // A parked chip is a workspace switch, so the dock needs the renderer’s own switch path:
   // without it the chip aims a tab at a workspace that never comes on screen.
@@ -759,6 +761,7 @@ async function boot(): Promise<void> {
     },
     {
       activate: activateMainTab,
+      renderTerminal: (host: HTMLElement) => renderTerminalPanel(host),
       renderGallery: (host: HTMLElement) => {
         // The tab instance never offers to open itself.
         host.append(renderGalleryCard({ ...galleryCallbacks, openGallery: undefined }));
@@ -830,6 +833,7 @@ async function boot(): Promise<void> {
       closeGallery: closeGalleryTab,
       closeVoices: closeVoicesTab,
       closeHelp: closeHelpTab,
+      closeTerminal: closeTerminalTab,
       setView: setDocTabView,
       copyDoc: (path) => void copyDocToClipboard(path),
       downloadDoc: (path) => void saveDocAs(path),
@@ -1348,7 +1352,7 @@ function bindUi(): void {
     });
   }
 
-  els.toggleTerminal.addEventListener('click', () => setTerminalOpen(!state.terminalOpen));
+  els.toggleTerminal.addEventListener('click', () => toggleTerminalTab());
   els.toggleBrowser.addEventListener('click', () => openBrowser());
 
   document.addEventListener('keydown', (event) => {
@@ -1358,7 +1362,7 @@ function bindUi(): void {
       startSessionDraft();
       return;
     }
-    // Esc closes whatever the top layer is — the dialog first, then the drawer.
+    // Esc closes whatever the top layer is — the dialog first, then the terminal panel.
     if (event.key === 'Escape' && whatsNewOpen()) {
       event.preventDefault();
       closeWhatsNewDialog();
@@ -1366,7 +1370,7 @@ function bindUi(): void {
     }
     if (event.key === 'Escape') {
       if (state.settings.open) setSettingsOpen(false);
-      else if (state.terminalOpen) setTerminalOpen(false);
+      else if (terminalShown && state.docs.active === TERMINAL_TAB) closeTerminalTab();
       return;
     }
     if (!(event.ctrlKey || event.metaKey)) return;
@@ -1375,13 +1379,13 @@ function bindUi(): void {
       void api.openDevTools();
       return;
     }
-    // Ctrl+, is the customary settings shortcut; the drawer gets the backtick beside it.
+    // Ctrl+, is the customary settings shortcut; the terminal panel gets the backtick beside it.
     if (event.key === ',') {
       event.preventDefault();
       setSettingsOpen(!state.settings.open);
     } else if (event.key === '`') {
       event.preventDefault();
-      setTerminalOpen(!state.terminalOpen);
+      toggleTerminalTab();
     } else if (event.shiftKey && event.key.toLowerCase() === 's') {
       // Chat on the left, the document or the browser on the right.
       event.preventDefault();
@@ -3900,16 +3904,18 @@ function renderApproval(): void {
 }
 
 /**
- * Draw the terminal in the bottom drawer of the chat column. The actions are rebuilt per
- * render because the drawer re-mounts whenever its body is rebuilt, and they close over
- * nothing else.
+ * Paint the terminal into the pane, where it is a tab beside the gallery and the browser. The
+ * tab strip carries the title, so the card only holds the scrollback, the command line and
+ * its own close button. Nothing is painted until the first fetch answers.
  */
-function renderTerminalDrawer(next: TerminalState): void {
-  renderTerminal(els.drawerBody, next, {
+function renderTerminalPanel(host: HTMLElement): void {
+  const current = state.terminal;
+  if (!current) return;
+  renderTerminal(host, current, {
     run: (command) => void api.terminal.run(command).then(applyTerminal),
     cancel: () => void api.terminal.cancel().then(applyTerminal),
     clear: () => void api.terminal.clear().then(applyTerminal),
-    hide: () => setTerminalOpen(false),
+    close: () => closeTerminalTab(),
   });
 }
 
@@ -3919,8 +3925,8 @@ function renderTerminalDrawer(next: TerminalState): void {
  */
 function applyTerminal(next: TerminalState): void {
   state.terminal = next;
-  // A closed drawer needs no painting: opening it reads the state back.
-  if (state.terminalOpen) renderTerminalDrawer(next);
+  // A closed panel needs no painting: opening it reads the state back.
+  if (terminalShown && state.docs.active === TERMINAL_TAB) renderTerminalPanel(els.docPane);
 }
 
 /**
@@ -4860,15 +4866,36 @@ function openBrowser(): void {
 }
 
 /**
- * Open or close the terminal drawer. It takes the bottom of the chat column instead of a
- * 360px side tab, because a shell needs the width and belongs to the session's work.
+ * Show the terminal in the main area: it is a tab, exactly like the gallery and the help, and
+ * it reads its scrollback back from the main process when it comes on screen.
  */
-function setTerminalOpen(open: boolean): void {
-  state.terminalOpen = open;
-  els.drawer.classList.toggle('hidden', !open);
-  els.toggleTerminal.setAttribute('aria-pressed', String(open));
-  if (open) void api.terminal.state().then(applyTerminal);
-  else clear(els.drawerBody);
+function openTerminalTab(): void {
+  terminalShown = true;
+  if (state.settings.open) setSettingsOpen(false);
+  activateMainTab(TERMINAL_TAB);
+  paintTerminalToggle();
+  void api.terminal.state().then(applyTerminal);
+}
+
+/** Take the terminal tab away again, landing on the chat when it was the tab on screen. */
+function closeTerminalTab(): void {
+  if (!terminalShown) return;
+  terminalShown = false;
+  if (state.docs.active === TERMINAL_TAB) activateMainTab(CHAT_TAB);
+  else renderMainArea();
+  paintTerminalToggle();
+}
+
+/** The topbar button and Ctrl+` both flip the panel: out when it is the tab on screen, in otherwise. */
+function toggleTerminalTab(): void {
+  if (terminalShown && state.docs.active === TERMINAL_TAB) closeTerminalTab();
+  else openTerminalTab();
+}
+
+/** The switch shows its state: the button reads as on while the terminal tab exists. */
+function paintTerminalToggle(): void {
+  els.toggleTerminal.classList.toggle('on', terminalShown);
+  els.toggleTerminal.setAttribute('aria-pressed', String(terminalShown));
 }
 
 /* -------------------------------------------------------------------- plan */
@@ -5510,6 +5537,7 @@ function renderMainArea(): void {
     // The page is offered only while the engine has a catalogue; the tab goes with the button.
     voicesVisible: voicesShown && voiceCatalogue,
     helpVisible: helpShown,
+    terminalVisible: terminalShown,
     slates: state.slates,
     error: state.slateError,
     live: liveSlateList(state.liveSlates),

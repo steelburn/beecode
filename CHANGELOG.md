@@ -230,6 +230,14 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Changed
 
+- **The workspace terminal is a tab on the main area, not a drawer under the chat.** It hung below the
+  composer, so opening it stole height from the conversation and the scrollback was pinned to a
+  fixed 280px strip. It now opens beside the gallery, the browser and the help: the tab strip carries
+  the title, the card fills the pane and the scrollback takes whatever height the command line leaves
+  it. The topbar `>_` button, `` Ctrl+` `` and Escape still toggle it and the button still shows whether
+  it is up, and the card gained a close control that drops the tab. A repaint no longer rebuilds the
+  panel, so a half-typed command survives switching tabs and back. The docs shot
+  `terminal-drawer.png` becomes `terminal-panel.png`.
 - **The theme button opens a panel of sample cards instead of cycling.** Cycling showed the schemes one
   press at a time, so choosing between them meant remembering what the last one looked like. The panel
   shows a card per scheme — System, Light, Dark and every shipped or user palette in catalogue order —

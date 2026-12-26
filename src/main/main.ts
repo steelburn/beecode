@@ -1047,7 +1047,7 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           };
         })(),
         // The side panel keeps the session surfaces only (subagents, activity, files):
-        // configuration lives in the settings dialog and the terminal in the drawer, so
+        // configuration lives in the settings dialog and the terminal in its own tab, so
         // report the strip as it is.
         // The colour scheme is one attribute re-pointing the tokens: the ◐ button opens a
         // card per scheme, a press on a card really repaints, and the walk ends on the scheme
@@ -1278,7 +1278,7 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             count: tabs.length,
             panels: tabs.map((tab) => tab.getAttribute('data-panel')),
             dialog: !!document.getElementById('settings-modal'),
-            drawer: !!document.getElementById('drawer-body'),
+            terminalSwitch: !!document.getElementById('toggle-terminal'),
           };
           // Slates: list and read the seeded slate through the service, then open the panel
           // that lists them. The gallery in the main area lists the same RPC result, so this
@@ -2301,11 +2301,11 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
         // command and streams the output back — this drives that whole chain.
         terminal: await (async () => {
           const toggle = document.getElementById('toggle-terminal');
-          if (!toggle) return { drawer: false };
+          if (!toggle) return { panel: false };
           toggle.click();
           const mounted = await waitFor(() => Boolean(document.querySelector('.term-input')));
-          if (!mounted) return { drawer: true, mounted: false };
-          const body = document.getElementById('drawer-body');
+          if (!mounted) return { panel: true, mounted: false };
+          const body = document.getElementById('doc-pane');
           const input = body.querySelector('.term-input');
           const info = await window.beeCode.appInfo();
           const cfg = await window.beeCode.invoke('config.get', {});
@@ -2318,7 +2318,9 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             20000,
           );
           const out = {
-            drawer: true,
+            panel: true,
+            // The shell is a tab beside the gallery and the browser, not a drawer.
+            tab: Boolean(document.querySelector('.view-tab[data-tab="terminal"]')),
             mounted: true,
             ranCommand: ran,
             lines: body.querySelectorAll('.term-line').length,
@@ -2326,7 +2328,7 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             insideWorkspace: (body.querySelector('.term-where')?.textContent || '') === expected,
             status: body.querySelector('.term-status')?.textContent || '',
           };
-          // Fold the drawer away again so the probes after it see an uncluttered window.
+          // Close the panel again so the probes after it see an uncluttered window.
           toggle.click();
           return out;
         })().catch((err) => ({ error: String(err) })),

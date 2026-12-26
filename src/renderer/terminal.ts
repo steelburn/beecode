@@ -16,8 +16,8 @@ export interface TerminalActions {
   run: (command: string) => void;
   cancel: () => void;
   clear: () => void;
-  /** Set when the terminal lives in a drawer that can be folded away from its header. */
-  hide?: () => void;
+  /** Set when the panel is a tab whose own header can close it again. */
+  close?: () => void;
 }
 
 interface Elements {
@@ -36,6 +36,12 @@ let drawnCount = 0;
 let drawnFirstId = -1;
 /** -1 means "no history recalled": the input shows the user's own draft. */
 let historyCursor = -1;
+/**
+ * The half-typed command. The panel is a tab, so switching to another tab detaches its
+ * markup; keeping the text here means coming back to an empty-looking prompt would not
+ * throw away what was being typed.
+ */
+let draft = '';
 /** Latest state, read by the input handlers without re-mounting them. */
 let latest: TerminalState | null = null;
 
@@ -68,6 +74,10 @@ function mount(host: HTMLElement, actions: TerminalActions): Elements {
     autocomplete: 'off',
     placeholder: 'Type a command — it runs in the workspace folder',
   });
+  input.value = draft;
+  input.addEventListener('input', () => {
+    draft = input.value;
+  });
   const send = h('button', { class: 'btn primary small', type: 'button', text: 'Run' });
   const stop = h('button', { class: 'btn danger small hidden', type: 'button', text: 'Stop' });
   const wipe = h('button', { class: 'btn ghost small', type: 'button', text: 'Clear' });
@@ -75,14 +85,15 @@ function mount(host: HTMLElement, actions: TerminalActions): Elements {
     class: 'btn ghost small',
     type: 'button',
     text: '✕',
-    title: 'Hide the terminal',
+    title: 'Close the terminal panel',
   });
-  fold.addEventListener('click', () => actions.hide?.());
+  fold.addEventListener('click', () => actions.close?.());
 
   const submit = (): void => {
     const command = input.value.trim();
     if (!command) return;
     input.value = '';
+    draft = '';
     historyCursor = -1;
     actions.run(command);
     input.focus();
@@ -120,7 +131,7 @@ function mount(host: HTMLElement, actions: TerminalActions): Elements {
       h('h4', { text: 'Workspace terminal' }),
       stop,
       wipe,
-      ...(actions.hide ? [fold] : []),
+      ...(actions.close ? [fold] : []),
     ),
     h('p', { class: 'sub term-meta' }, where, status),
     scroll,

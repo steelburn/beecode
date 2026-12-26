@@ -279,7 +279,7 @@ export function mountBrowserDock(
    *
    * A `ResizeObserver` only fires on a size change, yet the dock slides up whenever the
    * column grows a panel below it: the plan (goal and to-do list), the approval and question
-   * slots, the terminal drawer. Unreported, main keeps painting the page at the old
+   * slots. Unreported, main keeps painting the page at the old
    * rectangle, straight over the panel that just appeared. The same tick keeps the page off
    * an overlay covering the dock, and brings it back once that overlay closes.
    */

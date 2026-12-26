@@ -131,18 +131,16 @@ body.dragging-split { cursor: col-resize; user-select: none; }
 }
 
 /* A wide chat column gets wider side margins: with both side columns tucked away the text
-   would otherwise run from one edge of the window to the other — terminal output first,
+   would otherwise run from one edge of the window to the other — tool output first,
    since it is monospace and reaches the right edge the quickest. */
 @container chat (min-width: 1080px) {
   .transcript { padding: 22px 30px 10px; }
   .composer { padding: var(--space-12) var(--space-26) var(--space-16); }
-  .drawer { padding: 0 var(--space-26) var(--space-14); }
 }
 
 @container chat (min-width: 1460px) {
   .transcript { padding: 24px 52px 12px; }
   .composer { padding: 14px 48px 18px; }
-  .drawer { padding: 0 48px 16px; }
 }
 
 /* First-run setup: covers the chat column until a workspace folder exists. The composer

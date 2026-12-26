@@ -91,7 +91,7 @@ folder is chosen, a setup surface covers the column and nothing else can be star
 ## Why it asks
 
 A workspace folder is the answer to "where does this run?". File tools resolve their paths
-against it, the terminal drawer opens in it, and project skills and slates are looked up
+against it, the terminal panel opens in it, and project skills and slates are looked up
 inside it.
 
 ## What happens next
@@ -683,12 +683,12 @@ the app's own process; nothing is fetched from the network to open a document.
 | Keys | What it does |
 | --- | --- |
 | \`Ctrl+,\` | Open or close Settings |
-| \`Ctrl+Backtick\` | Open or close the terminal drawer |
+| \`Ctrl+Backtick\` | Open or close the terminal panel |
 | \`Ctrl+Shift+G\` | Open or close the Skills & MCP gallery |
 | \`Ctrl+Shift+B\` | Open or close the embedded browser |
 | \`Ctrl+Shift+S\` | Toggle the editor split |
 | \`Ctrl+Shift+H\` | Open this Help tab |
-| \`Esc\` | Close the top layer: a dialog first, then the drawer |
+| \`Esc\` | Close the top layer: a dialog first, then the terminal panel |
 
 ## Notes
 
@@ -732,7 +732,7 @@ that sit inside the panels. Here they are in the order you meet them.
 | \`◐\` | The colour scheme: click to cycle the list Appearance shows |
 | the *how much it decides* select | see *How much beeCode decides* |
 | the model select | the model that answers this session |
-| the terminal prompt \`>_\` | The workspace terminal drawer (\`Ctrl+Backtick\`) |
+| the terminal prompt \`>_\` | The workspace terminal panel (\`Ctrl+Backtick\`) |
 | the globe | The embedded browser tab (\`Ctrl+Shift+B\`) |
 | the two columns | Split the main area: chat beside the document or browser (\`Ctrl+Shift+S\`) |
 | the four squares | The Skills & MCP gallery (\`Ctrl+Shift+G\`) |
@@ -771,7 +771,7 @@ message arrived; it jumps to the newest one.
 Panels mostly name their buttons in words — **Refresh**, **Open folder**, **Keep** and
 **Discard** in the Memory card; **Copy**, **Download…** and **Package .zip** in a document's
 toolbar; **Details**, **Install**, **Reload** and **Load more** in the gallery; **Run**,
-**Stop** and **Clear** in the terminal drawer. The glyph-only ones inside a panel are these:
+**Stop** and **Clear** in the terminal panel. The glyph-only ones inside a panel are these:
 
 | Glyph | Where | What it does |
 | --- | --- | --- |
@@ -782,7 +782,7 @@ toolbar; **Details**, **Install**, **Reload** and **Load more** in the gallery; 
 | \`✕\` | Plan card, GOAL row | Clear the goal |
 | \`✕\` | A document tab | Close that tab — the tooltip names the file |
 | \`✕\` | An attachment chip under the composer | Remove that attachment |
-| \`✕\` | The terminal drawer's header | Hide the terminal |
+| \`✕\` | The terminal panel's header | Close the terminal panel |
 | \`✕\` | A session row in the rail | Delete the session |
 
 - Hold means press and keep holding for about half a second. One button uses it: the \`＋\`

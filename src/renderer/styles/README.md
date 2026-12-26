@@ -57,7 +57,7 @@ zero-padded and why two files are pinned:
 | `22-tabs.css` | components | 10 | main-area tabs |
 | `23-gallery.css` | components | 23 | slate gallery |
 | `24-doc-pane.css` | components | 36 | document pane + its private `--doc-*` palette |
-| `25-terminal.css` | components | 4 | terminal drawer |
+| `25-terminal.css` | components | 2 | terminal panel |
 | `26-modals.css` | components | 32 | modal shell, What's new, settings sheet |
 | `27-file-views.css` | components | 41 | documents, tables, pictures, PDF |
 | `28-log.css` | components | 61 | log view |

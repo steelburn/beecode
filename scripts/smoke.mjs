@@ -118,7 +118,7 @@ const markdownOk =
   rendered.diagrams === 1 && rendered.media === 2;
 
 // The right column keeps the three session surfaces. Settings, Permissions, MCP & skills
-// and the scheduler live in the settings dialog and the terminal in the drawer, so a
+// and the scheduler live in the settings dialog and the terminal in its own tab, so a
 // regression that puts them back into the strip is caught here.
 const panelTabs = report.dom?.panelTabs ?? {};
 // The slate probe seeds one slate with two versions in the workspace and then picks *that*
@@ -188,7 +188,7 @@ const panelTabsOk =
   JSON.stringify(panelTabs.panels) ===
     JSON.stringify(['subagents', 'activity', 'slates', 'explorer', 'media', 'housekeeping']) &&
   panelTabs.dialog === true &&
-  panelTabs.drawer === true;
+  panelTabs.terminalSwitch === true;
 
 // The per-tool switches are a settings section too: every registered tool is listed with
 // a checkbox, so a broken catalogue or a renderer that drops rows fails here.
@@ -580,7 +580,8 @@ const updatesOk =
 
 const terminal = report.dom?.terminal ?? {};
 const terminalOk =
-  terminal.drawer === true &&
+  terminal.panel === true &&
+  terminal.tab === true &&
   terminal.mounted === true &&
   terminal.ranCommand === true &&
   terminal.insideWorkspace === true;
@@ -1119,7 +1120,7 @@ if (!slateLiveBoundsOk)
 if (!tabsFitOk)
   console.error(`[smoke] browser tab strip check failed: ${JSON.stringify(tabStrip)}`);
 if (!railOk) console.error(`[smoke] session rail grouping check failed: ${JSON.stringify(rail)}`);
-if (!terminalOk) console.error(`[smoke] terminal drawer check failed: ${JSON.stringify(terminal)}`);
+if (!terminalOk) console.error(`[smoke] terminal panel check failed: ${JSON.stringify(terminal)}`);
 if (!updatesOk) console.error(`[smoke] update surface check failed: ${JSON.stringify(updates)}`);
 if (!composerUiOk)
   console.error(`[smoke] composer icon check failed: ${JSON.stringify(composerUi)}`);

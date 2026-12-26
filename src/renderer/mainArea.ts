@@ -6,6 +6,7 @@ import {
   GALLERY_TAB,
   HELP_TAB,
   SLATE_TAB,
+  TERMINAL_TAB,
   VOICES_TAB,
   activeDoc,
   docId,
@@ -62,6 +63,8 @@ export interface MainAreaHandlers {
   closeVoices(): void;
   /** Take the help away again: Help is a toggle too, not a tab you are stuck in. */
   closeHelp(): void;
+  /** Take the terminal away again: it toggles like the gallery and the help do. */
+  closeTerminal(): void;
   /** Open one version of a slate as a document tab; without a version, the current one. */
   openSlate(id: string, version?: number): void;
   removeSlate(id: string): void;
@@ -105,6 +108,8 @@ diffSlate(id: string, from: number, to: number): Promise<SlateDiff>;
   renderVoices?(host: HTMLElement): void;
   /** Paint the help card into the pane; the tab owns nothing else. */
   renderHelp?(host: HTMLElement): void;
+  /** Paint the workspace terminal into the pane; it patches itself from then on. */
+  renderTerminal?(host: HTMLElement): void;
 }
 
 /** Everything below the strip needs besides the tab state itself. */
@@ -116,6 +121,8 @@ export interface MainAreaView extends SlateGalleryView {
   voicesVisible?: boolean;
   /** The Help tab is the open tab: the manual, a singleton page like the gallery. */
   helpVisible?: boolean;
+  /** The Terminal tab exists: the workspace shell, a singleton page like the gallery. */
+  terminalVisible?: boolean;
   /**
    * `config.browser.middleClickClosesTabs`: the middle mouse button closes a document tab,
    * exactly like a tab in the dock's strip. Off leaves the ✕ as the only way to close.
@@ -164,6 +171,12 @@ let liveStage: StageWatcher | null = null;
  * another view takes over, which is what makes the next Help open build a fresh card.
  */
 let mountedHelp: HTMLElement | null = null;
+/**
+ * The terminal panel in the pane right now, if any. Same rule as the help card: the panel
+ * owns the half-typed command and the scroll position, so a repaint reuses it instead of
+ * mounting a fresh one under the user's hands.
+ */
+let mountedTerminal: HTMLElement | null = null;
 
 export function mountMainArea(host: MainAreaHost, handlers: MainAreaHandlers): MainArea {
   // Window resizes and dock drags both land here: the watcher follows a move by itself, this
@@ -179,24 +192,26 @@ export function mountMainArea(host: MainAreaHost, handlers: MainAreaHandlers): M
       const voicesActive = state.active === VOICES_TAB && view.voicesVisible === true;
       const helpActive = state.active === HELP_TAB && view.helpVisible === true;
       const browserActive = state.active === BROWSER_TAB && view.browserVisible;
+      const terminalActive = state.active === TERMINAL_TAB && view.terminalVisible === true;
       renderStrip(host.strip, state, view, handlers);
       host.workspace.classList.toggle(
         'view-doc',
-        Boolean(doc) || slateActive || galleryActive || voicesActive || helpActive,
+        Boolean(doc) || slateActive || galleryActive || voicesActive || helpActive || terminalActive,
       );
       host.workspace.classList.toggle('view-browser', browserActive);
       host.workspace.classList.toggle(
         'view-chat',
-        !doc && !slateActive && !browserActive && !galleryActive && !voicesActive && !helpActive,
+        !doc && !slateActive && !browserActive && !galleryActive && !voicesActive && !helpActive && !terminalActive,
       );
       host.onView?.(
         browserActive
           ? 'browser'
-          : doc || slateActive || galleryActive || voicesActive || helpActive
+          : doc || slateActive || galleryActive || voicesActive || helpActive || terminalActive
             ? 'doc'
             : 'chat',
       );
-      host.pane.hidden = !doc && !slateActive && !galleryActive && !voicesActive && !helpActive;
+      host.pane.hidden =
+        !doc && !slateActive && !galleryActive && !voicesActive && !helpActive && !terminalActive;
       if (doc) renderDoc(host.pane, doc, state, view, handlers);
       else if (galleryActive) {
         liveStage?.stop();
@@ -221,6 +236,16 @@ export function mountMainArea(host: MainAreaHost, handlers: MainAreaHandlers): M
         liveStage?.stop();
         liveStage = null;
         renderSlateGallery(host.pane, view, handlers);
+      } else if (terminalActive) {
+        // The terminal owns the caret and the scrollback once mounted, so a repaint leaves a
+        // live panel alone: main.ts patches it in place as the shell streams output.
+        liveStage?.stop();
+        liveStage = null;
+        if (mountedTerminal === null || !host.pane.contains(mountedTerminal)) {
+          clear(host.pane);
+          handlers.renderTerminal?.(host.pane);
+          mountedTerminal = host.pane.firstElementChild as HTMLElement | null;
+        }
       } else {
         liveStage?.stop();
         liveStage = null;
@@ -322,6 +347,18 @@ function renderStrip(
         state.active === BROWSER_TAB,
         () => handlers.activate(BROWSER_TAB),
         () => handlers.closeBrowser(),
+      ),
+    );
+  }
+  if (view.terminalVisible) {
+    tabs.push(
+      tabButton(
+        TERMINAL_TAB,
+        'Terminal',
+        'The workspace terminal — the shell runs in the workspace folder',
+        state.active === TERMINAL_TAB,
+        () => handlers.activate(TERMINAL_TAB),
+        () => handlers.closeTerminal(),
       ),
     );
   }

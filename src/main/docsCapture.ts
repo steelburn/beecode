@@ -20,7 +20,7 @@
  *   - `settings-models.png`  the same dialog on Models: a card per preset, with the provider
  *     sign-in row where the provider offers one.
  *   - `settings-mcp-skills.png`  the same dialog on its MCP & skills section.
- *   - `terminal-drawer.png`  the terminal drawer with a real command in the scrollback.
+ *   - `terminal-panel.png`  the terminal panel with a real command in the scrollback.
  *   - `knowledge-sources.png`  the knowledge section of the Files panel: an attached folder
  *     next to a mirrored remote source, with the "add remote" form open on a WebDAV source.
  *   - `panel-pinned.png`  the side panel's pin while the panel owns its column: upright,
@@ -610,19 +610,19 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
     );
     if (!dialogClosed) errors.push('settings dialog did not close on Escape');
 
-    // Terminal drawer — opened from the topbar, then a real command is run through it.
+    // Terminal panel — opened from the topbar, then a real command is run through it.
     await opts.window.webContents
       .executeJavaScript(`(() => { document.getElementById('toggle-terminal')?.click(); return true; })()`)
       .catch(() => undefined);
     const terminalOpen = await poll(
-      `document.querySelectorAll('#drawer-body .term-input').length`,
+      `document.querySelectorAll('#doc-pane .term-input').length`,
       (n) => n > 0,
     );
-    if (!terminalOpen) errors.push('terminal drawer never rendered its command line');
+    if (!terminalOpen) errors.push('terminal panel never rendered its command line');
     await opts.window.webContents
       .executeJavaScript(
         `(() => {
-          const body = document.getElementById('drawer-body');
+          const body = document.getElementById('doc-pane');
           const input = body?.querySelector('.term-input');
           const run = body?.querySelector('.term-form .btn.primary');
           if (!input || !run) return false;
@@ -632,14 +632,23 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
         })()`,
       )
       .catch(() => undefined);
-    // Output is a nicety, not a gate: a box without a workspace still has a drawer.
-    await poll(`document.querySelectorAll('#drawer-body .term-line').length`, (n) => n > 0);
+    // Output is a nicety, not a gate: a box without a workspace still has a panel. The shot
+    // wants the command's whole output, so it waits for the run to come back — the status
+    // stops reading busy — before it counts the scrollback.
+    await poll(
+      `(() => {
+         const status = document.querySelector('#doc-pane .term-status');
+         const lines = document.querySelectorAll('#doc-pane .term-line').length;
+         return status && !status.classList.contains('busy') && lines > 0 ? 1 : 0;
+       })()`,
+      (n) => n > 0,
+    );
     surfaces['terminal.lines'] = Number(
       await opts.window.webContents
-        .executeJavaScript(`document.querySelectorAll('#drawer-body .term-line').length`)
+        .executeJavaScript(`document.querySelectorAll('#doc-pane .term-line').length`)
         .catch(() => 0),
     );
-    await shoot('terminal-drawer.png');
+    await shoot('terminal-panel.png');
     // Knowledge — the Files panel with a real mirror attached. Everything below goes through
     // the service the way a click does: a workspace is set, a folder is attached and the
     // fixture page is mirrored as a remote source, so the image shows rows the service
@@ -904,7 +913,7 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
 
     // A collapsed side column must leave its way back on screen: the panel folds away by
     // being unpinned and clicked away from, so the shot proves the edge handle exists where
-    // the column used to be. The drawer is already folded away, so this is the bare shell.
+    // the column used to be. The terminal lives in a main-area tab now, so the shell behind it is bare.
     await opts.window.webContents
       .executeJavaScript(`(() => {
         const app = document.getElementById('app');

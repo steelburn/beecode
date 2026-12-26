@@ -479,11 +479,11 @@ floats over the chat.
 
 ## The workspace terminal
 
-The **Terminal** drawer — the `>_` button in the topbar, or ``Ctrl+` `` — runs
+The **Terminal** tab — the `>_` button in the topbar, or ``Ctrl+` `` — runs
 commands confined to the workspace: one at a time, always started with its working
 directory inside the workspace root.
 
-![The terminal drawer with a command and its output in the scrollback](docs/images/terminal-drawer.png)
+![The terminal panel with a command and its output in the scrollback](docs/images/terminal-panel.png)
 
 * The shell lives in the main process (`src/main/terminal.ts`); the renderer only draws the
   scrollback and sends a line, so it stays a sandboxed page with no `require`.
@@ -632,7 +632,7 @@ src/
 | `npm run dist` | NSIS installer in `release/` via electron-builder (on Linux: `npx electron-builder --linux` — AppImage, `.deb` and `.tar.gz`) |
 | `npm run python:fetch` | vendors the bundled Python runtime into `resources/python` for the host platform (also runs before `npm run dist` / `npm run package`) |
 | `npm run media:fetch` | vendors the bundled media toolchain (whisper.cpp) into `resources/media` for the host platform |
-| `npm run docs:screenshots` | boots the app, drives the internal browser, opens the settings dialog, the terminal drawer and the setup wizard's last pages, and regenerates `docs/images/*.png` |
+| `npm run docs:screenshots` | boots the app, drives the internal browser, opens the settings dialog, the terminal panel and the setup wizard's last pages, and regenerates `docs/images/*.png` |
 | `npm run verify:driver` | drives the real Windows driver against Calculator — UI Automation, coordinate clicks, resize |
 | `npm run verify:llm` | round-trips the `.env.llm` endpoint through the agent loop |
 | `npm run verify:installer` | boots the service out of the packaged `app.asar` and checks the shipped tools, driver and Settings panel |
