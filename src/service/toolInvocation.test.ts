@@ -40,7 +40,10 @@ async function waitForPersistedToolEntry(
   toolName: string,
 ): Promise<{ toolArgs?: Record<string, unknown> }> {
   const dir = join(home, 'sessions');
-  const deadline = Date.now() + 10_000;
+  // 30s, not 10s: the suite bundles dozens of files in parallel and this poll waits on a debounced
+  // store write behind a stubbed round trip — 10s starved under that load and failed the gate on a
+  // tree that is green in isolation and on a re-run.
+  const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     for (const name of await readdir(dir).catch(() => [] as string[])) {
       if (!name.endsWith('.json')) continue;
