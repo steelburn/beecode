@@ -198,5 +198,5 @@ Tests sit next to their module (`*.test.ts`, plain `node:test`); the live proofs
 left after close, and a busy session holding the flush until it lets go) and
 `probe-context-menu.*` (a right click in a page: `context-menu` fires for a page that left the
 default alone and stays silent for the one that called `preventDefault`, so a native menu cannot
-double up with a page's own — which is also where the gesture arming a menu row would gate on is
-measured).
+double up with a page's own; the probe's CDP right click reaches the same path and arms the
+gesture window a menu row would gate on).

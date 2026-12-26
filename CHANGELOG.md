@@ -10,6 +10,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **A right-click inside a browser page is measured rather than assumed: a live probe settles
+  whether a native menu is safe before the dock grows one.** Electron emits `webContents`
+  `context-menu` only when the page did not claim the event, so a dock menu cannot double up
+  with a web app that draws its own, and a CDP right click arms the same gesture window a real
+  one does — which means the menu needs no preload and its rows can be gated on the user
+  gesture, exactly as `target="_blank"` already is. `scripts/probes/probe-context-menu.*`
+  drives a scratch host over a page with no listener, a page that preventDefaults
+  `contextmenu` and draws its own menu, an editable field, a link and an agent-issued right
+  click, and reports each case by name.
 - **The internal browser closes from its own tab, and asks whether to hibernate the pages or
   drop them.** The Browser tab in the top strip carries the same ✕ as every other tab; while
   the workspace still holds live pages the host asks first — *Hibernate pages* writes each
@@ -37,16 +46,6 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   focus styles they need.
 - **`docs/browser.md` describes the sandbox model, the `browser_*` tools, the policy knobs and
   where hibernated tabs live.**
-- **A right-click inside a browser page is measured rather than assumed: a live probe settles
-  whether a native menu is safe before the dock grows one.** Electron emits `webContents`
-  `context-menu` only when the page did not claim the event, so a dock menu cannot double up
-  with a web app that draws its own, and a CDP right click arms the same gesture window a real
-  one does — which means the menu needs no preload and its rows can be gated on the user
-  gesture, exactly as `target="_blank"` already is. `scripts/probes/probe-context-menu.*`
-  drives a scratch host over a page with no listener, a page that preventDefaults
-  `contextmenu` and draws its own menu, an editable field, a link and an agent-issued right
-  click, and reports each case by name.
-
 - **A Voice Gallery page: hear any piper voice before downloading it, then install just that one.**
   Piper ships one weight file per voice, so the previous pin of a single voice left a
   one-entry picker. `src/shared/piperVoices.ts` now carries the catalogue the pinned piper
