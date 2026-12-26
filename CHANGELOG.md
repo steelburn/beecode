@@ -74,7 +74,16 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Changed
 
-- **The panel's pin button now shows two different pins instead of one pin in two colours.**
+- **The Voices page got the gallery layout it was missing: a fixed header, one card per
+  language and a row that says what each voice is before what can be done with it.** The
+  pane it opens into is often only ~330 px wide, so the header keeps the filter in reach
+  while the 77-voice catalogue scrolls under it, the language headings sit on cards that
+  carry their own counts, and quality, `default`, `Installed` and `not loadable` became chips
+  beside the name — the actions column is verbs only. A voice being auditioned says `Stop`
+  and marks its row, the filter gains a clear (×) button and reports how many voices it
+  kept, and an engine with no gallery states its reason in place of the list. The topbar
+  button now draws a waveform rather than the speaker-and-waves it shared with the audition
+  button, matching the crest on the page it opens.
   Pinned, the pin stands upright with a solid head because the panel holds its column;
   unpinned, it lies tilted and hollow — loose over the chat, dismissed by a click outside. At
   13px the amber tint alone was too easy to read as the same control.

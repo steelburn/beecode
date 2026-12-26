@@ -43,6 +43,10 @@
      waiting rather than as a blink. */
   .gallery-chip.skeleton { animation-duration: 3.6s; }
 
+  /* An auditioned voice keeps its accent tint and its Stop label; the pulse on the button
+     is the motion, so it goes. */
+  .voice-gallery-hear.playing svg { animation: none; }
+
   /* The drop zone keeps its tint for as long as the drag is over the window; the breathing
      pulse is what goes. */
   body.drag-files .explorer-note { animation: none; background: var(--bg-warn-soft); }

@@ -22,6 +22,8 @@ export class FakeElement {
   children: Array<FakeElement | FakeText> = [];
   parentNode: FakeElement | null = null;
   title = '';
+  /** `h` assigns it as a property, so a block a page hides can be checked for it. */
+  hidden = false;
   /** Recorded, never parsed: a card that sets markup has no children in this shim. */
   innerHTML = '';
   open = false;
@@ -167,6 +169,8 @@ function matchSimple(el: FakeElement, selector: string): boolean {
 export function installFakeDocument(): void {
   (globalThis as unknown as { document: unknown }).document = {
     createElement: (tag: string) => new FakeElement(tag),
+    // The SVG icons are built in the SVG namespace; the shim does not care which one it is.
+    createElementNS: (_ns: string, tag: string) => new FakeElement(tag),
     createTextNode: (text: string) => new FakeText(text),
   };
 }

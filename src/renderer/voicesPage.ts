@@ -5,13 +5,15 @@
  * weight — and picking one from a bare list of names is guesswork. This page is where a
  * voice can be heard *before* it is fetched: piper publishes a sample per voice, the service
  * checks it against the pinned digest and hands back the bytes, and the page plays them
- * through an ordinary blob URL. Get then adds that one voice — its weight file and the config
- * beside it — and Use makes it the voice replies are spoken in.
+ * through an ordinary blob URL. Get then adds that one voice — its weight file and the
+ * `.onnx.json` beside it — and Use makes it the voice replies are spoken in.
  *
- * It is a page of the main area, like the Skills & MCP gallery, and the topbar button that
- * opens it only exists while the TTS engine is one with a catalogue to browse: a python pack
- * (kokoro) carries every voice in one file and lists them in the pack picker instead, and a
- * hosted provider has no local voices at all. The page says so rather than showing nothing.
+ * Laid out like the Skills & MCP gallery: a header that stays put so the filter is always in
+ * reach while the catalogue scrolls under it, a card per language with a heading that counts
+ * its voices, and one row per voice carrying its quality, its size and the verbs that apply
+ * to it. A voice the pinned engine would refuse to load is listed, flagged and given no Hear
+ * button; a python pack that keeps its voices inside one file — kokoro — or a hosted provider
+ * has no local voices at all, and the page says so rather than showing an empty list.
  */
 import type {
   MediaToolchainInstallResult,
@@ -19,46 +21,86 @@ import type {
   MediaVoiceOffer,
   MediaVoicePreviewResult,
 } from '../shared/protocol';
-import { clear, h } from './dom';
+import { clear, h, svgIcon } from './dom';
 
 /** What the Voice Gallery needs from the host, all of it one RPC away. */
 export interface VoiceGalleryCallbacks {
   voiceGallery?(): Promise<MediaVoiceGallery>;
   voicePreview?(voice: string): Promise<MediaVoicePreviewResult>;
   voiceInstall?(voice: string): Promise<MediaToolchainInstallResult>;
-  /** Speak replies with an installed voice: the same choice the composer's picker makes. */
   voicePick?(voice: string): void;
   /** The voice the composer speaks with right now, so the row can say so. */
   voiceInUse?(): string | undefined;
 }
 
+/* The crest and the topbar button draw the same waveform, so the page a click opens is
+   recognisable from the button that opened it. */
+const WAVE_GLYPH = {
+  paths: ['M4 10V14', 'M8 7V17', 'M12 4.5V19.5', 'M16 7.5V16.5', 'M20 10V14'],
+};
+const PLAY_GLYPH = { paths: ['M9 6.6 17.4 12 9 17.4Z'] };
+const STOP_GLYPH = { paths: ['M8 8H16V16H8Z'] };
+const CHECK_GLYPH = { paths: ['M6.8 12.4 10.2 15.8 17.2 8.2'] };
+const SEARCH_GLYPH = {
+  paths: ['M10.8 4.8a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z', 'M15.2 15.2 19.4 19.4'],
+};
+
 export function voiceGalleryPage(cb: VoiceGalleryCallbacks): HTMLElement {
-  const list = h('div', { class: 'voice-gallery-rows' });
+  const list = h('div', { class: 'voice-gallery-rows', hidden: true });
   const note = h('p', { class: 'sub voice-gallery-note', text: 'Looking for voices…' });
-  const count = h('span', { class: 'sub voice-gallery-count' });
+  const count = h('span', { class: 'voice-gallery-count' });
   const filter = h('input', {
     class: 'voice-gallery-filter',
     type: 'search',
     placeholder: 'Filter by name or language',
     'aria-label': 'Filter the voices by name or language',
   });
+  const clearFilter = h('button', {
+    class: 'voice-gallery-clear',
+    type: 'button',
+    text: '×',
+    title: 'Clear the filter',
+    'aria-label': 'Clear the filter',
+    hidden: true,
+  });
+  const emptyText = h('p', { class: 'voice-gallery-empty-text' });
+  const empty = h(
+    'div',
+    { class: 'voice-gallery-empty', hidden: true },
+    h('span', { class: 'voice-gallery-empty-crest' }, svgIcon(WAVE_GLYPH)),
+    emptyText,
+  );
   const page = h(
     'div',
     { class: 'voice-gallery-page' },
     h(
       'header',
       { class: 'voice-gallery-head' },
-      h('h2', { class: 'voice-gallery-title', text: 'Voice Gallery' }),
-      h('p', {
-        class: 'sub',
-        text:
-          'Every voice piper can speak with. Press Hear to listen to the publisher’s sample ' +
-          'before downloading anything, Get to add that voice to this machine, then Use to ' +
-          'speak replies with it.',
-      }),
-      h('div', { class: 'voice-gallery-toolbar' }, filter, count),
+      h(
+        'div',
+        { class: 'voice-gallery-brand' },
+        h('span', { class: 'voice-gallery-crest' }, svgIcon(WAVE_GLYPH)),
+        h(
+          'div',
+          { class: 'voice-gallery-headings' },
+          h('h2', { class: 'voice-gallery-title', text: 'Voice Gallery' }),
+          h('p', {
+            class: 'sub voice-gallery-lede',
+            text:
+              'Hear a voice before you download it. Get adds it to this machine; Use makes replies ' +
+              'speak in it.',
+          }),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'voice-gallery-toolbar' },
+        h('div', { class: 'voice-gallery-search' }, svgIcon(SEARCH_GLYPH), filter, clearFilter),
+        count,
+      ),
     ),
     list,
+    empty,
     note,
   );
 
@@ -138,33 +180,45 @@ export function voiceGalleryPage(cb: VoiceGalleryCallbacks): HTMLElement {
     const installed = offer.installed;
     const working = busy.has(offer.voice);
     const inUse = cb.voiceInUse?.() === offer.voice;
+    const playingThis = playingVoice === offer.voice;
     // Nothing to hear from a voice the pinned engine would refuse to load, so the row says
     // so and offers no button rather than one that fails.
     const hearButton = offer.audible
-      ? h('button', {
-          class: 'btn small voice-gallery-hear',
-          text: playingVoice === offer.voice ? 'Stop' : 'Hear',
-          title: `Play piper’s sample for ${offer.name}`,
-          disabled: working,
-          on: { click: () => void hear(offer) },
-        })
+      ? h(
+          'button',
+          {
+            class: `btn small voice-gallery-hear${playingThis ? ' playing' : ''}`,
+            title: playingThis ? `Stop ${offer.name}` : `Play piper’s sample for ${offer.name}`,
+            disabled: working,
+            on: { click: () => void hear(offer) },
+          },
+          svgIcon(playingThis ? STOP_GLYPH : PLAY_GLYPH),
+          h('span', { text: playingThis ? 'Stop' : 'Hear' }),
+        )
+      : null;
+    // Installed is a state of the voice, not something to do to it, so it sits beside the
+    // name with the other chips and the actions stay verbs.
+    const installedTag = installed
+      ? h(
+          'span',
+          { class: 'voice-gallery-have' },
+          svgIcon(CHECK_GLYPH),
+          h('span', { text: 'Installed' }),
+        )
       : null;
     const getButton = installed
-      ? h('span', {
-          class: 'voice-gallery-have',
-          text: offer.isDefault ? 'Installed · default' : 'Installed',
-        })
+      ? null
       : h('button', {
           class: 'btn small voice-gallery-get',
           text: working ? '…' : 'Get',
-          title: `Download ${offer.name} (${megabytes(offer.bytes)})`,
+          title: `Download ${offer.name} (~${megabytes(offer.bytes)})`,
           disabled: working,
           on: { click: () => void get(offer) },
         });
     const useButton =
       installed && cb.voicePick
         ? h('button', {
-            class: 'btn small voice-gallery-use',
+            class: `btn small voice-gallery-use${inUse ? ' in-use' : ''}`,
             text: inUse ? 'In use' : 'Use',
             title: inUse
               ? `${offer.name} is the voice replies are spoken in`
@@ -181,21 +235,45 @@ export function voiceGalleryPage(cb: VoiceGalleryCallbacks): HTMLElement {
         : null;
     return h(
       'div',
-      { class: 'voice-gallery-row' },
+      {
+        class: [
+          'voice-gallery-row',
+          installed ? 'installed' : '',
+          inUse ? 'current' : '',
+          playingThis ? 'playing' : '',
+          offer.audible ? '' : 'locked',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      },
       h(
         'div',
         { class: 'voice-gallery-what' },
-        h('span', { class: 'voice-gallery-name', text: offer.name }),
+        h(
+          'span',
+          { class: 'voice-gallery-name-row' },
+          h('span', { class: 'voice-gallery-name', text: offer.name }),
+          h('span', { class: 'voice-gallery-tag', text: offer.quality }),
+          offer.isDefault
+            ? h('span', { class: 'voice-gallery-tag voice-gallery-tag-default', text: 'default' })
+            : null,
+          offer.audible
+            ? null
+            : h('span', { class: 'voice-gallery-tag voice-gallery-tag-warn', text: 'not loadable' }),
+          installedTag,
+        ),
         h('span', {
-          class: 'sub',
-          text: `${offer.quality} · ~${megabytes(offer.bytes)} · ${offer.voice}${
-            offer.audible ? '' : ' · not loadable'
-          }`,
+          class: 'voice-gallery-meta',
+          text: `~${megabytes(offer.bytes)} · ${offer.voice}`,
         }),
       ),
-      ...(hearButton ? [hearButton] : []),
-      ...(useButton ? [useButton] : []),
-      getButton,
+      h(
+        'div',
+        { class: 'voice-gallery-actions' },
+        ...(hearButton ? [hearButton] : []),
+        ...(useButton ? [useButton] : []),
+        ...(getButton ? [getButton] : []),
+      ),
     );
   };
 
@@ -205,11 +283,13 @@ export function voiceGalleryPage(cb: VoiceGalleryCallbacks): HTMLElement {
       clear(list);
       list.hidden = true;
       count.textContent = '';
-      if (!note.textContent || note.textContent === 'Looking for voices…') {
-        note.textContent = gallery?.reason ?? 'No voices to list.';
-      }
+      // The whole content of the page when there is nothing to list — a pack, an endpoint or
+      // a failure — and the reason is the engine's own sentence, not the page's.
+      empty.hidden = gallery === undefined;
+      if (gallery !== undefined) emptyText.textContent = gallery.reason ?? 'No voices to list.';
       return;
     }
+    empty.hidden = true;
     list.hidden = false;
     clear(list);
     const wanted = filter.value.trim().toLowerCase();
@@ -227,17 +307,22 @@ export function voiceGalleryPage(cb: VoiceGalleryCallbacks): HTMLElement {
       note.textContent = `No voice matches “${filter.value.trim()}”.`;
       return;
     }
+    if (wanted) count.textContent += ` · ${shown.length} shown`;
     for (const language of [...new Set(shown.map((offer) => offer.language))]) {
       const inLanguage = shown.filter((offer) => offer.language === language);
       list.append(
         h(
-          'div',
-          { class: 'voice-gallery-lang' },
-          h('span', { text: language }),
-          h('span', { class: 'sub', text: `${inLanguage.length}` }),
+          'section',
+          { class: 'voice-gallery-group' },
+          h(
+            'header',
+            { class: 'voice-gallery-lang' },
+            h('span', { class: 'voice-gallery-lang-name', text: language }),
+            h('span', { class: 'voice-gallery-lang-count', text: `${inLanguage.length}` }),
+          ),
+          ...inLanguage.map(row),
         ),
       );
-      for (const offer of inLanguage) list.append(row(offer));
     }
   };
 
@@ -260,6 +345,15 @@ export function voiceGalleryPage(cb: VoiceGalleryCallbacks): HTMLElement {
 
   filter.addEventListener('input', () => {
     note.textContent = '';
+    clearFilter.hidden = filter.value.trim() === '';
+    paint();
+  });
+
+  clearFilter.addEventListener('click', () => {
+    filter.value = '';
+    clearFilter.hidden = true;
+    note.textContent = '';
+    filter.focus?.();
     paint();
   });
 

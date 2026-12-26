@@ -122,7 +122,13 @@ test('the page lists every voice piper can speak, grouped by language', async ()
     page.querySelector('.voice-gallery-count')?.textContent ?? '',
     /3 voices · 3 languages · 1 installed/,
   );
-  assert.match(page.textContent, /low · ~63 MB · en_GB-alba-medium/);
+  const alba = rows(page)[2];
+  assert.equal(alba?.querySelector('.voice-gallery-tag')?.textContent, 'low', 'the quality is a tag');
+  assert.equal(
+    alba?.querySelector('.voice-gallery-meta')?.textContent,
+    '~63 MB · en_GB-alba-medium',
+    'the size and the voice id sit on one dim line',
+  );
   assert.doesNotMatch(page.textContent, /Looking for voices/, 'the loading placeholder is gone');
 });
 
@@ -135,7 +141,13 @@ test('an installed voice says so — the default is called out — and offers Us
   await settle();
 
   const [lessac, kristin] = rows(page);
-  assert.equal(lessac?.querySelector('.voice-gallery-have')?.textContent, 'Installed · default');
+  assert.equal(lessac?.querySelector('.voice-gallery-have')?.textContent, 'Installed');
+  assert.equal(
+    lessac?.querySelector('.voice-gallery-tag-default')?.textContent,
+    'default',
+    'the pack’s default voice is marked beside its name',
+  );
+  assert.equal(kristin?.querySelector('.voice-gallery-tag-default'), null);
   assert.equal(kristin?.querySelector('.voice-gallery-have'), null);
   assert.equal(kristin?.querySelector('.voice-gallery-get')?.textContent, 'Get');
 
@@ -312,3 +324,74 @@ test('a host without the callbacks still renders, with fewer buttons', async () 
     click(as<FakeElement>(rows(page)[1]?.querySelector('.voice-gallery-get'))),
   );
 });
+
+test('the filter has a clear button, and the count says how many voices it kept', async () => {
+  const page = voiceGalleryPage({ voiceGallery: async () => GALLERY });
+  await settle();
+  const filter = as<FakeElement>(page.querySelector('.voice-gallery-filter'));
+  const clear = as<FakeElement>(page.querySelector('.voice-gallery-clear'));
+  assert.equal(clear.hidden, true, 'nothing to clear before anything is typed');
+
+  filter.value = 'german';
+  handlers.get(filter)?.input?.({});
+  assert.equal(clear.hidden, false, 'the clear button appears with the text');
+  assert.match(page.querySelector('.voice-gallery-count')?.textContent ?? '', /1 shown/);
+  assert.equal(rows(page).length, 1);
+
+  click(clear);
+  assert.equal(filter.value, '', 'the filter is emptied');
+  assert.equal(clear.hidden, true);
+  assert.equal(rows(page).length, 3, 'every voice is back');
+  assert.doesNotMatch(page.querySelector('.voice-gallery-count')?.textContent ?? '', /shown/);
+});
+
+test('the voices sit in one card per language, each heading counting its own', async () => {
+  const page = voiceGalleryPage({ voiceGallery: async () => GALLERY });
+  await settle();
+
+  assert.equal(page.querySelectorAll('.voice-gallery-group').length, 3, 'one card per language');
+  const counts = page.querySelectorAll('.voice-gallery-lang-count') as unknown as FakeElement[];
+  assert.deepEqual(counts.map((node) => node.textContent), ['1', '1', '1']);
+});
+
+test('the auditioned row marks itself and its button says Stop', async () => {
+  const scope = globalThis as unknown as { Audio: unknown };
+  const was = scope.Audio;
+  scope.Audio = FakeAudio;
+  FakeAudio.created = [];
+  try {
+    const page = voiceGalleryPage({
+      voiceGallery: async () => GALLERY,
+      voicePreview: async () => SAMPLE,
+    });
+    await settle();
+
+    click(as<FakeElement>(rows(page)[1]?.querySelector('.voice-gallery-hear')));
+    await settle();
+
+    const playing = as<FakeElement>(page.querySelector('.voice-gallery-row.playing'));
+    assert.equal(playing.querySelector('.voice-gallery-hear')?.textContent, 'Stop');
+    assert.equal(rows(page)[0]?.className.includes('playing'), false, 'only the one row');
+  } finally {
+    scope.Audio = was;
+  }
+});
+
+test('an engine with no gallery shows its reason in the place of the list', async () => {
+  const page = voiceGalleryPage({
+    voiceGallery: async () => ({
+      engine: '',
+      voices: [],
+      reason: 'The kokoro pack carries its voices inside one file.',
+    }),
+  });
+  await settle();
+
+  assert.equal(as<FakeElement>(page.querySelector('.voice-gallery-rows')).hidden, true);
+  assert.equal(as<FakeElement>(page.querySelector('.voice-gallery-empty')).hidden, false);
+  assert.match(
+    as<FakeElement>(page.querySelector('.voice-gallery-empty-text')).textContent ?? '',
+    /kokoro pack carries its voices inside one file/,
+  );
+});
+

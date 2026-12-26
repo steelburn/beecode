@@ -137,31 +137,39 @@ A voice is a sound, so every place that offers one also speaks it:
 A voice that is already on disk is heard through the pack picker. A voice that has not
 been downloaded yet needs something to hear *first* — that is the Voice Gallery, a page of
 its own on the main area beside the Skills & MCP gallery (`VOICES_TAB`), opened from the
-**Voices** button in the topbar. It exists for piper, whose voices are separate downloads:
+**Voices** button in the topbar — a waveform, echoed by the crest in the page header.
+It exists for piper, whose voices are separate downloads:
 
 - The button and the page appear only when the service reports a gallery — a local piper
   engine with a catalogue. A kokoro pack (all 54 voices in one file) and a hosted endpoint
   report none, so nothing in the topbar changes and a page already open is taken away when
   the engine stops qualifying: there is nothing to browse for an engine with nothing to
-  download.
+  download. When it reports none it also reports a `reason`, which the page shows centred
+  in the place the list would have been.
 - `media.voiceGallery` returns every catalogue voice with its language, quality, size,
-  `installed`, `isDefault` and `audible`. Rows are grouped under a language heading with
-  its count, a filter box narrows them by name, language or voice id, and the header
-  counts the voices, the languages and how many are installed already.
+  `installed`, `isDefault` and `audible`. The header stays put while the catalogue scrolls
+  under it — crest, title, the filter and the count of voices, languages and installed —
+  and the list is one card per language, its heading counting the voices under it. A row
+  carries the name with its quality, `default`, `Installed` and `not loadable` chips, the
+  size and the voice id on a dim monospaced line, and the verbs on the right. The filter
+  narrows by name, language or voice id, adds the number kept to the count, and gains a
+  clear (×) button once it holds text.
 - `media.voicePreview` returns piper's own published sample for one voice as base64 mp3.
   The sample is pinned like the weights (`sample.bytes` + `sample.sha256`), fetched once
   and kept in memory: it is ~90 KB and is never written into the models folder, because it
   is not a weight file. One clip plays at a time; a second press on the same voice stops
   it.
 - **Hear** is painted only for a voice the pinned engine can load. One it would refuse is
-  labelled `not loadable` rather than given a button that fails.
+  labelled `not loadable` rather than given a button that fails. While its clip plays the
+  button reads **Stop** and takes the accent tint, and the row is marked, so the one voice
+  being auditioned is obvious among 77.
 - **Get** installs exactly one voice: `media.toolchain.install` with `{ id: 'piper', voice }`
   fetches that voice's `.onnx` and the `.onnx.json` naming its sample rate and phoneme set,
   and nothing else. The page reloads afterwards, so the row flips to `Installed` and the
   composer picker lists the voice without a restart.
 - **Use** speaks replies with an installed voice — the same pick the composer's dropdown
-  makes, so the two surfaces cannot disagree. The voice in use reads `In use`; the others
-  offer `Use`.
+  makes, so the two surfaces cannot disagree. The voice in use reads `In use` and its row
+  is accented down the left edge; the others offer `Use`.
 
 ## Conversation mode
 
