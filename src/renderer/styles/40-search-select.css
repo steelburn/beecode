@@ -115,7 +115,11 @@
   gap: 1px;
 }
 
+/* flex: none on every row: the list is a column flexbox with a max-height, and `overflow: hidden`
+   (needed for the ellipsis) zeroes a flex item's automatic minimum size — without this the rows
+   shrink to fit and a 400-model list collapses into unreadable 1px slivers. */
 .search-select-group {
+  flex: none;
   padding: var(--space-4) var(--space-6) var(--space-2);
   font-size: var(--font-size-12);
   text-transform: uppercase;
@@ -124,6 +128,7 @@
 }
 
 .search-select-option {
+  flex: none;
   display: block;
   width: 100%;
   text-align: left;
@@ -164,6 +169,7 @@
 
 .search-select-empty,
 .search-select-note {
+  flex: none;
   padding: var(--space-4) var(--space-6);
   font-size: var(--font-size-12);
   color: var(--text-dim);

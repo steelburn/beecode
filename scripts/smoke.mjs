@@ -879,13 +879,20 @@ const surfaceOk =
   });
 
 const modelPicker = report.dom?.modelPicker ?? {};
-// The picker must be mounted, offer every configured provider as its own group, and say what is
-// selected — a control with no title is one the user cannot read.
+// The picker must be mounted, offer every configured provider as its own group, say what is
+// selected — a control with no title is one the user cannot read — and paint rows that are
+// actually legible: the list is a column flexbox, so a row free to shrink collapses onto its own
+// padding and the option text disappears behind `overflow: hidden`.
+const modelRowsOk =
+  modelPicker.options > 0
+    ? modelPicker.fontSize > 0 && modelPicker.rowHeight >= modelPicker.fontSize * 1.5
+    : true;
 const modelPickerOk =
   modelPicker.picker === true &&
   modelPicker.titled === true &&
   modelPicker.groups === modelPicker.labels?.length &&
-  (modelPicker.groups === 0 || modelPicker.options >= modelPicker.groups);
+  (modelPicker.groups === 0 || modelPicker.options >= modelPicker.groups) &&
+  modelRowsOk;
 
 // The session's workspace is answered under its title: the folder icon moved there and the
 // path is printed beside it, instead of living in a tooltip at the far end of the bar.

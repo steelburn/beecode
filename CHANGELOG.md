@@ -64,6 +64,12 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **The model picker's list is readable again.** Its panel is a column flexbox with a capped
+  height, and each option row carries `overflow: hidden` for the ellipsis — which zeroes a flex
+  item's automatic minimum height, so 400+ rows shrank to fit and every option collapsed onto
+  its own padding, leaving a list of unreadable slivers. Rows, group headings and the empty note
+  are now `flex: none`, so a row keeps its full height whatever the provider advertises, and the
+  smoke gate measures a painted row against its font size instead of trusting the markup.
 - **`npm run verify:installer`, `verify:driver` and `verify:llm` run again.** The three npm
   scripts still pointed at the flat `scripts/verify-*.mjs` paths the harnesses had while they
   sat next to the build scripts; grouping the one-off harnesses under `scripts/verify/` moved

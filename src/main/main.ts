@@ -1118,12 +1118,27 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
               squeezed.every((entry) => entry.labelInside && entry.selectInside && entry.clear),
           };
         })(),
-        // The picker: one group per configured provider, and a title that says what is on.
+        // The picker: one group per configured provider, and a title that says what is on. It is
+        // opened here too, because a painted row's height is the only thing that proves the list
+        // is legible: the container is a column flexbox, and a row allowed to shrink
+        // (its overflow: hidden zeroes a flex item's automatic minimum size) collapses onto its
+        // own padding and the option text disappears. The gate wants a row taller than its font.
         modelPicker: await (async () => {
           const host = document.getElementById('model-select');
           const picker = host && host.searchSelect;
           const shot = picker ? picker.snapshot() : { groups: 0, labels: [], options: 0, value: '' };
           const trigger = host && host.querySelector('.search-select-trigger');
+          let rowHeight = 0;
+          let fontSize = 0;
+          if (picker) {
+            picker.open();
+            const row = document.querySelector('.search-select-option');
+            if (row) {
+              rowHeight = Math.round(row.getBoundingClientRect().height);
+              fontSize = Math.round(parseFloat(getComputedStyle(row).fontSize) || 0);
+            }
+            picker.close();
+          }
           return {
             picker: !!picker,
             titled: !!trigger && trigger.title.length > 0,
@@ -1131,6 +1146,8 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             labels: shot.labels,
             options: shot.options,
             selected: shot.value,
+            rowHeight,
+            fontSize,
           };
         })(),
         // The + button: a plain click starts a session, holding it down asks which workspace
