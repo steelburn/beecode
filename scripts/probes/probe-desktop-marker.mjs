@@ -85,6 +85,13 @@ if (!report) {
     `  hiddenAfterTimeout=${report.hiddenAfterTimeout} hiddenAfterSecond=${report.hiddenAfterSecond} ` +
       `disposed=${report.disposed}`,
   );
+  const travel = report.travel;
+  console.log(
+    `  travel ${travel?.origin.x},${travel?.origin.y} -> ${travel?.target.x},${travel?.target.y} ` +
+      `startedAtOrigin=${travel?.startedAtOrigin} startedAway=${travel?.startedAway} ` +
+      `boxes=${travel?.boxes} backedUp=${travel?.backedUp} landed=${travel?.landed} ` +
+      `arrival=${travel?.arrivalGlyphs.join('+') || 'none'} in ${travel?.arrivalAccent}`,
+  );
   const drawn = Object.entries(report.glyphs ?? {})
     .map(([kind, seen]) => `${kind}:${seen.glyphs.join('+') || 'none'}${seen.accent === seen.expected ? '' : '!'}`)
     .join(' ');

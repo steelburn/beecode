@@ -10,7 +10,7 @@ import type {
   UiTreeResult,
   WindowInfo,
 } from './types';
-import type { DesktopMarkerKind } from '../../shared/browser';
+import { DESKTOP_POINTER_GLIDE_MS, type DesktopMarkerKind } from '../../shared/browser';
 import { clampSize, isPlausibleBounds, BOUNDS_LIMIT, MAX_TYPED_CHARS, TEXT_PREFIX_LIMIT } from './types';
 import { assertSafeKeyChord, chunkSendKeys, parseJsonOutput, PowerShellError, runPowerShell } from './powershell';
 
@@ -667,11 +667,16 @@ export interface WindowsDriverOptions {
    * the default arrow for a click, that same arrow with a dotted trail for a drag, an I-beam for
    * typing, a keycap for a key, a mouse for a scroll.
    */
-  marker?: (point: { x: number; y: number }, ms: number, kind: DesktopMarkerKind) => Promise<void>;
+  marker?: (
+    point: { x: number; y: number },
+    ms: number,
+    kind: DesktopMarkerKind,
+    travelMs?: number,
+  ) => Promise<void>;
 }
 
 /** Longest one pointer glide may take, in milliseconds — a full-screen crossing, no more. */
-const POINTER_GLIDE_BUDGET_MS = 520;
+const POINTER_GLIDE_BUDGET_MS = DESKTOP_POINTER_GLIDE_MS;
 
 /** Widest gap between two moves of one drag, in pixels: fine enough for a canvas to stroke. */
 const DRAG_STEP_PX = 6;
@@ -865,7 +870,7 @@ if (-not [BeeNative]::IsWindow($h)) { throw 'window handle is no longer valid' }
     // Raised before the pointer travels: a marker that arrives with the click explains nothing.
     // Cosmetics never fail a click, so a host that cannot draw it is not an error here.
     try {
-      await this.options.marker?.({ x: px, y: py }, this.glideBudgetMs() + 500, 'click');
+      await this.options.marker?.({ x: px, y: py }, this.glideBudgetMs() + 500, 'click', this.glideBudgetMs());
     } catch {
       /* the marker is a courtesy, not part of the click */
     }
@@ -920,6 +925,7 @@ ConvertTo-Json -InputObject @{ x = $x; y = $y } -Compress
         { x: x1, y: y1 },
         this.glideBudgetMs() + steps * DRAG_STEP_MS + 400,
         'drag',
+        this.glideBudgetMs(),
       );
     } catch {
       /* the marker is a courtesy, not part of the gesture */

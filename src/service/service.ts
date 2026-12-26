@@ -904,10 +904,12 @@ export class BeeCodeService {
       // Main owns the overlay window, so the marker is a host request. Without a host (tests,
       // headless runs) there is nothing to draw on and the click goes ahead unmarked.
       marker: this.config.desktop.pointerMarker
-        ? async (point, ms, kind) => {
+        ? async (point, ms, kind, travelMs) => {
             const call = this.hostCall;
             if (!call) return;
-            await call('desktop/marker', { x: point.x, y: point.y, ms, kind });
+            // `travelMs` is the pointer glide's budget: the marker crosses the screen on the
+            // same clock, so the agent's own cursor is what the user sees arrive first.
+            await call('desktop/marker', { x: point.x, y: point.y, ms, kind, travelMs });
           }
         : undefined,
       driver: this.deviceDriver(),

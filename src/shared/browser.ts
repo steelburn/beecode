@@ -390,6 +390,8 @@ export interface PdfRenderResult {
  *
  * The OS pointer cannot be restyled, so the marker is the only thing on the desktop that says
  * "the agent is about to act here" — it is raised before the pointer travels, not with the click.
+ * When a starting point is given the marker *travels* to (x, y) with the move arrow, so the user
+ * sees the agent's cursor cross the screen instead of a glyph appearing out of nowhere.
  */
 /** The glyphs the desktop marker can draw: the same six the browser's AI cursor draws. */
 export type DesktopMarkerKind = 'move' | 'click' | 'drag' | 'type' | 'scroll' | 'key';
@@ -397,11 +399,40 @@ export type DesktopMarkerKind = 'move' | 'click' | 'drag' | 'type' | 'scroll' | 
 export interface DesktopMarkerParams {
   x: number;
   y: number;
-  /** How long the marker stays up, in milliseconds. */
+  /** How long the marker stays up once it has arrived, in milliseconds. */
   ms?: number;
   /** What is about to happen there, which picks the glyph and its accent. */
   kind?: DesktopMarkerKind;
   label?: string;
+  /**
+   * The point the AI cursor comes *from*, in the same space as (x, y). Omitted the marker starts
+   * where it was left last time, or at the real pointer on its first journey.
+   */
+  from?: { x: number; y: number };
+  /**
+   * How long the travel to (x, y) takes. Omitted it follows the pointer glide's own rule — 0.9 ms
+   * a pixel, at least 160 ms and at most 520 — and 0 snaps straight to the target.
+   */
+  travelMs?: number;
+}
+
+/** The pointer glide's budget in milliseconds: a full-screen crossing, no more. */
+export const DESKTOP_POINTER_GLIDE_MS = 520;
+/** Shortest journey worth animating: a click right after the last one should not crawl. */
+export const MARKER_MIN_TRAVEL_DIP = 8;
+/** Floor for the travel, so even a short hop is a crossing and not a flicker. */
+export const MARKER_MIN_TRAVEL_MS = 160;
+
+/**
+ * How long the marker takes to travel to its target — the rule the pointer glide uses, so the
+ * agent's cursor and the OS pointer cross the screen together: 0.9 ms a DIP pixel, at least
+ * 160 ms, at most the budget the driver hands over (520 by default). 0 snaps to the target.
+ */
+export function markerTravelMs(budget: number | undefined, distance: number): number {
+  if (budget === 0) return 0;
+  if (!(distance >= MARKER_MIN_TRAVEL_DIP)) return 0;
+  const cap = Number(budget) > 0 ? Number(budget) : DESKTOP_POINTER_GLIDE_MS;
+  return Math.max(MARKER_MIN_TRAVEL_MS, Math.min(cap, Math.round(distance * 0.9)));
 }
 
 export interface DesktopMarkerResult {

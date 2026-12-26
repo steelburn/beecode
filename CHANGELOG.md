@@ -10,6 +10,16 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **The desktop AI marker travels to what it is about to act on.** It used to be dropped on the
+  target, so it explained no more than the click did: a cursor that has always been there is not
+  a cursor you saw move. `DesktopMarker.show` now walks its window from where it was left — or
+  from the real pointer, on its first journey — to the target, drawing the move arrow the whole
+  way, and only swaps to the glyph of the action once it has landed. The journey uses the pointer
+  glide's own rule, so the two cross the screen together: smoothstep, 0.9 ms a pixel, at least
+  160 ms and at most the budget the driver hands over (`travelMs`, the 520 of
+  `desktop.pointerGlide`). A trip shorter than 8 DIP snaps instead. `probe-desktop-marker`
+  samples the crossing and `probe-desktop-drag-paint` reads it back in the real Paint window,
+  where the arrow lands and becomes the drag glyph before the stroke is drawn.
 - **`desktop_drag` draws a line instead of a row of dots.** Asked to draw a line in Paint, the
   agent could only stamp clicks along the path: a click goes down and back up where it stands,
   so a canvas renders one dot each and the line never appears. `desktop_drag` is the gesture

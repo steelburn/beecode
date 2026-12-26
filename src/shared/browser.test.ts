@@ -10,7 +10,9 @@ import {
   BROWSER_USER_AGENT_PRESETS,
   browserUserAgent,
   changesWorkspace,
+  DESKTOP_POINTER_GLIDE_MS,
   isBrowserUserAgentPreset,
+  markerTravelMs,
 } from './browser';
 
 const ELECTRON_UA =
@@ -54,4 +56,20 @@ test('workspace: only the workspace RPCs count as a workspace change', () => {
   assert.equal(changesWorkspace('workspace.state'), false);
   assert.equal(changesWorkspace('config.set'), false);
   assert.equal(changesWorkspace('browser/exec'), false);
+});
+
+// The marker is the agent's own cursor: it has to cross the screen on the same clock as the
+// pointer glide, or the two arrive visibly apart. These pin the shared rule both sides use —
+// and that a journey too short to see snaps instead of crawling.
+test('marker travel: the glide rule, and a snap when there is nowhere to go', () => {
+  // 0.9 ms a pixel, floored at 160 and capped at the glide budget.
+  assert.equal(markerTravelMs(undefined, 100), 160);
+  assert.equal(markerTravelMs(undefined, 400), 360);
+  assert.equal(markerTravelMs(undefined, 5000), DESKTOP_POINTER_GLIDE_MS);
+  // The driver's own budget replaces the default — that is the number that keeps them in step.
+  assert.equal(markerTravelMs(300, 5000), 300);
+  // Nothing to travel, or a caller that said "snap": no animation at all.
+  assert.equal(markerTravelMs(undefined, 0), 0);
+  assert.equal(markerTravelMs(undefined, 7), 0);
+  assert.equal(markerTravelMs(0, 4000), 0);
 });

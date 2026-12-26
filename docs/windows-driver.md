@@ -329,9 +329,23 @@ on the desktop raises them yet: `desktop_type`, `desktop_hotkey` and `desktop_in
 control rather than a point, so only a click and a drag — the two actions that name a screen
 coordinate — have a place to put the marker.
 
-`scripts/probes/probe-desktop-marker.mjs` measures what a screenshot could not show: centred
-on the point at the display's scale factor, always on top, not focusable, the same window id
-on a second click, invisible again when its time is up — and, per kind, which glyph the page
+The marker is not dropped on the target, it *travels* to it. `DesktopMarker.show` walks the
+window from where it was left — or from the real pointer, on its first journey — to the target
+on the pointer glide's own curve and budget: smoothstep, 0.9 ms a pixel, at least 160 ms and at
+most the budget the driver hands over (`travelMs`, the same 520 `desktop.pointerGlide` uses).
+On the way it draws the move arrow; only once it has landed does it swap to the glyph of the
+action about to happen. That is the half the pointer glide cannot show by itself: the OS cursor
+belongs to the user and Windows gives no way to restyle it, so the marker is the agent's own
+cursor, and a cursor that appears on the spot explains no more than the click does. A journey
+shorter than 8 DIP snaps instead — a click that follows its own last position should not crawl
+for 160 ms.
+
+`scripts/probes/probe-desktop-marker.mjs` measures what a screenshot could not show: the
+crossing to the target — it starts on the point the probe hands it, is seen in more than one box,
+never backs away from the target, lands on it, and only then displays the action's glyph — plus
+being centred on the point at the display's scale factor, always on top, not focusable, the same
+window id on a second click, invisible again when its time is up — and, per kind, which glyph the
+page
 actually displays (computed `display`, read back over the page, so a CSS rule that never
 matched fails the probe) and that each glyph's box lands inside the 148 DIP window — one
 painted outside it would be a marker nobody sees.
