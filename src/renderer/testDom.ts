@@ -27,6 +27,16 @@ export class FakeElement {
   /** Recorded, never parsed: a card that sets markup has no children in this shim. */
   innerHTML = '';
   open = false;
+  /** The real button reflects the flag as an attribute, and so does this one. */
+  get disabled(): boolean {
+    return this.attributes.disabled !== undefined;
+  }
+
+  set disabled(value: boolean) {
+    if (value) this.attributes.disabled = 'true';
+    else delete this.attributes.disabled;
+  }
+
   style: Record<string, string> = {};
   listeners: string[] = [];
 

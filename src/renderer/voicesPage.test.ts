@@ -395,6 +395,42 @@ test('the auditioned row marks itself and its button says Stop', async () => {
   }
 });
 
+test('pressing Hear restates the row where it stands, without rebuilding the list', async () => {
+  const scope = globalThis as unknown as { Audio?: unknown };
+  const was = scope.Audio;
+  scope.Audio = FakeAudio;
+  FakeAudio.created = [];
+  try {
+    const page = voiceGalleryPage({
+      voiceGallery: async () => GALLERY,
+      voicePreview: async () => SAMPLE,
+    });
+    await settle();
+
+    const list = as<FakeElement>(page.querySelector(".voice-gallery-rows"));
+    const groupBefore = list.children[0];
+    const rowBefore = rows(page)[1];
+    const hearBefore = as<FakeElement>(rowBefore?.querySelector(".voice-gallery-hear"));
+
+    click(hearBefore);
+    await settle();
+
+    // The same nodes, restated: a rebuild under the reader is what threw their scroll
+    // offset up the catalogue, and 77 rows are a long way to scroll back.
+    assert.equal(rows(page)[1], rowBefore, "the row itself is the one that was there");
+    assert.equal(
+      as<FakeElement>(rowBefore?.querySelector(".voice-gallery-hear")),
+      hearBefore,
+      "and so is the button they pressed",
+    );
+    assert.equal(as<FakeElement>(page.querySelector(".voice-gallery-rows")).children[0], groupBefore);
+    assert.equal(rowBefore?.className.includes("playing"), true, "while still wearing the new state");
+    assert.match(hearBefore.textContent, /Stop/);
+  } finally {
+    scope.Audio = was;
+  }
+});
+
 test('an engine with no gallery shows its reason in the place of the list', async () => {
   const page = voiceGalleryPage({
     voiceGallery: async () => ({

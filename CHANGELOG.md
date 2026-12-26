@@ -134,6 +134,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **Pressing Hear no longer throws the Voice Gallery back up the catalogue.** Every state
+  change on the page — the sample being fetched, the clip starting, the clip ending, a voice
+  being picked or installed — went through a `paint()` that cleared the list and rebuilt all
+  77 rows, and the reader's scroll offset did not survive it: a press of Hear left them
+  ~230 px away from the row they had just pressed (measured in the running window). The rows are now built once and restated in
+  place (chip, button, label, disabled state) while the voices on screen are the same set in
+  the same order, so `clear()` — and with it the jump — only runs for a filter typed or a
+  catalogue loaded. The Hear button the keyboard was on is also the same element afterwards
+  instead of a fresh one.
 - **Get in the Voice Gallery installs the voice again, and the page stops calling a voice
   installed when nothing was written.** `installComponent()` has a fast path for a machine
   whose binary and required weights are already in place — exactly the state every existing

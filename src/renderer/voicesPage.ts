@@ -14,6 +14,10 @@
  * to it. A voice the pinned engine would refuse to load is listed, flagged and given no Hear
  * button; a python pack that keeps its voices inside one file — kokoro — or a hosted provider
  * has no local voices at all, and the page says so rather than showing an empty list.
+ *
+ * The rows are built once and restated in place from then on, so a state change — a sample
+ * being fetched, a clip playing or ending, a voice installed or picked — never rebuilds the
+ * list under the reader's scroll offset.
  */
 import type {
   MediaToolchainInstallResult,
@@ -200,115 +204,156 @@ export function voiceGalleryPage(cb: VoiceGalleryCallbacks): HTMLElement {
         : `${offer.name} did not install — nothing was written to the toolchain.`;
   };
 
-  const row = (offer: MediaVoiceOffer): HTMLElement => {
-    const installed = offer.installed;
-    const working = busy.has(offer.voice);
-    const inUse = cb.voiceInUse?.() === offer.voice;
-    const playingThis = playingVoice === offer.voice;
+  /** One painted row: the element stays put while the state it shows is restated in place. */
+  interface RowHandle {
+    el: HTMLElement;
+    update(offer: MediaVoiceOffer): void;
+  }
+
+  /** The rows on screen, by voice id, and the shape they were painted in. */
+  const painted = new Map<string, RowHandle>();
+  let paintedShape = '';
+
+  /** Write text only when it moved, so restating an unchanged row touches nothing. */
+  const setText = (el: HTMLElement, text: string): void => {
+    if (el.textContent !== text) el.textContent = text;
+  };
+
+  const row = (offer: MediaVoiceOffer): RowHandle => {
+    // Built once and restated in place from then on. paint() runs every time the page's state
+    // moves — the sample being fetched, the clip starting, the clip ending, a voice being
+    // picked — and rebuilding the list under the reader is what threw their scroll offset away.
+    let current = offer;
+    const name = h('span', { class: 'voice-gallery-name', text: offer.name });
+    const quality = h('span', { class: 'voice-gallery-tag', text: offer.quality });
+    const rate = h('span', {
+      class: 'voice-gallery-tag voice-gallery-tag-rate',
+      text: kilohertz(offer.sampleRate),
+      title: `Synthesises at ${offer.sampleRate} Hz`,
+    });
+    const nameRow = h('span', { class: 'voice-gallery-name-row' }, name, quality, rate);
+    if (offer.isDefault) {
+      nameRow.append(h('span', { class: 'voice-gallery-tag voice-gallery-tag-default', text: 'default' }));
+    }
     // Nothing to hear from a voice the pinned engine would refuse to load, so the row says
     // so and offers no button rather than one that fails.
+    if (!offer.audible) {
+      nameRow.append(h('span', { class: 'voice-gallery-tag voice-gallery-tag-warn', text: 'not loadable' }));
+    }
+    // Installed is a state of the voice, not something to do to it, so it sits beside the
+    // name with the other chips and the actions stay verbs.
+    const installedTag = h(
+      'span',
+      { class: 'voice-gallery-have' },
+      svgIcon(CHECK_GLYPH),
+      h('span', { text: 'Installed' }),
+    );
+    const hearLabel = h('span', { text: 'Hear' });
     const hearButton = offer.audible
       ? h(
           'button',
-          {
-            class: `btn small voice-gallery-hear${playingThis ? ' playing' : ''}`,
-            title: playingThis ? `Stop ${offer.name}` : `Play piper’s sample for ${offer.name}`,
-            disabled: working,
-            on: { click: () => void hear(offer) },
-          },
-          svgIcon(playingThis ? STOP_GLYPH : PLAY_GLYPH),
-          h('span', { text: playingThis ? 'Stop' : 'Hear' }),
+          { class: 'btn small voice-gallery-hear', on: { click: () => void hear(current) } },
+          svgIcon(PLAY_GLYPH),
+          hearLabel,
         )
       : null;
-    // Installed is a state of the voice, not something to do to it, so it sits beside the
-    // name with the other chips and the actions stay verbs.
-    const installedTag = installed
-      ? h(
-          'span',
-          { class: 'voice-gallery-have' },
-          svgIcon(CHECK_GLYPH),
-          h('span', { text: 'Installed' }),
-        )
-      : null;
-    const getButton = installed
-      ? null
-      : h('button', {
-          class: 'btn small voice-gallery-get',
-          text: working ? '…' : 'Get',
-          title: `Download ${offer.name} (~${megabytes(offer.bytes)})`,
-          disabled: working,
-          on: { click: () => void get(offer) },
-        });
-    const useButton =
-      installed && cb.voicePick
-        ? h('button', {
-            class: `btn small voice-gallery-use${inUse ? ' in-use' : ''}`,
-            text: inUse ? 'In use' : 'Use',
-            title: inUse
-              ? `${offer.name} is the voice replies are spoken in`
-              : `Speak replies with ${offer.name}`,
-            disabled: inUse,
-            on: {
-              click: () => {
-                cb.voicePick?.(offer.voice);
-                note.textContent = `${offer.name} is now the voice the composer speaks with.`;
-                paint();
-              },
+    const useButton = cb.voicePick
+      ? h('button', {
+          class: 'btn small voice-gallery-use',
+          on: {
+            click: () => {
+              cb.voicePick?.(current.voice);
+              note.textContent = `${current.name} is now the voice the composer speaks with.`;
+              paint();
             },
-          })
-        : null;
-    return h(
+          },
+        })
+      : null;
+    const getButton = h('button', {
+      class: 'btn small voice-gallery-get',
+      on: { click: () => void get(current) },
+    });
+    const actions = h(
       'div',
-      {
-        class: [
-          'voice-gallery-row',
-          installed ? 'installed' : '',
-          inUse ? 'current' : '',
-          playingThis ? 'playing' : '',
-          offer.audible ? '' : 'locked',
-        ]
-          .filter(Boolean)
-          .join(' '),
-      },
+      { class: 'voice-gallery-actions' },
+      ...(hearButton ? [hearButton] : []),
+      ...(useButton ? [useButton] : []),
+      getButton,
+    );
+    const el = h(
+      'div',
+      { class: 'voice-gallery-row' },
       h(
         'div',
         { class: 'voice-gallery-what' },
-        h(
-          'span',
-          { class: 'voice-gallery-name-row' },
-          h('span', { class: 'voice-gallery-name', text: offer.name }),
-          h('span', { class: 'voice-gallery-tag', text: offer.quality }),
-          h('span', {
-            class: 'voice-gallery-tag voice-gallery-tag-rate',
-            text: kilohertz(offer.sampleRate),
-            title: `Synthesises at ${offer.sampleRate} Hz`,
-          }),
-          offer.isDefault
-            ? h('span', { class: 'voice-gallery-tag voice-gallery-tag-default', text: 'default' })
-            : null,
-          offer.audible
-            ? null
-            : h('span', { class: 'voice-gallery-tag voice-gallery-tag-warn', text: 'not loadable' }),
-          installedTag,
-        ),
-        h('span', {
-          class: 'voice-gallery-meta',
-          text: `~${megabytes(offer.bytes)} · ${offer.voice}`,
-        }),
+        nameRow,
+        h('span', { class: 'voice-gallery-meta', text: `~${megabytes(offer.bytes)} · ${offer.voice}` }),
       ),
-      h(
-        'div',
-        { class: 'voice-gallery-actions' },
-        ...(hearButton ? [hearButton] : []),
-        ...(useButton ? [useButton] : []),
-        ...(getButton ? [getButton] : []),
-      ),
+      actions,
     );
+
+    /** Put a child where it belongs, leaving the nodes around it — and any focus on them — alone. */
+    const place = (parent: HTMLElement, child: HTMLElement, wanted: boolean): void => {
+      if (wanted && child.parentNode !== parent) parent.append(child);
+      else if (!wanted && child.parentNode === parent) parent.removeChild(child);
+    };
+
+    const update = (next: MediaVoiceOffer): void => {
+      current = next;
+      const installed = next.installed;
+      const working = busy.has(next.voice);
+      const inUse = cb.voiceInUse?.() === next.voice;
+      const playingThis = playingVoice === next.voice;
+      el.className = [
+        'voice-gallery-row',
+        installed ? 'installed' : '',
+        inUse ? 'current' : '',
+        playingThis ? 'playing' : '',
+        next.audible ? '' : 'locked',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      // Installed is a chip that comes and goes; the others are facts of the voice itself.
+      place(nameRow, installedTag, installed);
+      if (hearButton) {
+        const glyph = playingThis ? 'stop' : 'play';
+        if (hearButton.dataset.glyph !== glyph) {
+          hearButton.dataset.glyph = glyph;
+          const old = hearButton.firstChild;
+          if (old) hearButton.removeChild(old as HTMLElement);
+          hearButton.insertBefore(svgIcon(playingThis ? STOP_GLYPH : PLAY_GLYPH), hearButton.firstChild);
+        }
+        hearButton.className = `btn small voice-gallery-hear${playingThis ? ' playing' : ''}`;
+        hearButton.title = playingThis ? `Stop ${next.name}` : `Play piper’s sample for ${next.name}`;
+        hearButton.disabled = working;
+        setText(hearLabel, playingThis ? 'Stop' : 'Hear');
+      }
+      if (useButton) {
+        useButton.className = `btn small voice-gallery-use${inUse ? ' in-use' : ''}`;
+        setText(useButton, inUse ? 'In use' : 'Use');
+        useButton.title = inUse
+          ? `${next.name} is the voice replies are spoken in`
+          : `Speak replies with ${next.name}`;
+        useButton.disabled = inUse;
+        place(actions, useButton, installed);
+      }
+      // Get is the one verb that leaves: once the voice is on disk there is nothing to
+      // download and the chip says so.
+      setText(getButton, working ? '…' : 'Get');
+      getButton.title = `Download ${next.name} (~${megabytes(next.bytes)})`;
+      getButton.disabled = working;
+      place(actions, getButton, !installed);
+    };
+
+    update(offer);
+    return { el, update };
   };
 
   const paint = (): void => {
     const voices = gallery?.voices ?? [];
     if (voices.length === 0) {
+      painted.clear();
+      paintedShape = '';
       clear(list);
       list.hidden = true;
       count.textContent = '';
@@ -320,7 +365,6 @@ export function voiceGalleryPage(cb: VoiceGalleryCallbacks): HTMLElement {
     }
     empty.hidden = true;
     list.hidden = false;
-    clear(list);
     const wanted = filter.value.trim().toLowerCase();
     const languages = [...new Set(voices.map((offer) => offer.language))].sort();
     const installed = voices.filter((offer) => offer.installed).length;
@@ -333,10 +377,23 @@ export function voiceGalleryPage(cb: VoiceGalleryCallbacks): HTMLElement {
         )
       : voices;
     if (shown.length === 0) {
+      painted.clear();
+      paintedShape = '';
+      clear(list);
       note.textContent = `No voice matches “${filter.value.trim()}”.`;
       return;
     }
     if (wanted) count.textContent += ` · ${shown.length} shown`;
+    // The same rows in the same order as last time: restate them where they stand. Only a
+    // different set of voices — a filter typed, a catalogue loaded — is worth a rebuild.
+    const shape = `${wanted}\u0000${shown.map((offer) => offer.voice).join('\u0000')}`;
+    if (shape === paintedShape && painted.size === shown.length) {
+      for (const offer of shown) painted.get(offer.voice)?.update(offer);
+      return;
+    }
+    paintedShape = shape;
+    painted.clear();
+    clear(list);
     for (const language of [...new Set(shown.map((offer) => offer.language))]) {
       const inLanguage = shown.filter((offer) => offer.language === language);
       list.append(
@@ -349,7 +406,11 @@ export function voiceGalleryPage(cb: VoiceGalleryCallbacks): HTMLElement {
             h('span', { class: 'voice-gallery-lang-name', text: language }),
             h('span', { class: 'voice-gallery-lang-count', text: `${inLanguage.length}` }),
           ),
-          ...inLanguage.map(row),
+          ...inLanguage.map((offer) => {
+            const built = row(offer);
+            painted.set(offer.voice, built);
+            return built.el;
+          }),
         ),
       );
     }

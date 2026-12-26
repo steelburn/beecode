@@ -188,6 +188,13 @@ It exists for piper, whose voices are separate downloads:
 - **Use** speaks replies with an installed voice — the same pick the composer's dropdown
   makes, so the two surfaces cannot disagree. The voice in use reads `In use` and its row
   is accented down the left edge; the others offer `Use`.
+- **The rows are restated where they stand.** `paint()` runs every time the page's state
+  moves — the sample being fetched, the clip starting and ending, a voice being picked or
+  installed — and the rows for the voices already on screen are updated in place instead of
+  being rebuilt. Clearing the list under the reader dropped their scroll offset each time,
+  which on a 77-row catalogue means finding your place again; the Hear button they pressed
+  is also the same element afterwards, so the keyboard stays on it. Only a different set of
+  voices — a filter typed, a catalogue loaded — rebuilds.
 
 ## Conversation mode
 
