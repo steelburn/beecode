@@ -11,7 +11,7 @@ import {
 } from '../../shared/mediaToolchain';
 import { resetExecutableCache } from '../executables';
 import { pythonRuntime } from '../python';
-import { LocalMedia, type RunResult } from './local';
+import { LocalMedia, SPEECH_LEAD_MS, type RunResult } from './local';
 import { distInfoName, pythonHome } from './toolchain';
 
 /** A throw-away machine: bundled executables in `media`, weight files in `home`. */
@@ -192,6 +192,41 @@ test('local: the model file is the pinned one, so a truncated download is not us
   });
 });
 
+/** A real 16-bit mono WAV at `rate`: `frames` of a ramp, so every sample is recognisable. */
+function wavBytes(rate: number, frames: number): Uint8Array {
+  const data = Buffer.alloc(frames * 2);
+  for (let i = 0; i < frames; i++) data.writeInt16LE((i % 4000) + 1, i * 2);
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0, 'ascii');
+  head.writeUInt32LE(36 + data.length, 4);
+  head.write('WAVE', 8, 'ascii');
+  head.write('fmt ', 12, 'ascii');
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(rate, 24);
+  head.writeUInt32LE(rate * 2, 28);
+  head.writeUInt16LE(2, 32);
+  head.writeUInt16LE(16, 34);
+  head.write('data', 36, 'ascii');
+  head.writeUInt32LE(data.length, 40);
+  return new Uint8Array(Buffer.concat([head, data]));
+}
+
+/**
+ * An engine that writes a real clip to its output file: piper names it after `-f`, Kokoro
+ * is handed it as the last argument. Each writes at its own rate (piper 22.05 kHz, Kokoro
+ * 24 kHz), because the lead is counted in frames and the two must not be confused.
+ */
+function fakeVoice(rate: number, frames: number) {
+  const clip = wavBytes(rate, frames);
+  return async (_executable: string, args: string[]): Promise<RunResult> => {
+    const out = args.includes('-f') ? args[args.indexOf('-f') + 1] : args[args.length - 1];
+    if (out) writeFileSync(out, clip);
+    return { code: 0, stdout: '', stderr: '' };
+  };
+}
+
 /**
  * A Kokoro call runs the interpreter instead of a binary, so the WAV it would have written
  * lands at the last argument: the script, the wheels folder, the model, the voice pack, the
@@ -322,4 +357,50 @@ test('local: a kokoro call with the voice pack missing never spawns anything', a
     );
     assert.equal(calls.length, 0, 'it said so before running python');
   });
+});
+
+test('local: both engines hand the clip back behind a lead of silence', async (t) => {
+  const frames = 2000;
+  // piper writes 22.05 kHz, Kokoro 24 kHz: the lead is counted in frames at the clip's own
+  // rate, so the two must not be measured with one number.
+  const engines: Array<{
+    engine: 'piper' | 'kokoro';
+    rate: number;
+    binaries?: boolean;
+    python?: boolean;
+  }> = [
+    { engine: 'piper', rate: 22050, binaries: true },
+    { engine: 'kokoro', rate: 24000, python: true },
+  ];
+
+  for (const { engine, rate, binaries, python } of engines) {
+    if (python && !pythonRuntime()) {
+      t.skip('no vendored runtime in this checkout (npm run python:fetch)');
+      continue;
+    }
+    await withMachine({ binaries, python, weights: true }, async () => {
+      const local = new LocalMedia({ run: fakeVoice(rate, frames) });
+      const said = await local.speak(
+        { text: 'hi' },
+        { presetId: LOCAL_MEDIA_PRESET, localEngine: engine },
+      );
+      const bytes = Buffer.from(said.data);
+      const lead = Math.round((rate * SPEECH_LEAD_MS) / 1000) * 2;
+      assert.equal(
+        bytes.length,
+        44 + frames * 2 + lead,
+        `${engine}: ${SPEECH_LEAD_MS} ms of silence in front of the clip`,
+      );
+      const body = bytes.subarray(44);
+      assert.ok(
+        body.subarray(0, lead).every((b) => b === 0),
+        `${engine}: the lead is silence, not a click`,
+      );
+      assert.deepEqual(
+        body.subarray(lead),
+        Buffer.from(wavBytes(rate, frames)).subarray(44),
+        `${engine}: the clip itself is untouched`,
+      );
+    });
+  }
 });

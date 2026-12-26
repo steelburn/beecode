@@ -15,7 +15,9 @@ whisper.cpp and piper out of the media toolchain, with no endpoint and no key at
 [media-playback.md](media-playback.md). Speaking has a second engine, so
 `media.tts.localEngine` picks between `piper` and `kokoro` while the preset stays `local`. Such
 a capability registers only while the
-toolchain has what that engine runs on *and* its weights on disk. There is no separate voice key: otherwise the
+toolchain has what that engine runs on *and* its weights on disk. Local clips are written
+behind 250 ms of silence (`SPEECH_LEAD_MS`), so an output device that was asleep cannot
+swallow the opening word. There is no separate voice key: otherwise the
 capability rows in **Settings → Experimental → Media (experimental)** point at a model preset, and
 that preset is what voice mode spends. A capability that is off (or whose provider cannot be
 resolved) leaves its button **hidden** rather than present-but-failing, so the composer only

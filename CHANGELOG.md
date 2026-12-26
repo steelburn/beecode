@@ -86,6 +86,14 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **A local speech clip no longer loses its first word when the audio device was idle.** Both
+  local engines speak within 60–160 ms of the start of the clip, so a Windows endpoint that
+  had powered down (or a Bluetooth headset re-acquiring, which takes about half a second) spent
+  its wake-up out of the opening word, and only when nothing had played just before. Every
+  local clip now starts behind 250 ms of silence (`SPEECH_LEAD_MS`), written in one place —
+  `prependSilence()` in `src/service/media/wav.ts`, called from `LocalMedia.clip()`, so
+  piper and Kokoro both get it. Measured on the real engines, the first audible sample moves
+  from 60 ms to 317 ms (piper) and from 62 ms to 312 ms (Kokoro).
 - **The composer's voice icons appear as soon as the media toolchain is installed, without a
   restart.** `refreshVoice()` is what paints the mic, speak, voice-picker and converse controls,
   and it ran only at launch and on a config save — but whether the `local` preset can run is read

@@ -243,6 +243,22 @@ can be turned back off) and drops an engine nobody ships. `LocalMedia.state()` /
 caller with none keeps piper. Transcription has one engine, so `asr` has no switch. The
 client passes `media.tts` through to the provider, which is where the engine is chosen.
 
+### The lead of silence in front of a clip
+
+Both local engines start speaking almost at once: the first audible sample lands 31–60 ms
+into a piper clip and 43–160 ms into a Kokoro one, so neither clip has the headroom to
+survive a cold output endpoint. Windows powers an idle WASAPI sink down and Bluetooth
+re-acquires in about half a second; a clip that arrives while the endpoint is asleep pays
+that wake-up out of its first word, which is the "it swallowed the opening word, but only
+when nothing had played for a while" report. `SPEECH_LEAD_MS` (250 ms) is written in
+front of every local clip in `LocalMedia.clip()` — the one place both engines read their
+audio back through — by `prependSilence()` in `src/service/media/wav.ts`, which rewrites
+the 16-bit PCM WAV the engine wrote: zero frames at the clip's own rate, with the data
+chunk size and the RIFF size corrected so it is still a valid WAV. Measured on the real
+engines after the change, the first audible sample is at 317 ms for piper and 312 ms for
+Kokoro, against 60 ms and 62 ms before. A clip that is not 16-bit PCM is returned
+untouched rather than spoiled, and the lead costs that much start latency on every line.
+
 ## What the installer carries
 
 `scripts/fetch-media.mjs` vendors the bundled component into `resources/media`, and
@@ -273,7 +289,8 @@ npm test -- mediaRange library toolchain models local mediaFrame fileView client
 | `src/service/media/toolchain.test.ts` | bundle/first-run resolution, install, a path-escaping archive, a failed download keeping the previous install, a component that is installed but has no weights yet |
 | `src/shared/mediaToolchain.test.ts` | manifest shape, the bundle/licence rule, the pinned weights (name, size, checksum) |
 | `src/service/media/models.test.ts` | weight download: size cap, SHA-256 mismatch kept out, resume-free skip of a file already on disk, remove |
-| `src/service/media/local.test.ts` | whisper and piper argument lines, the ffmpeg conversion, a missing half naming the button that installs it |
+| `src/service/media/local.test.ts` | whisper and piper argument lines, the ffmpeg conversion, a missing half naming the button that installs it, and both engines handing their clip back behind the lead of silence |
+| `src/service/media/wav.test.ts` | the WAV rewrite behind that lead: frame count per channel, the size fields, and a clip that is not 16-bit PCM left alone |
 | `src/service/media/client.test.ts` | a `local` capability routing to the runner with no fetch and no key, image/video refused there, and the `localEngine` switch (or a legacy `local:kokoro` preset id) reaching the provider |
 | `src/renderer/mediaFrame.test.ts` | fence → player markup, data URLs, the size cap, refusals |
 | `src/renderer/fileView.test.ts` | the audio/video viewer kinds and duration formatting |

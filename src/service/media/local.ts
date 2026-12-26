@@ -23,6 +23,7 @@ import {
 import { MediaError, type SpeakInput, type SpeakResult, type TranscribeInput, type TranscribeResult } from './client';
 import { modelPath, modelsDir, modelPresent } from './models';
 import { pythonHome, toolchainState } from './toolchain';
+import { prependSilence } from './wav';
 
 /** The capabilities the local provider serves. Image and video always need a provider. */
 export type LocalCapability = 'asr' | 'tts';
@@ -89,6 +90,16 @@ interface KokoroSpeech {
   work: string;
   signal: AbortSignal | undefined;
 }
+
+/**
+ * Leading silence in front of every local speech clip, in milliseconds
+ * (docs/media-playback.md). Both engines need it: the first audible sample lands 31-60 ms
+ * into a piper clip and 43-160 ms into a Kokoro one, so neither has headroom to lose. An
+ * audio endpoint that was idle until the clip arrived costs 100-300 ms to open — Windows
+ * powers a WASAPI sink down, Bluetooth re-acquires in about half a second — and that cost
+ * is paid out of the first word. The lead is what gets eaten instead.
+ */
+export const SPEECH_LEAD_MS = 250;
 
 /**
  * The program Kokoro runs (docs/media-playback.md): load the pinned wheel out of the
@@ -292,10 +303,13 @@ export class LocalMedia {
     return this.clip(out, basename(state.model).replace(/\.onnx$/i, ''), voice);
   }
 
-  /** The audio an engine just wrote, in the shape the client sends on. */
+  /**
+   * The audio an engine just wrote, in the shape the client sends on: both engines read
+   * back through here, and the lead of silence goes on at this one point.
+   */
   private clip(out: string, model: string, voice: string): SpeakResult {
     return {
-      data: new Uint8Array(readFileSync(out)),
+      data: prependSilence(new Uint8Array(readFileSync(out)), SPEECH_LEAD_MS),
       extension: 'wav',
       mime: 'audio/wav',
       model,
