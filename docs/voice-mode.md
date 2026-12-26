@@ -180,8 +180,11 @@ It exists for piper, whose voices are separate downloads:
   being auditioned is obvious among 77.
 - **Get** installs exactly one voice: `media.toolchain.install` with `{ id: 'piper', voice }`
   fetches that voice's `.onnx` and the `.onnx.json` naming its sample rate and phoneme set,
-  and nothing else. The page reloads afterwards, so the row flips to `Installed` and the
-  composer picker lists the voice without a restart.
+  plus — on a machine that has none yet — the required starter weights the engine cannot run
+  without; no other voice of the catalogue is dragged in. The page reloads afterwards, so the
+  row flips to `Installed` and the composer picker lists the voice without a restart, and the
+  note is decided by that reload rather than by the call's own answer: an install that reports
+  success while leaving the voice off disk says so instead of claiming it is installed.
 - **Use** speaks replies with an installed voice — the same pick the composer's dropdown
   makes, so the two surfaces cannot disagree. The voice in use reads `In use` and its row
   is accented down the left edge; the others offer `Use`.

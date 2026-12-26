@@ -144,6 +144,36 @@ test('installModels refuses a download larger than the manifest promised', async
   });
 });
 
+test('naming one weight file still fetches what the engine needs to run', async () => {
+  await withHome(async (home) => {
+    const payload = Buffer.from('abcd');
+    const tiny = tinyComponent(payload, true);
+    const shared = tiny.models?.[0];
+    assert.ok(shared);
+    const component: ToolchainComponent = {
+      ...tiny,
+      models: [
+        shared,
+        { ...shared, label: 'other', file: 'other.bin', url: 'https://example.test/other.bin', optional: true },
+        { ...shared, label: 'asked for', file: 'voice.bin', url: 'https://example.test/voice.bin', optional: true },
+      ],
+    };
+    const dir = join(home, 'toolchain', 'models');
+    const stub = stubFetch(payload);
+    try {
+      // One voice is named: the required weight comes along because the engine cannot run
+      // without it, and the other optional weight is left alone.
+      const result = await installModels(component, () => {}, ['voice.bin']);
+      assert.deepEqual(result, { ok: true, files: 2, verified: true });
+      assert.ok(existsSync(join(dir, 'tiny.bin')), 'the weight the engine needs');
+      assert.ok(existsSync(join(dir, 'voice.bin')), 'the voice that was asked for');
+      assert.equal(existsSync(join(dir, 'other.bin')), false, 'nothing else is dragged in');
+    } finally {
+      stub.restore();
+    }
+  });
+});
+
 test('installModels downloads nothing when the weights are already on disk', async () => {
   await withHome(async (home) => {
     const component = tinyComponent(Buffer.from('abcd'), true);

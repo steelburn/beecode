@@ -421,7 +421,9 @@ export async function installComponent(
   // voice without dragging in the rest of the catalogue.
   const present = toolchainState(component).executable;
   if (present && (files || !modelsReady(component))) {
-    const weights = await installModels(component, onProgress);
+    // `files` must travel: without it a named install falls back to the required weights,
+    // which are on disk already — an install that fetches nothing and still says ok.
+    const weights = await installModels(component, onProgress, files);
     if (!weights.ok) {
       onProgress({ id, stage: 'failed', message: weights.error ?? 'weight download failed' });
       return {

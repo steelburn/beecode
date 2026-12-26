@@ -180,16 +180,24 @@ export function voiceGalleryPage(cb: VoiceGalleryCallbacks): HTMLElement {
     busy.add(offer.voice);
     note.textContent = `Downloading ${offer.name}…`;
     paint();
+    let failure = '';
     try {
       const outcome = await cb.voiceInstall(offer.voice);
-      note.textContent = outcome.ok
-        ? `${offer.name} is installed — press Use, or pick it in the composer.`
-        : `Could not install ${offer.name}: ${outcome.error ?? 'the download failed'}`;
+      if (!outcome.ok) failure = outcome.error ?? 'the download failed';
     } catch (error) {
-      note.textContent = `Could not install ${offer.name}: ${errorText(error)}`;
+      failure = errorText(error);
     }
     busy.delete(offer.voice);
     await reload();
+    // The reloaded catalogue is the authority on what is on disk: an `ok` that left nothing
+    // behind is a failure, and saying "installed" would send the user looking for a voice
+    // that is not there.
+    const landed = gallery?.voices.some((entry) => entry.voice === offer.voice && entry.installed);
+    note.textContent = failure
+      ? `Could not install ${offer.name}: ${failure}`
+      : landed === true
+        ? `${offer.name} is installed — press Use, or pick it in the composer.`
+        : `${offer.name} did not install — nothing was written to the toolchain.`;
   };
 
   const row = (offer: MediaVoiceOffer): HTMLElement => {

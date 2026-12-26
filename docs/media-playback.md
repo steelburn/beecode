@@ -196,8 +196,11 @@ Piper publishes hundreds of voices and each is its own pair of files, so the man
 `src/shared/piperVoices.ts`, each
 with its weights, its config and piper's own sample — and marks three of them `required`
 (`en_US-lessac-medium`, `en_US-kristin-medium`, `en_US-john-medium`). One Install therefore
-fetches ~190 MB; the other 15 are `optional` and are added one at a time from the Voice
+fetches ~190 MB; the other 74 are `optional` and are added one at a time from the Voice
 Gallery, which is also where a voice is heard before it is downloaded (docs/voice-mode.md).
+Naming files narrows an install to those — except that the required weights always come
+along when they are missing, so a voice fetched on its own never leaves the engine unable
+to run.
 The order is the default order — the default voice is listed first, so the picker's *Default*
 option and its first row are the same voice. `piperVoiceModels()` turns one catalogue entry
 into its two manifest models, so the catalogue is the only place a voice is declared:

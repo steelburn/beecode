@@ -155,6 +155,47 @@ test('installing a component writes its files and reports the executable', async
   });
 });
 
+test('a named voice is fetched even when the binary and the required weights are in place', async () => {
+  await withHomes(async (home) => {
+    const piper = toolchainComponent('piper');
+    assert.ok(piper);
+    // The state the Voice Gallery installs from: piper.exe and its starter voices are already
+    // there, so an ordinary install has nothing left to fetch.
+    mkdirSync(componentDir(piper), { recursive: true });
+    for (const name of piper.binaries) writeFileSync(join(componentDir(piper), name), '');
+    const models = join(home, 'toolchain', 'models');
+    mkdirSync(models, { recursive: true });
+    for (const model of (piper.models ?? []).filter((entry) => !entry.optional)) {
+      const file = join(models, model.file);
+      writeFileSync(file, '');
+      truncateSync(file, model.bytes);
+    }
+    const asked: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => {
+      asked.push(String(url).split('/').pop() ?? '');
+      return new Response(Buffer.from('not the pinned bytes'), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const outcome = await installComponent('piper', () => {}, [
+        'en_GB-cori-high.onnx',
+        'en_GB-cori-high.onnx.json',
+      ]);
+      // The stub serves bytes that do not match the pins, so the copy is refused — what this
+      // holds is that the named voice was requested at all, instead of nothing.
+      assert.equal(outcome.ok, false);
+      assert.equal(asked[0], 'en_GB-cori-high.onnx', `asked for ${asked.join(', ')}`);
+      assert.equal(
+        asked.every((file) => file.startsWith('en_GB-cori-high.')),
+        true,
+        `only the named voice: ${asked.join(', ')}`,
+      );
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});
+
 test('an archive wrapped in a folder of its own is unwrapped into the component folder', async () => {
   await withHomes(async () => {
     const piper = toolchainComponent('piper');

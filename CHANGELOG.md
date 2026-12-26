@@ -134,6 +134,17 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **Get in the Voice Gallery installs the voice again, and the page stops calling a voice
+  installed when nothing was written.** `installComponent()` has a fast path for a machine
+  whose binary and required weights are already in place — exactly the state every existing
+  piper install is in — and it called `installModels()` without the `files` argument, so
+  naming one voice fell back to the *required* weights, which were on disk already: zero
+  files fetched, `ok: true`, and the page repeating that as the truth. The row stayed `Get`
+  and the composer picker never gained the voice. The named files now travel through that
+  path, and `installModels()` keeps fetching the required weights beside them when they are
+  missing, so a voice installed on a fresh machine still leaves a working engine. The page
+  also reads its note from the reloaded catalogue instead of the call's answer, so an
+  install that leaves nothing behind says `did not install`.
 - **A local speech clip no longer loses its first word when the audio device was idle.** Both
   local engines speak within 60–160 ms of the start of the clip, so a Windows endpoint that
   had powered down (or a Bluetooth headset re-acquiring, which takes about half a second) spent

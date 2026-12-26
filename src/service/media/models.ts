@@ -86,8 +86,9 @@ export function modelsReady(component: ToolchainComponent): boolean {
 }
 
 /**
- * Download the weight files a component is missing — or, when `only` names them, just
- * those (a single piper voice from the Voice Gallery, docs/voice-mode.md).
+ * Download the weight files a component is missing — or, when `only` names them, those
+ * plus whatever the engine still needs to run (a single piper voice from the Voice
+ * Gallery, docs/voice-mode.md).
  *
  * Each file is one plain GET. The size is capped at what the manifest promised and, when
  * the manifest pins a hash, the bytes are verified *before* they are written — a truncated
@@ -99,8 +100,12 @@ export async function installModels(
   only?: string[],
 ): Promise<ModelInstallResult> {
   const id = component.id;
+  // A named install narrows the copy to those files, never below what makes the engine
+  // run: one piper voice on a machine without the starter voices would be unusable.
   const missing = only
-    ? modelsFor(component).filter((model) => only.includes(model.file) && !modelPresent(model))
+    ? modelsFor(component).filter(
+        (model) => (only.includes(model.file) || !model.optional) && !modelPresent(model),
+      )
     : missingModels(component);
   if (missing.length === 0) return { ok: true, files: 0, verified: true };
 

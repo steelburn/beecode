@@ -233,6 +233,23 @@ test('Get downloads that one voice, then repaints the list from the service', as
   assert.match(page.textContent, /Kristin is installed/);
 });
 
+test('an ok download that leaves the voice off disk is not reported as installed', async () => {
+  // The service once answered ok with zero files fetched, and the page repeated it as
+  // "installed" — the row stayed Get and the picker never gained the voice.
+  const page = voiceGalleryPage({
+    voiceGallery: async () => GALLERY,
+    voiceInstall: async () => install(),
+  });
+  await settle();
+
+  click(as<FakeElement>(rows(page)[1]?.querySelector('.voice-gallery-get')));
+  await settle();
+
+  assert.doesNotMatch(page.textContent, /is installed/);
+  assert.match(page.textContent, /Kristin did not install — nothing was written to the toolchain\./);
+  assert.equal(rows(page)[1]?.querySelector('.voice-gallery-have'), null, 'the row stays a Get');
+});
+
 test('a voice the pinned engine would refuse offers nothing to hear and says why', async () => {
   const gallery: MediaVoiceGallery = {
     engine: 'piper',
