@@ -3,8 +3,14 @@
    spacing, radius, font-size and z-index rungs every other file reads.
 */
 
-:root {
-  /* Dark is the default; the light block below re-points these same names. */
+/* Dark is the default and the dark base. It is declared for `[data-theme='dark']` as well as
+   `:root` so the attribute means the same thing on any subtree as it does on <html>: the
+   scheme cards (`themePicker.ts`) paint a miniature by setting it and nothing else, and a
+   card for the dark base then gets the dark tokens instead of inheriting the palette in
+   force. */
+:root,
+[data-theme='dark'] {
+  /* The light block below re-points these same names. */
   /* One rung per floating layer, so a new surface picks a rung instead of out-guessing the
      ones already there: a modal dims the whole app, and a popup sits above it, because a menu
      hangs off the control the user just pressed and has to stay readable whatever is behind
@@ -171,11 +177,17 @@
   --radius-9: 9px;
   --radius-10: 10px;
   --radius-12: 12px;
-  /* type sizes */
-  --font-size-12: 12px;
-  --font-size-13: 13px;
-  --font-size-15: 15px;
-  --font-size-17: 17px;
+  /* type sizes — the one rung of the scale the user resizes. `--font-scale` is the
+     multiplier the Text size slider writes on <html> (`fontScale.ts`), so at 1 every rung
+     still reads back as the px it stands for, and a rule that needs a size reads a rung
+     instead of spelling out a px — a literal there would be a hole in the setting. */
+  --font-scale: 1;
+  --font-size-11: calc(11px * var(--font-scale));
+  --font-size-12: calc(12px * var(--font-scale));
+  --font-size-13: calc(13px * var(--font-scale));
+  --font-size-15: calc(15px * var(--font-scale));
+  --font-size-17: calc(17px * var(--font-scale));
+  --font-size-19: calc(19px * var(--font-scale));
   /* stacking rungs — the grips, the hover strip and the floating panel sheet; the modal
      and popup rungs sit above in the palette block at the top of this file */
   --z-grip: 5;

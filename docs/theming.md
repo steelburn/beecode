@@ -37,13 +37,29 @@ Three surfaces offer the same choice, and none of them owns it:
 | --- | --- |
 | The setup wizard | its **Appearance** page, "Pick a colour scheme" — the last decision before the summary, so a fresh profile is not left on whatever its desktop prefers |
 | Settings → Appearance | the same grid, with the palette labels, reachable at any time |
-| The ◐ button | the top bar, cycling the list without opening anything |
+| The ◐ button | the top bar, opening a panel of sample cards — one per scheme, painted in that scheme |
 
 All three paint `src/renderer/themeChoice.ts` and write through the single `themeControl` in
 `main.ts`, which calls the same `writeThemeChoice` / `paintTheme` pair, so a scheme chosen in
-the wizard, in Settings or by the button is indistinguishable afterwards. The grid lists the
-three modes plus the fifteen palettes; the wizard's summary page repeats the scheme it was
-given rather than asking again.
+the wizard, in Settings or from a card is indistinguishable afterwards. The list is the three
+modes plus the fifteen palettes; the wizard's summary page repeats the scheme it was given
+rather than asking again.
+
+The ◐ panel is `src/renderer/themePicker.ts`. It used to cycle, which meant pressing through
+the schemes you did not want and never seeing the one you did; it now shows a card per scheme
+and applies one on press, leaving the panel open so the next card is one click away. A card is
+a miniature of the app — `data-theme` for the base kind, the palette's own tokens inline — so
+it resolves through the same stylesheet as the app and a user theme gets the same card as a
+built-in. Nothing about a card restates a colour.
+
+The panel also carries the **text size** slider (`src/renderer/fontScale.ts`), the one display
+preference that resizes the app rather than its colours. It writes a single multiplier,
+`--font-scale`, onto `<html>`: every rung of the type scale (`--font-size-11` … `--font-size-19`
+in `styles/01-tokens.css`) is `calc(<its own px> * var(--font-scale))`, so one property moves
+the rail, the transcript, the panels and the dialogs together. That is why no rule in
+`styles/` may spell out a `font-size` in px — a literal there is a hole in the setting that
+nothing would report. The scale runs 85%–160% in 5% steps, defaults to 100%, and is remembered
+in `beecode.fontScale`; the same slider is in the setup wizard and in Settings → Appearance.
 
 Settings → Appearance hosts one more display preference that is not a colour: the **chat
 verbosity** picker (`src/renderer/chatVerbosity.ts`), which decides whether the Chat tab hides
@@ -102,8 +118,8 @@ come from the fifteen-theme AetherOS prototype.
 ## Adding your own
 
 Drop a JSON file into `<beeCode home>/themes/` — `~/.beecode/themes/` on a default install —
-and it appears in the catalogue on the next launch. The rail's theme button then cycles
-`System`, `Light`, `Dark`, the fifteen shipped palettes in the order above, and yours.
+and it appears in the catalogue on the next launch: the ◐ panel gives it a card, beside
+`System`, `Light`, `Dark` and the fifteen shipped palettes in the order above.
 
 ```json
 {

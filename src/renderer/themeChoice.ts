@@ -5,10 +5,12 @@
  * Both surfaces show the same list and make the same write, so a scheme cannot be chosen in
  * one place and remembered in another: the app hands this module a control that lists the
  * schemes it can show and applies one, and the two callers only differ in what they paint
- * around the grid.
+ * around the grid. Text size sits beside the schemes for the same reason: it is the other
+ * half of "how the app looks to me", and both surfaces offer it from the same control.
  */
 import { type ChatVerbosityControl, chatVerbosityPicker } from './chatVerbosity';
 import { clear, h } from './dom';
+import { fontScaleCard, type FontScaleControl } from './fontScale';
 
 /** One scheme as the app can show it: the stored choice, its name and its ◐ glyph. */
 export interface ThemeOption {
@@ -18,11 +20,11 @@ export interface ThemeOption {
 }
 
 export interface ThemeControl {
-  /** Every scheme the app can show, in the order the topbar button cycles them. */
+  /** Every scheme the app can show, in the order the top bar's panel lists them. */
   options(): ThemeOption[];
   /** The scheme in force now. */
   current(): string;
-  /** Persist and apply one scheme — the same write the ◐ button in the top bar makes. */
+  /** Persist and apply one scheme — the same write a card in the ◐ panel makes. */
   apply(choice: string): void;
 }
 
@@ -104,6 +106,7 @@ export function renderAppearance(
   host: HTMLElement,
   control: ThemeControl,
   chat?: ChatVerbosityControl,
+  fontScale?: FontScaleControl,
 ): void {
   const inForce = h('p', { class: 'sub', id: 'theme-in-force' });
   const rename = (): void => {
@@ -116,13 +119,16 @@ export function renderAppearance(
     h('h4', { text: 'Colour scheme' }),
     h('p', {
       class: 'sub',
-      text: 'How the whole window is painted: rail, transcript, panels and dialogs. Picking one applies it at once, and the ◐ button in the top bar cycles the same list.',
+      text: 'How the whole window is painted: rail, transcript, panels and dialogs. Picking one applies it at once, and the ◐ button in the top bar opens the same list as cards.',
     }),
     inForce,
     themeChoiceGrid(control, rename),
   );
   clear(host);
   host.append(card);
+  // Text size is what makes the window comfortable to read: the same slider the ◐ panel
+  // carries, offered here beside the scheme it is judged against.
+  if (fontScale) host.append(fontScaleCard(fontScale));
   // Chat verbosity is a display preference like the scheme itself: applied on press, no Save.
   if (chat) host.append(chatVerbosityPicker(chat));
 }

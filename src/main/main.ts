@@ -1049,9 +1049,10 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
         // The side panel keeps the session surfaces only (subagents, activity, files):
         // configuration lives in the settings dialog and the terminal in the drawer, so
         // report the strip as it is.
-        // The colour scheme is one attribute re-pointing the tokens: the toggle has to cycle,
-        // land back where it started, and really repaint — otherwise the light palette is
-        // only dead CSS.
+        // The colour scheme is one attribute re-pointing the tokens: the ◐ button opens a
+        // card per scheme, a press on a card really repaints, and the walk ends on the scheme
+        // it started from — otherwise the light palette is only dead CSS, and a scheme the
+        // panel has no card for is unreachable from the one control that picks them.
         theme: await (async () => {
           const root = document.documentElement;
           const toggle = document.getElementById('theme-toggle');
@@ -1087,22 +1088,67 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
               window.getComputedStyle(document.querySelector('.rail') || document.body)
                 .backdropFilter || '',
           });
-          // The catalogue is the three modes plus every palette: the walk has to come back to
-          // where it started, or a theme is unreachable from the one control that picks them.
+          // The catalogue is the three modes plus every palette, and the panel has to offer a
+          // card for each of them.
           const catalogue = await window.beeCode.themes().catch(() => []);
           const steps = 3 + catalogue.length;
           const start = snap();
           const after = [];
-          for (let i = 0; i < steps; i += 1) {
-            toggle?.click();
+          toggle?.click();
+          await sleep(40);
+          const panel = document.querySelector('.theme-picker');
+          const cards = panel ? Array.from(panel.querySelectorAll('.theme-card')) : [];
+          for (const card of cards) {
+            card.click();
             await sleep(40);
             after.push(snap());
           }
+          // Text size rides in the same panel: the slider has to grow the app's own type and
+          // leave the size back at the design when its Reset is pressed — a drag that changes
+          // nothing is a setting nobody can use.
+          const slider = document.querySelector('.theme-picker .font-scale-input');
+          const bodySize = () => parseFloat(window.getComputedStyle(document.body).fontSize);
+          const scaleBefore = bodySize();
+          let scaleBig = scaleBefore;
+          let scaleSmall = scaleBefore;
+          let scaleReset = false;
+          if (slider) {
+            slider.value = slider.max;
+            slider.dispatchEvent(new Event('input', { bubbles: true }));
+            await sleep(40);
+            scaleBig = bodySize();
+            slider.value = slider.min;
+            slider.dispatchEvent(new Event('input', { bubbles: true }));
+            await sleep(40);
+            scaleSmall = bodySize();
+            const resetButton = document.querySelector('.theme-picker .font-scale-reset');
+            resetButton?.click();
+            await sleep(40);
+            scaleReset = Math.abs(bodySize() - scaleBefore) < 0.01;
+          }
+          // Back on the card the walk started from, so the run leaves the profile as it found
+          // it; Escape is the panel's way out.
+          const back = cards.find((card) => card.dataset.choice === start.mode);
+          back?.click();
+          await sleep(40);
+          const returned = snap().mode === start.mode;
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          await sleep(40);
           return {
             toggle: !!toggle,
             glyph: ((toggle && toggle.textContent) || '').trim().length > 0,
             start,
-            cycle: after.length === steps && after[steps - 1].mode === start.mode,
+            cards: cards.length,
+            cardsOk: cards.length === steps && cards.some((card) => card.classList.contains('active')),
+            closed: !document.querySelector('.theme-picker'),
+            fontScale: {
+              slider: !!slider,
+              before: scaleBefore,
+              big: scaleBig,
+              small: scaleSmall,
+              reset: scaleReset,
+            },
+            cycle: after.length === steps && returned,
             choices: steps,
             schemes: Array.from(new Set([start.theme].concat(after.map((s) => s.theme)))).sort(),
             repainted: new Set([start.bg].concat(after.map((s) => s.bg))).size > 1,
@@ -2710,23 +2756,37 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
 
   // The page colour is only half the story: the host paints the window surface before the
   // renderer paints anything, so a background pinned to the dark default is exactly the flash
-  // this guards against. Click through the schemes from the host side and give the window a
-  // moment to repaint — the colour is applied across a process boundary.
+  // this guards against. Walk the schemes from the host side, pressing each sample card in the
+  // picker in turn, and give the window a moment to repaint — the colour is applied across a
+  // process boundary.
   if (win && !win.isDestroyed()) {
     const samples: { theme: string; expected: string; colour: string }[] = [];
     // The walk follows the whole catalogue — the three modes and then every palette — because
     // a palette carries a background of its own and the host has to paint *that*, not the one
     // the base scheme under it would give.
-    const steps = Number(
-      await win.webContents
-        .executeJavaScript('window.beeCode.themes().then((list) => 3 + list.length).catch(() => 3)')
-        .catch(() => 3),
-    ) || 3;
+    // ◐ opens the picker instead of cycling, so the panel is opened once here and every card
+    // pressed in turn below: the cards *are* the catalogue the old cycle used to walk.
+    const opened = (await win.webContents
+      .executeJavaScript(
+        `(async () => {
+          if (!document.querySelector('.theme-picker')) document.getElementById('theme-toggle')?.click();
+          await new Promise((resolve) => setTimeout(resolve, 80));
+          const active = document.querySelector('.theme-picker .theme-card.active');
+          return {
+            cards: document.querySelectorAll('.theme-picker .theme-card').length,
+            choice: active && active.dataset.choice ? active.dataset.choice : '',
+          };
+        })()`,
+      )
+      .catch(() => ({ cards: 0, choice: '' }))) as { cards?: number; choice?: string };
+    const steps = Number(opened?.cards) || 3;
     for (let step = 0; step < steps; step += 1) {
       const probe = await win.webContents
         .executeJavaScript(
           `(async () => {
-            document.getElementById('theme-toggle')?.click();
+            const cards = Array.from(document.querySelectorAll('.theme-picker .theme-card'));
+            cards[${step}]?.click();
+            await new Promise((resolve) => setTimeout(resolve, 60));
             const root = document.documentElement;
             const palettes = await window.beeCode.themes().catch(() => []);
             const palette = palettes.find((candidate) => candidate.id === root.dataset.palette);
@@ -2748,6 +2808,21 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
       }
       samples.push({ theme: String(probe.theme), expected, colour });
     }
+    // Put the picker back the way it was found — the starting scheme in force, panel closed —
+    // so nothing after this walk inherits the last palette it happened to press.
+    await win.webContents
+      .executeJavaScript(
+        `(async () => {
+          const back = Array.from(document.querySelectorAll('.theme-picker .theme-card')).find(
+            (card) => card.dataset.choice === ${JSON.stringify(String(opened?.choice ?? ''))},
+          );
+          if (back) back.click();
+          await new Promise((resolve) => setTimeout(resolve, 60));
+          if (document.querySelector('.theme-picker')) document.getElementById('theme-toggle')?.click();
+          return true;
+        })()`,
+      )
+      .catch(() => false);
     dom.windowBackground = samples;
   }
 

@@ -9,7 +9,6 @@ import {
   isSafeThemeValue,
   isThemeId,
   isThemeToken,
-  nextThemeChoice,
   paletteWindowBackground,
   parseThemeJson,
   parseThemePalette,
@@ -112,12 +111,9 @@ test('a stored id no longer in the catalogue reads as the system', () => {
   assert.equal(resolveThemeChoice('system', palettes, true).kind, 'dark');
 });
 
-test('the toggle walks the modes, then the palettes, and wraps', () => {
+test('the catalogue lists the modes, then the palettes', () => {
   const palettes: ThemePalette[] = [{ ...ocean, source: 'user' }];
   assert.deepEqual(themeChoices(palettes), ['system', 'light', 'dark', 'ocean']);
-  assert.equal(nextThemeChoice('system', palettes), 'light');
-  assert.equal(nextThemeChoice('dark', palettes), 'ocean');
-  assert.equal(nextThemeChoice('ocean', palettes), 'system');
 });
 
 test('the window background prefers the palette over the scheme under it', () => {

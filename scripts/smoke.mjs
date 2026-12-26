@@ -821,12 +821,14 @@ const layoutOk =
   layout.panelBack === true;
 
 const theme = report.dom?.theme ?? {};
-// One attribute re-points the tokens: the toggle has to walk the whole catalogue — the three
-// modes and then every palette — land back where it started, and actually change what is
-// painted.
+// One attribute re-points the tokens: the ◐ panel has to offer a card for every scheme —
+// the three modes and every palette — a press on a card has to repaint, and the panel has to
+// close again. A scheme with no card is unreachable from the one control that picks them.
 const themeOk =
   theme.toggle === true &&
   theme.glyph === true &&
+  theme.cardsOk === true &&
+  theme.closed === true &&
   theme.cycle === true &&
   theme.repainted === true &&
   theme.choices >= 3 &&
@@ -841,6 +843,15 @@ const themeOk =
   // find exactly two frosted steps, and each of them has to reach a real backdrop-filter.
   theme.frosted?.length === 2 &&
   theme.frosted.every((s) => s.blur !== '' && /blur\(/.test(s.filter));
+
+// Text size: the slider has to resize the app's own type — bigger at its top stop, smaller at
+// its bottom — and Reset has to put it back, or the setting is a control that does nothing.
+const fontScale = theme.fontScale ?? {};
+const fontScaleOk =
+  fontScale.slider === true &&
+  fontScale.big > fontScale.before &&
+  fontScale.small < fontScale.before &&
+  fontScale.reset === true;
 
 // The tokens re-point floating surfaces too: a menu that kept its dark card while the page
 // went to paper leaves dark text on a dark card - unreadable, and invisible to the check
@@ -955,6 +966,7 @@ const ok =
   report.dom?.bridge === true &&
   report.dom?.errors?.length === 0 &&
   themeOk &&
+  fontScaleOk &&
   surfaceOk &&
   windowBgOk &&
   modelPickerOk &&
@@ -1009,6 +1021,8 @@ const ok =
   terminalOk &&
   updatesOk;
 if (!themeOk) console.error(`[smoke] colour scheme check failed: ${JSON.stringify(theme)}`);
+if (!fontScaleOk)
+  console.error(`[smoke] text size check failed: ${JSON.stringify(theme.fontScale)}`);
 if (!surfaceOk)
   console.error(`[smoke] floating surface check failed: ${JSON.stringify(theme.surfaces)}`);
 // A window created with a fixed dark background flashes on a light desktop; the host has to

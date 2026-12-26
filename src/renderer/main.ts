@@ -140,12 +140,18 @@ import { labelForValue, modelGroups, modelValue, parseModelValue, type ModelGrou
 import { searchSelect, type SearchSelectHandle, type SearchSelectMount } from './searchSelect';
 import {
   applyThemeChoice,
-  nextThemeChoice,
   readThemeChoice,
   themeChoiceIcon,
   themeChoiceLabel,
   writeThemeChoice,
 } from './theme';
+import { attachThemePicker } from './themePicker';
+import {
+  applyFontScale,
+  readFontScale,
+  writeFontScale,
+  type FontScaleControl,
+} from './fontScale';
 import { themeChoices, type ThemePalette } from '../shared/themePalette';
 import type { FsChange, MediaLibraryEntry, MediaLibraryState, ModelCatalog } from '../shared/protocol';
 import type { HousekeepingConfig, HousekeepingState } from '../shared/protocol';
@@ -655,14 +661,15 @@ function paintTheme(): void {
   els.themeToggle.textContent = themeChoiceIcon(applied.choice, themePalettes);
   els.themeToggle.dataset.theme = applied.kind;
   els.themeToggle.setAttribute('aria-label', `Colour scheme: ${label}`);
-  els.themeToggle.title = `Colour scheme: ${label} — ${applied.kind} right now. Click to change.`;
+  els.themeToggle.title = `Colour scheme: ${label} — ${applied.kind} right now. Click for the list.`;
 }
 
+/**
+ * The ◐ button opens the sample cards rather than cycling the catalogue. The list the panel
+ * shows is the same one Settings → Appearance paints, out of the same control.
+ */
 function bindTheme(): void {
-  els.themeToggle.addEventListener('click', () => {
-    writeThemeChoice(nextThemeChoice(readThemeChoice(), themePalettes));
-    paintTheme();
-  });
+  attachThemePicker(els.themeToggle, themeControl, fontScaleControl, () => themePalettes);
   // An explicit choice outranks the OS, so only the "system" mode follows a live change.
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
     if (readThemeChoice() === 'system') paintTheme();
@@ -671,8 +678,8 @@ function bindTheme(): void {
 
 /**
  * The colour-scheme control Settings → Appearance and the setup wizard both paint. It offers
- * the list the ◐ button cycles and applies a scheme with the same write, so a scheme picked in
- * the wizard, in Settings or by the button cannot be told apart afterwards.
+ * the list the ◐ panel shows and applies a scheme with the same write, so a scheme picked in
+ * the wizard, in Settings or from a card cannot be told apart afterwards.
  */
 /**
  * The chat-verbosity control Settings → Appearance paints. Pressing a level remembers it and
@@ -702,6 +709,19 @@ const themeControl: ThemeControl = {
   },
 };
 
+/**
+ * Text size, the display preference beside the colour scheme. A live drag re-writes one
+ * custom property on <html> and the whole type scale follows it; the stored scale is read
+ * back at boot so the window opens at the size it was left at.
+ */
+const fontScaleControl: FontScaleControl = {
+  current: () => readFontScale(),
+  apply: (scale) => {
+    writeFontScale(scale);
+    applyFontScale(scale);
+  },
+};
+
 /* ------------------------------------------------------------------ boot */
 
 // Called by the final statement of this module, once every binding below exists: boot() mounts
@@ -718,6 +738,8 @@ async function boot(): Promise<void> {
   // base scheme first.
   await loadThemePalettes();
   paintTheme();
+  // Before the first render, so nothing is ever painted at the wrong size and then moved.
+  applyFontScale(readFontScale());
   bindUi();
   paintGalleryToggle();
   paintVoicesToggle();
@@ -4542,7 +4564,7 @@ function renderPanels(): void {
   const renderSettingsSection = (): void => {
     const section = state.settings.section;
     if (section === 'appearance') {
-      renderAppearance(host, themeControl, chatVerbosityControl);
+      renderAppearance(host, themeControl, chatVerbosityControl, fontScaleControl);
       return;
     }
     if (section === 'voice') {
@@ -4914,6 +4936,7 @@ function openSetupWizard(): { close(): void } {
     verbosity: () => state.config?.agent?.verbosity ?? VERBOSITY_DEFAULT,
     portalOrigin: () => state.config?.portal?.origin?.trim() || 'https://enter.ne1.dev',
     theme: themeControl,
+    fontScale: fontScaleControl,
     modelSummary: () => {
       const presets = state.config?.models ?? [];
       const preset = presets.find((entry) => entry.id === state.config?.defaultModelId);

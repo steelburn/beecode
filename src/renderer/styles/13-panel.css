@@ -209,7 +209,7 @@
   width: max(100%, 40px); height: 100%;
 }
 
-.audit-row { display: grid; grid-template-columns: 62px 1fr; gap: 6px; font-size: 12px; padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
+.audit-row { display: grid; grid-template-columns: 62px 1fr; gap: 6px; font-size: var(--font-size-12); padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
 
 .audit-row .time { color: var(--text-faint); font-family: var(--mono); }
 
@@ -217,7 +217,7 @@
 
 .audit-row > .badge { align-self: start; justify-self: start; white-space: nowrap; margin-right: 0; }
 
-.badge { font-size: 12px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); margin-right: 6px; color: var(--text-dim); }
+.badge { font-size: var(--font-size-12); padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); margin-right: 6px; color: var(--text-dim); }
 
 .badge.allowed, .badge.approved, .badge.succeeded, .badge.running { border-color: var(--line-ok); color: var(--ok-text); }
 
@@ -227,19 +227,19 @@
 
 .sub-run pre {
   margin: 6px 0 0; padding: 8px; max-height: 140px; overflow: auto; background: var(--bg-code-deep);
-  border: 1px solid var(--line-soft); border-radius: 7px; font-family: var(--mono); font-size: 12px; color: var(--text-code);
+  border: 1px solid var(--line-soft); border-radius: 7px; font-family: var(--mono); font-size: var(--font-size-12); color: var(--text-code);
 }
 
-.empty { color: var(--text-faint); font-size: 13px; line-height: 1.6; text-align: center; padding: 26px 10px; }
+.empty { color: var(--text-faint); font-size: var(--font-size-13); line-height: 1.6; text-align: center; padding: 26px 10px; }
 
 .empty kbd {
   font-family: var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 5px;
-  padding: 1px 5px; font-size: 12px;
+  padding: 1px 5px; font-size: var(--font-size-12);
 }
 
 .welcome { display: flex; flex-direction: column; gap: 14px; padding: 26px 8px; }
 
-.welcome h2 { margin: 0; font-size: 17px; }
+.welcome h2 { margin: 0; font-size: var(--font-size-17); }
 
 .welcome p { margin: 0; color: var(--text-dim); line-height: 1.6; }
 
@@ -250,7 +250,7 @@
   gap: 12px; min-height: 44vh; padding: 24px; text-align: center;
 }
 
-.boot h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.boot h2 { margin: 0; font-size: var(--font-size-17); font-weight: 600; }
 
 .boot p { margin: 0; max-width: 48ch; color: var(--text-dim); line-height: 1.6; }
 
@@ -274,7 +274,7 @@
 
 .boot-step {
   padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line);
-  font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-faint);
+  font-size: var(--font-size-11); letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-faint);
 }
 
 .boot-step.done { border-color: var(--line-ok); color: var(--ok-text); }
@@ -285,13 +285,13 @@
 
 .example {
   text-align: left; padding: 12px; border-radius: var(--radius); border: 1px solid var(--line);
-  background: var(--bg-raised); color: var(--text-dim); cursor: pointer; font-size: 13px; line-height: 1.5;
+  background: var(--bg-raised); color: var(--text-dim); cursor: pointer; font-size: var(--font-size-13); line-height: 1.5;
   font-family: inherit;
 }
 
 .example:hover { border-color: var(--amber-dim); color: var(--text); }
 
-.example strong { display: block; color: var(--amber); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px; }
+.example strong { display: block; color: var(--amber); font-size: var(--font-size-12); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px; }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 

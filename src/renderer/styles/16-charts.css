@@ -45,14 +45,14 @@
 .dg-node-actor { fill: var(--bg-raised); stroke: var(--accent); stroke-width: 1.6; }
 .dg-node-diamond { stroke: var(--accent); }
 .dg-node-mark { fill: none; stroke: var(--line); stroke-width: 1.2; }
-.dg-label { fill: var(--text); font-family: var(--sans); font-size: 12px; }
+.dg-label { fill: var(--text); font-family: var(--sans); font-size: var(--font-size-12); }
 .dg-edge { fill: none; stroke: var(--text-dim); stroke-width: 1.5; }
 .dg-arrow { fill: var(--text-dim); }
-.dg-edge-label { fill: var(--text-dim); font-family: var(--sans); font-size: 11px; }
+.dg-edge-label { fill: var(--text-dim); font-family: var(--sans); font-size: var(--font-size-11); }
 .dg-edge-label-bg { fill: var(--bg-code); }
 .dg-lifeline { fill: none; stroke: var(--line); stroke-width: 1.2; }
 .dg-note { fill: var(--bg-warn-soft); stroke: var(--amber-dim); stroke-width: 1; }
-.dg-note-label { fill: var(--text); font-family: var(--sans); font-size: 11px; }
+.dg-note-label { fill: var(--text); font-family: var(--sans); font-size: var(--font-size-11); }
 
 .diagram-error { background: var(--bg-danger-soft); border-color: var(--line-danger); }
 .diagram-error-title { color: var(--danger-text); }

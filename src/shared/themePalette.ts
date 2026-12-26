@@ -283,16 +283,9 @@ export function resolveThemeChoice(
   return { kind: resolveThemeMode(isThemeMode(choice) ? choice : 'system', systemPrefersDark), palette: null };
 }
 
-/** Every choice the theme toggle walks, in order: the three modes, then the palettes. */
+/** Every choice the app can show, in order: the three modes, then the palettes. */
 export function themeChoices(palettes: readonly ThemePalette[]): string[] {
   return [...THEME_MODES, ...palettes.map((palette) => palette.id)];
-}
-
-/** The next choice the toggle would pick, wrapping at the end. */
-export function nextThemeChoice(choice: string, palettes: readonly ThemePalette[]): string {
-  const all = themeChoices(palettes);
-  const index = all.indexOf(choice);
-  return all[(index + 1) % all.length] as string;
 }
 
 /**

@@ -10,6 +10,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **Text size is a setting, not a design constant** (`beecode.fontScale`, 85%–160%). Every rung of the
+  type scale is now a multiplier on `--font-scale` written on `<html>`, so one slider moves the rail, the
+  transcript, panels and dialogs together — the app is legible to a young reader and to a reader who
+  needs larger type alike. The slider sits in the theme panel, Settings → Appearance and the setup
+  wizard's Appearance page; it applies on every tick, so a size is judged by looking at the app rather
+  than at a number, and offers a Reset that appears only off the design size. It is applied at boot
+  before the first paint, so nothing renders at the wrong size and then jumps. The last literal font
+  sizes in `styles/`, two inline styles and the HTML preview's shadow-root stylesheet scale too — a
+  literal would have been a hole in the setting.
 - **The AI marker now covers typing, hotkeys and invokes, not only clicks and drags.** The three
   desktop actions that name a control rather than a coordinate raised no marker at all, so an
   agent filling a field or pressing a key looked like nothing happening. Each now resolves its
@@ -204,6 +213,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Changed
 
+- **The theme button opens a panel of sample cards instead of cycling.** Cycling showed the schemes one
+  press at a time, so choosing between them meant remembering what the last one looked like. The panel
+  shows a card per scheme — System, Light, Dark and every shipped or user palette in catalogue order —
+  each a miniature of the app painted in the scheme it offers, resolved through the real stylesheet, so
+  no colour is restated and a palette dropped into `themes/` gets an accurate card on the same terms as
+  a built-in. Pressing a card repaints at once and the panel stays open, so schemes can be compared
+  side by side; the card in force wears the accent border. Pressing outside, Escape, blur, resize and
+  scroll close it, Escape returning focus to the button. `nextThemeChoice` / `nextThemeMode` and their
+  tests are gone: nothing cycles any more.
 - **A download into the workspace has a ceiling** (`browser.maxDownloadMb`, default 256 MB).
   A download past it is cancelled while it is still being written, the partial file is
   removed, and the refusal is reported once with the limit that stopped it.

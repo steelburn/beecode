@@ -29,6 +29,7 @@ import { clear, h } from './dom';
 import { modelPicker } from './modelField';
 import type { ModelProbe } from './modelField';
 import { themeChoiceGrid, themeChoiceLabel, type ThemeControl } from './themeChoice';
+import { fontScaleSlider, type FontScaleControl } from './fontScale';
 import { workspaceGuideList } from './workspaceGuide';
 import { providerSignInRow, type SignInCallbacks } from './providerSignIn';
 import { VERBOSITY_MAX, VERBOSITY_MIN, clampVerbosity, verbosityLabel } from '../shared/verbosity';
@@ -93,9 +94,11 @@ export interface OnboardingDeps extends SignInCallbacks {
   portalOrigin(): string;
   /**
    * The colour schemes the app can show and the one in force now — the same control Settings →
-   * Appearance paints and the ◐ button cycles, so the wizard cannot offer a scheme of its own.
+   * Appearance paints and the ◐ panel lists, so the wizard cannot offer a scheme of its own.
    */
   theme: ThemeControl;
+  /** Text size, offered beside the scheme: the other half of a comfortable window. */
+  fontScale: FontScaleControl;
   /** One line naming the model in use now, for the last page. */
   modelSummary(): string;
   /** Folders the user worked in before, newest first. */
@@ -602,7 +605,13 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
       themeChoiceGrid(deps.theme),
       h('p', {
         class: 'onboarding-note',
-        text: 'Applied as you pick it, so the window behind this dialog is the preview. System follows the operating system; the ◐ button in the top bar cycles the same list later.',
+        text: 'Applied as you pick it, so the window behind this dialog is the preview. System follows the operating system; the ◐ button in the top bar opens the same list as cards later.',
+      }),
+      // The slider brings its own "Text size" heading, so no field label above it.
+      fontScaleSlider(deps.fontScale),
+      h('p', {
+        class: 'onboarding-note',
+        text: 'Drag it until the text here is comfortable to read. The slider is in the ◐ panel and in Settings → Appearance too, and the size is remembered.',
       }),
     );
     return wrap;

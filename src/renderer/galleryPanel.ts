@@ -83,7 +83,7 @@ const cardInputStyle = {
   border: '1px solid var(--border)',
   borderRadius: '7px',
   fontFamily: 'inherit',
-  fontSize: '12px',
+  fontSize: 'var(--font-size-12)',
 } as const;
 
 const textInput = (value: string, placeholder: string): HTMLInputElement => {

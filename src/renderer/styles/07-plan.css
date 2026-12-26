@@ -171,7 +171,7 @@
 
 .field select {
   background: var(--bg-raised); color: var(--text); border: 1px solid var(--line);
-  border-radius: 7px; padding: 5px 8px; font-size: 12px; font-family: inherit;
+  border-radius: 7px; padding: 5px 8px; font-size: var(--font-size-12); font-family: inherit;
   /* A native select is as wide as its widest option, so "Custom endpoint (host)" ate the
      whole bar. Cap it, and let it shrink down to something still clickable: the text
      ellipsizes inside the control instead of the control growing over its neighbour. */

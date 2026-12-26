@@ -2401,7 +2401,7 @@ const inputStyle = {
   border: '1px solid var(--border)',
   borderRadius: '7px',
   fontFamily: 'inherit',
-  fontSize: '12px',
+  fontSize: 'var(--font-size-12)',
 } as const;
 
 /** Env map → `KEY=VALUE` lines for the editor textarea. */

@@ -15,7 +15,6 @@ import { THEME_MODES, isThemeMode, resolveThemeMode } from '../shared/theme';
 import {
   THEME_FONT_TOKENS,
   isThemeId,
-  nextThemeChoice,
   resolveThemeChoice,
   themeChoices,
   type ThemeFontSlot,
@@ -24,7 +23,7 @@ import {
 import type { ResolvedTheme, ThemeMode } from '../shared/theme';
 
 export { THEME_MODES, isThemeMode, resolveThemeMode };
-export { nextThemeChoice, themeChoices };
+export { themeChoices };
 export type { ResolvedTheme, ThemeMode };
 
 export const THEME_KEY = 'beecode.theme';
@@ -68,12 +67,7 @@ export function writeThemeMode(mode: ThemeMode): void {
   }
 }
 
-/** The mode the toggle button moves to. */
-export function nextThemeMode(mode: ThemeMode): ThemeMode {
-  const index = THEME_MODES.indexOf(mode);
-  return THEME_MODES[(index + 1) % THEME_MODES.length];
-}
-
+/** The mode the ◐ panel's cards list for a bare scheme. */
 export function themeLabel(mode: ThemeMode): string {
   if (mode === 'light') return 'Light';
   if (mode === 'dark') return 'Dark';
