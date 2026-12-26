@@ -10,6 +10,20 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **A Voice Gallery: hear any piper voice before downloading it, then install just that one.**
+  Piper ships one weight file per voice, so the previous pin of a single voice left a
+  one-entry picker. `src/shared/piperVoices.ts` now carries the catalogue the pinned piper
+  build can actually load — 18 voices, each pinned to the byte with its weights, its
+  config and piper's own published sample — and the manifest requires only the starter
+  three (`en_US-lessac-medium`, the default, plus `en_US-kristin-medium` and
+  `en_US-john-medium`), so one Install stays ~190 MB instead of ~1.2 GB. Settings →
+  Experimental → TTS gains a **Voice Gallery** card: `media.voiceGallery` lists every
+  voice with its language, quality and download size, `media.voicePreview` plays piper's
+  sample (sha256-checked, cached in memory, never written into the models folder), and
+  **Get** calls `media.toolchain.install` with a `voice`, fetching that voice's `.onnx` and
+  its `.onnx.json` and nothing else before the picker lists it. Voices whose phoneme map
+  maps a diphthong to two codepoints are left out: the pinned piper build refuses them at
+  load time, which is 23 of rhasspy's 41 English voices.
 - **An installed voice pack says which voices it can speak, and every one of them can be heard
   before it is picked.** `media.voice` now reports the local pack as
   `MediaVoiceState.pack` — Kokoro's manifest names, or the piper weight files actually on

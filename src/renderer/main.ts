@@ -4154,6 +4154,15 @@ function renderPanels(): void {
     // picker reads, so the two surfaces cannot offer different voices.
     voicePack: () => voiceLimits.pack,
     auditionVoice: (voiceName?: string) => void voice.audition(voiceName),
+    // Settings → TTS Voice Gallery (docs/voice-mode.md): the piper voices the app could
+    // install, piper's own sample per voice, and a Get that adds just that voice.
+    voiceGallery: () => api.invoke('media.voiceGallery', {}),
+    voicePreview: (voiceName: string) => api.invoke('media.voicePreview', { voice: voiceName }),
+    voiceInstall: async (voiceName: string) => {
+      const outcome = await api.invoke('media.toolchain.install', { id: 'piper', voice: voiceName });
+      await refreshVoice(); // the pack picker above reads the same toolchain
+      return outcome;
+    },
     openDevTools: () => api.openDevTools(),
     listModels: (input: {
       presetId?: string;

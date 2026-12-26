@@ -1,4 +1,9 @@
-import type { MediaCapability, MediaConfig, ModelPreset } from '../../shared/protocol';
+import type {
+  MediaCapability,
+  MediaConfig,
+  MediaVoiceGallery,
+  ModelPreset,
+} from '../../shared/protocol';
 import { isLocalMediaPreset } from '../../shared/mediaToolchain';
 import type { LocalMedia, LocalVoices } from './local';
 import { normalizeBaseUrl, resolveApiKey } from '../llm/types';
@@ -221,6 +226,31 @@ export class MediaClient {
   voicePack(): LocalVoices | undefined {
     if (!this.usesLocal('tts')) return undefined;
     return this.local?.voices('tts', this.config.tts);
+  }
+  /**
+   * The voices a file-per-voice engine can offer, with what each costs and whether it is
+   * on disk already (docs/voice-mode.md). Absent for an endpoint — there is no local
+   * catalogue to browse — and for an engine that carries its voices in one pack.
+   */
+  gallery(): MediaVoiceGallery | undefined {
+    if (!this.usesLocal('tts')) return undefined;
+    return this.local?.gallery('tts', this.config.tts);
+  }
+
+  /**
+   * piper's published sample for one voice, so the gallery can be heard before the weights
+   * are fetched. Only a local engine has samples to give.
+   */
+  async preview(
+    voice: string,
+  ): Promise<{ data: Uint8Array; mime: string; voice: string; cached: boolean }> {
+    if (!this.usesLocal('tts')) {
+      throw new MediaError(
+        'voice previews come from the local piper voices — text to speech points at an endpoint',
+      );
+    }
+    if (!this.local) throw new MediaError(LOCAL_UNAVAILABLE);
+    return this.local.preview(voice);
   }
 
   /** Capabilities the tools should be registered for. */

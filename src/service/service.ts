@@ -72,7 +72,7 @@ import type { LlmMessage } from './llm/types';
 import { findExecutable } from './executables';
 import { MediaClient, MediaError } from './media/client';
 import { LocalMedia } from './media/local';
-import { isLocalMediaPreset } from '../shared/mediaToolchain';
+import { isLocalMediaPreset } from '../shared/mediaToolchain';import { findPiperVoice } from '../shared/piperVoices';
 import { listLibrary, removeFromLibrary } from './media/library';
 import { installComponent, removeComponent, toolchainStates } from './media/toolchain';
 import type { MediaToolDeps } from './tools/media';
@@ -2075,6 +2075,50 @@ export class BeeCodeService {
        */
       case 'media.voice':
         return this.mediaVoiceState();
+      /**
+       * The Voice Gallery (docs/voice-mode.md): every piper voice the app could install,
+       * with what each costs and whether it is on disk. Empty — with a reason the panel
+       * can show — when the feature is off, the preset is remote, or the engine carries
+       * its voices in one pack instead of one file per voice.
+       */
+      case 'media.voiceGallery': {
+        const client = this.mediaClient();
+        // Deliberately not `client.enabled(...)`: the gallery exists to be browsed *before*
+        // anything is downloaded, so the engine being runnable is not a precondition — the
+        // switches being on is.
+        const gallery = client?.gallery();
+        if (gallery) return gallery;
+        const pack = client?.voicePack();
+        if (pack) {
+          return {
+            engine: '',
+            voices: [],
+            reason: `The ${pack.engine} pack carries its voices inside one file — pick one from the pack list.`,
+          };
+        }
+        return {
+          engine: '',
+          voices: [],
+          reason:
+            this.mediaVoiceState().reason ??
+            'A Voice Gallery comes from the local piper voices — this capability points at an endpoint.',
+        };
+      }
+
+      /** One published sample, so a voice can be heard before its weights are fetched. */
+      case 'media.voicePreview': {
+        const voice = this.requireString(args, 'voice').trim();
+        if (!voice) throw new Error('nothing to hear: voice is empty');
+        const client = this.mediaClient();
+        if (!client) throw new MediaError('the experimental media feature is off (Settings -> Experimental)');
+        const sample = await client.preview(voice);
+        return {
+          audioBase64: Buffer.from(sample.data).toString('base64'),
+          mime: sample.mime,
+          voice: sample.voice,
+          cached: sample.cached,
+        };
+      }
 
       case 'media.transcribe': {
         // Input first, gate second, exactly like media.speak: a bad request is a bad request
@@ -2151,8 +2195,19 @@ export class BeeCodeService {
 
       case 'media.toolchain.install': {
         const id = this.requireString(args, 'id');
-        const outcome = await installComponent(id, (progress) =>
-          this.emit({ type: 'media.toolchain.progress', payload: progress }),
+        // A voice from the Voice Gallery installs on its own: its weight file and the
+        // config beside it, not the rest of the catalogue (docs/voice-mode.md).
+        const voice = typeof args.voice === 'string' ? args.voice.trim() : '';
+        let files: string[] | undefined;
+        if (voice) {
+          const entry = findPiperVoice(voice);
+          if (!entry) throw new Error(`"${voice}" is not a voice the gallery offers`);
+          files = [`${entry.voice}.onnx`, `${entry.voice}.onnx.json`];
+        }
+        const outcome = await installComponent(
+          id,
+          (progress) => this.emit({ type: 'media.toolchain.progress', payload: progress }),
+          files,
         );
         return outcome;
       }

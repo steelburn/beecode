@@ -101,8 +101,16 @@ to the config.
 
 - **Kokoro** reads its names out of the pack's manifest (`python.voices`, `defaultVoice`) —
   the same list the engine loads.
-- **piper** has one weight file per voice, so the names are the `*.onnx` files actually
-  present in the pack directory.
+- **piper** has one weight file per voice, so the names are the `*.onnx` files that are
+  actually on disk. The manifest pins the whole catalogue the engine can load — 18
+  voices, `src/shared/piperVoices.ts` — and marks three `required`:
+  `en_US-lessac-medium` (the default), `en_US-kristin-medium` and `en_US-john-medium`.
+  The other 15 are `optional`, so one Install stays ~190 MB instead of ~1.2 GB; the Voice
+  Gallery adds one voice afterwards. The manifest lists the default first, which is why
+  the picker's *Default* option and its first row are the same voice.
+- A voice that is pinned but not on disk is not offered at all, and 23 of rhasspy's 41
+  English voices are not in the catalogue: their phoneme map gives a diphthong two
+  codepoints, which the piper build the manifest pins refuses at load time.
 - Nothing is reported while the component the pack belongs to is unavailable (`undefined`,
   not an empty list): a name offered then would silently fall back to the engine default,
   which is worse than not offering it.
@@ -121,6 +129,27 @@ A voice is a sound, so every place that offers one also speaks it:
   never stores the pick — hearing a voice is not choosing it, so the remembered name stays
   until the picker or the radio row changes it.
 
+
+### The Voice Gallery
+
+A voice that is already on disk is heard through the pack picker. A voice that has not
+been downloaded yet needs something to hear *first* — that is the Voice Gallery, and it
+exists for piper, whose voices are separate downloads:
+
+- `media.voiceGallery` returns every catalogue voice with its language, quality, size,
+  `installed`, `isDefault` and `audible`. Only a *file-per-voice* engine has one: a python
+  pack (kokoro) carries all 54 of its voices in a single file, so the call returns an empty
+  gallery and a `reason`, and the panel shows that sentence instead of an empty list.
+- `media.voicePreview` returns piper's own published sample for one voice as base64 mp3.
+  The sample is pinned like the weights (`sample.bytes` + `sample.sha256`), fetched once,
+  and kept in memory: it is ~90 KB and is never written into the models folder, because it
+  is not a weight file.
+- **Get** installs exactly one voice: `media.toolchain.install` with `{ id: 'piper', voice }`
+  fetches that voice's `.onnx` and the `.onnx.json` naming its sample rate and phoneme set,
+  and nothing else. The pack picker then lists it without a restart.
+- The card sits in Settings → Experimental → TTS, below the pack picker, grouped by
+  language. Each row carries **Hear** — painted only for a voice the engine can load — and
+  either **Get** with the size it would download or `Installed`.
 ## Conversation mode
 
 The third composer button (`#converse`) turns the two halves into a loop: the microphone
@@ -212,15 +241,17 @@ refused. A refusal is cheap by construction — the clip's ceiling is measured o
 string *before* it is decoded, so an oversized clip is never even buffered into memory, and
 neither refusal reaches a provider.
 
-## The three RPCs
+## The voice RPCs
 
 | Method | Params | Result |
 | --- | --- | --- |
 | `media.voice` | none | `{ asr, tts, reason? }` — what may be offered right now |
 | `media.transcribe` | `{ dataBase64, mime, filename?, language? }` | `{ text, model }` |
 | `media.speak` | `{ text, format?, voice? }` | `{ audioBase64, mime, voice, model }` |
+| `media.voiceGallery` | none | `{ engine, voices[], reason? }` — every voice piper could install |
+| `media.voicePreview` | `{ voice }` | `{ audioBase64, mime, voice, cached }` — one pinned sample |
 
-All three are renderer-allowlisted in `src/shared/bridge.ts`, so the host can call them and a
+All five are renderer-allowlisted in `src/shared/bridge.ts`, so the host can call them and a
 sandboxed document cannot. A closed gate is a `MediaError`, the same shape a provider failure
 takes, so the renderer shows one hint either way — and an empty `text` is refused **before**
 the gate, without a provider call.

@@ -185,8 +185,26 @@ A binary on its own transcribes and speaks nothing. A component in the manifest 
 | Component | Weight | Bytes | SHA-256 |
 | --- | --- | --- | --- |
 | whisper.cpp | `ggml-base.en.bin` | 147,964,211 | pinned |
-| piper | `en_US-lessac-medium.onnx` | 63,201,294 | pinned |
-| piper | `en_US-lessac-medium.onnx.json` | 4,885 | pinned |
+| piper | `en_US-lessac-medium.onnx` — the voice it speaks with by default | 63,201,294 | pinned |
+| piper | `en_US-kristin-medium.onnx` | 63,531,379 | pinned |
+| piper | `en_US-john-medium.onnx` | 63,531,379 | pinned |
+| piper | 15 more catalogue voices, `optional` | 63,104,526 – 136,673,811 | pinned |
+| piper | one `*.onnx.json` per voice — its sample rate and phoneme set | a few KB each | pinned |
+
+Piper publishes hundreds of voices and each is its own pair of files, so the manifest pins
+**the catalogue the pinned build can load** — 18 voices, `src/shared/piperVoices.ts`, each
+with its weights, its config and piper's own sample — and marks three of them `required`
+(`en_US-lessac-medium`, `en_US-kristin-medium`, `en_US-john-medium`). One Install therefore
+fetches ~190 MB; the other 15 are `optional` and are added one at a time from the Voice
+Gallery, which is also where a voice is heard before it is downloaded (docs/voice-mode.md).
+The order is the default order — the default voice is listed first, so the picker's *Default*
+option and its first row are the same voice. `piperVoiceModels()` turns one catalogue entry
+into its two manifest models, so the catalogue is the only place a voice is declared:
+`LocalMedia.voices()` reports whatever of it is on disk, and the composer picker, the
+Settings rows and the gallery all read that one list.
+
+Voices whose phoneme map gives a diphthong two codepoints are left out: the piper build the
+manifest pins refuses them at load time, which is 23 of rhasspy's 41 English voices.
 
 Each weight is streamed into the component's own folder under its file name, aborted if the
 server sends more bytes than the manifest allows, and **discarded unless its SHA-256 matches
@@ -212,7 +230,9 @@ lookup, so a capability pointed at it resolves no preset and opens no socket.
 - **whisper** — `whisper-cli -m <ggml> -f <clip> -otxt -of <prefix> -np`, plus `-l <language>`
   when the capability names one; the transcript is read back from `<prefix>.txt`, and `-np`
   keeps the progress banner out of it.
-- **piper** — `piper -m <onnx> -f <out.wav>`, the sentence on stdin.
+- **piper** — `piper -m <onnx> -f <out.wav>`, the sentence on stdin. The `-m` file is the
+  chosen voice (`voiceFile()`: the requested name, else the first voice on disk), so a voice
+  picked in the composer is the one that speaks.
 - **kokoro** — `python.exe <entry.py> <pip target> <model.onnx> <voices.bin> <voice> <out.wav>`,
   the sentence on stdin: the entry script loads `Kokoro(model, voices).create(text, voice,
   speed, lang)` and writes a 16-bit mono WAV. A voice that is not in the component's list falls

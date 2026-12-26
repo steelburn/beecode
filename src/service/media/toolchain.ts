@@ -27,7 +27,14 @@ import {
 import { beeCodeHome } from '../../shared/tools';
 import { findExecutable } from '../executables';
 import { childEnvironment, pythonRuntime } from '../python';
-import { installModels, missingModelBytes, missingModels, modelsReady, removeModels } from './models';
+import {
+  installModels,
+  missingModelBytes,
+  missingModels,
+  modelsReady,
+  removeModels,
+  requiredModels,
+} from './models';
 import { readZip } from '../skills/zip';
 
 /**
@@ -236,7 +243,9 @@ export interface ModelsSummary {
 
 /** How much of a component's weight files is on disk, for the Settings card. */
 function modelSummary(component: ToolchainComponent): ModelsSummary {
-  const total = modelsFor(component).length;
+  // The optional weights (the rest of the piper voice catalogue) are not part of Install, so
+  // they are not part of the card's progress either: the gallery tracks those one by one.
+  const total = requiredModels(component).length;
   return {
     total,
     present: total - missingModels(component).length,
@@ -379,6 +388,7 @@ const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 export async function installComponent(
   id: string,
   onProgress: (progress: InstallProgress) => void = () => {},
+  files?: string[],
 ): Promise<InstallOutcome> {
   const component = toolchainComponent(id);
   if (!component) {
@@ -407,8 +417,10 @@ export async function installComponent(
 
   // The binary may already be in place — bundled, or installed earlier — while the weights
   // are not. Then install fetches only the weights, instead of the whole archive again.
+  // Naming files (`files`) asks for those weights only: the Voice Gallery installs one
+  // voice without dragging in the rest of the catalogue.
   const present = toolchainState(component).executable;
-  if (present && !modelsReady(component)) {
+  if (present && (files || !modelsReady(component))) {
     const weights = await installModels(component, onProgress);
     if (!weights.ok) {
       onProgress({ id, stage: 'failed', message: weights.error ?? 'weight download failed' });
@@ -445,8 +457,8 @@ export async function installComponent(
     }
 
     onProgress({ id, stage: 'extract', received: archive.length, total: release.bytes });
-    const files = writeEntries(component, readArchive(archive, release.format));
-    const weights = await installModels(component, onProgress);
+    const written = writeEntries(component, readArchive(archive, release.format));
+    const weights = await installModels(component, onProgress, files);
     if (!weights.ok) {
       throw new Error(weights.error ?? 'the model weights failed to download');
     }
@@ -455,8 +467,8 @@ export async function installComponent(
     return {
       id,
       ok: true,
-      executable: files.executable,
-      files: files.count + weights.files,
+      executable: written.executable,
+      files: written.count + weights.files,
       verified: verified && weights.verified,
     };
   } catch (error) {

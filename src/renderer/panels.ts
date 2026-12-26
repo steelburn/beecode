@@ -71,8 +71,12 @@ import {
   type LocalTtsEngine,
 } from '../shared/mediaToolchain';
 import { mediaToolchainCard, type MediaToolchainCallbacks } from './mediaToolchainPanel';
+import { voiceGalleryCard, type VoiceGalleryCallbacks } from './voiceGalleryPanel';
 
-export interface PanelCallbacks extends MediaToolchainCallbacks, CuaDriverCallbacks {
+export interface PanelCallbacks
+  extends MediaToolchainCallbacks,
+    CuaDriverCallbacks,
+    VoiceGalleryCallbacks {
   savePolicy(next: PolicyDocument): Promise<void>;
   /**
    * The voices the installed local TTS voice pack can speak in, or undefined when there is no
@@ -4039,6 +4043,8 @@ export function renderSettings(
       host.append(mediaCard);
       /* ----- local media toolchain (docs/media-playback.md) ----- */
       host.append(mediaToolchainCard(cb));
+      /* ----- Voice Gallery (docs/voice-mode.md) ----- */
+      host.append(voiceGalleryCard(cb));
     }
 
     if (tab === 'workspace') {

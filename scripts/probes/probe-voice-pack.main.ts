@@ -22,6 +22,12 @@ const reportPath = process.argv
   .find((a) => a.startsWith('--report='))
   ?.slice('--report='.length);
 
+/** Which engine speaks: the Python pack (kokoro) or the file-per-voice one (piper). */
+const engine =
+  process.argv.find((a) => a.startsWith('--engine='))?.slice('--engine='.length) === 'piper'
+    ? 'piper'
+    : 'kokoro';
+
 const root = process.cwd();
 const scratch = join(root, '.local', 'dist-test', 'probe-voice-pack');
 const home = join(scratch, 'home');
@@ -47,7 +53,7 @@ function writeScratchHome(tts: boolean): void {
     workspace: { ...((base.workspace ?? {}) as object), root: join(home, 'workspace'), recent: [] },
     media: {
       ...media,
-      tts: { ...((media.tts ?? {}) as object), enabled: tts, presetId: 'local', localEngine: 'kokoro' },
+      tts: { ...((media.tts ?? {}) as object), enabled: tts, presetId: 'local', localEngine: engine },
     },
   };
   writeFileSync(join(home, 'config.json'), `${JSON.stringify(config, null, 2)}\n`, 'utf8');

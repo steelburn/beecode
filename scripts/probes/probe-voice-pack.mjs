@@ -2,7 +2,8 @@
 // process — it boots the REAL app itself, twice, with TTS on and off — and judge the report.
 //
 // Needs the pack actually installed in ~/.beecode/toolchain (npm run media:fetch); the probe
-// junctions it into a scratch home and never writes the user's config.
+// junctions it into a scratch home and never writes the user's config. `--engine=piper` proves
+// the file-per-voice engine instead of the kokoro pack (its voices must be on disk too).
 //
 // Same shell quirks as scripts/smoke.mjs: ELECTRON_RUN_AS_NODE turns Electron into Node and
 // VS Code's compile cache makes Chromium children abort inside V8.
@@ -11,6 +12,12 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { build } from 'esbuild';
 import { root, distTestDir } from '../paths.mjs';
+
+/** Which engine the probe proves: the kokoro pack, or piper's file-per-voice set. */
+const engine =
+  process.argv.find((a) => a.startsWith('--engine='))?.slice('--engine='.length) === 'piper'
+    ? 'piper'
+    : 'kokoro';
 
 const exe = join(
   root,
@@ -50,7 +57,7 @@ for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE', 'ELECTR
   delete env[key];
 }
 
-const child = spawn(exe, [bundle, `--report=${reportPath}`, `--user-data-dir=${join(outDir, 'driver-user-data')}`], {
+const child = spawn(exe, [bundle, `--report=${reportPath}`, `--engine=${engine}`, `--user-data-dir=${join(outDir, 'driver-user-data')}`], {
   cwd: root,
   env,
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -96,7 +103,7 @@ const separates = (c) => Math.abs(c.rmsPercent) < 8 && Math.abs(c.zcrPercent) < 
 const differs = (c) => Math.abs(c.rmsPercent) > 15 || Math.abs(c.zcrPercent) > 10;
 
 const checks = {
-  'the pack is reported': report.pack?.engine === 'kokoro' && voices.length > 1,
+  'the pack is reported': report.pack?.engine === engine && voices.length > 1,
   'the default is one of the voices': voices.includes(report.pack?.defaultVoice),
   'the composer offers every pack voice': voices.every((v) =>
     (report.composer?.pickerOptions ?? []).some((o) => o.value === v),

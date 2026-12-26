@@ -17,6 +17,13 @@
  * and the renderer (which explains the licences in Settings) read exactly the same table.
  */
 
+import {
+  PIPER_DEFAULT_VOICE,
+  PIPER_STARTER_VOICES,
+  PIPER_VOICES,
+  piperVoiceUrl,
+} from './piperVoices';
+
 /** How a component is allowed to reach the machine. */
 export type ToolchainDelivery = 'bundled' | 'first-run';
 
@@ -61,6 +68,12 @@ export interface ToolchainModel {
   sha256: string;
   /** One line Settings shows next to it. */
   label: string;
+  /**
+   * Not part of the component's own Install: this file is fetched only when something asks
+   * for it by name — the Voice Gallery adds one piper voice at a time this way
+   * (docs/voice-mode.md).
+   */
+  optional?: boolean;
 }
 
 /**
@@ -112,6 +125,45 @@ export interface ToolchainComponent {
    * pip-installs these requirements and no archive is unpacked.
    */
   python?: ToolchainPython;
+}
+
+/**
+ * One piper voice as the files it takes to speak with it, from the catalogue
+ * (src/shared/piperVoices.ts): the weights and the JSON that names the voice's sample rate
+ * and phoneme set. The samples the gallery plays are not manifest models — the engine never
+ * loads them and the gallery fetches one only when it is asked to play it.
+ *
+ * The voices one Install fetches are required; the rest of the catalogue is `optional`, so
+ * installing piper stays a sensible download and the gallery adds a single voice afterwards.
+ */
+function piperVoiceModels(): ToolchainModel[] {
+  // The default voice leads: the picker lists the manifest in its own order, so this is
+  // what keeps "Default" and the first row the same voice.
+  const ordered = [
+    ...PIPER_VOICES.filter((voice) => voice.voice === PIPER_DEFAULT_VOICE),
+    ...PIPER_VOICES.filter((voice) => voice.voice !== PIPER_DEFAULT_VOICE),
+  ];
+  return ordered.flatMap((voice) => {
+    const optional = !PIPER_STARTER_VOICES.includes(voice.voice);
+    return [
+      {
+        file: `${voice.voice}.onnx`,
+        label: `${voice.voice} — the voice's weights`,
+        url: piperVoiceUrl(voice, 'weights'),
+        bytes: voice.weights.bytes,
+        sha256: voice.weights.sha256,
+        optional,
+      },
+      {
+        file: `${voice.voice}.onnx.json`,
+        label: `${voice.voice} — the voice's own settings`,
+        url: piperVoiceUrl(voice, 'config'),
+        bytes: voice.config.bytes,
+        sha256: voice.config.sha256,
+        optional,
+      },
+    ];
+  });
 }
 
 /**
@@ -173,26 +225,9 @@ export const TOOLCHAIN_COMPONENTS: ReadonlyArray<ToolchainComponent> = [
   },
   {
     id: 'piper',
-    models: [
-      {
-        label: 'en_US-lessac-medium — the voice piper speaks with',
-        file: 'en_US-lessac-medium.onnx',
-        url:
-          'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/' +
-          'en_US-lessac-medium.onnx',
-        bytes: 63_201_294,
-        sha256: '5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f',
-      },
-      {
-        label: 'en_US-lessac-medium — the voice\'s own settings',
-        file: 'en_US-lessac-medium.onnx.json',
-        url:
-          'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/' +
-          'en_US-lessac-medium.onnx.json',
-        bytes: 4_885,
-        sha256: 'efe19c417bed055f2d69908248c6ba650fa135bc868b0e6abb3da181dab690a0',
-      },
-    ],
+    // The first voice is the one piper speaks with when Settings names none (the picker's
+    // `Default` option), so the order here is the default order.
+    models: piperVoiceModels(),
     label: 'Piper (text to speech)',
     purpose: 'tts',
     summary: 'Speaks a reply locally, with no endpoint and no key.',

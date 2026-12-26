@@ -8,6 +8,8 @@ import { mkdirSync, truncateSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { VOICE_MAX_AUDIO_BASE64, VOICE_MAX_SPEAK_CHARS } from '../shared/protocol';
 import { LOCAL_MEDIA_PRESET, toolchainComponent } from '../shared/mediaToolchain';
+import { PIPER_DEFAULT_VOICE, PIPER_VOICES } from '../shared/piperVoices';
+import type { MediaVoiceGallery } from '../shared/protocol';
 import { resetExecutableCache } from './executables';
 import { distInfoName, pythonHome } from './media/toolchain';
 import { pythonRuntime } from './python';
@@ -348,6 +350,87 @@ test('voice mode: an installed voice pack reports the voices it can say', async 
       state.pack?.voices.includes(state.pack?.defaultVoice ?? ''),
       'the default is one the pack can actually say',
     );
+
+    await transport.close();
+    await service.shutdown();
+  } finally {
+    if (previousHome === undefined) delete process.env.BEECODE_HOME;
+    else process.env.BEECODE_HOME = previousHome;
+    if (previousMedia === undefined) delete process.env.BEECODE_MEDIA_HOME;
+    else process.env.BEECODE_MEDIA_HOME = previousMedia;
+    await rm(home, { recursive: true, force: true });
+    await rm(media, { recursive: true, force: true });
+  }
+});
+
+
+test('voice mode: the gallery lists every piper voice and marks the one on disk', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'beecode-voice-gallery-'));
+  const media = await mkdtemp(join(tmpdir(), 'beecode-voice-gallery-media-'));
+  const workspace = join(home, 'workspace');
+  await mkdir(workspace, { recursive: true });
+  const previousHome = process.env.BEECODE_HOME;
+  const previousMedia = process.env.BEECODE_MEDIA_HOME;
+  process.env.BEECODE_HOME = home;
+  process.env.BEECODE_MEDIA_HOME = media;
+
+  const piper = toolchainComponent('piper');
+  assert.ok(piper, 'the manifest must declare the piper engine');
+  // One voice downloaded: the gallery has to report it as there without pretending the
+  // other seventeen are, because Get would then have nothing left to do.
+  const models = join(home, 'toolchain', 'models');
+  mkdirSync(models, { recursive: true });
+  const weights = (piper.models ?? []).find((model) => model.file === `${PIPER_DEFAULT_VOICE}.onnx`);
+  assert.ok(weights, 'the default voice is a manifest model');
+  writeFileSync(join(models, weights.file), '');
+  truncateSync(join(models, weights.file), weights.bytes);
+  resetExecutableCache();
+
+  try {
+    const { BeeCodeService } = await import('./service');
+    const { startHttpTransport } = await import('./transports/http');
+    const service = await BeeCodeService.create({ transport: 'http', version: 'test', workspace });
+    const transport = await startHttpTransport(service, { port: 0, token: 'test-token' });
+    const rpc = async (method: string, params: unknown = {}) => {
+      const res = await fetch(`http://127.0.0.1:${transport.port}/rpc`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer test-token' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      });
+      return (await res.json()) as { result?: unknown; error?: { message: string } };
+    };
+
+    const base = (await rpc('config.get')).result as BeeCodeConfig;
+    const config = mediaConfig(voicePreset('http://127.0.0.1:1/v1'), true);
+    const sections = config.media as Record<string, Record<string, unknown>>;
+    sections.asr = { enabled: false };
+    sections.tts = {
+      enabled: true,
+      presetId: LOCAL_MEDIA_PRESET,
+      localEngine: 'piper',
+      model: 'piper',
+    };
+    await rpc('config.set', { config: { ...base, ...config } as BeeCodeConfig });
+
+    const gallery = (await rpc('media.voiceGallery')).result as MediaVoiceGallery;
+    assert.equal(gallery.engine, 'piper');
+    assert.equal(gallery.voices.length, PIPER_VOICES.length, 'the whole catalogue, installed or not');
+    const installed = gallery.voices.filter((offer) => offer.installed);
+    assert.deepEqual(
+      installed.map((offer) => offer.voice),
+      [PIPER_DEFAULT_VOICE],
+      'only the voice that is on disk is marked installed',
+    );
+    assert.equal(installed[0].isDefault, true);
+    assert.equal(gallery.voices.filter((offer) => offer.isDefault).length, 1);
+    for (const offer of gallery.voices) {
+      assert.ok(offer.bytes > 0, 'every row says what Get would download');
+      assert.ok(offer.language.startsWith('English'), 'the gallery groups rows by language');
+    }
+
+    // A sample is fetched by id, and nothing off the catalogue is a sample.
+    const refused = await rpc('media.voicePreview', { voice: 'en_US-nobody-medium' });
+    assert.match(refused.error?.message ?? '', /is not a voice the gallery offers/);
 
     await transport.close();
     await service.shutdown();

@@ -237,6 +237,8 @@ export const RENDERER_METHODS: RpcMethod[] = [
   // Voice mode (docs/voice-mode.md): the composer microphone transcribes, the speaker plays a
   // reply. Both ride the experimental media pipeline, so they are ordinary service calls.
   'media.voice',
+  'media.voiceGallery',
+  'media.voicePreview',
   // Media playback and the local toolchain (docs/media-playback.md).
   'media.library',
   'media.remove',

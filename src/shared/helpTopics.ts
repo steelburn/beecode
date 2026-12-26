@@ -482,8 +482,12 @@ are on disk:
 | kokoro | text to speech, the alternative to piper | pip-installed on first use — it phonemises through the same GPL-3.0 espeak-ng |
 | ffmpeg | format conversion | downloaded on first use — H.264/AAC sit under the MPEG-LA patent pools |
 
-The last three are not shipped inside the installer on purpose: their licences do not allow
-redistributing them with the app. **Install** fetches an executable into your own user folder
+Piper's Install brings three starter voices (en_US-lessac-medium, en_US-kristin-medium,
+en_US-john-medium) at about 63 MB each, and the **Voice Gallery** right below the voice
+picker lists all 18 voices the pinned piper build can load, plays piper's own sample for
+each one before anything is downloaded, and adds one voice at a time. Kokoro brings all
+54 of its voices in a single pack. None of this is shipped inside the installer on
+purpose: the licences do not allow redistributing it with the app. **Install** fetches an executable into your own user folder
 (\`~/.beecode/toolchain\`) — only when you ask — and with it the model weights it runs
 on: whisper's \`ggml-base.en.bin\` (about 148 MB) and piper's \`en_US-lessac-medium.onnx\`
 plus its \`.onnx.json\`. A weight must match a pinned SHA-256 before it is kept; **Remove**

@@ -8,6 +8,7 @@ import {
   toolchainComponent,
   type ToolchainComponent,
 } from './mediaToolchain';
+import { PIPER_DEFAULT_VOICE, PIPER_STARTER_VOICES, PIPER_VOICES } from './piperVoices';
 
 test('every component declares a purpose, a licence and one folder', () => {
   assert.ok(TOOLCHAIN_COMPONENTS.length >= 3);
@@ -100,4 +101,36 @@ test('a Python component pins its requirements and offers voices that exist', ()
 
 test('an unknown id resolves to nothing instead of throwing', () => {
   assert.equal(toolchainComponent('no-such-component'), undefined);
+});
+
+
+test('the piper manifest lists the whole catalogue and requires only the starter voices', () => {
+  const piper = toolchainComponent('piper');
+  assert.ok(piper);
+  const models = modelsFor(piper);
+  const weights = models.filter((model) => model.file.endsWith('.onnx'));
+  assert.equal(weights.length, PIPER_VOICES.length, 'one weight file per voice, and no more');
+  // The picker lists the manifest in its own order, so the default has to be the first row.
+  assert.equal(weights[0].file, `${PIPER_DEFAULT_VOICE}.onnx`);
+
+  // The engine loads a voice from its weights *and* the JSON that names its sample rate and
+  // phoneme set: one without the other is a voice that cannot speak.
+  for (const weight of weights) {
+    assert.ok(
+      models.some((model) => model.file === `${weight.file}.json`),
+      `${weight.file} has no config beside it`,
+    );
+  }
+
+  // One Install fetches the starter voices only; the gallery adds the rest one at a time.
+  const required = models
+    .filter((model) => !model.optional)
+    .map((model) => model.file.replace(/\.onnx(\.json)?$/, ''));
+  assert.deepEqual([...new Set(required)].sort(), [...PIPER_STARTER_VOICES].sort());
+
+  // The samples the gallery plays are fetched on demand, never installed: they are not
+  // manifest models, and no file may be declared twice.
+  const files = models.map((model) => model.file);
+  assert.equal(new Set(files).size, files.length);
+  assert.ok(!files.some((name) => name.endsWith('.mp3')));
 });

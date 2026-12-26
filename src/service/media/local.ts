@@ -20,8 +20,15 @@ import {
   type ToolchainModel,
   type ToolchainPython,
 } from '../../shared/mediaToolchain';
+import type { MediaVoiceGallery } from '../../shared/protocol';
 import { MediaError, type SpeakInput, type SpeakResult, type TranscribeInput, type TranscribeResult } from './client';
-import { modelPath, modelsDir, modelPresent } from './models';
+import { fetchPinnedFile, modelPath, modelsDir, modelPresent } from './models';
+import {
+  PIPER_DEFAULT_VOICE,
+  PIPER_VOICES,
+  findPiperVoice,
+  piperVoiceUrl,
+} from '../../shared/piperVoices';
 import { pythonHome, toolchainState } from './toolchain';
 import { prependSilence } from './wav';
 
@@ -195,7 +202,70 @@ export class LocalMedia {
       .filter((model) => modelPresent(model))
       .map((model) => model.file.replace(/\.[^.]+$/, ''));
     if (voices.length === 0) return undefined;
-    return { engine: component.id, voices, defaultVoice: voices[0] as string };
+    // The manifest lists the whole piper catalogue, so "first on disk" is not the default
+    // voice — the catalogue names it (docs/voice-mode.md).
+    const preferred = voices.includes(PIPER_DEFAULT_VOICE) ? PIPER_DEFAULT_VOICE : voices[0];
+    return { engine: component.id, voices, defaultVoice: preferred as string };
+  }
+
+  /**
+   * The voices the gallery offers, and whether each one is on disk already
+   * (docs/voice-mode.md).
+   *
+   * Only a file-per-voice engine has a gallery: its voices are separate downloads, so each
+   * can be heard before it is fetched and added one at a time. A python pack carries its
+   * voices inside one file and reports them through `voices()` instead.
+   */
+  gallery(capability: LocalCapability, settings?: LocalMediaSettings): MediaVoiceGallery | undefined {
+    const component = toolchainComponent(componentFor(capability, settings));
+    if (!component || component.python) return undefined;
+    if (capability !== 'tts') return undefined;
+
+    const onDisk = new Set(
+      modelsFor(component)
+        .filter((model) => model.file.toLowerCase().endsWith(WEIGHT_SUFFIX[capability]))
+        .filter((model) => modelPresent(model))
+        .map((model) => model.file.replace(/\.[^.]+$/, '')),
+    );
+
+    return {
+      engine: component.id,
+      voices: PIPER_VOICES.map((voice) => ({
+        voice: voice.voice,
+        name: voice.name,
+        language: voice.language,
+        quality: voice.quality,
+        bytes: voice.weights.bytes + voice.config.bytes,
+        installed: onDisk.has(voice.voice),
+        isDefault: voice.voice === PIPER_DEFAULT_VOICE,
+        audible: true,
+      })),
+    };
+  }
+
+  /**
+   * The sample piper publishes for a voice: what lets the gallery be heard before anything
+   * is downloaded (docs/voice-mode.md).
+   *
+   * It is fetched once, checked against the digest the manifest pinned, and kept in memory
+   * for the life of the service — a sample is ~90 KB and is not a weight file, so it is
+   * never written into the models folder.
+   */
+  async preview(voice: string): Promise<{ data: Uint8Array; mime: string; voice: string; cached: boolean }> {
+    const entry = findPiperVoice(voice);
+    if (!entry) throw new MediaError(`"${voice}" is not a voice the gallery offers`);
+    const hit = sampleCache.get(entry.voice);
+    let data = hit;
+    if (!data) {
+      data = await fetchPinnedFile({
+        file: `${entry.voice}.sample.mp3`,
+        url: piperVoiceUrl(entry, 'sample'),
+        bytes: entry.sample.bytes,
+        sha256: entry.sample.sha256,
+      });
+      sampleCache.set(entry.voice, data);
+    }
+    return { data: new Uint8Array(data), mime: 'audio/mpeg', voice: entry.voice, cached: hit !== undefined };
   }
 
   /**
@@ -361,6 +431,13 @@ export class LocalMedia {
   /** The weight file a capability would load, when it is on disk. */
   private model(capability: LocalCapability, component: ToolchainComponent): ToolchainModel | undefined {
     const files = modelsFor(component).filter((model) => model.file.endsWith(WEIGHT_SUFFIX[capability]));
+    // piper keeps one voice per file and the manifest lists the whole catalogue, so with no
+    // voice asked for the one to load is the catalogue's default — not whichever file sorts
+    // first (docs/voice-mode.md).
+    if (component.id === 'piper') {
+      const preferred = files.find((model) => model.file === `${PIPER_DEFAULT_VOICE}.onnx`);
+      if (preferred && modelPresent(preferred)) return preferred;
+    }
     return files.find((model) => modelPresent(model));
   }
 
@@ -399,6 +476,9 @@ export class LocalMedia {
 
 /** The weight file suffix each capability loads: whisper models, piper voices. */
 const WEIGHT_SUFFIX: Record<LocalCapability, string> = { asr: '.bin', tts: '.onnx' };
+
+/** Samples already fetched, by voice: a Hear click repeats without another download. */
+const sampleCache = new Map<string, Buffer>();
 
 /** Extension for a clip, from its name first and its mime type second. */
 function extensionFor(filename: string, mime: string): string {

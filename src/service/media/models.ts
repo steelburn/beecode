@@ -61,9 +61,18 @@ export function modelPresent(model: ToolchainModel): boolean {
   }
 }
 
+/**
+ * The weight files a component's own Install fetches: everything the manifest lists except
+ * what it marks `optional`. Those are fetched one at a time, by name — the way the Voice
+ * Gallery adds a single piper voice (docs/voice-mode.md).
+ */
+export function requiredModels(component: ToolchainComponent): ToolchainModel[] {
+  return modelsFor(component).filter((model) => !model.optional);
+}
+
 /** The weight files a component still needs, in manifest order. */
 export function missingModels(component: ToolchainComponent): ToolchainModel[] {
-  return modelsFor(component).filter((model) => !modelPresent(model));
+  return requiredModels(component).filter((model) => !modelPresent(model));
 }
 
 /** Bytes the missing weight files would cost to download. */
@@ -77,7 +86,8 @@ export function modelsReady(component: ToolchainComponent): boolean {
 }
 
 /**
- * Download the weight files a component is missing.
+ * Download the weight files a component is missing — or, when `only` names them, just
+ * those (a single piper voice from the Voice Gallery, docs/voice-mode.md).
  *
  * Each file is one plain GET. The size is capped at what the manifest promised and, when
  * the manifest pins a hash, the bytes are verified *before* they are written — a truncated
@@ -86,9 +96,12 @@ export function modelsReady(component: ToolchainComponent): boolean {
 export async function installModels(
   component: ToolchainComponent,
   onProgress: (progress: ModelProgress) => void = () => {},
+  only?: string[],
 ): Promise<ModelInstallResult> {
   const id = component.id;
-  const missing = missingModels(component);
+  const missing = only
+    ? modelsFor(component).filter((model) => only.includes(model.file) && !modelPresent(model))
+    : missingModels(component);
   if (missing.length === 0) return { ok: true, files: 0, verified: true };
 
   const total = missing.reduce((sum, model) => sum + model.bytes, 0);
@@ -169,6 +182,41 @@ export async function removeModels(component: ToolchainComponent): Promise<boole
     removed = true;
   }
   return removed;
+}
+
+/**
+ * Fetch one pinned file into memory.
+ *
+ * The Voice Gallery plays a voice's published sample before the voice itself is downloaded
+ * (docs/voice-mode.md), so this is a download that is never written to the models folder.
+ * It is held to the same two promises as a weight file: no more bytes than the manifest
+ * named, and the SHA-256 it pinned — a substituted sample never reaches the speaker.
+ */
+export async function fetchPinnedFile(pin: {
+  file: string;
+  url: string;
+  bytes: number;
+  sha256: string;
+}): Promise<Buffer> {
+  const expected = pin.sha256.trim().toLowerCase();
+  if (!expected) throw new Error(`file "${pin.file}" is not pinned, so it will not be fetched`);
+  if (pin.bytes > MAX_MODEL_BYTES) {
+    throw new Error(`file "${pin.file}" is too large (${pin.bytes} bytes)`);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), MODEL_TIMEOUT_MS);
+  try {
+    const response = await fetch(pin.url, { signal: controller.signal, redirect: 'follow' });
+    if (!response.ok) throw new Error(`file "${pin.file}" failed to download (${response.status})`);
+    const data = await readBody(response, pin.bytes, () => {});
+    const digest = createHash('sha256').update(data).digest('hex');
+    if (digest !== expected) {
+      throw new Error(`file "${pin.file}" does not match the SHA-256 the manifest pinned`);
+    }
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Stream a response body, refusing anything larger than the manifest promised. */

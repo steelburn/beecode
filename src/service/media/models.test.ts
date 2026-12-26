@@ -70,15 +70,24 @@ test('the manifest declares weight files for whisper and piper, and none for ffm
   const piper = toolchainComponent('piper');
   const ffmpeg = toolchainComponent('ffmpeg');
   assert.ok(whisper?.models?.[0]?.file.endsWith('.bin'), 'whisper loads a ggml model');
-  assert.deepEqual(
-    piper?.models?.map((model) => model.file),
-    ['en_US-lessac-medium.onnx', 'en_US-lessac-medium.onnx.json'],
-    'piper needs the voice and the settings that go with it',
-  );
+  const voices = (piper?.models ?? [])
+    .map((model) => model.file)
+    .filter((file) => file.endsWith('.onnx'))
+    .map((file) => file.replace(/\.onnx$/, ''));
+  assert.ok(voices.length > 1, `piper pins more than one voice to speak with (${voices.join(', ')})`);
+  assert.equal(voices[0], 'en_US-lessac-medium', 'the first voice is the one piper uses by default');
   assert.equal(ffmpeg?.models, undefined, 'ffmpeg is an executable with nothing to load');
   for (const model of [...(whisper?.models ?? []), ...(piper?.models ?? [])]) {
     assert.match(model.sha256, /^[0-9a-f]{64}$/, `${model.file} is pinned to a hash`);
     assert.ok(model.bytes > 0 && model.url.startsWith('https://'), `${model.file} is downloadable`);
+  }
+});
+
+test('every voice piper pins is weights plus the settings that go with them', () => {
+  const files = (toolchainComponent('piper')?.models ?? []).map((model) => model.file);
+  assert.equal(new Set(files).size, files.length, 'no voice file is declared twice');
+  for (const file of files.filter((name) => name.endsWith('.onnx'))) {
+    assert.ok(files.includes(`${file}.json`), `${file} ships its own settings beside it`);
   }
 });
 

@@ -1255,6 +1255,53 @@ export interface MediaVoicePack {
   defaultVoice: string;
 }
 
+/**
+ * One voice the Voice Gallery offers (docs/voice-mode.md).
+ *
+ * A file-per-voice engine (piper) downloads its voices separately, so a voice can be
+ * listed, heard and then fetched on its own. A python pack carries all of its voices in
+ * one file and reports them through `MediaVoiceState.pack` instead.
+ */
+export interface MediaVoiceOffer {
+  /** The voice id the engine takes, e.g. `en_US-lessac-medium`. */
+  voice: string;
+  /** The short name the publisher gives it, e.g. `Lessac`. */
+  name: string;
+  /** The language it speaks, e.g. `English (US)`. */
+  language: string;
+  /** The quality tier the publisher labels it: `x_low`, `low`, `medium`, `high`. */
+  quality: string;
+  /** What fetching it costs: the weight file plus the config beside it. */
+  bytes: number;
+  /** True when the weight file is on disk already — Get then has nothing left to do. */
+  installed: boolean;
+  /** True for the voice spoken with when no voice is picked. */
+  isDefault: boolean;
+  /** False when the pinned engine cannot load it, so the gallery says so instead of failing. */
+  audible: boolean;
+}
+
+/** The gallery: every voice a local engine could speak with, on disk or not. */
+export interface MediaVoiceGallery {
+  /** The engine the voices belong to: `piper`. Empty when no gallery is available. */
+  engine: string;
+  voices: MediaVoiceOffer[];
+  /** Why the gallery is empty, when it is: the feature is off, or the preset is remote. */
+  reason?: string;
+}
+
+/**
+ * piper's own published sample for one voice, so the gallery can be heard before the
+ * weights are downloaded. Fetched once, verified against its pinned digest, cached.
+ */
+export interface MediaVoicePreviewResult {
+  /** The audio itself, base64: the renderer makes a blob URL of it and plays it. */
+  audioBase64: string;
+  mime: string;
+  voice: string;
+  /** True when the sample came from the cache, so no network was touched. */
+  cached: boolean;
+}
 export interface MediaTranscribeResult {
   text: string;
   model: string;
@@ -2379,6 +2426,17 @@ export interface RpcRequests {
    */
   'media.voice': { params: Record<string, never>; result: MediaVoiceState };
   /**
+   * The voices a file-per-voice engine can offer, with what each costs and whether it is
+   * on disk already (docs/voice-mode.md). Empty for an engine that carries its voices in
+   * one pack, and for a preset that points at an endpoint — there is no catalogue there.
+   */
+  'media.voiceGallery': { params: Record<string, never>; result: MediaVoiceGallery };
+  /**
+   * piper's published sample for one voice, so the gallery can be heard before the
+   * weights are fetched. Verified against the pinned digest, then cached in memory.
+   */
+  'media.voicePreview': { params: { voice: string }; result: MediaVoicePreviewResult };
+  /**
    * Transcribe one push-to-talk clip. The recording travels as base64: small enough for a
    * spoken turn, and one JSON payload keeps the service protocol binary-free.
    */
@@ -2410,7 +2468,7 @@ export interface RpcRequests {
    * a component whose licence keeps it out of the shipped installer.
    */
   'media.toolchain.install': {
-    params: { id: string };
+    params: { id: string; voice?: string };
     result: MediaToolchainInstallResult;
   };
   /** Drop an installed component, so the next install starts from nothing. */
