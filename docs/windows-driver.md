@@ -408,6 +408,13 @@ at all: `InvokePattern` and `ValuePattern` act on a control without needing it t
 visible, focused or unobstructed, and without a pointer position that could be wrong. Where
 no pattern exists, the driver falls back to the element's `bounds`.
 
+Every UIA read waits for the tree before giving up: a WinUI/XAML window answers with its root
+only after it has been laid out, so `Wait-AutomationRoot` retries for 2.5 s — `ui_tree`, `find`,
+`invoke`, `set_value` and `read_text` alike. When the wait runs out the error names the state
+the window is actually in (`the window is minimized`, `the window is hidden`, or `the window
+reports no controls yet (still being laid out, or closing)`) and says which tool resolves it,
+because a message that lists all three possibilities tells a model nothing it can act on.
+
 ## Screenshots
 
 `desktop_screenshot` renders the window frame (or the virtual screen when no handle is
@@ -433,13 +440,14 @@ give up.
 
 | Situation | What comes back |
 | --- | --- |
-| Handle no longer an open window | `window handle is no longer valid` |
+| Handle no longer an open window | `window handle 1234 is no longer valid: that window is gone. Call desktop_list_windows to find its current handle` |
 | Coordinate outside the frame | `point x,y is outside the window frame` |
 | Another app took the foreground | `the window is not foreground, refusing to click another application` |
 | Window minimized/hidden | `the window is minimized or hidden, refusing to click whatever is on screen instead` |
+| Window has no automation tree | names the state — `no UI Automation tree for window handle 1234: the window is minimized\|hidden\|reports no controls yet (still being laid out, or closing)` — and points at `desktop_focus` / `desktop_list_windows`, after waiting 2.5 s for the tree |
 | Window on another virtual desktop | refused with the virtual-desktop reason |
 | Pixel belongs to a different window | refused — the frame is covered |
-| Script threw | `PowerShellError` carrying the script's message and stderr |
+| Script threw | `PowerShellError` carrying the message line only; the position record and CategoryInfo block stay in `stderr` |
 | Script ran too long | `PowerShell timed out after <n>ms`, child killed |
 | Bad key chord | `Unsupported key chord: "…"` |
 | Driver used off Windows | `assertPlatform` throws instead of silently no-op-ing |

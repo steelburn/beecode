@@ -460,7 +460,12 @@ function Get-AutomationRoot([IntPtr]$h, [int]$realPid) {
       if ($n -gt 0) { return $alt }
     }
   }
-  throw ('no UI Automation tree for window handle ' + $h.ToInt64() + ': the window is hidden, minimized or has not been laid out yet')
+  # Name the state the window is actually in: "minimized" and "hidden" have different fixes,
+  # and the old wording left the caller guessing which one it was looking at.
+  $state = 'the window reports no controls yet (still being laid out, or closing)'
+  if ([BeeNative]::IsIconic($h)) { $state = 'the window is minimized' }
+  elseif (-not [BeeNative]::IsWindowVisible($h)) { $state = 'the window is hidden' }
+  throw ('no UI Automation tree for window handle ' + $h.ToInt64() + ': ' + $state + '. Call desktop_focus to bring it up, or desktop_list_windows if the app has been replaced')
 }
 
 # A lazily realised WinUI/XAML tree can answer with the root only for a moment after a
@@ -470,7 +475,11 @@ function Wait-AutomationRoot([IntPtr]$h, [int]$realPid, [int]$timeoutMs) {
   $deadline = (Get-Date).AddMilliseconds($timeoutMs)
   while ($true) {
     try { return (Get-AutomationRoot $h $realPid) } catch {
-      if ((Get-Date) -ge $deadline) { throw }
+      if ((Get-Date) -ge $deadline) {
+        $why = $_.Exception.Message
+        if ($timeoutMs -gt 0) { $why = $why + ' (waited ' + $timeoutMs + ' ms)' }
+        throw $why
+      }
     }
     Start-Sleep -Milliseconds 150
   }
@@ -719,7 +728,7 @@ function pointerGuardPs(h: string, verb: 'click' | 'drag', points: Array<[string
     )
     .join('\n');
   return `$h = [IntPtr][int64]${h}
-if (-not [BeeNative]::IsWindow($h)) { throw 'window handle is no longer valid' }
+if (-not [BeeNative]::IsWindow($h)) { throw ('window handle ' + $h.ToInt64() + ' is no longer valid: that window is gone. Call desktop_list_windows to find its current handle') }
 ${inside}
 [void][BeeNative]::ForceForeground($h)
 Start-Sleep -Milliseconds 200
@@ -851,7 +860,7 @@ ConvertTo-Json -InputObject @((Find-WindowRecord $h)) -Compress -Depth 5
     const h = this.handle(handle);
     await runPowerShell(`
 $h = [IntPtr][int64]${h}
-if (-not [BeeNative]::IsWindow($h)) { throw 'window handle is no longer valid' }
+if (-not [BeeNative]::IsWindow($h)) { throw ('window handle ' + $h.ToInt64() + ' is no longer valid: that window is gone. Call desktop_list_windows to find its current handle') }
 [BeeNative]::Close($h)
 `);
   }
@@ -961,7 +970,7 @@ ConvertTo-Json -InputObject @{ from = @{ x = $x1; y = $y1 }; to = @{ x = $x2; y 
     const raw = await runPowerShell(`
 ${RESIZE_PRELUDE}
 $h = [IntPtr][int64]${h}
-if (-not [BeeNative]::IsWindow($h)) { throw 'window handle is no longer valid' }
+if (-not [BeeNative]::IsWindow($h)) { throw ('window handle ' + $h.ToInt64() + ' is no longer valid: that window is gone. Call desktop_list_windows to find its current handle') }
 if (-not [BeeWindowBox]::Resize($h, ${size.width}, ${size.height})) { throw 'SetWindowPos failed' }
 Start-Sleep -Milliseconds 300
 $size = [BeeWindowBox]::Size($h)
@@ -1156,8 +1165,8 @@ Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 ${PS_WINDOW_HELPERS}
 $h = [IntPtr][int64]${h}
-if (-not [BeeNative]::IsWindow($h)) { throw 'window handle is no longer valid' }
-$root = Get-AutomationRoot $h (Resolve-AppPid $h)
+if (-not [BeeNative]::IsWindow($h)) { throw ('window handle ' + $h.ToInt64() + ' is no longer valid: that window is gone. Call desktop_list_windows to find its current handle') }
+$root = Wait-AutomationRoot $h (Resolve-AppPid $h) 2500
 $all = Get-TreeList $root
 ${this.selectorScript(selector)}
 if ($target -eq $null) { ConvertTo-Json -InputObject @{ ok = $false; detail = 'no element matched the selector' } -Compress; exit }
@@ -1189,8 +1198,8 @@ Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 ${PS_WINDOW_HELPERS}
 $h = [IntPtr][int64]${h}
-if (-not [BeeNative]::IsWindow($h)) { throw 'window handle is no longer valid' }
-$root = Get-AutomationRoot $h (Resolve-AppPid $h)
+if (-not [BeeNative]::IsWindow($h)) { throw ('window handle ' + $h.ToInt64() + ' is no longer valid: that window is gone. Call desktop_list_windows to find its current handle') }
+$root = Wait-AutomationRoot $h (Resolve-AppPid $h) 2500
 $all = Get-TreeList $root
 ${this.selectorScript(selector)}
 if ($target -eq $null) { ConvertTo-Json -InputObject @{ ok = $false; detail = 'no element matched the selector' } -Compress; exit }

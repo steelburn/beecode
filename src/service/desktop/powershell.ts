@@ -113,6 +113,26 @@ export interface PowerShellOptions {
   signal?: AbortSignal;
 }
 
+/**
+ * The message line of a PowerShell failure, without the position/stack record PowerShell prints
+ * under it. `stderr` on the error still carries the whole record; the message is what a caller
+ * — and the agent reading the tool result — needs: one line saying what went wrong.
+ */
+export function powerShellMessage(stderr: string): string {
+  const lines = stderr.replace(/\r\n/g, '\n').split('\n');
+  const stackAt = lines.findIndex((line) => /^(At |\+ )/.test(line));
+  const head = stackAt > 0 ? lines.slice(0, stackAt) : lines;
+  // PowerShell wraps a long message to the host width (120 columns when stderr is a pipe) and
+  // keeps the space it broke at — a line ending in whitespace is a wrap, not a new paragraph.
+  const joined: string[] = [];
+  for (const line of head) {
+    const last = joined.length - 1;
+    if (last >= 0 && /[ \t]$/.test(joined[last])) joined[last] += line.trimStart();
+    else joined.push(line);
+  }
+  return joined.join('\n').trim() || stderr.trim();
+}
+
 export class PowerShellError extends Error {
   constructor(
     message: string,
@@ -203,7 +223,7 @@ function executeFile(scriptPath: string, options: PowerShellOptions): Promise<st
     child.on('close', (code) => {
       finish(() => {
         if (code === 0) resolve(stdout.trim());
-        else reject(new PowerShellError(`PowerShell exited with ${code}: ${stderr.trim() || 'no output'}`, stderr));
+        else reject(new PowerShellError(`PowerShell exited with ${code}: ${powerShellMessage(stderr) || 'no output'}`, stderr));
       });
     });
   });

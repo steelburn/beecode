@@ -263,6 +263,17 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **A window with no automation tree now says which state it is in, in one line.**
+  `desktop_invoke` and `desktop_set_value` were the only UI Automation calls that did not wait
+  for a lazily realised tree, so a WinUI window that had not finished laying out failed at once
+  — and it failed with the PowerShell position record, the temp `.ps1` path and the CategoryInfo
+  block, under a message that hedged between hidden, minimized and not laid out. All five UIA
+  calls now wait 2.5 s (`Wait-AutomationRoot`), the error names the state (`the window is
+  minimized`, `the window is hidden`, `the window reports no controls yet (still being laid out,
+  or closing)`) and the tool that resolves it, `PowerShellError` carries the message line only
+  (the record stays in `stderr`), and PowerShell's wrap at the 120-column pipe width is rejoined.
+  Proven live by `scripts/probes/probe-desktop-error.mjs` against a hidden, a minimized, a
+  closed and a working window.
 - **The browser's AI cursor never actually drew.** Its overlay lives in a *closed* shadow root,
   and `move()` read the root back off the host element — where a closed root is `null` — then
   returned early because it found no `.pointer`. The overlay element existed and stayed parked
