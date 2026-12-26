@@ -23,6 +23,11 @@
  *   - `terminal-drawer.png`  the terminal drawer with a real command in the scrollback.
  *   - `knowledge-sources.png`  the knowledge section of the Files panel: an attached folder
  *     next to a mirrored remote source, with the "add remote" form open on a WebDAV source.
+ *   - `panel-pinned.png`  the side panel's pin while the panel owns its column: upright,
+ *     solid head, muted.
+ *   - `panel-unpinned.png`  the same pin while the panel floats over the chat: tilted,
+ *     hollow head, amber. Both are the panel's own band so the glyph stays legible at
+ *     README width, and the pair exists because the states must read as two controls.
  *
  * And the first-run wizard's last pages, opened the way a user opens them — Settings →
  * "Run setup again". Every page reads live state, so they record this profile's own workspace,
@@ -809,6 +814,94 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
       await restoreOrigin();
     }
 
+    // The panel's pin in both states, as a pair: pinned the panel owns its grid column,
+    // unpinned it floats over the chat. The two have to READ as different buttons — upright,
+    // solid-headed and muted against tilted, hollow-headed and amber — so each shot is the
+    // panel's own band (tab row plus the first rows of the body) where the glyph is legible
+    // at README width, and the computed style is read back as proof rather than assumed.
+    for (const unpinned of [false, true]) {
+      const staged = (await opts.window.webContents
+        .executeJavaScript(
+          `(() => {
+            const app = document.getElementById('app');
+            const pin = document.getElementById('panel-pin');
+            const reveal = document.getElementById('reveal-panel');
+            if (!app || !pin) return false;
+            if (app.classList.contains('panel-hidden') && reveal) reveal.click();
+            if (app.classList.contains('panel-float') !== ${unpinned}) pin.click();
+            return true;
+          })()`,
+          true,
+        )
+        .catch(() => false)) as boolean;
+      if (!staged) {
+        errors.push(`the panel pin was not on screen for the ${unpinned ? 'unpinned' : 'pinned'} shot`);
+        continue;
+      }
+      // The head tilts over 140ms and the sheet fades over 160ms: read the settled frame.
+      await delay(400);
+      const band = (await opts.window.webContents
+        .executeJavaScript(
+          `(() => {
+            const app = document.getElementById('app');
+            const pin = document.getElementById('panel-pin');
+            const panel = document.getElementById('panel');
+            const tabs = panel?.querySelector('.panel-tabs');
+            const glyph = pin?.querySelector('svg');
+            const head = glyph?.querySelector('path');
+            if (!app || !pin || !panel || !tabs || !glyph || !head) return null;
+            const p = panel.getBoundingClientRect();
+            const t = tabs.getBoundingClientRect();
+            const pad = 12;
+            const x = Math.max(0, Math.round(p.left - pad));
+            const y = Math.max(0, Math.round(t.top - pad));
+            const right = Math.min(window.innerWidth, Math.round(p.right + pad));
+            const bottom = Math.min(window.innerHeight, Math.round(t.bottom + 96));
+            if (bottom - y < 40 || right - x < 80) return null;
+            return {
+              rect: { x, y, width: right - x, height: bottom - y },
+              floating: app.classList.contains('panel-float'),
+              pressed: pin.getAttribute('aria-pressed'),
+              tilt: getComputedStyle(glyph).transform,
+              headFill: getComputedStyle(head).fill,
+              color: getComputedStyle(pin).color,
+            };
+          })()`,
+          true,
+        )
+        .catch(() => null)) as {
+        rect: { x: number; y: number; width: number; height: number };
+        floating: boolean;
+        pressed: string | null;
+        tilt: string;
+        headFill: string;
+        color: string;
+      } | null;
+      if (!band) {
+        errors.push(`the panel band could not be measured for the ${unpinned ? 'unpinned' : 'pinned'} shot`);
+        continue;
+      }
+      const name = unpinned ? 'panel-unpinned.png' : 'panel-pinned.png';
+      if (band.floating !== unpinned) {
+        errors.push(`${name}: the panel reports floating=${band.floating}`);
+      }
+      if (band.pressed !== String(!unpinned)) {
+        errors.push(`${name}: the pin reports aria-pressed=${band.pressed}`);
+      }
+      // The glyph itself: tilted with an empty head unpinned, upright and solid pinned.
+      if (unpinned === (band.tilt === 'none')) {
+        errors.push(`${name}: the glyph transform is ${band.tilt}`);
+      }
+      if (unpinned !== (band.headFill === 'none')) {
+        errors.push(`${name}: the head fill is ${band.headFill}`);
+      }
+      const png = await capturePng(opts.window, band.rect, captureVia);
+      await writeFile(join(opts.outDir, name), png);
+      const stats = measure(name, png);
+      images.push(stats);
+      if (stats.blank) errors.push(`${name} painted blank`);
+    }
+
     // A collapsed side column must leave its way back on screen: the panel folds away by
     // being unpinned and clicked away from, so the shot proves the edge handle exists where
     // the column used to be. The drawer is already folded away, so this is the bare shell.
@@ -1002,6 +1095,7 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
     ['settings-models.png', 'settings-mcp-skills.png'],
     ['setup-permissions.png', 'setup-appearance.png'],
     ['setup-appearance.png', 'setup-ready.png'],
+    ['panel-pinned.png', 'panel-unpinned.png'],
   ]) {
     if (shaOf(first) && shaOf(first) === shaOf(second)) {
       report.errors.push(`${second} is byte-identical to ${first}: the capture froze before it changed`);

@@ -40,13 +40,24 @@
   cursor: pointer;
 }
 
-.panel-pin svg { width: 13px; height: 13px; display: block; }
+/* The glyph carries the state as well as the colour. Pinned it stands upright with a solid
+   head, because it holds its column; unpinned it lies tilted and hollow — loose, only resting
+   over the chat. At 13px the amber tint alone was too easy to read as the same button. */
+.panel-pin svg {
+  width: 13px; height: 13px; display: block;
+  transition: transform 140ms ease;
+}
+
+/* Solid head = holding its column; hollow = merely floating over the workspace. */
+.panel-pin:not(.unpinned) svg path:first-child { fill: currentColor; }
 
 .panel-pin:hover { color: var(--text); background: var(--bg-raised); }
 
 .panel-pin:focus-visible { color: var(--text); background: var(--bg-raised); outline-offset: -2px; }
 
 .panel-pin.unpinned { color: var(--amber); }
+
+.panel-pin.unpinned svg { transform: rotate(-45deg); }
 
 .tab {
   flex: 1 1 auto; min-width: 0; white-space: nowrap; background: none; border: 0;

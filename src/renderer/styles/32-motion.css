@@ -10,7 +10,7 @@
    a track are motion, and motion is what vestibular symptoms react to. Nothing is silenced
    here — each override still shows the same change, just without the movement in between.
    Colour transitions (hover, active, focus, the panel's own opacity) are deliberately left
-   alone, so the UI still answers at 120ms; only the four movement-carrying transitions, the
+   alone, so the UI still answers at 120ms; only the five movement-carrying transitions, the
    three travelling keyframe sets and the smooth scroll are reduced. */
 @media (prefers-reduced-motion: reduce) {
   /* The boot card's ring stops turning: the amber arc alone still says "working". */
@@ -22,6 +22,10 @@
   /* The floating settings sheet still fades in and out, but no longer slides across the
      window: dropping `transform` from the transition leaves the opacity fade intact. */
   .app.panel-float .panel { transition: opacity 160ms ease; }
+
+  /* The pin still ends up in its tilted shape when the panel goes loose; only the swing into
+     that angle is skipped, so the glyph is drawn in its new orientation at once. */
+  .panel-pin svg { transition: none; }
 
   /* Progress is a length, so it snaps to its value instead of growing into it. */
   .plan-bar-fill,

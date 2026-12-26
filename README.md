@@ -470,6 +470,13 @@ columns remember their width across restarts.
 
 ![The side panel collapsed, with the edge handle that brings it back](docs/images/panel-collapsed.png)
 
+The pin says which of the two it is without waiting for the tooltip: upright with a solid
+head and muted while the panel owns its column, tilted with a hollow head and amber while it
+floats over the chat.
+
+![The pin while the panel owns its column: upright, solid-headed, muted](docs/images/panel-pinned.png)
+![The pin while the panel floats over the chat: tilted, hollow-headed, amber](docs/images/panel-unpinned.png)
+
 ## The workspace terminal
 
 The **Terminal** drawer — the `>_` button in the topbar, or ``Ctrl+` `` — runs

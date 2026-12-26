@@ -48,6 +48,13 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Changed
 
+- **The panel's pin button now shows two different pins instead of one pin in two colours.**
+  Pinned, the pin stands upright with a solid head because the panel holds its column;
+  unpinned, it lies tilted and hollow — loose over the chat, dismissed by a click outside. At
+  13px the amber tint alone was too easy to read as the same control.
+- **The README now shows the pin in both states.** The pair is captured from a real run —
+  the panel's own band, pinned and unpinned — and the capture fails if the two glyphs come
+  out the same, so the docs cannot drift back to one picture under two names.
 - **The Linux build now emits a `.deb` and a `.tar.gz` next to the AppImage.** AppImage is the
   portable default, but it needs FUSE, which some managed desktops and CI images refuse; the
   Linux target list therefore also builds `beecode_<version>_amd64.deb` for Debian/Ubuntu and
