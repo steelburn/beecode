@@ -622,7 +622,7 @@ src/
 | `npm test` | policy, desktop-controller and end-to-end service tests |
 | `npm run smoke` | boots the real app in `--smoke` mode and asserts the UI reached the service |
 | `npm run check` | typecheck + test + build + smoke |
-| `npm run dist` | NSIS installer in `release/` via electron-builder (on Linux: `npx electron-builder --linux AppImage`) |
+| `npm run dist` | NSIS installer in `release/` via electron-builder (on Linux: `npx electron-builder --linux` — AppImage, `.deb` and `.tar.gz`) |
 | `npm run python:fetch` | vendors the bundled Python runtime into `resources/python` for the host platform (also runs before `npm run dist` / `npm run package`) |
 | `npm run media:fetch` | vendors the bundled media toolchain (whisper.cpp) into `resources/media` for the host platform |
 | `npm run docs:screenshots` | boots the app, drives the internal browser, opens the settings dialog, the terminal drawer and the setup wizard's last pages, and regenerates `docs/images/*.png` |
@@ -633,11 +633,13 @@ src/
 ## Status and limits
 
 * Each package is built on its own host: Windows gets the NSIS installer, Linux an AppImage
-  (`npx electron-builder --linux AppImage`, built in WSL). **Every release from 0.3.6 ships
-  both** — `beeCode.Setup.<version>.exe` and `beeCode-<version>.AppImage` — where earlier
-  releases carried the installer alone. The vendored payload follows the host as well — an
-  AppImage carries `python3` and `whisper-cli`, never the Windows binaries — so build it on
-  Linux rather than cross-packaging from Windows.
+  plus a `.deb` and a `.tar.gz` (`npx electron-builder --linux`, built in WSL). **Every
+  release from 0.3.6 ships both** — `beeCode.Setup.<version>.exe` and
+  `beeCode-<version>.AppImage` — where earlier releases carried the installer alone. The
+  AppImage is the portable default, the `.deb` covers Debian/Ubuntu and the tarball every
+  other distribution, for desktops where FUSE is unavailable. The vendored payload follows
+  the host as well — a Linux package carries `python3` and `whisper-cli`, never the Windows
+  binaries — so build it on Linux rather than cross-packaging from Windows.
 * beeCode's own desktop driver is **Windows-only** (User32 + UI Automation through
   PowerShell). [`cua-driver`](https://github.com/trycua/cua) covers the other platforms, and
   **Settings → Desktop → Cua driver** manages it: *Use the CUA driver* installs it when it is

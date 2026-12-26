@@ -37,6 +37,10 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Changed
 
+- **The Linux build now emits a `.deb` and a `.tar.gz` next to the AppImage.** AppImage is the
+  portable default, but it needs FUSE, which some managed desktops and CI images refuse; the
+  Linux target list therefore also builds `beecode_<version>_amd64.deb` for Debian/Ubuntu and
+  `beecode-<version>.tar.gz` for every other distribution.
 - **A long model list is picked through a searchable picker instead of a native dropdown.**
   A provider can advertise 400+ models, and a native `<select>` popup can neither be typed into
   nor scanned — reaching `deepseek/deepseek-r1-0528` meant scrolling past everything above it.

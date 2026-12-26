@@ -41,7 +41,11 @@ mac:
   category: public.app-category.developer-tools
   icon: resources/icon.png
 linux:
+  # AppImage is the portable default; the .deb covers Debian/Ubuntu installs and
+  # the tarball is the escape hatch for every other distribution.
   target:
     - AppImage
+    - deb
+    - tar.gz
   category: Development
   icon: resources/icon.png
