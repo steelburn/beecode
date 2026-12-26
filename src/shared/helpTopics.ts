@@ -262,6 +262,16 @@ While the agent works in the page, an AI cursor travels to the element it is abo
 rests there for a moment before anything is dispatched, so an action is never invisible.
 Opening the dock yourself and typing a URL is always allowed.
 
+## Tabs, sleep and the download cap
+
+The dock keeps each workspace's pages as tabs and writes them to disk, so they come back
+after a restart. Switching to another workspace lets beeCode hibernate the tabs it left
+behind — the page view is dropped and rebuilt when the tab is shown again, which is what
+gives the memory back — and closing the browser while pages are still in memory asks
+first: **Hibernate pages**, **Close browser** or **Cancel**. A download that crosses
+\`browser.maxDownloadMb\` (50 MB by default; 0 turns the cap off) is cancelled and the
+part file removed.
+
 ## Related
 
 - *Approvals and permissions* — the rules that gate the allowlist.
@@ -833,7 +843,9 @@ The sections are a list down the left side of the dialog, and each one is a page
 
 ## Colour schemes
 
-**Appearance** shows the schemes as cards. The ◐ button in the topbar cycles the same list:
+**Appearance** shows the schemes as cards. The ◐ button in the topbar opens a panel of
+sample cards instead — one per scheme, painted in that scheme, so a scheme is seen before
+it is chosen; pressing one applies it and leaves the panel open. The list is
 System, Light and Dark, then every palette in the catalogue: the
 fifteen shipped ones (Midnight, Ember, Sepia, Liquid Glass, Obsidian Terminal, Alabaster
 Editorial, Nordic Slate, Synthwave Midnight, Matcha Botanical, Solarized Amber,
@@ -849,6 +861,14 @@ A palette also names the faces it recommends (a \`fonts\` block writing \`--disp
 \`--sans\` and \`--mono\`), so Synthwave sets its headings in
 Space Grotesk and its body in DM Sans while Sepia reads as Newsreader with IBM Plex Mono.
 The fourteen families come with the app, so the type is right offline too.
+
+**Text size** is a slider rather than a constant: 85% to 160% in 5% steps, 100% being the
+size the design is drawn at. **Appearance**, the ◐ panel and the appearance step of
+first-run setup each carry the same row, and it writes one custom property on the root
+element — so every rung of the type scale, from the transcript to the rail, the panels and
+the dialogs, grows together as the thumb moves. The choice is kept as
+\`beecode.fontScale\` beside the colour scheme, not in the config file, and the **Reset**
+button beside the readout appears whenever the size is not 100% and puts it back there.
 
 ## Chat verbosity
 

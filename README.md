@@ -644,7 +644,8 @@ src/
 * Each package is built on its own host: Windows gets the NSIS installer, Linux an AppImage
   plus a `.deb` and a `.tar.gz` (`npx electron-builder --linux`, built in WSL). **Every
   release from 0.3.6 ships both** — `beeCode.Setup.<version>.exe` and
-  `beeCode-<version>.AppImage` — where earlier releases carried the installer alone. The
+  `beeCode-<version>.AppImage` — where earlier releases carried the installer alone — and
+  from 0.4.0 the `.deb` and the `.tar.gz` built on the same host are attached beside it. The
   AppImage is the portable default, the `.deb` covers Debian/Ubuntu and the tarball every
   other distribution, for desktops where FUSE is unavailable. The vendored payload follows
   the host as well — a Linux package carries `python3` and `whisper-cli`, never the Windows

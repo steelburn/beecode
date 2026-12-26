@@ -8,6 +8,8 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
 ### Added
 
 - **Chat verbosity has a picker in Configuration → Agents, and the help names the level setup
@@ -230,6 +232,13 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Changed
 
+- **The help catches up with the sample-card picker, the text-size slider and the browser's
+  sleeping tabs.** The Settings topic still had the ◐ button in the topbar *cycling* the colour
+  schemes, which stopped being true when the button became a panel of sample cards; the topic
+  now describes the panel, and the typography section names the 85%–160% text-size slider that
+  sits in Appearance, in that panel and in the appearance step of first-run setup. The browser
+  topic gains the tab strip, hibernating on a workspace switch and the `browser.maxDownloadMb`
+  ceiling — all of it was in `docs/browser.md` and none of it reachable from inside the app.
 - **The transcript stays locked to its newest entry, and the pill over it is the lock's off switch.**
   Following new output used to be forgotten on a session switch — scroll up in one conversation, open
   another, and the new one sat frozen mid-history with the lock off — while a column scrolled up with
