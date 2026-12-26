@@ -15,8 +15,7 @@ import { findExecutable } from '../executables';
  * The `cua` desktop driver (desktop/cuaDriver.ts) is not code beeCode ships: it starts
  * `cua-driver`, a binary from [trycua/cua](https://github.com/trycua/cua), and speaks MCP to
  * it. That binary has an installer of its own —
- * `curl -fsSL https://cua.ai/driver/install.sh | /bin/bash` on macOS and Linux (started under
- * `pipefail`, so a download that fails fails the command),
+ * `curl -fsSL https://cua.ai/driver/install.sh | /bin/bash` on macOS and Linux,
  * `irm https://cua.ai/driver/install.ps1 | iex` on Windows — which downloads the release,
  * keeps the versions side by side under `~/.cua-driver` and retargets a single link, so
  * running it again *is* upstream's upgrade path.
@@ -36,7 +35,9 @@ import { findExecutable } from '../executables';
  * Both scripts are run non-interactively: `CUA_DRIVER_NO_CONNECT` keeps the installer from
  * wiring the driver into Claude Code, Codex and Cursor, `CUA_DRIVER_NO_TEST` from running the
  * driver's own smoke test, and the Windows uninstaller needs
- * `CUA_DRIVER_RS_UNINSTALL_FORCE` to skip its prompt.
+ * `CUA_DRIVER_RS_UNINSTALL_FORCE` to skip its prompt. Neither one-liner survives that
+ * treatment unedited: the Windows installer's `Read-Host` is defused by
+ * `cuaWindowsInstallCommand`, the Unix pipeline by `cuaUnixInstallCommand`.
  */
 
 /** The canonical upstream scripts, as the README prints them. */
@@ -80,15 +81,36 @@ export function cuaInstallCommand(platform: NodeJS.Platform = process.platform):
 }
 
 /**
- * `bash` arguments for the macOS/Linux download-and-run pipeline, with `pipefail` on.
+ * The macOS/Linux installer command, for the `bash -c` beeCode starts with no stdin and no
+ * TTY.
  *
- * Without it a pipeline reports the exit status of its last command — the shell fed an empty
- * stdin, which is 0 — so a curl that never reached the network would look like a finished run.
- * The status check afterwards cannot tell that apart from "the binary was already there",
- * which is how a failed update used to read as a success.
+ * Upstream's one-liner — `curl … | /bin/bash` — is right in a terminal and wrong here:
+ *
+ *  - a connection that drops mid-download leaves bash executing a half-written script: the
+ *    install stops somewhere in the middle and still exits 0, because a truncated script is
+ *    a run of complete-looking lines;
+ *  - an empty 200 response does the same, only instantly;
+ *  - the script's stdin *is* the pipe, so a `read` in it swallows the rest of the script text
+ *    instead of waiting for an answer — the Unix twin of the `Read-Host` that `-NonInteractive`
+ *    turned into a hard error on Windows, only silent.
+ *
+ * Fetching to a temp file first answers all three: nothing runs until the whole script is on
+ * disk, a download that fails or comes back empty is reported as a failure, and the script
+ * inherits `/dev/null` as stdin — so a prompt fails loudly instead of eating the installer.
  */
+export function cuaUnixInstallCommand(url: string): string {
+  return [
+    'f=$(mktemp "${TMPDIR:-/tmp}/cua-driver.XXXXXX") || exit 1',
+    'trap \'rm -f "$f"\' EXIT',
+    `curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 -o "$f" ${url} || exit 1`,
+    `[ -s "$f" ] || { echo "the installer came back empty: ${url}" >&2; exit 1; }`,
+    '/bin/bash "$f" </dev/null',
+  ].join('\n');
+}
+
+/** `bash` arguments for the macOS/Linux installer. */
 function unixInstallerArgs(url: string): string[] {
-  return ['-o', 'pipefail', '-c', `curl -fsSL ${url} | /bin/bash`];
+  return ['-c', cuaUnixInstallCommand(url)];
 }
 
 /** One shell command beeCode starts and paints into the progress lines. */
@@ -224,7 +246,7 @@ export class CuaRuntime {
       status,
       output: [...lines],
     };
-    if (!result.ok) result.error = failure(operation, code, status);
+    if (!result.ok) result.error = failure(operation, code, status, lines);
     return result;
   }
 
@@ -267,7 +289,7 @@ export class CuaRuntime {
             '-ExecutionPolicy',
             'Bypass',
             '-Command',
-            `irm ${CUA_INSTALL_PS1} | iex`,
+            cuaWindowsInstallCommand(),
           ],
           env,
         }
@@ -277,6 +299,29 @@ export class CuaRuntime {
           env,
         };
   }
+}
+
+/**
+ * The Windows installer as beeCode runs it — upstream's one-liner with the stale-daemon
+ * question removed.
+ *
+ * `install.ps1` repairs a wedged daemon through `Repair-CuaDriverStaleDaemon`, which asks
+ * `Read-Host` before it self-elevates via UAC to kill the High-IL process holding the dead
+ * pipe. Upstream added an `-AutoConfirm` switch for exactly this case ("skip the y/n prompt
+ * (CI / automated runs) — UAC still prompts for elevation itself") and then never passes
+ * it. Because the installer runs under `$ErrorActionPreference = 'Stop'`, a `Read-Host`
+ * under `-NonInteractive` throws and takes the whole run down with it, so an install,
+ * update, reinstall or repair on a machine whose daemon is wedged never got past its first
+ * step. The switch is spliced into that one call site instead: the UAC dialog — the part a
+ * person has to answer — still appears, while the y/n question no console can answer is
+ * gone. A script that already passes it, or renames the helper, is left untouched.
+ */
+export function cuaWindowsInstallCommand(): string {
+  return [
+    `$s = (Invoke-WebRequest -UseBasicParsing '${CUA_INSTALL_PS1}').Content`,
+    `$s = $s -replace '(?m)(?<!function\\s)(Repair-CuaDriverStaleDaemon)(?=[ \\t]*\\r?$)', '$1 -AutoConfirm'`,
+    'Invoke-Expression $s',
+  ].join('; ');
 }
 
 /** The first semver in `cua-driver --version` output, which may also carry a commit. */
@@ -305,15 +350,36 @@ function failure(
   operation: CuaDriverOperation,
   code: number,
   status: CuaDriverStatus,
+  output: string[],
 ): string {
   if (operation === 'remove') {
-    return status.installed
+    const message = status.installed
       ? `the uninstaller finished (exit ${code}) but ${status.path} is still there`
       : `the uninstaller exited with ${code}`;
+    return `${message}${sudoHint(output)}`;
   }
   return status.installed
     ? `the installer exited with ${code}`
     : `the installer exited with ${code} and no cua-driver is on this machine yet`;
+}
+
+/**
+ * The one step on macOS/Linux that wants a password: the uninstaller deletes
+ * `/Applications/CuaDriver.app` with `sudo` when the bundle a previous GUI install left
+ * behind is not the user's to remove. Under beeCode there is no TTY to ask on, so sudo
+ * gives up, the script's `set -e` drops everything after it and Settings is left with an
+ * exit code and a half-removed driver. Say what it wanted and how to get past it.
+ */
+function sudoHint(output: string[]): string {
+  const blocked = output.some((line) =>
+    /sudo:.*(terminal is required|password is required|no tty present)/.test(line),
+  );
+  if (!blocked) return '';
+  return (
+    ' — removing the CuaDriver app bundle in /Applications needs admin, and sudo cannot ask' +
+    ' for a password here: delete it in a terminal (sudo rm -rf /Applications/CuaDriver.app' +
+    ' /Applications/CuaDriverRs.app) and remove again'
+  );
 }
 
 /**

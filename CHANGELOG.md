@@ -59,6 +59,27 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   ships on. The runner probes its own Node once and adds the flag only where it is needed: a Node
   from 23.4 on has `node:sqlite` unflagged and gets none, and one older than 22.5 would not gain
   the module from a flag either, so the real error is still what surfaces there.
+- **Installing, updating or reinstalling the cua driver no longer dies on a `Read-Host`
+  prompt.** Upstream's Windows installer asks `Read-Host` before it self-elevates via UAC to
+  kill a wedged High-IL daemon, and beeCode runs it with `-NonInteractive` under the
+  installer's own `$ErrorActionPreference = 'Stop'`, so a machine whose daemon was alive but
+  not answering its pipe aborted with `Windows PowerShell is in NonInteractive mode` before
+  anything was installed. That one call is now spliced to upstream's `-AutoConfirm` switch —
+  the y/n question disappears, while the UAC dialog still appears so the user still consents
+  to the kill.
+- **The cua driver installer can no longer act on half a download on macOS and Linux.**
+  beeCode ran upstream's `curl … | /bin/bash` one-liner as-is, which is right in a terminal and
+  wrong under a spawn with no TTY: a connection that dropped mid-download left bash executing the
+  half-written script and exiting 0, an empty 200 response did the same instantly, and the
+  script's stdin *was* the pipe — so anything in it that reads stdin would swallow the rest of
+  the installer rather than wait for an answer. The script is fetched to a temp file first now,
+  refused when it comes back empty, and started with `/dev/null` as its stdin, and `curl` gets
+  three retries and a connect timeout so a dropped connection is just a retry.
+- **A macOS uninstall that needs admin now says so.** Removing the `/Applications/CuaDriver.app`
+  bundle an earlier GUI install left behind goes through `sudo`, which cannot ask for a password
+  under beeCode: the script's `set -e` dropped the rest of the uninstall, and Settings showed a
+  bare exit code with the driver half removed. The failure now names what it needed and the
+  command that finishes the job.
 - **A Windows package built on a tree that last built Linux no longer ships the Linux
   whisper.** `scripts/fetch-media.mjs` counted a payload as vendored when *any* of the
   component's known executables was present, and that list holds the Windows and the Linux

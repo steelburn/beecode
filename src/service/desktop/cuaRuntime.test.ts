@@ -10,6 +10,8 @@ import {
   CuaRuntime,
   cuaInstallCommand,
   cuaInstallDir,
+  cuaUnixInstallCommand,
+  cuaWindowsInstallCommand,
   parseVersion,
   type CommandSpec,
   type CuaRuntimeOptions,
@@ -106,7 +108,13 @@ test('install runs upstream\'s PowerShell installer on Windows', async () => {
 
   assert.equal(seen.length, 1);
   assert.equal(seen[0].command, 'powershell.exe');
-  assert.equal(seen[0].args.at(-1), `irm ${CUA_INSTALL_PS1} | iex`);
+  // Not upstream's bare `irm ... | iex`: the installer asks one y/n question of its own and
+  // `-NonInteractive` turns it into a fatal Read-Host, so the repair call is spliced to
+  // auto-confirm (cuaWindowsInstallCommand explains why).
+  const command = seen[0].args.at(-1) ?? '';
+  assert.equal(command, cuaWindowsInstallCommand());
+  assert.ok(command.includes('Repair-CuaDriverStaleDaemon'));
+  assert.ok(command.includes("'$1 -AutoConfirm'"));
   assert.deepEqual(seen[0].env, { CUA_DRIVER_NO_CONNECT: '1', CUA_DRIVER_NO_TEST: '1' });
   assert.equal(result.ok, true);
 });
@@ -127,7 +135,23 @@ test('install runs upstream\'s shell installer elsewhere', async () => {
   await runtime.operate('install', () => {});
 
   assert.equal(seen[0].command, '/bin/bash');
-  assert.deepEqual(seen[0].args, ['-o', 'pipefail', '-c', `curl -fsSL ${CUA_INSTALL_SCRIPT} | /bin/bash`]);
+  assert.deepEqual(seen[0].args, ['-c', cuaUnixInstallCommand(CUA_INSTALL_SCRIPT)]);
+});
+
+test('the Unix installer is fetched to a file and started with stdin closed', () => {
+  const command = cuaUnixInstallCommand(CUA_INSTALL_SCRIPT);
+  const steps = command.split('\n');
+
+  // A script that is still downloading is not a script: the fetch goes to a temp file first, so
+  // a connection that drops cannot leave bash running half of one and exiting 0.
+  assert.match(steps[0], /^f=\$\(mktemp/);
+  assert.ok(command.includes('trap \'rm -f "$f"\' EXIT'));
+  assert.ok(command.includes('-o "$f" ' + CUA_INSTALL_SCRIPT + ' || exit 1'));
+  // A body that comes back empty is a failure too, not a run that succeeds by doing nothing.
+  assert.ok(command.includes('[ -s "$f" ]'));
+  // The script gets /dev/null, not the pipe, so a prompt in it can no longer eat the script.
+  assert.ok(steps.at(-1)?.endsWith('/bin/bash "$f" </dev/null'));
+  assert.ok(!command.includes(' | '), 'no pipeline: curl and bash must not share one stdin');
 });
 
 test('remove runs the uninstaller with the force switch', async () => {
@@ -156,7 +180,7 @@ test('remove runs the uninstaller with the force switch', async () => {
 
   assert.equal(seen[0].args.at(-1), `irm ${CUA_UNINSTALL_PS1} | iex`);
   assert.equal(seen[0].env.CUA_DRIVER_RS_UNINSTALL_FORCE, '1');
-  assert.deepEqual(seen[1].args, ['-o', 'pipefail', '-c', `curl -fsSL ${CUA_UNINSTALL_SCRIPT} | /bin/bash`]);
+  assert.deepEqual(seen[1].args, ['-c', cuaUnixInstallCommand(CUA_UNINSTALL_SCRIPT)]);
   assert.equal(seen[1].env.CUA_DRIVER_RS_UNINSTALL_FORCE, '1');
   assert.equal(seen[1].env.CUA_DRIVER_NO_TEST, '1');
 });
@@ -186,10 +210,11 @@ test('an installer exiting non-zero is a failure even when the binary is there',
 });
 
 test('a failed download fails update and reinstall even with the old binary in place', async () => {
-  // `curl` never reaching the network leaves the shell reading an empty stdin, which exits 0
-  // — while the previous release still sits at the install path, so a status check afterwards
-  // cannot tell the failed download from a finished update. Only `pipefail` makes the pipeline
-  // report curl's own exit code. 22 is curl's "the requested URL returned an error".
+  // `curl` never reaching the network used to leave the shell reading an empty stdin, which
+  // exits 0 — while the previous release still sits at the install path, so a status check
+  // afterwards cannot tell the failed download from a finished update. The command now checks
+  // the fetch itself, so curl's own exit code is what the run reports. 22 is curl's "the
+  // requested URL returned an error".
   const seen: CommandSpec[] = [];
   const runtime = new CuaRuntime({
     platform: 'linux',
@@ -198,7 +223,10 @@ test('a failed download fails update and reinstall even with the old binary in p
     version: () => '0.28.4',
     run: async (spec) => {
       seen.push(spec);
-      assert.ok(spec.args.includes('pipefail'), 'the Unix pipeline must run under pipefail');
+      assert.ok(
+        spec.args.at(-1)?.includes('-o "$f" ' + CUA_INSTALL_SCRIPT + ' || exit 1'),
+        'the Unix fetch must fail the command when curl does',
+      );
       return 22;
     },
   });
@@ -212,6 +240,43 @@ test('a failed download fails update and reinstall even with the old binary in p
     assert.equal(result.error, 'the installer exited with 22');
   }
   assert.equal(seen.length, 2);
+});
+
+test('a macOS uninstall that sudo cannot finish says what to delete by hand', async () => {
+  const runtime = new CuaRuntime({
+    platform: 'darwin',
+    env: {},
+    locate: () => '/Users/x/.local/bin/cua-driver',
+    version: () => '0.28.4',
+    run: async (_spec, onLine) => {
+      onLine('sudo: a terminal is required to read the password; either use the -S option');
+      return 1;
+    },
+  });
+  const result = await runtime.operate('remove', () => {});
+
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? '', /still there — removing the CuaDriver app bundle/);
+  assert.match(result.error ?? '', /sudo rm -rf \/Applications\/CuaDriver\.app/);
+});
+
+test('an uninstall failure with nothing to explain stays a plain exit code', async () => {
+  const runtime = new CuaRuntime({
+    platform: 'darwin',
+    env: {},
+    locate: () => '/Users/x/.local/bin/cua-driver',
+    version: () => '0.28.4',
+    run: async (_spec, onLine) => {
+      onLine('error: could not reach github.com');
+      return 1;
+    },
+  });
+  const result = await runtime.operate('remove', () => {});
+
+  assert.equal(
+    result.error,
+    'the uninstaller finished (exit 1) but /Users/x/.local/bin/cua-driver is still there',
+  );
 });
 
 test('a remove that leaves the binary behind is a failure', async () => {
