@@ -22,11 +22,13 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
   Menu,
   WebContentsView,
   type DownloadItem,
   type Event as ElectronEvent,
   type MenuItemConstructorOptions,
+  type ContextMenuParams,
   type WebContents,
 } from 'electron';
 import type {
@@ -62,6 +64,7 @@ import type { CloseBrowserChoice } from './closePrompt';
 import { adoptableRecords, evictionVictims, nextSequence, tabInfo, type Tab } from './tabs';
 import { join } from 'node:path';
 import { workspaceKey, workspaceLabel } from './workspaceScope';
+import { pageMenuItems, type PageMenuCommand } from './pageMenu';
 import { tabMenuItems, type TabMenuCommand } from './tabMenu';
 import { attachStage, detachStage, stageCovered, stageRect } from '../nativeStage';
 
@@ -1371,6 +1374,10 @@ export class BrowserHost {
       };
     });
     contents.on('did-create-window', (child, details) => this.reapPopup(child, details.url));
+    // The page's own right-click menu. Electron raises this only for a page that left the
+    // event alone, which is what keeps it from doubling up with a page that draws its own
+    // (`probe-context-menu`); `showPageMenu` owns the rest of the gating.
+    contents.on('context-menu', (_event, params) => this.showPageMenu(tab, params));
     contents.on('will-navigate', (event, target) => {
       if (!isAllowedNavigation(target)) {
         event.preventDefault();
@@ -1485,6 +1492,85 @@ export class BrowserHost {
       return { label: item.label, enabled: item.enabled, click: () => this.runTabMenuCommand(command, tabId) };
     });
     Menu.buildFromTemplate(template).popup({ window: win });
+  }
+
+  /**
+   * Right-click menu for the page itself.
+   *
+   * Native for the same reason the strip's menu is: the page is a `WebContentsView` painted on
+   * top of the renderer, so a DOM dropdown would sit behind the very page it acts on. Two gates
+   * keep it a *user* menu — the tab has to be the view actually on screen (a tab the agent
+   * drives offscreen must not pop a window in front of the user), and the press has to sit
+   * inside the gesture window a real right-click opens. The page's own menu, where it has one,
+   * means this event never arrives at all.
+   */
+  private showPageMenu(tab: Tab, params: ContextMenuParams): void {
+    const win = this.opts.getWindow();
+    const contents = tab.view?.webContents;
+    if (!win || win.isDestroyed() || !contents || contents.isDestroyed()) return;
+    if (!this.attached.has(tab.id) || this.parked.has(tab.id)) return;
+    if (Date.now() >= tab.userGestureUntil) return;
+    const history = contents.navigationHistory;
+    const rows = pageMenuItems({
+      linkURL: params.linkURL,
+      mediaType: params.mediaType,
+      hasSelection: params.selectionText.length > 0,
+      isEditable: params.isEditable,
+      canGoBack: history.canGoBack(),
+      canGoForward: history.canGoForward(),
+    });
+    const template: MenuItemConstructorOptions[] = rows.map((row) => {
+      if (row.kind === 'separator') return { type: 'separator' };
+      return {
+        label: row.label,
+        enabled: row.enabled,
+        click: () => this.runPageMenuCommand(tab, row.command, params),
+      };
+    });
+    Menu.buildFromTemplate(template).popup({ window: win });
+  }
+
+  /**
+   * Runs the row the user picked.
+   *
+   * Every row acts on the tab the menu was opened on rather than on the active one: a menu is
+   * asynchronous, so the strip can have moved on by the time a row is clicked.
+   */
+  private runPageMenuCommand(tab: Tab, command: PageMenuCommand, params: ContextMenuParams): void {
+    const contents = tab.view?.webContents;
+    if (!contents || contents.isDestroyed()) return;
+    switch (command) {
+      case 'back':
+        contents.navigationHistory.goBack();
+        return;
+      case 'forward':
+        contents.navigationHistory.goForward();
+        return;
+      case 'reload':
+        contents.reload();
+        return;
+      case 'cut':
+        contents.cut();
+        return;
+      case 'copy':
+        contents.copy();
+        return;
+      case 'paste':
+        contents.paste();
+        return;
+      case 'select-all':
+        contents.selectAll();
+        return;
+      case 'copy-link':
+        clipboard.writeText(params.linkURL);
+        return;
+      case 'copy-image':
+        contents.copyImageAt(params.x, params.y);
+        return;
+      case 'open-link-tab':
+        this.openFromUser(params.linkURL);
+        return;
+    }
   }
 
   private runTabMenuCommand(command: TabMenuCommand, tabId: string): void {

@@ -92,6 +92,19 @@ const fired = (name) => report[name]?.fired === true;
 // added without a page that draws its own ending up with two menus on screen. A FAIL on `own`
 // means the host has no way to know the page handled the event (a sandboxed page view has no
 // preload to ask), and the menu would have to shrink to the editable/paste rows.
+// The menu itself: the rows the host built for each right click, in case order. `own` drew its
+// own menu and so got none of ours; the two cases on the re-activated plain tab are what prove
+// the link and edit rows. The cdp right click is a *finding* - it arms the same gesture window
+// a real one does, which is why the host also gates on the view being the one on screen.
+const plainRows = ['Back (off)', 'Forward (off)', 'Reload'];
+const editRows = ['Cut', 'Copy', 'Paste', 'Select all', '---', ...plainRows];
+const linkRows = ['Open link in new tab', 'Copy link address', '---', ...plainRows];
+const expectedMenus = [plainRows, plainRows, editRows, linkRows, plainRows];
+const menus = report.menus ?? [];
+const menusOk =
+  menus.length === expectedMenus.length &&
+  expectedMenus.every((rows, index) => JSON.stringify(menus[index]) === JSON.stringify(rows));
+
 const ok =
   !report.error &&
   fired('control') &&
@@ -101,6 +114,7 @@ const ok =
   report.editable?.params?.isEditable === true &&
   (report.editable?.params?.selectionText ?? '').length > 0 &&
   (report.link?.params?.linkURL ?? '').length > 0;
+  // The menu rows are reported, not judged, here: `probe-page-menu` owns the menu's own pass/fail.
 
 console.log(`[probe-context-menu] control fired: ${fired('control')}`);
 console.log(`[probe-context-menu] page prevented default, host event still fired: ${fired('own')} (page drew its own menu: ${report.own?.pageOwnMenuShown === true})`);
@@ -109,5 +123,6 @@ console.log(`[probe-context-menu] a right click arms the user-gesture window: ${
 console.log(
   `[probe-context-menu] cdp right click — host event fired: ${fired('cdp')}, arms the gesture window: ${report.cdp?.armedByThisClick === true}${report.cdp?.error ? ` (${report.cdp.error})` : ''}`,
 );
+console.log(`[probe-context-menu] menus built: ${JSON.stringify(menus)} (expected ${JSON.stringify(expectedMenus)}, match ${menusOk})`);
 console.log(`[probe-context-menu] ${ok ? 'PASS' : 'FAIL'}`);
 process.exit(ok ? 0 : 1);

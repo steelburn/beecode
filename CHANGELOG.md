@@ -8,6 +8,19 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Added
+
+- **A right-click inside the docked browser page now opens a native menu.** The dock had a
+  right-click menu on its tab strip but none on the page, so the one place a browser is always
+  right-clicked - a link, a picture, a field with a selection - did nothing at all. The rows are
+  data (`pageMenuItems`), as the strip's are: Cut/Copy/Paste/Select all in an editable field,
+  Open link in new tab and Copy link address on a link, Copy image on an image, over Back /
+  Forward / Reload with the history steps greyed out where they have nowhere to go. A row only
+  appears when the click gives it something to act on, so there is no dead "Copy" on an empty
+  page. It is built only for the tab that is the view on screen and only inside the user-gesture
+  window a real press opens, and a page that draws its own menu keeps it - Electron asks the
+  host for the event only when the page left it alone. Prove it with `probe-page-menu`.
+
 ## [0.4.0] - 2026-12-27
 
 ### Added

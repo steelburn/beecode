@@ -2,10 +2,10 @@
  * Probe (run by `scripts/probes/probe-context-menu.mjs`): when a page handles `contextmenu`
  * itself, does Electron still emit `context-menu` on its WebContents?
  *
- * That single answer decides how far a right-click menu in the dock can go. `host.ts` attaches
- * no `context-menu` listener and Electron has no default menu for a `WebContentsView`, so a
- * human right-click inside a page is a visual no-op today. The thing that could make a native
- * menu worse than no menu is the pages that draw their own — Docs, Figma, Notion, a Monaco
+ * That answer decides how the dock's right-click menu is built: `host.ts` listens for
+ * `context-menu` and pops a native menu whose rows are `pageMenu.ts`. The thing that could
+ * make a native menu worse than no menu is the pages that draw their own - Docs, Figma,
+ * Notion, a Monaco editor - so the question is whether one menu can double up with theirs.
  * editor: if `context-menu` fires even after the page called `preventDefault()`, our menu and
  * the page's DOM menu land on screen together. A page view has no preload (`sandbox: true`),
  * so the host cannot ask the page whether it handled the event — only Chromium can tell us, by
@@ -19,6 +19,10 @@
  * that is not shown, and it travels the same `before-mouse-event` hook a real mouse does — so
  * this run also shows whether a right button arms the user-gesture window a menu row would
  * have to gate on.
+ *
+ * The menu the host builds for each right click is captured, not shown (`Menu.prototype.popup`
+ * is stubbed): a real popup grabs input for the rest of the run, and the captured rows are the
+ * answer to "does a right click inside the page get the right menu?"
  *
  * Cases (each name is a key of the report, and the runner judges them by those names):
  *   control      the route `/plain`: no listener at all. Does `context-menu` fire for this
@@ -41,7 +45,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { app, BrowserWindow, webContents, type ContextMenuParams, type WebContents } from 'electron';
+import { app, BrowserWindow, Menu, webContents, type ContextMenuParams, type WebContents } from 'electron';
 import { BrowserHost } from '../../src/main/browser/host';
 import type { Tab } from '../../src/main/browser/tabs';
 import { defaultConfig } from '../../src/shared/defaults';
@@ -403,6 +407,18 @@ async function main(): Promise<void> {
     onState: () => undefined,
     log: (level, message) => logs.push(`${level} ${message}`),
   });
+  // The host pops a native menu for a page right-click, so capture it instead of showing it: a
+  // real popup grabs input for the rest of the run. Electron's `popup` sits on
+  // `Menu.prototype`, so the host's build-then-popup call routes through this stub, and the
+  // captured rows are the menu a human would have seen.
+  const menus: { labels: string[] }[] = [];
+  Menu.prototype.popup = function patched(this: Menu): void {
+    menus.push({
+      labels: this.items.map((item) =>
+        item.type === 'separator' ? '---' : `${item.label}${item.enabled ? '' : ' (off)'}`,
+      ),
+    });
+  } as unknown as typeof Menu.prototype.popup;
   // The page needs a layout box for the element coordinates below to mean anything.
   host.setBounds({ x: 0, y: 0, width: 900, height: 600 });
 
@@ -426,6 +442,12 @@ async function main(): Promise<void> {
   const ownNoPrevent = await rightClick(host, noPreventPage, '#text');
 
   // 4/5 — the two params a menu row would be built from, on a page with no listener of its own.
+  // The host only pops a menu for the view that is on screen, and the two cases below run on
+  // the tab opened first - so bring that tab back rather than measuring a background page.
+  // (It is also the check that re-activating a tab gets its menu back.)
+  const plainId = host.state().tabs.find((entry) => entry.url.includes('/plain'))?.id;
+  if (plainId) host.command({ kind: 'activate-tab', tabId: plainId });
+  await new Promise((resolve) => setTimeout(resolve, 300));
   const editable = await rightClick(
     host,
     plain,
@@ -449,6 +471,7 @@ async function main(): Promise<void> {
     editable,
     link,
     cdp,
+    menus: menus.map((entry) => entry.labels),
     tabs: host.state().tabs.map((entry) => ({ url: entry.url, active: entry.active })),
     logs,
   };
