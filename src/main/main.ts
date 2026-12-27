@@ -162,7 +162,7 @@ async function bootstrap(): Promise<void> {
     workspace,
     // The Safe Wallet seals every stored credential with this key; the key itself is wrapped
     // by the OS keychain (src/main/walletKey.ts) and only ever travels in the child env.
-    env: walletEnv(),
+    env: await walletEnv(),
     log: (level, message) => {
       if (level === 'error') console.error('[service]', message);
       else if (level === 'warn') console.warn('[service]', message);

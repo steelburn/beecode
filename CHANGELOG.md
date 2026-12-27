@@ -19,6 +19,27 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Changed
 
+- **Electron 45.8.2, and Node 24.24.0 with it.** Electron's embedded Node is what the app
+  really runs on — main, the preload and `dist/service.js` all execute on it — so the dev
+  toolchain is pinned to the same version instead of trailing it: `.nvmrc` and `engines.node`
+  say 24.24.0, `@types/node` follows (`^24.19.5`), and the esbuild targets move to `node24` /
+  `chrome156` so the bundles may use what the runtime already has. Three breaking changes
+  between 42 and 45 reached the code. The `clipboard` module is the asynchronous,
+  W3C-shaped one now: `writeText` returns a promise and `writeImage` / `readImage` are gone,
+  so an image is written as a PNG `ClipboardItem` (the clipboard bridge in `ipc.ts`, the
+  browser's *Copy link address*) and read back as one in the diagram-copy probe. The
+  synchronous `safeStorage` trio is deprecated in favour of the async one, so `walletKey` is
+  async and re-seals a key the OS has moved to a new backend while reading it. Node 24 also
+  began reporting DEP0190 against the subagent probe, which ran the `.cmd` shims (`codex.cmd`,
+  `claude.cmd`) with `shell: true` plus an argument — a deprecation and an unquoted command
+  line at once, so a shim under a path with a space never ran and a prompt carrying one was
+  split apart. All three spawns (both probes and a CLI run) go through the existing
+  `spawnSpec`, which prefixes `cmd /d /s /c` and quotes every argument. Nothing else moved:
+  every dialog already passes `defaultPath`, so the new "a dialog without one opens in
+  the Downloads folder" default cannot change where a picker starts; the app neither captures
+  the screen nor touches the sandboxed-preload globals that 45 removed.
+  Typecheck, 1861 tests, the build and the Electron smoke gate are green (the smoke gate still
+  reports its two known failures: gallery fill and settings switch).
 - **The Settings nav is ordered by relevance instead of by history.** The old list was in the
   order the sections had been written, so Voice came before Models — the one thing that has to
   be right before anything answers at all — and Workspace sat above the agent's own settings.

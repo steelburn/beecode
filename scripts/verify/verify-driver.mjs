@@ -13,7 +13,7 @@ await esbuild.build({
   bundle: true,
   platform: 'node',
   format: 'cjs',
-  target: 'node20',
+  target: 'node24',
   logLevel: 'warning',
 });
 

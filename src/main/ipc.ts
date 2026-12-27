@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, shell } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, nativeTheme, shell } from 'electron';
 import { readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { changesWorkspace, type BrowserPanelCommand } from '../shared/browser';
@@ -386,18 +386,21 @@ export function registerIpc(deps: IpcDeps): void {
   ipcMain.handle('beecode:onboarding-reset', async () => deps.onboarding.reset());
 
   // Electron's own clipboard: works where the renderer's navigator.clipboard is refused (WSL).
-  ipcMain.handle('beecode:clipboard-write-text', (_event, text: string) => {
+  // Since Electron 44 the module mirrors the W3C API, so every write is a Promise.
+  ipcMain.handle('beecode:clipboard-write-text', async (_event, text: string) => {
     if (typeof text !== 'string') throw new Error('clipboard text must be a string');
-    clipboard.writeText(text);
+    await clipboard.writeText(text);
   });
 
   // The image twin of the text handler above: the renderer hands over a data URL it already
-  // holds (a chat image, a screenshot), and main owns the clipboard write.
-  ipcMain.handle('beecode:clipboard-write-image', (_event, dataUrl: string) => {
+  // holds (a chat image, a screenshot), and main owns the clipboard write. Electron 44 dropped
+  // `writeImage`, so the picture goes in as a PNG blob inside a ClipboardItem.
+  ipcMain.handle('beecode:clipboard-write-image', async (_event, dataUrl: string) => {
     if (typeof dataUrl !== 'string') throw new Error('clipboard image must be a data URL');
     const image = nativeImage.createFromDataURL(dataUrl);
     if (image.isEmpty()) return false;
-    clipboard.writeImage(image);
+    const png = new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' });
+    await clipboard.write([new ClipboardItem({ 'image/png': png })]);
     return true;
   });
 

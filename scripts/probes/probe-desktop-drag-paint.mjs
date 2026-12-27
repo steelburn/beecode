@@ -45,7 +45,7 @@ await build({
   outfile: bundle,
   platform: 'node',
   format: 'cjs',
-  target: 'node20',
+  target: 'node24',
   external: ['electron'],
   logLevel: 'warning',
 });

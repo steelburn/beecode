@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { findExecutable, findExecutableAsync } from '../executables';
+import { findExecutable, findExecutableAsync, spawnSpec } from '../executables';
 import { childEnvironment } from '../python';
 
 export interface CliAgentConfig {
@@ -98,18 +98,20 @@ const PROBE_TIMEOUT_MS = 4000;
 /** Look a command up on PATH and read its version. Never throws. */
 export function probeCommand(command: string): CommandProbe {
   if (!command.trim()) return { onPath: false, detail: 'no command configured' };
-  const isWin = process.platform === 'win32';
   try {
     // PATH plus the conventional install roots: a CLI installed per-user, or by an
     // installer that never refreshed the session PATH, is still installed.
     const location = findExecutable(command);
     if (!location) return { onPath: false, detail: `${command} not found on PATH` };
-    const versionRun = spawnSync(location, ['--version'], {
+    // `spawnSpec` starts a `.cmd` shim (codex.cmd, claude.cmd) through `cmd /d /s /c` with
+    // quoted args instead of `shell: true` — which Node 24 flags as DEP0190.
+    const spec = spawnSpec(location, ['--version']);
+    const versionRun = spawnSync(spec.file, spec.args, {
       windowsHide: true,
       encoding: 'utf8',
       timeout: PROBE_TIMEOUT_MS,
       env: childEnvironment(),
-      shell: isWin && /\.(cmd|bat)$/i.test(location), // .cmd shims (codex.cmd, claude.cmd)
+      windowsVerbatimArguments: spec.windowsVerbatimArguments,
     });
     const version = String(versionRun.stdout ?? versionRun.stderr ?? '')
       .split(/\r?\n/)
@@ -132,7 +134,6 @@ export function probeCommand(command: string): CommandProbe {
  */
 export async function probeCommandAsync(command: string): Promise<CommandProbe> {
   if (!command.trim()) return Promise.resolve({ onPath: false, detail: 'no command configured' });
-  const isWin = process.platform === 'win32';
   const location = await findExecutableAsync(command);
   if (!location) return { onPath: false, detail: `${command} not found on PATH` };
   return new Promise<CommandProbe>((resolve) => {
@@ -146,10 +147,11 @@ export async function probeCommandAsync(command: string): Promise<CommandProbe> 
       resolve(probe);
     };
     try {
-      const child = spawn(location, ['--version'], {
+      const spec = spawnSpec(location, ['--version']);
+      const child = spawn(spec.file, spec.args, {
         windowsHide: true,
         env: childEnvironment(),
-        shell: isWin && /\.(cmd|bat)$/i.test(location), // .cmd shims (codex.cmd, claude.cmd)
+        windowsVerbatimArguments: spec.windowsVerbatimArguments,
       });
       timer = setTimeout(() => {
         child.kill();
@@ -248,10 +250,13 @@ export class CliAgentAdapter {
       // Resolved the way probeCommand resolves it: an installer that never refreshed the
       // session PATH leaves the CLI installed but invisible to a bare spawn.
       const command = findExecutable(this.config.command) ?? this.config.command;
-      const child = spawn(command, argv, {
+      // The prompt rides in `argv`, so quoting is what keeps a `.cmd` shim working:
+      // `spawnSpec` quotes every arg for `cmd.exe` (see `quoteForCmd`).
+      const spec = spawnSpec(command, argv);
+      const child = spawn(spec.file, spec.args, {
         cwd: options.cwd,
         windowsHide: true,
-        shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(command), // .cmd shims
+        windowsVerbatimArguments: spec.windowsVerbatimArguments,
         env: { ...childEnvironment(), BEECODE_SUBAGENT: '1' },
       });
 

@@ -14,7 +14,7 @@ const common = {
   bundle: true,
   sourcemap: true,
   logLevel: 'info',
-  target: 'node20',
+  target: 'node24',
   external: ['electron'],
   define: {
     'process.env.NODE_ENV': watch ? '"development"' : '"production"',
@@ -53,7 +53,7 @@ const targets = [
     outfile: resolve(out, 'renderer', 'renderer.js'),
     platform: 'browser',
     format: 'iife',
-    target: 'chrome124',
+    target: 'chrome156',
     external: [],
     define: {},
   },

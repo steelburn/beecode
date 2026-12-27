@@ -12,7 +12,7 @@
   "type": "commonjs",
   "private": true,
   "engines": {
-    "node": ">=22.12"
+    "node": ">=24.24.0"
   },
   "scripts": {
     "build": "node scripts/build.mjs",
@@ -40,8 +40,8 @@
     "verify:installer": "node scripts/verify/verify-installer.mjs"
   },
   "devDependencies": {
-    "@types/node": "^22.10.2",
-    "electron": "42.11.16",
+    "@types/node": "^24.19.5",
+    "electron": "45.8.2",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.1",
     "typescript": "^5.7.2"

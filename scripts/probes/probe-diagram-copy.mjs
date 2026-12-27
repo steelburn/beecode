@@ -107,7 +107,7 @@ await build({
   bundle: true,
   platform: 'node',
   format: 'cjs',
-  target: 'node20',
+  target: 'node24',
   external: ['electron'],
 });
 
@@ -117,7 +117,7 @@ await build({
   bundle: true,
   platform: 'browser',
   format: 'iife',
-  target: 'chrome120',
+  target: 'chrome156',
   loader: { '.css': 'empty' },
 });
 
@@ -127,7 +127,7 @@ await build({
   bundle: true,
   platform: 'node',
   format: 'cjs',
-  target: 'node20',
+  target: 'node24',
   external: ['electron'],
 });
 

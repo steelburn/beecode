@@ -1562,7 +1562,9 @@ export class BrowserHost {
         contents.selectAll();
         return;
       case 'copy-link':
-        clipboard.writeText(params.linkURL);
+        // A Promise since Electron 44, and a refused clipboard write must not surface as an
+        // unhandled rejection in the main process.
+        void clipboard.writeText(params.linkURL).catch(() => undefined);
         return;
       case 'copy-image':
         contents.copyImageAt(params.x, params.y);

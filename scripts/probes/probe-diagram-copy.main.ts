@@ -10,7 +10,7 @@
  * module in a real Electron renderer that has the app's own `dist/renderer/styles.css` loaded,
  * then reads the clipboard back from the main process and counts the pixels.
  */
-import { app, BrowserWindow, clipboard, ipcMain, nativeImage } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, ipcMain, nativeImage } from 'electron';
 import { writeFileSync } from 'node:fs';
 
 /** A `--flag=value` handed over by the runner. */
@@ -36,12 +36,13 @@ const writes: Write[] = [];
  * The channel the renderer's clipboard module invokes. It mirrors the handler in
  * `src/main/ipc.ts` exactly: decode the data URL, refuse an empty picture, write it out.
  */
-ipcMain.handle('beecode:clipboard-write-image', (_event, dataUrl: string) => {
+ipcMain.handle('beecode:clipboard-write-image', async (_event, dataUrl: string) => {
   const url = String(dataUrl);
   const image = nativeImage.createFromDataURL(url);
   writes.push({ chars: url.length, prefix: url.slice(0, 22), empty: image.isEmpty() });
   if (image.isEmpty()) return false;
-  clipboard.writeImage(image);
+  const png = new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' });
+  await clipboard.write([new ClipboardItem({ 'image/png': png })]);
   return true;
 });
 
@@ -60,8 +61,14 @@ interface Pixels {
  * surface, so a good picture has several colours, some ink and some paper; a failed
  * rasterisation shows up as one colour (or a hole where the alpha is zero).
  */
-function look(): Pixels | null {
-  const image = clipboard.readImage();
+async function look(): Promise<Pixels | null> {
+  // Electron 44 dropped `readImage`: the clipboard is read as W3C items, so the picture is
+  // the PNG blob the write above put there.
+  const items = await clipboard.read();
+  const picture = items.find((item) => item.types.includes('image/png'));
+  if (!picture) return null;
+  const blob = await picture.getType('image/png');
+  const image = nativeImage.createFromBuffer(Buffer.from(await blob.arrayBuffer()));
   if (image.isEmpty()) return null;
   const { width, height } = image.getSize();
   const bitmap = image.toBitmap(); // BGRA, four bytes per pixel
@@ -114,7 +121,7 @@ app
     // The page script renders the message, decorates it and presses the diagram's Copy button,
     // exactly as a reader would.
     const shot = await window.webContents.executeJavaScript('window.__probeDiagramCopy()', true);
-    const pixels = look();
+    const pixels = await look();
     writeFileSync(reportPath, `${JSON.stringify({ shot, pixels, writes }, null, 2)}\n`, 'utf8');
     app.exit(0);
   })

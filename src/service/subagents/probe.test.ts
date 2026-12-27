@@ -134,3 +134,44 @@ test('the queued probe waits for its timer, an on-demand detect does not', async
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/**
+ * Regression (DEP0190): a `.cmd` shim used to be started with `shell: true` plus an argument,
+ * which Node 24 flags as DEP0190 and which never quoted anything — a shim under a path with a
+ * space broke outright. `spawnSpec` now routes through `cmd /d /s /c` with quoted args.
+ */
+test('probing a .cmd shim under a path with spaces warns nothing', async (t) => {
+  if (process.platform !== 'win32') {
+    t.skip('the fake CLI is a Windows .cmd shim');
+    return;
+  }
+  // A space in the directory is the point: `shell: true` split the path at the space.
+  const dir = mkdtempSync(join(tmpdir(), 'beecode probe space-'));
+  const script = join(dir, 'version-agent.js');
+  writeFileSync(script, "console.log('9.9.9');\n");
+  writeFileSync(
+    join(dir, 'beecode-space-agent.cmd'),
+    `@echo off\r\n"${process.execPath}" "${script}"\r\n`,
+  );
+  const before = process.env.PATH;
+  const deprecations: string[] = [];
+  // Warnings are delivered on a later tick, so they are collected and asserted after the probe.
+  const onWarning = (warning: Error & { code?: string }) => {
+    if (warning.code === 'DEP0190') deprecations.push(warning.message);
+  };
+  process.on('warning', onWarning);
+  process.env.PATH = dir;
+  resetExecutableCache();
+  try {
+    const probe = await probeCommandAsync('beecode-space-agent');
+    assert.equal(probe.onPath, true, 'the shim is on PATH');
+    assert.equal(probe.version, '9.9.9', 'the quoted shim path still ran');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(deprecations, [], 'a .cmd shim must not be spawned with shell: true');
+  } finally {
+    process.off('warning', onWarning);
+    process.env.PATH = before;
+    resetExecutableCache();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

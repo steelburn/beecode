@@ -41,8 +41,9 @@ pipe and main answers. Policy and audit stay in the service; the sandboxed
 
 ## Quick start
 
-Requires Node.js >= 22.12 (pinned in `.nvmrc`): Electron 42's install chain refuses older
-runtimes.
+Requires Node.js >= 24.24.0 (pinned in `.nvmrc`): that is the Node Electron 45 embeds, which is
+what the app's main process and bundled service actually run on, so the dev toolchain is
+pinned to the same version instead of trailing it.
 
 ```bash
 npm install          # Electron is the only binary dependency
