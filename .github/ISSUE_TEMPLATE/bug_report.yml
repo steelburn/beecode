@@ -1,0 +1,73 @@
+name: Bug report
+description: Something beeCode did that it should not have, or did not do that it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A useful report here is specific enough to reproduce. If the problem is a
+        permission decision that was bypassed or a credential that leaked, do **not**
+        file it here — use the [security advisory
+        form](https://github.com/steelburn/beecode/security/advisories/new) instead.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what the app did instead.
+      placeholder: |
+        I clicked Allow once on chrome.exe, then asked the agent to ...
+        Expected: ...
+        Got: ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: beeCode version
+      description: Settings → About shows it.
+      placeholder: 0.4.1
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: OS
+      options:
+        - Windows
+        - Linux
+        - macOS
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        `~/.beecode/logs/` holds `service.log`. An entry from `~/.beecode/audit.jsonl` is
+        the most useful thing you can attach for a desktop-action problem — it records the
+        action, the decision and the reason.
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: settings
+    attributes:
+      label: Anything else
+      description: The model preset or provider, whether the internal browser or a driver was involved, a screenshot.
+    validations:
+      required: false

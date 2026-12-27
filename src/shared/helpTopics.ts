@@ -396,6 +396,38 @@ command the policy denies is denied when its time comes, too.
 `,
   },
   {
+    id: 'housekeeping',
+    title: 'The background review pass',
+    category: 'Working with beeCode',
+    summary: 'The one session nobody starts: it reads what the app recorded and proposes what to fix.',
+    keywords: ['housekeeping', 'review', 'archive', 'policy', 'cleanup', 'old sessions'],
+    body: `
+It is the one session nobody starts. On its own timer it reads what the app already
+recorded — the audit log, the transcripts, the policy and the service log — and looks for
+the shapes that say something is in the wrong place: a target that keeps being denied and
+worked around with a slower tool, an allow-list entry that asks you every single time, one
+nothing has used in weeks.
+
+**Nothing changes by itself.** Every finding is a card in the **Housekeeping** panel (the
+rail, under **Background**): apply it and the policy entry is written, dismiss it and the
+decision is remembered so the same card does not come back.
+
+It also offers to archive sessions nobody has opened in a while — opened, not merely
+listed. An archived session is zipped into its month under ~/.beecode/sessions/archive and
+can be restored from the same panel: nothing is deleted, it is only moved, and pinned
+sessions and a schedule's target are never offered.
+
+The timer lives in ~/.beecode/config.json under **housekeeping**: **intervalHours** (24),
+**archiveAfterDays** (30) and **autoArchive** (off — propose only). A pass runs only while
+the app is idle, so it never competes with your turn.
+
+## Related
+
+- *Approvals and permissions* — what a finding would change.
+- *Scheduled work* — the other thing that runs without you.
+`,
+  },
+  {
     id: 'memory',
     title: 'Memory, goals and to-dos',
     category: 'Working with beeCode',

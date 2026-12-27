@@ -1,10 +1,17 @@
 # beeCode
 
+[![CI](https://github.com/steelburn/beecode/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/steelburn/beecode/actions/workflows/ci.yml)
+[![MIT license](https://img.shields.io/github/license/steelburn/beecode)](LICENSE)
+[![Latest version](https://img.shields.io/github/package-json/v/steelburn/beecode)](CHANGELOG.md)
+![Electron](https://img.shields.io/badge/Electron-45.8.2-47848f)
+![Node](https://img.shields.io/badge/Node-%E2%89%A5%2024.24-5fa04e)
+![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-8a8a8a)
+
 An agentic desktop application. beeCode watches and drives real applications on your
 desktop — but only the ones you permit — and delegates work to subagents when a task is
 better split up.
 
-It is built on the architecture of [ado-code](../ado-code) (the Azure DevOps assistant for
+It is built on the architecture of [ado-code](https://github.com/steelburn/ado-code) (the Azure DevOps assistant for
 VS Code): the same tool-calling loop, the same `{ "error": ... }` tool-result convention,
 the same "ask / plan / act / autonomous" modes and the same adapter approach to external
 agents. What is new is the host: instead of a VS Code extension it is an Electron desktop
@@ -38,6 +45,25 @@ The arrow is not one-way. The internal browser’s page lives in the main proces
 when the agent drives it the service sends `browser/exec` *back* over the same stdio
 pipe and main answers. Policy and audit stay in the service; the sandboxed
 `WebContentsView` and the AI cursor stay on the host side.
+
+## Contents
+
+**Run it:** [Quick start](#quick-start) · [Headless use](#headless-use) ·
+[Scripts](#scripts) · [Project layout](#project-layout) ·
+[Status and limits](#status-and-limits)
+
+**Use it:** [Help](#help) · [Settings](#settings) · [What it can do](#what-it-can-do) ·
+[The permission model](#the-permission-model-deny-by-default) ·
+[The internal browser](#the-internal-browser) · [The Files panel](#the-files-panel) ·
+[The side columns](#the-side-columns) ·
+[The workspace terminal](#the-workspace-terminal) ·
+[Bundled Python and executable lookup](#bundled-python-and-executable-lookup) ·
+[Modes](#modes) · [Sessions and forks](#sessions-and-forks) · [Subagents](#subagents)
+
+**Go deeper:** [Documentation](#documentation) — every subsystem has its own page under
+[`docs/`](docs/README.md).
+
+**Contribute:** [Contributing](#contributing) · [License](#license)
 
 ## Quick start
 
@@ -257,14 +283,17 @@ A loopback Base URL (Ollama, LM Studio) may still run keyless.
 | Capability | Tools |
 | --- | --- |
 | See the desktop | `desktop_list_windows`, `desktop_ui_tree`, `desktop_screenshot` |
-| Start and focus apps | `desktop_launch`, `desktop_focus`, `desktop_close` |
-| Drive a UI | `desktop_invoke`, `desktop_set_value`, `desktop_type`, `desktop_hotkey` |
+| Start and focus apps | `desktop_list_apps`, `desktop_launch`, `desktop_focus`, `desktop_close` |
+| Drive a UI | `desktop_invoke`, `desktop_set_value`, `desktop_type`, `desktop_hotkey`, `desktop_drag`, `desktop_resize` |
 | Work with files | `fs_list`, `fs_read`, `fs_write`, `fs_edit`, `fs_search`, `fs_mkdir`, `fs_delete`, `fs_move`, `fs_redact_image` |
 | Run allow-listed commands | `shell_run` |
-| Browse the web (sandboxed, AI cursor) | `browser_open`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_key`, `browser_scroll`, `browser_wait`, `browser_tabs`, `browser_screenshot`, `browser_user_agent`, `browser_close` |
+| Browse the web (sandboxed, AI cursor) | `browser_open`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_key`, `browser_scroll`, `browser_wait`, `browser_tabs`, `browser_screenshot`, `browser_user_agent`, `browser_clear`, `browser_close` |
 | Capture a playbook | `skill`, `skill_review`, `skill_create`, `skill_promote` |
+| Build a mini-app | `create_slate`, `update_slate`, `refresh_slate`, `slate_submissions`, `promote_slate`, `package_slate` |
+| Make media | `media_image`, `media_video`, `media_speak`, `media_transcribe` |
+| Connect an MCP server | `mcp_add` |
 | Delegate | `subagent_delegate`, `agents_list`, `subagent_list`, `subagent_cancel` |
-| Remember | `todo_write` / `todo_read`, `memory_write` / `memory_read`, `ask_user` |
+| Remember | `todo_write` / `todo_read`, `goal_write` / `goal_read`, `memory_write`, `memory_read`, `memory_search`, `memory_list`, `memory_delete`, `memory_link`, `ask_user` |
 
 A screenshot can be kept. `desktop_screenshot` (a permitted window) and `browser_screenshot`
 (the internal browser) both attach the PNG to the conversation and write it to disk: pass `save`
@@ -638,16 +667,26 @@ src/
 | --- | --- |
 | `npm run build` | esbuild bundles main / preload / service / renderer into `dist/` |
 | `npm run typecheck` | `tsc --noEmit` (strict) |
+| `npm run watch` | the same build as `npm run build`, rebuilt on every save |
+| `npm run styles` | checks the renderer CSS against the conventions in [docs/theming.md](./docs/theming.md) |
 | `npm test` | policy, desktop-controller and end-to-end service tests |
+| `npm run test:changed` | a faster subset (service, policy, controller) while iterating |
 | `npm run smoke` | boots the real app in `--smoke` mode and asserts the UI reached the service |
-| `npm run check` | typecheck + test + build + smoke |
+| `npm run check` | typecheck + styles + test + build + smoke |
+| `npm run start` | builds and launches the app |
+| `npm run service` | the background service alone, JSON-RPC over stdio |
+| `npm run service:http` | the same service over loopback HTTP + SSE |
+| `npm run help:mcp` | the help catalogue as an MCP server ([docs/help.md](./docs/help.md)) |
+| `npm run manual:check` | the flows only the real app can prove: it launches Electron against a scratch home and walks the wizard, step-limit and queue cases |
 | `npm run dist` | NSIS installer in `release/` via electron-builder (on Linux: `npx electron-builder --linux` — AppImage, `.deb` and `.tar.gz`) |
-| `npm run python:fetch` | vendors the bundled Python runtime into `resources/python` for the host platform (also runs before `npm run dist` / `npm run package`) |
+| `npm run python:fetch` | vendors the bundled Python runtime into `resources/python` for the host platform (also runs before `npm run dist` / `npm run package`, as the `prepackage` / `predist` hooks) |
 | `npm run media:fetch` | vendors the bundled media toolchain (whisper.cpp) into `resources/media` for the host platform |
 | `npm run docs:screenshots` | boots the app, drives the internal browser, opens the settings dialog, the terminal panel and the setup wizard's last pages, and regenerates `docs/images/*.png` |
-| `npm run verify:driver` | drives the real Windows driver against Calculator — UI Automation, coordinate clicks, resize |
-| `npm run verify:llm` | round-trips the `.env.llm` endpoint through the agent loop |
-| `npm run verify:installer` | boots the service out of the packaged `app.asar` and checks the shipped tools, driver and Settings panel |
+| `npm run verify:driver` | drives the real Windows driver against Calculator — UI Automation, coordinate clicks, resize (`scripts/verify/verify-driver.mjs`) |
+| `npm run verify:llm` | round-trips the `.env.llm` endpoint through the agent loop (`scripts/verify/verify-llm.mjs`) |
+| `npm run verify:installer` | boots the service out of the packaged `app.asar` and checks the shipped tools, driver and Settings panel (`scripts/verify/verify-installer.mjs`) |
+| `node scripts/verify/verify-llm.mjs` | round-trips the `.env.llm` endpoint through the agent loop |
+| `node scripts/verify/verify-installer.mjs` | boots the service out of the packaged `app.asar` and checks the shipped tools, driver and Settings panel |
 
 ## Status and limits
 
@@ -681,3 +720,53 @@ src/
   ([docs/voice-mode.md](docs/voice-mode.md)). A clip is uploaded when you stop speaking,
   every spoken sentence is its own provider call, and there is no barge-in — talking over a
   reply waits instead of interrupting it.
+
+## Documentation
+
+Every subsystem has a page of its own under [`docs/`](docs/README.md). The ones to start
+with:
+
+| Page | What it covers |
+| --- | --- |
+| [architecture.md](./docs/architecture.md) | the process model, the agentic loop, desktop control, subagents and session forks |
+| [service-protocol.md](./docs/service-protocol.md) | the JSON-RPC surface over stdio and HTTP + SSE: every method and every event |
+| [desktop-permissions.md](./docs/desktop-permissions.md) | what "permitted" means, per tool and per window |
+| [windows-driver.md](./docs/windows-driver.md) | the Windows driver: UI Automation tree, input, screenshots |
+| [browser.md](./docs/browser.md) | the internal browser: tabs, policy, the agent's handle on the DOM |
+| [slates.md](./docs/slates.md) | generated mini-apps: versions, submissions, live reload, promotion |
+| [notestore.md](./docs/notestore.md) | the knowledge store the agent may read and never write |
+| [housekeeping.md](./docs/housekeeping.md) | the app's own review pass over its transcripts |
+| [mcp-and-skills.md](./docs/mcp-and-skills.md) | MCP servers, skills and the gallery |
+| [plugins.md](./docs/plugins.md) | plugin folders, their manifest and lifecycle |
+| [media.md](./docs/media.md) | speech, image generation and transcription providers |
+| [media-playback.md](./docs/media-playback.md) | the bundled media toolchain and playback |
+| [voice-mode.md](./docs/voice-mode.md) | talking to the agent |
+| [theming.md](./docs/theming.md) | colour schemes and the theme file |
+| [parallel-work.md](./docs/parallel-work.md) | subagents and scheduled work |
+| [help.md](./docs/help.md) | the help catalogue: one set of topics, two surfaces |
+| [startup-performance.md](./docs/startup-performance.md) | the startup budget and how it is measured |
+| [computer-use-review.md](./docs/computer-use-review.md) | how beeCode compares with trycua/cua and DeskDive |
+| [design-review-hyperframes.md](./docs/design-review-hyperframes.md) | how beeCode compares with Hyperframes |
+
+## Contributing
+
+`AGENTS.md` is the short version of the house rules; this is the longer one.
+
+1. **Typecheck every edit** — `npm run typecheck` takes seconds.
+2. **Run the tests you touched** — `npm run test:changed` while iterating, `npm test`
+   before you commit. A change to the permission model or the desktop controller needs the
+   full run.
+3. **Keep the line endings** — `src/**`, `docs/` and `CHANGELOG.md` are CRLF. A patch that
+   inserts bare LF makes the whole file show up in `git diff`.
+4. **Write down what changed, and why** — a changelog entry is a bold sentence naming the
+   change followed by the reason it was made. The same rule applies to a design note in
+   `docs/`.
+5. **A behaviour change updates its page** — if you change what a subsystem does, the page
+   that describes it is part of the change, not a follow-up.
+
+Open a pull request against `main`. The [CI workflow](.github/workflows/ci.yml) runs
+`typecheck`, `styles` and `test` on Node 24 for every push and pull request.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

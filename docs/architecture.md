@@ -71,6 +71,25 @@ SessionManager → AgentLoop → LLM client
 SafeWallet ⇄ disk (~/.beecode/wallet.json)  RemoteAuth → headers / Graph token
 ```
 
+Alongside those, `service.ts` owns the subsystems that outlive a single turn. Each one
+answers its own RPC namespace and has its own page:
+
+| Subsystem | Lives in | Namespace | Page |
+| --- | --- | --- | --- |
+| Notestore (knowledge shelves) | `src/service/notestore/` | `notestore.*`, `knowledge.*` | [notestore.md](./notestore.md) |
+| Slates (generated mini-apps) | `src/service/slates.ts` | `slate.*` | [slates.md](./slates.md) |
+| Housekeeping (transcript upkeep) | `src/service/housekeeping/` | `housekeeping.*` | [housekeeping.md](./housekeeping.md) |
+| Scheduler (saved prompts) | `src/service/scheduler/` | `scheduler.*` | [parallel-work.md](./parallel-work.md) |
+| Media (image, speech, transcription) | `src/service/media/` | `media.*` | [media.md](./media.md), [media-playback.md](./media-playback.md) |
+| Gallery (published skills and slates) | `src/service/gallery.ts` | `gallery.*` | [mcp-and-skills.md](./mcp-and-skills.md) |
+| MCP servers and skills | `src/service/mcp/`, `src/service/skills/` | `mcp.*`, `skill.*` | [mcp-and-skills.md](./mcp-and-skills.md) |
+| Plugins | `src/service/plugins/` | `plugin.*` | [plugins.md](./plugins.md) |
+| Browser dock | `src/service/browser/` + `src/main/browser/` | `browser.*` | [browser.md](./browser.md) |
+
+`wallet.ts`, `secrets.ts` and `providerLogin.ts` hold credentials; nothing else in the
+service writes them. `fsWatch.ts` and `configWatch.ts` are the two watchers that turn a disk
+change into a `fs.changed` / `workspace.state` event.
+
 Two transports consume the same `handle(method, params)`:
 
 * **stdio** (`transports/stdio.ts`) — used by Electron; events are `method: "event"`

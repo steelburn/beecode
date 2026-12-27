@@ -87,6 +87,65 @@ curl -s -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:4870/events
 | `skill.list` / `skill.reload` | `{ cwd? }` | `{ skills: SkillInfo[] }` |
 | `skill.read` | `{ name, cwd? }` | `{ skill: SkillInfo, content }` |
 | `skill.remove` | `{ name, cwd? }` | `{ removed: string, skills: SkillInfo[] }` — deletes the skill folder and rescans |
+| `skill.author` | `SkillAuthorInput & { cwd? }` | `SkillAuthorResult` — writes a new skill folder from the author form |
+| `skill.install` | `{ source, cwd?, overwrite? }` | `SkillInstallResult` — installs a skill the user picked (folder or zip) |
+| `skill.promote` | `{ name, cwd?, overwrite? }` | `SkillPromoteResult` — copies a workspace skill into the user's own skills folder |
+| `session.touch` | `{ sessionId }` | `{ openedAt: string }` — bumps the "last opened" stamp without touching the transcript |
+| `goal.set` | `{ sessionId, text }` | `SessionSnapshot` — the one-line goal shown at the top of the session |
+| `goal.clear` | `{ sessionId }` | `SessionSnapshot` |
+| `todo.list` | `{ sessionId }` | `{ todos: TodoItem[] }` — the agent's own to-do list |
+| `workspace.browseRoots` | `{}` | `{ roots: string[] }` — the roots the folder picker offers |
+| `fs.list` | `{ path?, sessionId? }` | `FsListing` — one directory, resolved against the session's cwd |
+| `models.catalog` | `{}` | `ModelCatalog` — models per provider, including the ones a signed-in account adds |
+| `portal.status` | `{}` | `LlmPortalStatus` — the LLM access portal described in the README |
+| `portal.sync` | `{ email?, origin?, password? }` | `LlmPortalStatus` |
+| `agents.detect` | `{ probe? }` | `{ agents: AgentInfo[] }` — installed CLI agents; `probe` runs each one to see if it answers |
+| `agents.save` | `{ agents: CliAgentEntry[] }` | `{ agents: AgentInfo[] }` — persists the CLI agent list |
+| `mcp.add` | `{ name, server: McpServerConfig }` | `McpAddResult` |
+| `mcp.verify` | `{ name }` | `McpVerifyResult` — connects once and reports what the server offers |
+| `mcp.remove` | `{ name }` | `McpRemoveResult` |
+| `mcp.fromSnippet` | `{ snippet, name? }` | `McpSnippetResult` — turns a pasted `mcpServers` JSON block into one or more server entries |
+| `plugin.list`, `plugin.reload` | `{}` | `{ plugins: PluginInfo[] }` — reload rescans the folders on disk |
+| `plugin.setEnabled` | `{ id, enabled }` | `{ plugins: PluginInfo[] }` |
+| `plugin.install` | `{ paths: string[] }` | `PluginInstallResult` |
+| `gallery.list` | `{ query?, kind?, source?, refresh?, category?, offset?, limit? }` | `GalleryListResult` — one page of the skills/slates gallery |
+| `gallery.detail` | `{ id }` | `GalleryDetail` |
+| `gallery.install` | `{ id, cwd?, confirm? }` | `GalleryInstallResult` |
+| `scheduler.list` | `{}` | `{ schedules: Schedule[] }` |
+| `scheduler.save` | `ScheduleInput` | `{ schedule: Schedule; schedules: Schedule[] }` |
+| `scheduler.remove` | `{ id }` | `{ schedules: Schedule[] }` |
+| `scheduler.run` | `{ id }` | `{ sessionId: string }` — fires the schedule now and returns the session it opened |
+| `housekeeping.get` | `{}` | `HousekeepingState` |
+| `housekeeping.run` | `{ local?: boolean }` | `HousekeepingState` — rescans the transcripts for findings |
+| `housekeeping.apply` | `{ id }` | `{ applied: boolean; report: HousekeepingReport; reason?: string }` |
+| `housekeeping.dismiss` | `{ id }` | `{ dismissed: boolean; report: HousekeepingReport }` |
+| `housekeeping.undismiss` | `{ id }` | `HousekeepingState` |
+| `housekeeping.archive` | `{ ids?: string[] }` | `HousekeepingArchiveResult & { report: HousekeepingReport }` |
+| `housekeeping.restore` | `{ sessionId }` | `{ restored: boolean }` |
+| `memory.list` | `{ cwd? }` | `MemoryListing` |
+| `memory.reveal` | `{ cwd? }` | `{ folder: string }` — opens the memory folder in the OS file manager |
+| `memory.acceptProposal` | `{ id, cwd? }` | `{ key, scope, path }` — writes a proposed memory entry into the store |
+| `memory.discardProposal` | `{ id, cwd? }` | `{ removed: boolean }` |
+| `slate.submit` | `{ sessionId, id, version, submissionId, payload, cwd? }` | `{ ok: true; submission: SlateSubmission; total: number }` or `{ ok: false; errors: SlateSubmitError[] }` |
+| `slate.submissions` | `{ id, sessionId?, cwd? }` | `{ submissions: SlateSubmission[] }` |
+| `slate.diff` | `{ id, version, other?, cwd?, sessionId? }` | `{ diff: string }` |
+| `slate.live` | `{ id, enabled, origins?, cwd?, sessionId? }` | `{ slate: SlateSummary }` — toggles live reload for a slate |
+| `slate.read` | `{ id, version?, cwd?, sessionId? }` | `Slate` |
+| `slate.remove` | `{ id, version?, cwd?, sessionId? }` | `{ slates: SlateSummary[]; removedSlate?: boolean; removedVersion?: number }` |
+| `slate.promote` | `{ id, version?, cwd?, sessionId? }` | `{ slate: SlateSummary; appPath: string; version: number }` — turns a slate into a packaged app |
+| `slate.package` | `{ id, version?, cwd?, sessionId? }` | `{ slate: SlateSummary; appPath: string }` |
+| `media.voice` | `{}` | `MediaVoiceState` |
+| `media.voiceGallery` | `{}` | `MediaVoiceGallery` |
+| `media.voicePreview` | `{ voice }` | `MediaVoicePreviewResult` |
+| `media.transcribe` | `{ dataBase64, mime, filename?, language? }` | `MediaTranscribeResult` |
+| `media.speak` | `{ text, format?, voice? }` | `MediaSpeakResult` |
+| `media.library` | `{}` | `MediaLibraryState` |
+| `media.remove` | `{ path }` | `{ removed: boolean; reason?: string }` |
+| `media.toolchain` | `{}` | `{ components: MediaToolchainState[] }` |
+| `media.toolchain.install` | `{ id, voice? }` | `MediaToolchainInstallResult` |
+| `media.toolchain.remove` | `{ id }` | `{ removed: boolean }` |
+| `desktop.cua` | `{}` | `CuaDriverStatus` — the external `cua-driver` behind the `cua` desktop driver |
+| `desktop.cua.run` | `{ operation: CuaDriverOperation }` | `CuaDriverOperationResult` |
 
 MCP servers and skills attach to that catalogue rather than replacing anything:
 `tools.list` includes the `mcp__<server>__<tool>` entries once a server is connected, and
@@ -352,6 +411,18 @@ the same 64 MB / 4000-file caps as the other kinds.
 | `approval.resolved` | `{ sessionId, approvalId, decision }` |
 | `subagent.update` | `SubagentRunInfo` |
 | `desktop.activity` | `AuditEntry` |
+| `desktop.cua.progress` | `CuaDriverProgress` — an install or probe of the external `cua-driver` |
+| `fs.changed` | `FsChange` — a file under a known root changed on disk |
+| `session.goal` | `{ sessionId, goal }` |
+| `session.todos` | `{ sessionId, todos }` |
+| `slate.update` | `{ sessionId, slate, removed?, entryId? }` |
+| `slate.delta` | `{ id, version, sessionId? }` — a slate version changed while live reload is on |
+| `scheduler.changed` | `{ schedules }` |
+| `housekeeping.changed` | `HousekeepingState` |
+| `mcp.changed` | `{ servers }` |
+| `agents.changed` | `{ agents: AgentInfo[] }` |
+| `gallery.progress` | `GalleryProgress` |
+| `media.toolchain.progress` | `MediaToolchainProgress` — a first-run toolchain install ([media-playback.md](./media-playback.md)) |
 | `log` | `{ level, message, at }` |
 | `error` | `{ sessionId?, message }` |
 

@@ -56,10 +56,10 @@ One noun, used at every level — that is why this name was chosen.
 | Collection, tab, RPC namespace, folder | **Slates** — `SLATE_TAB`, `slate.*`, `.beecode/slates/` |
 | One generated document | **slate** — a count noun: "open the slate", "3 slates", "delete this slate" |
 | Types | `Slate`, `SlateSummary` |
-| Tools | `create_slate`, `update_slate` |
+| Tools | `create_slate`, `update_slate`, `refresh_slate`, `slate_submissions`, `promote_slate`, `package_slate` |
 | Event | `slate.update` |
 | Tool group | `'slate'` |
-| Module names | `src/service/slates/store.ts`, `src/service/tools/slates.ts`, `src/renderer/slateGallery.ts` |
+| Module names | `src/service/slates.ts`, `src/service/tools/slates.ts`, `src/renderer/slateGallery.ts` |
 
 Naming constraints this satisfies, taken from what the repo already does: RPC keys are
 `noun.verb` with a single lowercase namespace (`plugin.list`, `skill.read`,

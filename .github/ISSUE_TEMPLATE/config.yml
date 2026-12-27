@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/steelburn/beecode/security/advisories/new
+    about: Report a permission bypass, a leaked credential or an escape from the browser policy privately.
+  - name: Trycua or DeskDive?
+    url: https://github.com/steelburn/beecode/blob/main/docs/computer-use-review.md
+    about: How beeCode compares with other computer-use agents — worth reading before filing an issue about the driver.

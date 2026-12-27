@@ -1,0 +1,45 @@
+name: Feature request
+description: Something beeCode should be able to do and cannot.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you were trying to get done, and where the app got in the way.
+      placeholder: |
+        I wanted to ... but the agent can only ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you have in mind
+      description: The shape of a solution, if you have one. A sketch is enough.
+    validations:
+      required: false
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part of the app
+      options:
+        - Agent loop, tools and modes
+        - Desktop control and permissions
+        - The internal browser
+        - Files, knowledge and slates
+        - Media, voice and transcription
+        - Settings, theming and the shell
+        - Extending it (MCP, skills, plugins)
+        - Packaging, updates and the headless service
+        - Somewhere else
+    validations:
+      required: true
+
+  - type: markdown
+    attributes:
+      value: |
+        If you are proposing a new desktop capability, say which permission it should
+        require — beeCode refuses a capability that cannot be denied. See
+        [`docs/desktop-permissions.md`](https://github.com/steelburn/beecode/blob/main/docs/desktop-permissions.md).

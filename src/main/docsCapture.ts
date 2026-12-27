@@ -366,6 +366,17 @@ interface Rect {
   dpr: number;
 }
 
+/**
+ * The content size every shot is taken at, pinned instead of inherited from the window.
+ *
+ * The app opens at 1280x840 and the OS draws the frame around it, so the content area — and
+ * with it every full-window image — depended on the desktop: 1264x801 on a 1x display, but
+ * 1258x784 when a 150% scaled desktop magnifies the native frame. Pinning it keeps the set
+ * identical from one machine to the next. 1264x801 is the size the committed images under
+ * `docs/images/` were captured at.
+ */
+const SHOT_SIZE = { width: 1264, height: 801 };
+
 export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureReport> {
   const errors: string[] = [];
   const images: ImageStats[] = [];
@@ -376,6 +387,13 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
   if (opts.window.isMinimized()) opts.window.restore();
   opts.window.show();
   opts.window.focus();
+  opts.window.setContentSize(SHOT_SIZE.width, SHOT_SIZE.height);
+  const pinned = opts.window.getContentSize();
+  if (pinned[0] !== SHOT_SIZE.width || pinned[1] !== SHOT_SIZE.height) {
+    errors.push(
+      `captured at ${pinned[0]}x${pinned[1]} instead of the pinned ${SHOT_SIZE.width}x${SHOT_SIZE.height}`,
+    );
+  }
   await delay(opts.settleMs ?? 1800);
 
   const { url, server } = await startFixtureServer();

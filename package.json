@@ -8,6 +8,14 @@
     "name": "Khairulnizam Hasan",
     "email": "steelburn@gmail.com"
   },
+  "homepage": "https://github.com/steelburn/beecode#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/steelburn/beecode.git"
+  },
+  "bugs": {
+    "url": "https://github.com/steelburn/beecode/issues"
+  },
   "main": "dist/main.js",
   "type": "commonjs",
   "private": true,

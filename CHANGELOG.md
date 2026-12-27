@@ -19,6 +19,29 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Changed
 
+- **The README screenshots are recaptured, and the capture now pins its own window geometry.**
+  The hero image, the two collapsed-panel states, the three `setup-*.png` and
+  `knowledge-sources.png` still showed the window the island layout replaced: they were captured
+  on 2026-12-20, before that shell change, and `--capture-docs` had since only re-shot the
+  settings dialog. The set was three sizes at once as well — 1258x784 for the settings shots,
+  1264x801 for the rest, 1899x1205 for `terminal-panel.png`, which was taken on a 150% desktop —
+  because the content area was whatever the OS frame left of the 1280x840 window.
+  `runDocsCapture` now calls `setContentSize(1264, 801)` before it settles, and reports an error
+  when the window manager refuses it, so all fourteen images come out one size on any display;
+  the browser surface, whose capture used to fail in the clamped window, now lands in the
+  composite.
+- **Every documentation surface is brought back to what the code does, and the repository
+  reads as a project on GitHub.** `docs/service-protocol.md` gained the 59 JSON-RPC methods
+  and 12 events that had no row (plugins, gallery, scheduler, housekeeping, memory, slates,
+  media, goals and to-dos, workspace, agents), `docs/architecture.md` gained the map of the
+  subsystems the service owns, `docs/slates.md` names the store module that actually exists,
+  and the README's script table lists every command in `package.json`, the three `verify`
+  checks under their own `npm run verify:driver` / `verify:llm` / `verify:installer` names and
+  the `scripts/verify/*.mjs` paths they run. `package.json` says where the project
+  lives. The background housekeeping pass got the help topic it never had, which was the one
+  panel the help panel did not explain. For the repository itself:
+  `CONTRIBUTING.md`, `SECURITY.md`, a `docs/README.md` index, issue and pull-request
+  templates, and a CI workflow running typecheck, styles, tests and the build on Node 24.
 - **Electron 45.8.2, and Node 24.24.0 with it.** Electron's embedded Node is what the app
   really runs on — main, the preload and `dist/service.js` all execute on it — so the dev
   toolchain is pinned to the same version instead of trailing it: `.nvmrc` and `engines.node`
