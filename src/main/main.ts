@@ -2205,7 +2205,7 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             results: box(".gallery-results"),
             resultsMaxHeight: resultsEl ? window.getComputedStyle(resultsEl).maxHeight : null,
             resultsHasTail: Boolean(resultsEl?.nextElementSibling),
-            strip: box(".col-reveal:not([hidden])"),
+            strip: box(".col-reveal:not([hidden]), .panel-rail:not([hidden])"),
             panel: box(".panel"),
             laneHit: laneRect ? hitAt(Math.round(laneRect.right - 6), Math.round(laneRect.top + laneRect.height / 2)) : null,
             // The scrollbar lane itself: the outermost 2px of the scroller, which is where a
@@ -2493,6 +2493,9 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
               inRailHead: toggleRail.closest('.rail-head') !== null,
               left: edgeOf(toggleRail),
               brandLeft: edgeOf(document.querySelector('.brand')),
+              // How far the island canvas holds the column off the window edge already, so the
+              // "toggle leads the rail head" bound measures from the rail, not from the glass.
+              pad: Math.round(parseFloat(getComputedStyle(app).paddingLeft) || 0),
             };
             toggleRail.click();
             out.railHidden = await waitFor(() => widthOf('#rail') === 0, 20000);
@@ -2556,7 +2559,11 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             out.bothRailAway = await waitFor(() => widthOf('#rail') === 0, 20000);
             out.bothHandlesShown = !revealPanel.hidden;
             out.bothReach = { rail: reachable('toggle-rail'), panel: reachable('reveal-panel') };
+            out.bothRailTabs = document.querySelectorAll('.panel-rail-tab').length;
             out.bothCentreWidth = widthOf('.workspace');
+            // A collapsed panel keeps its column, narrowed to the rail of tab icons it left
+            // behind, so the workspace is what it was minus the rail and its gap.
+            out.bothRailWidth = widthOf('#reveal-panel');
 
             await new Promise((r) => setTimeout(r, 300));
             out.bothCentreSettled = widthOf('.workspace');
@@ -2573,6 +2580,12 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
               panel: widthOf('#panel'),
               centre: widthOf('.workspace'),
               window: window.innerWidth,
+              // The island shell frames the grid in a canvas: the three columns no longer add
+              // up to the window but to the window minus this frame and the gaps between
+              // them. Reported rather than assumed, so the checks below stay arithmetic about
+              // the layout instead of about a padding value someone has to remember.
+              frame: 2 * Math.round(parseFloat(getComputedStyle(app).paddingLeft) || 0),
+              gap: Math.round(parseFloat(getComputedStyle(app).columnGap) || 0),
             };
           // A synthetic drag: press the grip, move 60px right, release.
           const before = widthOf('#rail');

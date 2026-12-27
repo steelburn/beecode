@@ -4,13 +4,39 @@
 
 /* ------------------------------------------------------------- composer */
 .composer {
-  border-top: 1px solid var(--line); padding: var(--space-12) var(--space-18) var(--space-16); display: flex; flex-direction: column; gap: var(--space-8);
-  background: var(--bg);
+  /* Island shell (docs/design-review-hyperframes.md): no divider above the composer — the
+     input box is its own card floating in the workspace, so a hairline would double its edge. */
+  padding: var(--space-12) var(--space-14) var(--space-14); display: flex; flex-direction: column; gap: var(--space-8);
+  background: transparent;
 }
 
 /* The input fills the box and the tools float inside its bottom strip, so the
    attach / stop / send controls cost no extra row in the chat area. */
-.composer-box { position: relative; }
+/* The input box is the card: island corner plus the card elevation, so it lifts off the
+   workspace instead of sharing its edge. */
+.composer-box { position: relative; border-radius: var(--radius-16); box-shadow: var(--elev-card); }
+
+/* Pill-in-pill (docs/design-review-hyperframes.md). The strip used to be loose icons on the
+   input box. The tools now live in one container pill, and the tool that is on — or under
+   the pointer — becomes a second pill inside it, which is what makes a row of independent
+   icons read as one control. */
+.tool-pill {
+  display: inline-flex; align-items: center; gap: var(--space-2);
+  padding: var(--space-2);
+  border-radius: 999px;
+  background: var(--bg-inset); border: 1px solid var(--sheen-soft);
+}
+
+.tool-pill .tool-btn { border-radius: 999px; }
+
+/* Hover is the raised surface — the same step a tab takes inside its strip. */
+.tool-pill .tool-btn:hover:not(:disabled) { background: var(--bg-raised); color: var(--text); }
+
+/* The inner pill: an "on" tool is filled and ringed, the way a chosen row in a menu is
+   tinted, so state is legible without a second glyph. */
+.tool-pill .tool-btn[aria-pressed='true'], .tool-pill .tool-btn.is-on {
+  background: var(--bg-active); color: var(--text); box-shadow: inset 0 0 0 1px var(--sheen-strong);
+}
 
 .composer-tools {
   position: absolute; left: var(--space-7); right: var(--space-7); bottom: var(--space-4);
@@ -37,7 +63,9 @@
 /* Voice mode (docs/voice-mode.md): the microphone and the speaker sit with the other
    composer controls. Recording is the one state that must be impossible to miss, and
    "speak replies" reads as on through colour rather than a second glyph. */
-#mic, #voice-more { border-radius: 50%; }
+/* Round, like the microphone: the strip's two ends are circles and everything between them is
+   a pill, so no control in it reads as a square block any more. */
+#send, #stop, #mic, #voice-more { border-radius: 50%; }
 #mic.is-recording {
   background: var(--bg-danger-soft); color: var(--danger-text); border-color: var(--line-danger);
   animation: voice-pulse 1.3s ease-in-out infinite;

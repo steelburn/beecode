@@ -10,11 +10,22 @@
   /* Width of a collapsed column’s reveal strip. The workspace keeps this much free
      while the column is away, so the handle never lands on the content beside it. */
   --reveal-w: 18px;
+  /* Width of the rail a collapsed side panel leaves behind: the third column, narrowed to the
+     tab icons — 30px of icon and 10px of padding a side, so the way back never lands on the
+     workspace the way a handle floating on the window edge did. */
+  --panel-rail-w: 50px;
   /* The floating panel measured as a sheet: its own width, but never the whole window —
      something has to stay clickable beside it. The workspace reserves the same measure. */
   --sheet-w: min(var(--panel-w, 360px), calc(100vw - 96px));
   grid-template-columns: var(--rail-w, 240px) minmax(0, 1fr) var(--panel-w, 360px);
   height: 100vh;
+  /* The island shell (docs/design-review-hyperframes.md): the window is a recessed canvas,
+     each of the three regions is a card floating on it, and the 10px between them is what
+     makes the corners legible. A flush grid with 1px dividers reads as a grid of panes no
+     matter how round the controls inside it are. */
+  padding: var(--space-10);
+  gap: var(--space-10);
+  background: var(--bg-inset);
   position: relative;
 }
 
@@ -24,11 +35,19 @@
 
 .app.rail-hidden .workspace { padding-left: var(--reveal-w, var(--space-18)); }
 
-.app.panel-hidden { grid-template-columns: var(--rail-w, 240px) minmax(0, 1fr) 0; }
+/* A hidden column keeps its grid track — zero wide — and so keeps its gap too. The workspace
+   takes that 10px back, or it would sit off-centre in the canvas with a dead strip beside the
+   collapsed column. */
+.app.rail-hidden > .workspace { margin-left: calc(-1 * var(--space-10)); }
+
+/* Only the floating sheet takes no track at all, and so still owes the workspace its gap back. */
+.app.panel-float:not(.panel-hidden) > .workspace { margin-right: calc(-1 * var(--space-10)); }
+
+/* A collapsed panel keeps its column: it shrinks to the icon rail that replaces it, which is
+   why the workspace owes nothing back here. */
+.app.panel-hidden { grid-template-columns: var(--rail-w, 240px) minmax(0, 1fr) var(--panel-rail-w); }
 
 .app.panel-hidden .panel { display: none; }
-
-.app.panel-hidden .workspace { padding-right: var(--reveal-w, var(--space-18)); }
 
 /* Unpinned, the side panel is a sheet over the workspace instead of a column: it takes no
    grid track, so the conversation keeps the width it had, and it slides away as soon as the
@@ -37,22 +56,31 @@
 
 .app.panel-float.rail-hidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
 
+/* Unpinned and collapsed the sheet is gone, so the rail is the only way back: it needs its
+   column in both float variants, exactly as wide as the one the pinned panel leaves. */
+.app.panel-float.panel-hidden { grid-template-columns: var(--rail-w, 240px) minmax(0, 1fr) var(--panel-rail-w); }
+
+.app.panel-float.rail-hidden.panel-hidden { grid-template-columns: 0 minmax(0, 1fr) var(--panel-rail-w); }
+
 .app.panel-float .panel {
   /* Fixed, not absolute: the panel is still a grid item in column 3, and an absolutely
      positioned grid item is sized against its grid area — which float mode collapses to 0,
      leaving a 1px hairline at the window edge. Fixed sizes the sheet against the window. */
-  position: fixed; top: 0; right: 0; bottom: 0;
+  position: fixed; top: var(--space-10); right: var(--space-10); bottom: var(--space-10);
   /* Never the whole window, even on a narrow one: something has to stay clickable. */
   width: var(--sheet-w);
   z-index: var(--z-sheet);
-  box-shadow: -16px 0 36px rgba(0, 0, 0, 0.38);
+  box-shadow: var(--elev-float);
   transition: transform 160ms ease, opacity 160ms ease;
 }
 
 /* Kept paintable while it is away, so the slide is what the user sees rather than a jump. */
 .app.panel-float.panel-hidden .panel {
   display: flex;
-  transform: translateX(102%);
+  /* 102% used to be enough because the sheet sat flush against the window edge; the island
+     canvas insets it by 10px, so the slide has to travel that much further to clear the
+     window — a sheet that stops a sliver short still reads as covering the page. */
+  transform: translateX(calc(102% + var(--space-10)));
   opacity: 0;
   pointer-events: none;
 }
@@ -70,7 +98,7 @@
 }
 
 
-.app.rail-hidden.panel-hidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
+.app.rail-hidden.panel-hidden { grid-template-columns: 0 minmax(0, 1fr) var(--panel-rail-w); }
 
 /* Every shell item keeps its own track. Without this a collapsed column, being
    display:none, is no longer a grid item at all and the remaining ones auto-place into the
@@ -84,7 +112,7 @@
 /* Column grips: a 10px strip on the inner edge of each side column, invisible until the
    pointer or the keyboard arrives. Absolutely positioned, so it is not a grid item. */
 .col-resizer {
-  position: absolute; top: 0; bottom: 0; width: 10px; z-index: var(--z-grip);
+  position: absolute; top: var(--space-10); bottom: var(--space-10); width: 10px; z-index: var(--z-grip);
   cursor: col-resize; background: transparent; touch-action: none;
   transition: background 120ms ease;
 }
@@ -112,30 +140,44 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 /* Each grip sits inside the column it resizes, never over the scrollbar of the column
    beside it (a scroller's scrollbar is the outermost ~10px of its box). The amber line is
    still drawn on the boundary itself, so the drag reads where it always did. */
-.resizer-rail { left: var(--rail-w, 240px); }
+.resizer-rail { left: calc(var(--rail-w, 240px) + var(--space-10)); }
 
 .resizer-rail::after { left: -1px; }
 
-.resizer-panel { right: calc(var(--panel-w, 360px) - var(--space-10)); }
+/* The grip sits in the gap between the workspace and the panel, so it is a full gap further
+   from the window edge than the panel's own width. */
+.resizer-panel { right: calc(var(--panel-w, 360px) + var(--space-10)); }
 
 .resizer-panel::after { left: -1px; }
 
-/* A collapsed column leaves a handle on its window edge. The toggle in the top bar just
-   travelled several hundred pixels away with the column, so this is the way back that
-   stays where the user can see it. */
-.col-reveal {
-  position: absolute; top: 0; bottom: 0; width: var(--reveal-w, 18px); z-index: var(--z-hover-strip);
-  display: flex; align-items: center; justify-content: center;
-  padding: 0; border: 0; background: var(--bg-inset); color: var(--text-dim);
-  font-size: var(--font-size-12); line-height: 1; cursor: pointer;
-  transition: background 120ms ease, color 120ms ease;
+/* A collapsed side panel leaves a rail of its own tab icons where the panel was: the third
+   column, narrowed to the icons, so the way back never lands on the workspace the way a
+   handle floating on the window edge did. renderer/main.ts fills it from the tabs. */
+.app > .panel-rail { grid-column: 3; grid-row: 1; }
+
+.panel-rail {
+  display: none; flex-direction: column; align-items: center; gap: var(--space-4);
+  padding: var(--space-8) var(--space-10);
+  background: var(--bg-raised); border-radius: var(--radius-16); box-shadow: var(--elev-card);
+  overflow: hidden;
 }
 
-.col-reveal[hidden] { display: none; }
+.panel-rail:not([hidden]) { display: flex; }
 
+.panel-rail-tab {
+  display: flex; align-items: center; justify-content: center; flex: none;
+  width: var(--space-30); height: var(--space-30);
+  padding: 0; border: 0; border-radius: var(--radius-12); background: none;
+  color: var(--text-faint); cursor: pointer;
+}
 
-.reveal-panel { right: 0; border-left: 1px solid var(--line); }
+.panel-rail-tab svg { width: var(--space-18); height: var(--space-18); }
 
-.col-reveal:hover { background: var(--bg-raised); color: var(--amber); }
+.panel-rail-tab:hover { color: var(--text); }
 
-.col-reveal:focus-visible { background: var(--bg-raised); color: var(--amber); outline-offset: -2px; }
+.panel-rail-tab:hover,
+.panel-rail-tab.active { background: var(--bg-active); box-shadow: inset 0 0 0 1px var(--sheen-strong); }
+
+.panel-rail-tab.active { color: var(--amber); }
+
+.panel-rail-tab:focus-visible { color: var(--text); outline-offset: -2px; }

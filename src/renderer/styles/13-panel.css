@@ -4,11 +4,23 @@
 
 /* ---------------------------------------------------------------- panel */
 .panel {
-  display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--bg-inset);
+  /* Island shell (docs/design-review-hyperframes.md): the same card treatment as the rail —
+     no divider, a corner and the card elevation. The unpinned variant is this card lifted
+     one step higher (--elev-float, 04-shell.css). */
+  display: flex; flex-direction: column; background: var(--bg-raised);
+  border-radius: var(--radius-16); box-shadow: var(--elev-card); overflow: hidden;
   min-height: 0;
 }
 
-.panel-tabs { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.panel-tabs {
+  display: flex; flex-wrap: wrap;
+  /* The card's corner is `--radius-16`, so it grows with `--curve` — at 1.75 it is 28px. A
+     fixed 11px top inset (the tab's own padding) therefore left the labels sitting *inside* the
+     arc. The strip's inset reads the radius rung instead: the first row of labels starts
+     exactly where the corner stops, at any curve. */
+  padding: max(0px, calc(var(--radius-16) - var(--space-11))) var(--space-8) 0;
+  border-bottom: 1px solid var(--line);
+}
 
 /* What the panel just did, said in the panel: an action its user clicked reports under the
    tabs they clicked, not in the composer hint on the other side of the window. Severity
@@ -60,12 +72,16 @@
 .panel-pin.unpinned svg { transform: rotate(-45deg); }
 
 .tab {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-6);
   flex: 1 1 auto; min-width: 0; white-space: nowrap; background: none; border: 0;
   border-bottom: 2px solid transparent; color: var(--text-faint);
   padding: var(--space-11) var(--space-8); font-size: var(--font-size-12); cursor: pointer; font-family: inherit;
 }
 
 .tab.active { color: var(--amber); border-bottom-color: var(--amber); }
+
+/* The tab icon is the same one the collapsed rail shows: renderer/main.ts clones it there. */
+.tab-ico { width: var(--space-14); height: var(--space-14); flex: none; }
 
 .panel-body { flex: 1; overflow-y: auto; padding: var(--space-14); display: flex; flex-direction: column; gap: var(--space-12); }
 
@@ -227,13 +243,13 @@
 
 .sub-run pre {
   margin: 6px 0 0; padding: 8px; max-height: 140px; overflow: auto; background: var(--bg-code-deep);
-  border: 1px solid var(--line-soft); border-radius: 7px; font-family: var(--mono); font-size: var(--font-size-12); color: var(--text-code);
+  border: 1px solid var(--line-soft); border-radius: var(--radius-7); font-family: var(--mono); font-size: var(--font-size-12); color: var(--text-code);
 }
 
 .empty { color: var(--text-faint); font-size: var(--font-size-13); line-height: 1.6; text-align: center; padding: 26px 10px; }
 
 .empty kbd {
-  font-family: var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 5px;
+  font-family: var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius-5);
   padding: 1px 5px; font-size: var(--font-size-12);
 }
 
@@ -256,7 +272,7 @@
 
 .boot-mark {
   display: flex; align-items: center; justify-content: center;
-  width: 44px; height: 44px; border-radius: 13px;
+  width: 44px; height: 44px; border-radius: var(--radius-13);
   background: var(--bg-code-deep); border: 1px solid var(--line);
 }
 
@@ -295,7 +311,7 @@
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 
-::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 8px; border: 2px solid var(--bg); }
+::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: var(--radius-8); border: 2px solid var(--bg); }
 
 ::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); }
 

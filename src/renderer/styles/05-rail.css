@@ -6,8 +6,14 @@
 .rail {
   display: flex;
   flex-direction: column;
-  background: var(--bg-inset);
-  border-right: 1px solid var(--line);
+  /* Island shell (docs/design-review-hyperframes.md): the rail is a card on the recessed
+     canvas, so it takes the raised surface, a corner and the card elevation. `overflow`
+     keeps its own contents from painting over that corner. */
+  background: var(--bg-raised);
+  border-radius: var(--radius-16);
+  box-shadow: var(--elev-card);
+  overflow: hidden;
+  /* No divider: the gap in .app is what separates the rail from the workspace now. */
   min-height: 0;
 }
 
@@ -186,7 +192,7 @@
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-6);
 }
 
 .rail-search::placeholder {

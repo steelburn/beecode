@@ -16,11 +16,11 @@
            grid items of their own (see renderer/columns.ts). -->
       <div class="col-resizer resizer-rail" id="resizer-rail" role="separator" tabindex="0"
            aria-orientation="vertical" aria-label="Resize the navigation column"></div>
-      <!-- The way back when a side column is collapsed: a slim handle pinned to the
-           window edge, so it does not move when the column it belongs to disappears. -->
-      <button type="button" class="col-reveal reveal-panel" id="reveal-panel" hidden
-              title="Show the side panel" aria-label="Show the side panel"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11.4 6.6 5.9 12l5.5 5.4"/><path d="M18.4 6.6 12.9 12l5.5 5.4"/></svg></button>
-
+      <!-- The way back when the side panel is collapsed: a slim rail of the panel's own tab
+           icons, holding the third column the way the panel does, so it never overlaps the
+           workspace the way a handle floating on the window edge did. renderer/main.ts fills
+           it from the tabs themselves at boot; an icon reopens the panel on that tab. -->
+      <nav class="panel-rail reveal-panel" id="reveal-panel" role="tablist" aria-label="Side panel tabs" hidden></nav>
       <aside class="rail" id="rail">
         <div class="rail-head">
           <!-- The toggle that hides the navigation column lives on that column, at the window's
@@ -159,6 +159,11 @@
                   placeholder="Describe what to do on the desktop…  (Enter to send, Shift+Enter for a new line)"
                 ></textarea>
                 <div class="composer-tools">
+                  <!-- Pill-in-pill (docs/design-review-hyperframes.md): the tools sit in one
+                       container pill so the strip reads as one control rather than a row of
+                       loose icons. The voice menu stays outside it — it is a popup, and a
+                       pill is not a positioning context it should inherit. -->
+                  <div class="tool-pill" role="group" aria-label="Composer tools">
                   <button type="button" id="attach" class="tool-btn" title="Attach files to this prompt" aria-label="Attach files">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.4 11.1 12.2 20.3a5.9 5.9 0 0 1-8.4-8.4l9.2-9.2a3.9 3.9 0 0 1 5.6 5.6l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>
                   </button>
@@ -185,6 +190,7 @@
                     aria-haspopup="true" aria-expanded="false">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5 12 15.5 18 9.5"/></svg>
                   </button>
+                  </div>
                   <div class="voice-menu hidden" id="voice-menu" role="dialog" aria-label="Voice">
                     <div class="workspace-menu-title">Voice</div>
                     <!-- Each row's own colour and the check after its name say whether it is
@@ -254,12 +260,12 @@
 
       <aside class="panel" id="panel">
         <div class="panel-tabs" role="tablist">
-          <button class="tab active" data-panel="subagents" role="tab">Subagents</button>
-          <button class="tab" data-panel="activity" role="tab">Activity</button>
-          <button class="tab" data-panel="slates" role="tab">Slates</button>
-          <button class="tab" data-panel="explorer" role="tab">Files</button>
-          <button class="tab" data-panel="media" role="tab" title="Generated audio, video and images">Media</button>
-          <button class="tab" data-panel="housekeeping" role="tab" title="What the background pass recommends, and the sessions it would archive">Housekeeping</button>
+          <button class="tab active" data-panel="subagents" role="tab"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8.2" r="3"/><path d="M3.6 19.4c0-3 2.5-4.9 5.4-4.9s5.4 1.9 5.4 4.9"/><path d="M16.2 5.7a3 3 0 0 1 0 5"/><path d="M18.6 19.4c0-2.1-.9-3.7-2.4-4.4"/></svg>Subagents</button>
+          <button class="tab" data-panel="activity" role="tab"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12.5h3.2L8.4 6l4 12 2.1-5.5H21"/></svg>Activity</button>
+          <button class="tab" data-panel="slates" role="tab"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.6h6.6L19 8.9v10.5H8z"/><path d="M14.4 4.6v4.4H19"/></svg>Slates</button>
+          <button class="tab" data-panel="explorer" role="tab"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.6a2 2 0 0 1 2-2h3.3a2 2 0 0 1 1.5.7l1.2 1.4H19a2 2 0 0 1 2 2v7.7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Files</button>
+          <button class="tab" data-panel="media" role="tab" title="Generated audio, video and images"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.6" cy="10.2" r="1.5"/><path d="M4.2 17.4 9 13.2l3.2 2.9 2.6-2.2 5 4.3"/></svg>Media</button>
+          <button class="tab" data-panel="housekeeping" role="tab" title="What the background pass recommends, and the sessions it would archive"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4.2l1.7 4.3 4.3 1.7-4.3 1.7L11 16.2 9.3 11.9 5 10.2l4.3-1.7z"/><path d="M18.2 14.6l.9 2.2 2.2.9-2.2.9-.9 2.2-.9-2.2-2.2-.9 2.2-.9z"/></svg>Housekeeping</button>
           <!-- Unpinned, the panel floats over the workspace and slides away when the user
                clicks outside it; pinned, it owns a grid column (renderer/columns.ts). -->
           <button type="button" class="panel-pin" id="panel-pin" aria-pressed="true"

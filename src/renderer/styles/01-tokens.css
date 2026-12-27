@@ -33,6 +33,12 @@
      on it is readable. */
   --bg-menu: rgba(24, 26, 32, 0.98);
   --shadow-menu: 0 12px 32px rgba(0, 0, 0, 0.45);
+  /* Two-step elevation for the island shell. A shadow is nearly invisible on a dark surface,
+     so each step also draws a hairline of light (`--sheen`'s trick): --elev-card lifts a
+     region off the canvas, --elev-float is for something that genuinely floats over the
+     page, like the unpinned panel sheet. Menus keep --shadow-menu above both. */
+  --elev-card: 0 0 0 1px rgba(255, 255, 255, 0.045), 0 8px 24px rgba(0, 0, 0, 0.35);
+  --elev-float: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 18px 44px rgba(0, 0, 0, 0.55);
   --line: #222a36;
   --line-soft: #1a212b;
   --border: #2a2f3a;
@@ -70,7 +76,7 @@
   --sheen-soft: rgba(255, 255, 255, 0.05);
   --sheen-faint: rgba(255, 255, 255, 0.035);
   --sheen-ghost: rgba(255, 255, 255, 0.02);
-  --radius: 10px;
+  --radius: calc(10px * var(--curve));
   --mono: ui-monospace, SFMono-Regular, 'Cascadia Mono', Menlo, Consolas, monospace;
   --sans: -apple-system, 'Segoe UI Variable Text', 'Segoe UI', Roboto, sans-serif;
   /* The heading face. Separate from --sans only because a palette may recommend a display
@@ -99,6 +105,10 @@
   --panel: #f6f8fb;
   --bg-menu: rgba(255, 255, 255, 0.98);
   --shadow-menu: 0 12px 32px rgba(15, 23, 42, 0.16);
+  /* The same two steps on paper, where the shadow does the work and the ring only keeps the
+     edge crisp against a near-white canvas. */
+  --elev-card: 0 0 0 1px rgba(15, 23, 42, 0.05), 0 4px 14px rgba(15, 23, 42, 0.06);
+  --elev-float: 0 0 0 1px rgba(15, 23, 42, 0.06), 0 14px 36px rgba(15, 23, 42, 0.14);
   --line: #d7dee8;
   --line-soft: #e6ebf2;
   --border: #dce3ec;
@@ -166,17 +176,25 @@
   --space-28: 28px;
   --space-30: 30px;
   --space-40: 40px;
-  /* radii */
-  --radius-2: 2px;
-  --radius-3: 3px;
-  --radius-4: 4px;
-  --radius-5: 5px;
-  --radius-6: 6px;
-  --radius-7: 7px;
-  --radius-8: 8px;
-  --radius-9: 9px;
-  --radius-10: 10px;
-  --radius-12: 12px;
+  /* radii — `--curve` is the one knob the whole corner scale reads: 1 is the shipped
+     scale, anything above it is the "curvier" experiment. A rule that needs a corner reads
+     a rung rather than spelling out a px, because a literal would be a hole in the scale. */
+  --curve: 1.75;
+  --radius-2: calc(2px * var(--curve));
+  --radius-3: calc(3px * var(--curve));
+  --radius-4: calc(4px * var(--curve));
+  --radius-5: calc(5px * var(--curve));
+  --radius-6: calc(6px * var(--curve));
+  --radius-7: calc(7px * var(--curve));
+  --radius-8: calc(8px * var(--curve));
+  --radius-9: calc(9px * var(--curve));
+  --radius-10: calc(10px * var(--curve));
+  --radius-12: calc(12px * var(--curve));
+  --radius-13: calc(13px * var(--curve));
+  /* The largest rung: a whole region's silhouette, not a control's. The island shell
+     (docs/design-review-hyperframes.md) is what needed it — before that nothing in the app
+     was bigger than a button, so the scale stopped at 13. */
+  --radius-16: calc(16px * var(--curve));
   /* type sizes — the one rung of the scale the user resizes. `--font-scale` is the
      multiplier the Text size slider writes on <html> (`fontScale.ts`), so at 1 every rung
      still reads back as the px it stands for, and a rule that needs a size reads a rung

@@ -823,7 +823,7 @@ const columnsOk =
   columns.railToggleAt?.inRailHead === true &&
   columns.railToggleAway?.inTopbarSlot === true &&
   columns.railToggleBack === true &&
-  columns.railToggleAt.left >= 0 && columns.railToggleAt.left <= 16 &&
+  columns.railToggleAt.left >= 0 && columns.railToggleAt.left <= 16 + (columns.railToggleAt.pad ?? 0) &&
   columns.railToggleAt.left < columns.railToggleAt.brandLeft &&
   Math.abs(columns.railToggleAway.left - columns.railToggleAt.left) <= 4 &&
   columns.railToggleIdle?.label === 'Hide the navigation column' &&
@@ -851,11 +851,21 @@ const columnsOk =
   columns.bothReach?.rail === true &&
   columns.bothReach?.panel === true &&
   columns.bothCentreGrew === true &&
-  // The workspace owns the full window once neither column takes a track - this is the
-  // exact regression: a display:none column used to shift the others one track left.
-  columns.bothCentreWidth === columns.sharedGrid?.window &&
-  columns.bothCentreSettled === columns.sharedGrid?.window &&
-  columns.railAwayCentre === columns.sharedGrid?.window - columns.panel &&
+  // The workspace owns everything but the collapsed panel's rail once neither column takes a
+  // track of its own - this is the exact regression: a display:none column used to shift the
+  // others one track left. The island shell frames the grid in a canvas (`frame`), and a
+  // collapsed panel keeps its third track, narrowed to the rail of tab icons it leaves behind
+  // (the collapsed rail on the left still hands its own gap back, so only one gap counts).
+  // The rail is the panel's way back, so it carries the panel's own tabs, not a bare chevron.
+  columns.bothRailTabs === 6 &&
+  columns.bothRailWidth > 40 &&
+  columns.bothCentreWidth ===
+    columns.sharedGrid?.window - columns.sharedGrid.frame - columns.sharedGrid.gap - columns.bothRailWidth &&
+  columns.bothCentreSettled ===
+    columns.sharedGrid?.window - columns.sharedGrid.frame - columns.sharedGrid.gap - columns.bothRailWidth &&
+  // One column away: the pinned column still costs its width plus the single gap between them.
+  columns.railAwayCentre ===
+    columns.sharedGrid?.window - columns.sharedGrid.frame - columns.panel - columns.sharedGrid.gap &&
   columns.bothRailBack === true &&
   columns.bothPanelBack === true &&
   columns.bothHandlesHidden === true;

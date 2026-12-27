@@ -8,6 +8,51 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Changed
+
+- **The side panel's tab strip insets itself by the card's corner radius, so its labels stop
+  sitting inside the curve.** The strip's top inset was the tab's own fixed 11px, while the
+  corner above it reads `--radius-16` and therefore grows with `--curve` - at 1.75 that is 28px,
+  and the first row of labels hugged the arc. The strip's padding now reads the radius rung
+  (`calc(var(--radius-16) - var(--space-11))`), so the labels start where the corner stops at any
+  curve, with 8px of side padding to keep the pin off the top-right corner as well.
+- **A collapsed side panel leaves a rail of its own tab icons instead of a strip pinned to the
+  window edge.** The 18px `«` handle was the last piece of the flush grid: once the shell became
+  islands it lay across the workspace card's rounded corner. The panel now keeps its third column
+  at `--panel-rail-w` (50px) when it collapses, and the column holds a card of tab icons — one
+  per panel tab, cloned from the tabs themselves at boot so the two cannot drift apart, with
+  `selectPanelTab` shared by the strip and the rail. The tabs gained 14px icons to make that
+  possible. `chromeStrips()` in `renderer/nativeStage.ts` learned that a 50px rail is renderer
+  chrome a native page must stop in front of; the smoke probe reports the rail's width and tab
+  count, and the "both columns away" arithmetic now subtracts the rail and its gap instead of
+  assuming the workspace owns the whole window.
+
+- **The window is an island shell: the rail, the workspace and the side panel are cards on a
+  recessed canvas, and their 1px dividers are gone.** A design comparison with Hyperframes
+  showed why the `--curve` experiment read weaker than expected — roundness comes from the
+  silhouette of a *region* on a contrasting canvas, not from the corners of the controls
+  inside it, and no radius rung was large enough to round a region. `.app` pads and gaps the
+  three columns by 10px over `--bg-inset`, each region takes the new `--radius-16` rung plus
+  the new `--elev-card`, and the column grips, the reveal tab and the unpinned panel sheet
+  moved with that padding, and the column arithmetic the smoke gate asserts now subtracts the
+  canvas frame instead of assuming a flush shell. Written up in
+  `docs/design-review-hyperframes.md`.
+- **Two elevation steps per scheme (`--elev-card`, `--elev-float`) replace the one-off
+  shadows.** A shadow is close to invisible on a dark surface, so each step is a hairline of
+  light plus a shadow — the trick `--sheen` already used — which is what makes a card's edge
+  legible without a border. `--elev-float` is what the floating panel sheet used to carry as
+  a literal `-16px 0 36px rgba(0, 0, 0, 0.38)`.
+- **The composer's tool strip is a pill inside a pill.** Loose icons on the input box read as
+  a row of unrelated buttons; the four tools now sit in one container pill and the tool that
+  is on, or under the pointer, is a second pill inside it. The send and stop buttons are
+  round, matching the microphone.
+- **Every corner in the app now comes from one `--curve` multiplier, set to 1.75 for a
+  curvier look.** The radius rungs were fixed pixels (`--radius-4: 4px`) and a dozen rules
+  spelled their own corner out in px, so changing how round the app looks meant editing
+  forty rules and hoping none was missed. The rungs are `calc(<n>px * var(--curve))` now and
+  those literals read a rung, so 1 is the old scale and the whole UI gets rounder or
+  squarer by editing one number in `styles/01-tokens.css`.
+
 ## [0.4.1] - 2026-12-27
 
 ### Added

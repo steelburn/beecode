@@ -119,7 +119,7 @@ export const STAGE_STRIP_ATTRIBUTE = 'data-stage-strip';
 export function chromeStrips(doc: Document = document): StageBox[] {
   const strips: StageBox[] = [];
   // A stubbed document in the tests has no query of its own: no handles, no strip.
-  const handles = doc?.querySelectorAll?.<HTMLElement>('.col-reveal');
+  const handles = doc?.querySelectorAll?.<HTMLElement>('.col-reveal, .panel-rail');
   for (const el of Array.from(handles ?? [])) {
     if (el.hasAttribute('hidden') || el.getClientRects().length === 0) continue;
     const rect = el.getBoundingClientRect();

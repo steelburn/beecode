@@ -7,7 +7,13 @@
   display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative;
   /* Nothing in the column may spill: the composer is the last child and it has to stay
      reachable however tall the browser dock gets. */
+  /* Island shell (docs/design-review-hyperframes.md): the workspace is a card on the recessed
+     canvas. It keeps --bg (the content surface) while the rail and panel take --bg-raised,
+     so the three regions read as three different objects without a single divider. */
   overflow: hidden;
+  background: var(--bg);
+  border-radius: var(--radius-16);
+  box-shadow: var(--elev-card);
 }
 
 /* ------------------------------------------------ main area: chat | split | stage *//* The body holds the chat column and, beside it, the stage: the main-area strip, the
@@ -159,7 +165,7 @@ body.dragging-split { cursor: col-resize; user-select: none; }
 
 .gate .gate-warn {
   color: var(--danger-text); border: 1px solid var(--line-danger); background: var(--bg-danger-soft);
-  border-radius: 8px; padding: 8px 10px; font-family: var(--mono); font-size: var(--font-size-12);
+  border-radius: var(--radius-8); padding: 8px 10px; font-family: var(--mono); font-size: var(--font-size-12);
 }
 
 .gate-actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -168,7 +174,7 @@ body.dragging-split { cursor: col-resize; user-select: none; }
 
 .gate-recent-item {
   text-align: left; font-family: var(--mono); font-size: var(--font-size-12); color: var(--text-dim);
-  background: var(--bg-raised); border: 1px solid var(--line); border-radius: 7px;
+  background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-7);
   padding: 6px 10px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 

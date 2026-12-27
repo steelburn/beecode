@@ -107,6 +107,7 @@ import { readHelpOpen, readHelpReturn, writeHelpOpen, writeHelpReturn } from './
 import { docLiveHoldsLive, fileDocLiveTarget, slateDocLiveTarget } from './slateDocLive';
 import type { SlateLiveState } from '../shared/slateSandbox';
 import { initColumns } from './columns';
+import { fillPanelRail, railTabsFrom } from './panelRail';
 import { pinTailWanted, tailPillState } from './tailPill';
 import {
   createVoice,
@@ -602,7 +603,7 @@ const els = {
   toggleRail: document.getElementById('toggle-rail') as HTMLButtonElement,
   railHead: document.querySelector('.rail-head') as HTMLElement,
   topbarRail: document.querySelector('.topbar-rail') as HTMLElement,
-  revealPanel: document.getElementById('reveal-panel') as HTMLButtonElement,
+  revealPanel: document.getElementById('reveal-panel') as HTMLElement,
   railResizer: document.getElementById('resizer-rail') as HTMLElement,
   panelResizer: document.getElementById('resizer-panel') as HTMLElement,
 };
@@ -1322,34 +1323,52 @@ function bindUi(): void {
     },
   );
 
-  for (const tab of document.querySelectorAll<HTMLButtonElement>('.panel-tabs .tab')) {
-    tab.addEventListener('click', () => {
-      const previous = state.panel;
-      state.panel = (tab.dataset.panel as PanelTab) ?? 'subagents';
-      // A tab is a page of its own: opening a different one starts at the top, while a
-      // repaint of the one on screen keeps the reader where they were (see clear()).
-      if (state.panel !== previous) resetScroll(els.panelBody);
-      // The panel lists the session's slates, so it re-reads them on every visit.
-      if (state.panel === 'slates') {
-        const open = state.current?.id;
-        if (open) void loadSlates(open).then(() => renderPanels());
-        else renderPanels();
-      }
-      for (const other of document.querySelectorAll('.panel-tabs .tab')) other.classList.toggle('active', other === tab);
-      // A boot load that failed — a transient RPC, a service that was still starting — left
-      // every panel empty while the composer kept working. Opening a tab is the user asking
-      // for that data, so retry instead of showing an empty card until the next restart.
-      if (!state.ready) void loadAll();
-      renderPanels();
-      // Re-opening a tab re-reads what it shows: the Files listing and the CLI catalogue
-      // are snapshots, so a second click was the only way to ask for a fresh one and it
-      // did nothing before this.
-      if (state.panel === 'explorer') void openExplorer(state.explorer.path);
-      // The agent writes clips while the app runs, so a listing read at boot is stale the
-      // first time anyone looks at it: every visit re-scans.
-      if (state.panel === 'media') void openMediaLibrary();
-    });
+  /**
+   * Open a panel tab. Shared by the panel's own tab strip and by the rail a collapsed panel
+   * leaves behind, so a rail icon reopens exactly the page its tab would. Both strips mark the
+   * tab they show by name, so the two of them can never disagree about which one is on.
+   */
+  function selectPanelTab(name: PanelTab): void {
+    const previous = state.panel;
+    state.panel = name;
+    // A tab is a page of its own: opening a different one starts at the top, while a
+    // repaint of the one on screen keeps the reader where they were (see clear()).
+    if (state.panel !== previous) resetScroll(els.panelBody);
+    // The panel lists the session's slates, so it re-reads them on every visit.
+    if (state.panel === 'slates') {
+      const open = state.current?.id;
+      if (open) void loadSlates(open).then(() => renderPanels());
+      else renderPanels();
+    }
+    for (const other of document.querySelectorAll('.panel-tabs .tab, .panel-rail-tab')) {
+      other.classList.toggle('active', other.getAttribute('data-panel') === state.panel);
+    }
+    // A boot load that failed — a transient RPC, a service that was still starting — left
+    // every panel empty while the composer kept working. Opening a tab is the user asking
+    // for that data, so retry instead of showing an empty card until the next restart.
+    if (!state.ready) void loadAll();
+    renderPanels();
+    // Re-opening a tab re-reads what it shows: the Files listing and the CLI catalogue
+    // are snapshots, so a second click was the only way to ask for a fresh one and it
+    // did nothing before this.
+    if (state.panel === 'explorer') void openExplorer(state.explorer.path);
+    // The agent writes clips while the app runs, so a listing read at boot is stale the
+    // first time anyone looks at it: every visit re-scans.
+    if (state.panel === 'media') void openMediaLibrary();
   }
+
+  for (const tab of document.querySelectorAll<HTMLButtonElement>('.panel-tabs .tab')) {
+    tab.addEventListener('click', () => selectPanelTab((tab.dataset.panel as PanelTab) ?? 'subagents'));
+  }
+
+  // The rail a collapsed panel leaves behind: one icon per panel tab, cloned from the tab
+  // itself so the two cannot drift apart (see renderer/panelRail.ts). The click that reopens the
+  // panel is the nav's own (columns.ts binds it), so an icon only has to say which tab to show.
+  fillPanelRail(
+    els.revealPanel,
+    railTabsFrom(document.querySelectorAll<HTMLButtonElement>('.panel-tabs .tab')),
+    (name) => selectPanelTab(name as PanelTab),
+  );
 
   els.openGallery.addEventListener('click', () => toggleGalleryTab());
   els.openVoices.addEventListener('click', () => toggleVoicesTab());

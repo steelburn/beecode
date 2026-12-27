@@ -89,8 +89,8 @@ export interface ColumnElements {
   panel: HTMLElement;
   /** Pin toggle in the panel's tab strip; wired only if present. */
   panelPin?: HTMLButtonElement;
-  /** The panel's edge handle, which brings a collapsed panel back; wired if present. */
-  revealPanel?: HTMLButtonElement;
+  /** The rail of tab icons a collapsed panel leaves behind, which brings it back; wired if present. */
+  revealPanel?: HTMLElement;
 }
 
 /**
@@ -201,9 +201,10 @@ export function initColumns(els: ColumnElements): ColumnState {
     // The panel opens from its own tabs and floats when unpinned, so the chevron is a
     // leftover: it only paints if the markup still carries the button.
     setToggle(els.togglePanel, state.panelHidden, false, 'side panel');
-    // A collapsed panel leaves a handle on the edge it left from, where the user still is:
-    // its toggle left the topbar, so the edge is the way back.
-    reveal(els.revealPanel, state.panelHidden, 'Show the side panel');
+    // A collapsed panel leaves its rail of tab icons on the edge it left from, where the user
+    // still is: the rail labels itself (renderer/main.ts fills it from the tabs), so this only
+    // has to put it on screen.
+    if (els.revealPanel) els.revealPanel.hidden = !state.panelHidden;
     pinLabel();
   }
 
@@ -255,13 +256,6 @@ export function initColumns(els: ColumnElements): ColumnState {
     button.innerHTML = hidden ? inward : outward;
     button.title = hidden ? `Show the ${name}` : `Hide the ${name}`;
     button.setAttribute('aria-label', button.title);
-  }
-
-  function reveal(button: HTMLButtonElement | undefined, hidden: boolean, label: string): void {
-    if (!button) return;
-    button.hidden = !hidden;
-    button.title = label;
-    button.setAttribute('aria-label', label);
   }
 
   function setHidden(side: 'rail' | 'panel', hidden: boolean): void {
