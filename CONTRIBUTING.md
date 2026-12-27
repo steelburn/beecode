@@ -68,8 +68,15 @@ A release is one commit and one tag. The installers are built by the workflow, n
    its installer and nothing else, and a re-run replaces the asset instead of duplicating it.
    The notes are the changelog section itself, read out of `CHANGELOG.md` by
    `scripts/release-notes.mjs`.
-5. A target can be rebuilt without moving the tag:
+5. The installers can be rebuilt without moving the tag:
    `gh workflow run release.yml -f tag=v0.4.2`.
+6. If the tag itself has to move — a fix that belongs in the shipped build, found after the tag
+   was pushed — move it and force-push it: `git tag -f -a v0.4.2 -m "Release 0.4.2" HEAD`, then
+   `git push -f origin refs/tags/v0.4.2`. That tag push re-runs the whole release and every job
+   replaces the asset it published, so the release keeps its tag and gains no duplicates. A
+   re-run matches the asset by name, and GitHub stores a space in a name as a dot
+   (`beeCode Setup 0.4.2.exe` is served as `beeCode.Setup.0.4.2.exe`) — which is why
+   `scripts/publish-release.mjs` normalises the name before it deletes the old asset.
 
 A self-hosted runner needs no tooling of its own: `actions/setup-node` fetches Node from
 `.nvmrc` on every run, and the publish step talks to the GitHub API rather than to `gh`. The
