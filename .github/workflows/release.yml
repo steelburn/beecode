@@ -1,0 +1,146 @@
+name: Release
+
+# Builds the installers on the self-hosted runners — one per OS, each on the platform it
+# packages, because electron-builder cannot make every target from one host (a .dmg is only
+# made on macOS, an AppImage only on Linux) — and publishes them as the GitHub release.
+#
+# Triggered by the release tag: the "Release x.y.z" commit (version bump + CHANGELOG heading,
+# see CONTRIBUTING.md) is tagged v<x.y.z> and pushed, and that tag push starts the build.
+# `workflow_dispatch` re-runs an existing tag by name, so one platform can be rebuilt without
+# moving the tag.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to build and publish (e.g. v0.4.2)'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  # A release in flight is never cancelled by a later one: a half-uploaded release is worse
+  # than a slow one.
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build · ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The runner labels are the ones GitHub reports for the three self-hosted machines
+          # (self-hosted + OS + X64). A machine that is offline leaves its job queued — and
+          # since `publish` needs all three, nothing is published until every platform built.
+          - name: windows
+            os: [self-hosted, Windows, X64]
+          - name: linux
+            os: [self-hosted, Linux, X64]
+          - name: macos
+            os: [self-hosted, macOS, X64]
+    env:
+      # No Developer ID certificate lives on the macOS runner, so electron-builder must not go
+      # looking for one; the .dmg ships unsigned. Windows and Linux ignore this.
+      CSC_IDENTITY_AUTO_DISCOVERY: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Debian packaging prerequisites
+        if: matrix.name == 'linux'
+        run: |
+          # `npm run dist` builds a .deb, which needs fakeroot. Installed only when absent, so
+          # a prepared runner pays nothing; a runner without passwordless sudo says so here
+          # rather than failing minutes later inside electron-builder.
+          if ! command -v fakeroot >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq fakeroot
+          fi
+          command -v dpkg-deb fakeroot
+
+      - name: Build
+        run: npm run build
+
+      - name: Clean the previous output
+        run: |
+          node -e "require('fs').rmSync('release', { recursive: true, force: true })"
+
+      # `npm run dist` runs the `predist` hook first, which vendors the bundled runtimes
+      # (resources/python, resources/media) the installer carries; the hook no-ops on a
+      # platform that has no build for them (macOS). `--publish never` keeps electron-builder
+      # from uploading on its own — the publish job owns the release.
+      - name: Package
+        run: npm run dist -- --publish never
+
+      - name: Upload the installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.name }}
+          path: |
+            release/*.exe
+            release/*.exe.blockmap
+            release/*.AppImage
+            release/*.deb
+            release/*.tar.gz
+            release/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: publish the release
+    needs: build
+    # GitHub-hosted on purpose: this job downloads three artifacts and calls `gh`, whose
+    # presence on the self-hosted machines is not a given; the packaging is done above.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: installers
+
+      - name: Collect the assets
+        run: |
+          mkdir -p assets
+          find installers -type f -print0 | xargs -0 -I{} mv {} assets/
+          ls -l assets
+
+      - name: Read the notes out of the CHANGELOG
+        run: node scripts/release-notes.mjs "$TAG" > notes.md
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          # Draft first, upload, then publish: a failed upload leaves a draft, never a release
+          # with half its installers.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "beeCode $version" --notes-file notes.md
+          else
+            gh release create "$TAG" --title "beeCode $version" --notes-file notes.md --draft --verify-tag
+          fi
+          gh release upload "$TAG" assets/* --clobber
+          gh release edit "$TAG" --draft=false --latest

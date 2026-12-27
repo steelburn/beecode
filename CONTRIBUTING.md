@@ -51,6 +51,29 @@ packaged app.
    asks for the parts a reviewer cannot infer from the diff.
 4. CI runs `typecheck`, `styles` and `test` on Node 24 for every push.
 
+## Releasing
+
+A release is one commit and one tag. The installers are built by the workflow, not by hand.
+
+1. Close the changelog: insert `## [x.y.z] - YYYY-MM-DD` directly under `## [Unreleased]` in
+   `CHANGELOG.md`, so everything written under `[Unreleased]` becomes that release's section.
+2. Bump the version in `package.json` and the first two versions in `package-lock.json`.
+3. Commit as `Release x.y.z` and tag that commit: `git tag -a v0.4.2 -m "Release 0.4.2"`.
+4. Push the commit and the tag. The tag push starts
+   [`.github/workflows/release.yml`](.github/workflows/release.yml), which packages on the
+   self-hosted Windows, Linux and macOS runners — a `.dmg` is only made on macOS and an
+   AppImage only on Linux, so each platform packages on itself — and publishes the GitHub
+   release: `beeCode.Setup.x.y.z.exe`, the AppImage, `.deb` and `.tar.gz`, and the `.dmg`.
+   The notes are the changelog section itself, read out of `CHANGELOG.md` by
+   `scripts/release-notes.mjs`, and the release stays a draft until every installer has
+   uploaded.
+5. A platform can be rebuilt without moving the tag:
+   `gh workflow run release.yml -f tag=v0.4.2`.
+
+A self-hosted runner needs git and, for the build, `fakeroot` on Linux (the workflow installs
+it when it is missing). Node comes from `.nvmrc` on every run. The macOS `.dmg` is unsigned —
+no Developer ID certificate lives on that machine.
+
 ## Reporting a problem
 
 [Issues](https://github.com/steelburn/beecode/issues) are open. A useful desktop bug report
