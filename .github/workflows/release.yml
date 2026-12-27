@@ -1,13 +1,17 @@
 name: Release
 
-# Builds the installers on the self-hosted runners — one per OS, each on the platform it
-# packages, because electron-builder cannot make every target from one host (a .dmg is only
-# made on macOS, an AppImage only on Linux) — and publishes them as the GitHub release.
+# Builds the installers on the self-hosted runners and publishes each one as its job finishes.
+#
+# One job per installer target, not per OS: a .dmg only exists on macOS, an AppImage and a .deb
+# only on Linux, and the .deb needs fakeroot — so splitting it out means a runner that cannot
+# pack a .deb costs the .deb and nothing else. Each job calls scripts/publish-release.mjs with
+# what it built, which uploads the file into the GitHub release and publishes it; nothing waits
+# for the other platforms, so an installer is downloadable the moment it exists.
 #
 # Triggered by the release tag: the "Release x.y.z" commit (version bump + CHANGELOG heading,
 # see CONTRIBUTING.md) is tagged v<x.y.z> and pushed, and that tag push starts the build.
-# `workflow_dispatch` re-runs an existing tag by name, so one platform can be rebuilt without
-# moving the tag.
+# `workflow_dispatch` re-runs an existing tag by name — one target, or all of them — without
+# moving the tag. Re-runs clobber the asset of the same name rather than adding a second copy.
 on:
   push:
     tags:
@@ -19,32 +23,45 @@ on:
         required: true
 
 permissions:
-  contents: read
+  # Every job creates the release and uploads its assets through the API.
+  contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   # A release in flight is never cancelled by a later one: a half-uploaded release is worse
-  # than a slow one.
+  # than a slow one. Keyed on the tag, so a dispatch for a tag queues behind the tag's own run
+  # instead of racing it.
   cancel-in-progress: false
 
 jobs:
   build:
-    name: build · ${{ matrix.name }}
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           # The runner labels are the ones GitHub reports for the three self-hosted machines
-          # (self-hosted + OS + X64). A machine that is offline leaves its job queued — and
-          # since `publish` needs all three, nothing is published until every platform built.
-          - name: windows
+          # (self-hosted + OS + X64). A machine that is offline leaves its own job queued; the
+          # other targets still build and publish.
+          - name: windows · nsis exe
             os: [self-hosted, Windows, X64]
-          - name: linux
+            target: --win
+            assets: release/*.exe release/*.exe.blockmap
+          - name: linux · AppImage + tar.gz
             os: [self-hosted, Linux, X64]
-          - name: macos
+            target: --linux AppImage tar.gz
+            assets: release/*.AppImage release/*.tar.gz
+          - name: linux · deb
+            os: [self-hosted, Linux, X64]
+            target: --linux deb
+            assets: release/*.deb
+          - name: macos · dmg
             os: [self-hosted, macOS, X64]
+            target: --mac dmg
+            assets: release/*.dmg
     env:
+      TAG: ${{ inputs.tag || github.ref_name }}
       # No Developer ID certificate lives on the macOS runner, so electron-builder must not go
       # looking for one; the .dmg ships unsigned. Windows and Linux ignore this.
       CSC_IDENTITY_AUTO_DISCOVERY: false
@@ -60,19 +77,21 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Check the Debian tooling
-        if: matrix.name == 'linux'
+      - name: Debian packaging tooling
+        if: matrix.target == '--linux deb'
         run: |
-          # The .deb goes through fpm, which needs fakeroot. It cannot be installed from here —
-          # the self-hosted runner has no passwordless sudo, and sudoing at it only burns the
-          # job until sudo gives up — so a missing fakeroot is reported and the .deb is skipped
-          # by the Package step below instead of failing the whole release.
-          if command -v fakeroot >/dev/null; then
-            echo 'fakeroot is present: the .deb will be built' >> "$GITHUB_STEP_SUMMARY"
+          # fpm packs the .deb and needs fakeroot; electron-builder will not install it. Use the
+          # one route a runner can offer — passwordless sudo — and stop with the fix when that
+          # is not there. A plain `sudo apt-get` waits on a password prompt until sudo gives up,
+          # which is what cost this job five minutes on the first run.
+          command -v fakeroot >/dev/null && exit 0
+          if sudo -n true 2>/dev/null; then
+            sudo -n apt-get install -y -qq fakeroot
           else
-            echo '::warning::fakeroot is missing on this runner, so the .deb is skipped. Install it (sudo apt-get install -y fakeroot) and re-run the release to ship it.'
-            echo 'fakeroot is missing: the .deb is skipped' >> "$GITHUB_STEP_SUMMARY"
+            echo '::error::fakeroot is missing and this runner has no passwordless sudo, so no .deb can be built. On the runner: sudo apt-get install -y fakeroot — then re-run just this tag: gh workflow run release.yml -f tag=<tag>'
+            exit 1
           fi
+          command -v fakeroot
 
       - name: Build
         run: npm run build
@@ -82,84 +101,16 @@ jobs:
           node -e "require('fs').rmSync('release', { recursive: true, force: true })"
 
       # `npm run dist` runs the `predist` hook first, which vendors the bundled runtimes
-      # (resources/python, resources/media) the installer carries; the hook no-ops on a
-      # platform that has no build for them (macOS). `--publish never` keeps electron-builder
-      # from uploading on its own — the publish job owns the release.
+      # (resources/python, resources/media) the installer carries; the hook no-ops on a platform
+      # with no build for them (macOS). `--publish never` keeps electron-builder from uploading
+      # on its own — publish-release.mjs owns the release.
       - name: Package
-        if: matrix.name != 'linux'
-        run: npm run dist -- --publish never
+        run: npm run dist -- --publish never ${{ matrix.target }}
 
-      - name: Package (Linux)
-        if: matrix.name == 'linux'
-        run: |
-          if command -v fakeroot >/dev/null; then
-            npm run dist -- --publish never
-          else
-            npm run dist -- --publish never --linux AppImage tar.gz
-          fi
-
-      - name: Upload the installers
-        uses: actions/upload-artifact@v4
-        with:
-          name: installers-${{ matrix.name }}
-          path: |
-            release/*.exe
-            release/*.exe.blockmap
-            release/*.AppImage
-            release/*.deb
-            release/*.tar.gz
-            release/*.dmg
-          if-no-files-found: error
-          retention-days: 14
-
-  publish:
-    name: publish the release
-    needs: build
-    # GitHub-hosted on purpose: this job downloads three artifacts and calls `gh`, whose
-    # presence on the self-hosted machines is not a given; the packaging is done above.
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    env:
-      TAG: ${{ inputs.tag || github.ref_name }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
-
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: installers-*
-          path: installers
-
-      - name: Collect the assets
-        run: |
-          mkdir -p assets
-          find installers -type f -print0 | xargs -0 -I{} mv {} assets/
-          ls -l assets
-
-      - name: Check that every platform delivered
-        run: |
-          for pattern in 'beeCode.Setup.*.exe' 'beeCode-*.AppImage' 'beecode-*.tar.gz' 'beeCode-*.dmg'; do
-            compgen -G "assets/$pattern" >/dev/null || { echo "::error::no asset matches $pattern"; exit 1; }
-          done
-          compgen -G 'assets/beecode_*_amd64.deb' >/dev/null || echo '::warning::this release carries no .deb - fakeroot was missing on the Linux runner'
-
-      - name: Read the notes out of the CHANGELOG
-        run: node scripts/release-notes.mjs "$TAG" > notes.md
-
-      - name: Publish
+      - name: Publish this target's installers
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          version="${TAG#v}"
-          # Draft first, upload, then publish: a failed upload leaves a draft, never a release
-          # with half its installers.
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "beeCode $version" --notes-file notes.md
-          else
-            gh release create "$TAG" --title "beeCode $version" --notes-file notes.md --draft --verify-tag
-          fi
-          gh release upload "$TAG" assets/* --clobber
-          gh release edit "$TAG" --draft=false --latest
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # The globs travel as one quoted argument and are expanded by the script, so the same
+        # line works on the Windows runner's pwsh, which does not expand wildcards for a
+        # native command.
+        run: node scripts/publish-release.mjs ${{ env.TAG }} "${{ matrix.assets }}"

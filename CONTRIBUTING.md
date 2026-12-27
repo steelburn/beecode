@@ -60,21 +60,24 @@ A release is one commit and one tag. The installers are built by the workflow, n
 2. Bump the version in `package.json` and the first two versions in `package-lock.json`.
 3. Commit as `Release x.y.z` and tag that commit: `git tag -a v0.4.2 -m "Release 0.4.2"`.
 4. Push the commit and the tag. The tag push starts
-   [`.github/workflows/release.yml`](.github/workflows/release.yml), which packages on the
-   self-hosted Windows, Linux and macOS runners — a `.dmg` is only made on macOS and an
-   AppImage only on Linux, so each platform packages on itself — and publishes the GitHub
-   release: `beeCode.Setup.x.y.z.exe`, the AppImage, `.deb` and `.tar.gz`, and the `.dmg`.
+   [`.github/workflows/release.yml`](.github/workflows/release.yml), which runs one job per
+   installer target on the self-hosted Windows, Linux and macOS runners — `beeCode.Setup.x.y.z.exe`,
+   the AppImage and `.tar.gz`, the `.deb`, the `.dmg` — because a target can only be packed on
+   its own platform. Each job publishes its own file as soon as it is built
+   (`scripts/publish-release.mjs`): no job waits for another, so a platform that fails costs
+   its installer and nothing else, and a re-run replaces the asset instead of duplicating it.
    The notes are the changelog section itself, read out of `CHANGELOG.md` by
-   `scripts/release-notes.mjs`, and the release stays a draft until every installer has
-   uploaded.
-5. A platform can be rebuilt without moving the tag:
+   `scripts/release-notes.mjs`.
+5. A target can be rebuilt without moving the tag:
    `gh workflow run release.yml -f tag=v0.4.2`.
 
 A self-hosted runner needs no tooling of its own: `actions/setup-node` fetches Node from
-`.nvmrc` on every run, and checkout downloads the tree without git. The one thing the workflow
-cannot supply is `fakeroot` on Linux — the `.deb` goes through fpm, the runner has no
-passwordless sudo — so without it the release goes out with no `.deb` and the job says so. The
-macOS `.dmg` is unsigned: no Developer ID certificate lives on that machine.
+`.nvmrc` on every run, and the publish step talks to the GitHub API rather than to `gh`. The
+one thing the workflow cannot supply is `fakeroot` on Linux, which fpm needs to pack the
+`.deb`; the `.deb` job installs it through passwordless sudo when the runner has that and
+stops with the one-line fix when it does not — so that runner wants
+`sudo apt-get install -y fakeroot` once. The macOS `.dmg` is unsigned: no Developer ID
+certificate lives on that machine.
 
 ## Reporting a problem
 

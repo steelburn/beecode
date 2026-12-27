@@ -33,15 +33,16 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 - **A release is built by the three self-hosted runners instead of by hand.** The installers
   were made on the developer's machine — electron-builder on Windows for the `.exe`, a bash
   script rsynced into WSL for the AppImage and the `.deb` — because no single host can make
-  every target: a `.dmg` is macOS-only, an AppImage Linux-only, and the output under
-  `release/` was a state nobody else could reproduce. `.github/workflows/release.yml` now runs
-  one leg per OS on the Windows, Linux and macOS runners when a `v*` tag is pushed, and a
-  GitHub-hosted publish job creates the release as a draft, uploads the installers and
-  publishes it only once all three platforms are in — a platform that fails leaves a draft
-  rather than a release with half its installers. The notes are the changelog section itself,
-  read out of `CHANGELOG.md` by `scripts/release-notes.mjs`, so they cannot drift from the
-  file the release commit wrote; the macOS `.dmg` no release has carried so far is built by
-  this too. The release steps are written down in `CONTRIBUTING.md`.
+  every target: a `.dmg` is macOS-only, an AppImage and a `.deb` Linux-only, and the output
+  under `release/` was a state nobody else could reproduce. `.github/workflows/release.yml`
+  now runs one job per installer target on the Windows, Linux and macOS runners when a `v*` tag
+  is pushed, and each job publishes what it built the moment it is done
+  (`scripts/publish-release.mjs`): no job waits on another, so a platform that is offline or
+  broken costs its own installer and nothing else — the `.deb` has a job of its own precisely
+  because it needs `fakeroot`, which the Linux runner does not have. The notes are the
+  changelog section itself, read out of `CHANGELOG.md` by `scripts/release-notes.mjs`, so they
+  cannot drift from the file the release commit wrote; the macOS `.dmg` no release has carried
+  so far is built by this too. The release steps are written down in `CONTRIBUTING.md`.
 - **The README screenshots are recaptured, and the capture now pins its own window geometry.**
   The hero image, the two collapsed-panel states, the three `setup-*.png` and
   `knowledge-sources.png` still showed the window the island layout replaced: they were captured
