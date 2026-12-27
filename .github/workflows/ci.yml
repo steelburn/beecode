@@ -13,7 +13,9 @@ concurrency:
 jobs:
   check:
     name: typecheck · styles · test
-    runs-on: ubuntu-latest
+    # The test suite is Windows-bound (registry, .cmd shims, ;-separated PATH, UI Automation),
+    # so it runs where it is verified - 29 tests fail on a Linux runner.
+    runs-on: windows-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
