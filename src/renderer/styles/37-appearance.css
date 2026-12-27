@@ -30,32 +30,9 @@
   margin-top: var(--space-8);
 }
 
-.theme-option {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-6);
-  padding: var(--space-12) var(--space-8);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-8);
-  background: var(--bg-raised);
-  color: var(--text-dim);
-  font: inherit;
-  font-size: var(--font-size-12);
-  cursor: pointer;
-}
-
-.theme-option:hover { background: var(--bg-hover); color: var(--text); }
-
-.theme-option.active {
-  border-color: var(--amber);
-  background: var(--bg-active);
-  color: var(--text);
-  font-weight: 600;
-}
-
-.theme-option-icon { font-size: var(--font-size-17); line-height: 1; }
-.theme-option-label { text-align: center; }
+/* A tile in this grid wears .theme-card as well, so it is the same card the ◐ panel shows —
+   miniature, hover, active ring and all — and there is one set of rules for it further down.
+   .theme-option survives as the tile's own hook: the probes count the grid by it. */
 
 /* ------------------------------------------------------- workspace guide */
 /* One titled row per rule of the workspace model: the title is the action, the text is what

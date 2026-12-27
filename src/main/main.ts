@@ -1528,8 +1528,9 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           // still re-reads them each time, so it cannot depend on how the grid repaints.
           const options = () => Array.from(document.querySelectorAll('#settings-body .theme-option'));
           const firstOption = options()[0];
+          // A tile is a miniature card now, so its name sits in the card's own label class.
           const labelOf = (el) =>
-            (el.querySelector('.theme-option-label')?.textContent ?? '').trim();
+            (el.querySelector('.theme-card-label')?.textContent ?? '').trim();
           const active = () => document.querySelector('#settings-body .theme-option.active');
           const toggle = document.getElementById('theme-toggle');
           const shown = () => toggle?.getAttribute('aria-label') ?? '';
@@ -1552,8 +1553,10 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             navLabel: (nav.textContent ?? '').trim(),
             options: rows.length,
             labelled: rows.every((o) => labelOf(o).length > 0),
-            icons: rows.every(
-              (o) => (o.querySelector('.theme-option-icon')?.textContent ?? '').trim().length > 0,
+            // Each card paints the app's miniature, not a glyph: the grid offers the same
+            // card the ◐ panel does, so "which scheme is this" is answered by looking.
+            miniatures: rows.every(
+              (o) => (o.querySelector('.theme-card-swatch')?.dataset.theme ?? '').length > 0,
             ),
             oneActive: document.querySelectorAll('#settings-body .theme-option.active').length === 1,
             current: before ? labelOf(before) : '',

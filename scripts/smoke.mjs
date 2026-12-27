@@ -256,7 +256,9 @@ const appearanceOk =
   appearance.navLabel === 'Appearance' &&
   (appearance.options ?? 0) >= 2 &&
   appearance.labelled === true &&
-  appearance.icons === true &&
+  // A card paints a miniature of the app, not a glyph, so the grid answers "which scheme is
+  // this" the way the ◐ panel does.
+  appearance.miniatures === true &&
   appearance.oneActive === true &&
   appearance.flipped === true &&
   appearance.restored === true &&

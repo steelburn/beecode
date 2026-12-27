@@ -703,8 +703,8 @@ const themeControl: ThemeControl = {
     themeChoices(themePalettes).map((choice) => ({
       choice,
       label: themeChoiceLabel(choice, themePalettes),
-      icon: themeChoiceIcon(choice, themePalettes),
     })),
+  palettes: () => themePalettes,
   current: () => readThemeChoice(),
   apply: (choice) => {
     writeThemeChoice(choice);

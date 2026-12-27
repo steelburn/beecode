@@ -23,6 +23,14 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Changed
 
+- **Settings, Appearance offers the same scheme cards the top bar's panel does, not a glyph and
+  a name.** The grid was a sun or a moon plus a word, so a scheme could only be judged by its
+  name and then by applying it; the top bar's panel replaced that with a miniature card, and
+  this grid - which the setup wizard's appearance page paints from the same code - now shows
+  the same card: the app's chrome, a bubble and two lines, painted through the real stylesheet
+  in that scheme's own colours. Both surfaces read one builder (`themeCard.ts`), so a scheme
+  cannot look like one thing in the panel and another in Settings, and a user theme from the
+  themes folder gets the same card as a built-in.
 - **The docked browser's chrome buttons are icons now, and Clear asks before it wipes.** "take
   over", "mark", "cursor" and "clear" were four words sitting in the middle of the bar, wide
   enough to squeeze the address field; they are glyphs now - a mouse, a marker, a pointer, a bin -

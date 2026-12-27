@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { BUILTIN_PALETTES } from '../shared/themes';
 import { parseThemePalette, themeChoices, type ThemePalette } from '../shared/themePalette';
-import { panelPlacement, themeCards } from './themePicker';
+import { themeCards } from './themeCard';
+import { panelPlacement } from './themePicker';
 
 /**
  * The ◐ panel is two decisions and a lot of DOM: which cards it shows and where it hangs. The
@@ -13,7 +14,6 @@ import { panelPlacement, themeCards } from './themePicker';
 const modes = ['system', 'light', 'dark'].map((choice) => ({
   choice,
   label: choice,
-  icon: '◐',
 }));
 
 const ocean: ThemePalette = parseThemePalette(
@@ -21,7 +21,7 @@ const ocean: ThemePalette = parseThemePalette(
   'user',
 ).palette as ThemePalette;
 
-const options = [...modes, { choice: ocean.id, label: ocean.label, icon: '◐' }];
+const options = [...modes, { choice: ocean.id, label: ocean.label }];
 
 test('there is one card per scheme, in the order the panel lists them', () => {
   const cards = themeCards(options, [ocean], true);

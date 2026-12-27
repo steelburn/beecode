@@ -14,54 +14,15 @@
  * miniature resolves through the very stylesheet the app uses. No colour is restated here,
  * and a user theme from the themes folder gets a card on the same terms as a built-in.
  */
-import type { ResolvedTheme } from '../shared/theme';
-import {
-  THEME_TOKENS,
-  isSafeThemeValue,
-  resolveThemeChoice,
-  type ThemePalette,
-} from '../shared/themePalette';
+import type { ThemePalette } from '../shared/themePalette';
 import { h } from './dom';
 import { fontScaleSlider, type FontScaleControl } from './fontScale';
-import type { ThemeControl, ThemeOption } from './themeChoice';
+import { themeCardSwatch, themeCards } from './themeCard';
+import type { ThemeControl } from './themeChoice';
 
-/** The token names a swatch may set — the same list the host validates a palette against. */
-const TOKEN_NAMES = new Set<string>(THEME_TOKENS);
 const PANEL_GAP = 6;
 const VIEWPORT_INSET = 8;
 const CARD_COLUMNS = 3;
-
-/** One scheme, as the panel paints it. */
-export interface ThemeCard {
-  choice: string;
-  label: string;
-  /** The base scheme the swatch paints over — `data-theme` on the swatch element. */
-  kind: ResolvedTheme;
-  /** The palette's overrides, ready to write onto the swatch. A bare mode carries none. */
-  tokens: Record<string, string>;
-}
-
-/**
- * The cards the panel shows, in catalogue order.
- *
- * Kept free of the DOM so the resolve can be tested without one: the miniature is only as
- * honest as this — the right kind for a bare mode (which follows the desktop, not the theme
- * in force), and the palette's own tokens for a named theme.
- */
-export function themeCards(
-  options: readonly ThemeOption[],
-  palettes: readonly ThemePalette[],
-  prefersDark: boolean,
-): ThemeCard[] {
-  return options.map((option) => {
-    const resolved = resolveThemeChoice(option.choice, palettes, prefersDark);
-    const tokens: Record<string, string> = {};
-    for (const [name, value] of Object.entries(resolved.palette?.tokens ?? {})) {
-      if (TOKEN_NAMES.has(name) && isSafeThemeValue(value)) tokens[name] = value;
-    }
-    return { choice: option.choice, label: option.label, kind: resolved.kind, tokens };
-  });
-}
 
 /** The panel open right now, if any — one picker at a time, the way the search selects work. */
 let closeOpen: (() => void) | null = null;
@@ -86,23 +47,6 @@ export function panelPlacement(
     left,
     top: Math.max(VIEWPORT_INSET, Math.min(top, viewport.height - size.height - VIEWPORT_INSET)),
   };
-}
-
-/** The miniature: the app's chrome, a bubble and two lines, in this card's own colours. */
-function swatchFor(card: ThemeCard): HTMLElement {
-  const swatch = h(
-    'span',
-    { class: 'theme-card-swatch' },
-    h('span', { class: 'theme-card-bar' }),
-    h('span', { class: 'theme-card-bubble' }),
-    h('span', { class: 'theme-card-line' }),
-    h('span', { class: 'theme-card-line short' }),
-  );
-  swatch.dataset.theme = card.kind;
-  for (const [name, value] of Object.entries(card.tokens)) {
-    swatch.style.setProperty(name, value);
-  }
-  return swatch;
 }
 
 /**
@@ -205,7 +149,7 @@ export function attachThemePicker(
             },
           },
         },
-        swatchFor(card),
+        themeCardSwatch(card),
         h('span', { class: 'theme-card-label', text: card.label }),
       );
       cards.set(card.choice, button);

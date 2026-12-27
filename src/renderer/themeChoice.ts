@@ -8,20 +8,24 @@
  * around the grid. Text size sits beside the schemes for the same reason: it is the other
  * half of "how the app looks to me", and both surfaces offer it from the same control.
  */
+import type { ThemePalette } from '../shared/themePalette';
 import { type ChatVerbosityControl, chatVerbosityPicker } from './chatVerbosity';
 import { clear, h } from './dom';
 import { fontScaleCard, type FontScaleControl } from './fontScale';
+import { systemPrefersDark } from './theme';
+import { themeCardSwatch, themeCards } from './themeCard';
 
-/** One scheme as the app can show it: the stored choice, its name and its ◐ glyph. */
+/** One scheme as the app can show it: the stored choice and its name. */
 export interface ThemeOption {
   choice: string;
   label: string;
-  icon: string;
 }
 
 export interface ThemeControl {
   /** Every scheme the app can show, in the order the top bar's panel lists them. */
   options(): ThemeOption[];
+  /** The catalogue the cards paint from, so the grid shows the panel's own miniature. */
+  palettes(): readonly ThemePalette[];
   /** The scheme in force now. */
   current(): string;
   /** Persist and apply one scheme — the same write a card in the ◐ panel makes. */
@@ -61,30 +65,34 @@ export function themeChoiceGrid(
     }
   };
 
-  for (const option of control.options()) {
-    const active = option.choice === control.current();
+  // Resolved once for the whole grid: a "System" card follows the desktop, and the desktop
+  // cannot change while the grid is being built.
+  const prefersDark = systemPrefersDark();
+  for (const card of themeCards(control.options(), control.palettes(), prefersDark)) {
+    const active = card.choice === control.current();
     const button = h(
       'button',
       {
-        class: `theme-option ${active ? 'active' : ''}`.trim(),
+        // .theme-card is the card the ◐ panel paints; .theme-option keeps the grid's own hook.
+        class: `theme-option theme-card ${active ? 'active' : ''}`.trim(),
         type: 'button',
         role: 'radio',
         'aria-checked': active ? 'true' : 'false',
-        'data-theme-choice': option.choice,
-        title: option.label,
+        'data-theme-choice': card.choice,
+        title: card.label,
       },
-      h('span', { class: 'theme-option-icon', 'aria-hidden': 'true', text: option.icon }),
-      h('span', { class: 'theme-option-label', text: option.label }),
+      themeCardSwatch(card),
+      h('span', { class: 'theme-option-label theme-card-label', text: card.label }),
     );
     button.addEventListener('click', () => {
       // Read the scheme in force now, not the one the grid was built with: otherwise picking
       // back the scheme the app started on would apply nothing.
-      if (option.choice === control.current()) return;
-      control.apply(option.choice);
+      if (card.choice === control.current()) return;
+      control.apply(card.choice);
       mark();
-      onChoose?.(option.choice);
+      onChoose?.(card.choice);
     });
-    buttons.push({ choice: option.choice, el: button });
+    buttons.push({ choice: card.choice, el: button });
     grid.append(button);
   }
   return grid;
