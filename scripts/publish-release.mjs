@@ -132,7 +132,11 @@ if (release.name !== `beeCode ${version}` || release.body !== notes) {
 }
 
 for (const file of files) {
-  const name = path.basename(file);
+  // GitHub stores a space in an asset name as a dot — `beeCode Setup 0.4.2.exe` is served
+  // as `beeCode.Setup.0.4.2.exe` — so the name has to be normalised before it is compared
+  // with the release's assets. Otherwise the delete below finds nothing, the upload collides
+  // with the asset the previous run left behind, and the job dies on a 422 already_exists.
+  const name = path.basename(file).replace(/ /g, '.');
   const bytes = fs.readFileSync(file);
 
   const existing = (release.assets ?? []).find((a) => a.name === name);
