@@ -67,8 +67,8 @@ export interface ToolDeps {
   /** Scheduler store + runner behind the `schedule` tool; absent when scheduling is off. */
   scheduler?: SchedulerToolDeps;
   /**
-   * Experimental media pipeline (docs/experimental-media.md); absent while
-   * `features.experimentalMedia` is off, so none of the media tools exist at all.
+   * Speech, image and video tools (docs/media.md). Always present in the app; which of them
+   * exist is the client's call, per capability.
    */
   media?: MediaToolDeps;
   /** MCP servers; when present their tools join the catalogue. */

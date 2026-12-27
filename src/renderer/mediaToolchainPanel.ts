@@ -6,7 +6,7 @@ import type {
 import { clear, h } from './dom';
 
 /**
- * The local media toolchain card in Settings → General (docs/media-playback.md).
+ * The local media toolchain card in Settings → Media (docs/media-playback.md).
  *
  * Everything the players need is *not* here: a browser decodes audio and video itself, so
  * viewing and playing has no dependency at all. What this card installs is the pair of

@@ -9,8 +9,8 @@ import type { LocalMedia, LocalVoices } from './local';
 import { normalizeBaseUrl, resolveApiKey } from '../llm/types';
 
 /**
- * The experimental media pipeline (docs/experimental-media.md): speech to text, text to
- * speech, image generation and video generation.
+ * The media pipeline (docs/media.md): speech to text, text to speech, image generation and
+ * video generation.
  *
  * Every call rides an ordinary model preset: the preset supplies the endpoint and the
  * credential exactly as it does for the chat loop, so no media key is stored anywhere new.
@@ -267,7 +267,7 @@ export class MediaClient {
     const settings = this.config[capability];
     if (!settings?.enabled) {
       throw new MediaError(
-        `media capability "${capability}" is switched off — enable it in Settings → Experimental (${capability}.enabled)`,
+        `media capability "${capability}" is switched off — enable it in Settings → Media (${capability}.enabled)`,
       );
     }
     if (!settings.presetId) {

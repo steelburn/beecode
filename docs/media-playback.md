@@ -14,7 +14,7 @@ Two separate concerns, deliberately solved separately:
 
 Playback therefore works on a brand-new install with nothing downloaded. The toolchain only
 matters when a capability should run on this machine rather than against a paid endpoint
-(see [experimental-media.md](experimental-media.md), [voice-mode.md](voice-mode.md)).
+(see [media.md](media.md), [voice-mode.md](voice-mode.md)).
 
 ## Where media shows up
 

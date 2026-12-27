@@ -75,23 +75,20 @@ test('a collection install states how many skills it writes, and which ones', ()
 });
 
 /**
- * The Media (experimental) card is the only UI for the media tools, so what it draws has to
- * follow the service's own gate (docs/experimental-media.md): no rows while the master
- * switch is off, and a row is only really live when its capability is on and its preset
- * still exists in `models`.
+ * The Media card is the only UI for the media tools, so what it draws has to follow the
+ * service's own gate (docs/media.md): a row is only really live when its capability is on
+ * and its preset still exists in `models`. Nothing is hidden behind a master switch.
  */
-test('the Media (experimental) card draws its rows from the config', () => {
+test('the Media card draws its rows from the config', () => {
   const base = defaultConfig();
-  assert.equal(base.features.experimentalMedia, false, 'the feature ships off');
   assert.deepEqual(
-    mediaSettingsRows(base),
-    [],
-    'with the feature off the card has no capability rows to draw',
+    mediaSettingsRows(base).map((row) => row.live),
+    [false, false, false, false],
+    'every capability ships off, and the card still draws a row for each of them',
   );
 
   const config = {
     ...base,
-    features: { ...base.features, experimentalMedia: true },
     models: [
       { id: 'preset-a', label: 'Preset A', provider: 'openai' as const, model: 'gpt-4o-mini' },
       { id: 'preset-b', label: '', provider: 'openai' as const, model: 'whisper-1' },
@@ -187,7 +184,6 @@ test('reading the Media card rows leaves the config untouched', () => {
   const base = defaultConfig();
   const config = {
     ...base,
-    features: { ...base.features, experimentalMedia: true },
     models: [{ id: 'preset-a', label: 'Preset A', provider: 'openai' as const, model: 'gpt-4o-mini' }],
   };
   const rows = mediaSettingsRows(config);
@@ -200,7 +196,6 @@ test('the model field is a dropdown of the provider models with an override besi
   const base = defaultConfig();
   const config = {
     ...base,
-    features: { ...base.features, experimentalMedia: true },
     models: [{ id: 'preset-a', label: 'Preset A', provider: 'openai' as const, model: 'gpt-4o-mini' }],
     media: {
       ...base.media,
@@ -365,7 +360,6 @@ test('mediaSettingsRows ranks a modality-matched model above the preset default'
   const base = defaultConfig();
   const config = {
     ...base,
-    features: { ...base.features, experimentalMedia: true },
     models: [
       {
         id: 'openrouter',
@@ -469,11 +463,11 @@ test('a clean draft is rebuilt from the config, so an outside change reaches the
   const opened = adoptSettingsDraft(undefined, config);
   const saved = {
     ...config,
-    features: { ...config.features, experimentalMedia: true },
+    media: { ...config.media, asr: { ...config.media.asr, enabled: true } },
   };
   const repainted = adoptSettingsDraft(opened, saved);
   assert.notEqual(repainted.draft, opened.draft, "a clean draft is not cached");
-  assert.equal(repainted.draft.features.experimentalMedia, true, "the newer config wins");
+  assert.equal(repainted.draft.media.asr.enabled, true, "the newer config wins");
   assert.equal(repainted.dirty, false);
 });
 
@@ -675,7 +669,6 @@ test('a provider added after the card was built is offered to every capability',
   };
   const config = {
     ...base,
-    features: { ...base.features, experimentalMedia: true },
     models: [openrouter],
     media: {
       ...base.media,
@@ -701,7 +694,6 @@ test('the Media card offers one local choice per capability — the engine is it
   const base = defaultConfig();
   const rows = mediaSettingsRows({
     ...base,
-    features: { ...base.features, experimentalMedia: true },
   });
   const localOptions = (id: string) =>
     rows.find((row) => row.id === id)?.presetOptions.filter((o) => o.value.startsWith('local')) ?? [];
@@ -728,7 +720,6 @@ test('the Media card reports which local engine a tts row speaks with', () => {
   }) =>
     mediaSettingsRows({
       ...base,
-      features: { ...base.features, experimentalMedia: true },
       media: {
         ...base.media,
         asr: { ...base.media.asr, ...media.asr },

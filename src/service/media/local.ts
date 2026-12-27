@@ -290,7 +290,7 @@ export class LocalMedia {
       }
       return {
         available: false,
-        missing: status.missing ?? 'not installed yet — Settings → General → Media toolchain → Install',
+        missing: status.missing ?? 'not installed yet — Settings → Media → Media toolchain → Install',
       };
     }
     if (executable && model) {
@@ -304,7 +304,7 @@ export class LocalMedia {
       .join(' and ');
     return {
       available: false,
-      missing: `${missing} not installed yet — Settings → General → Media toolchain → Install`,
+      missing: `${missing} not installed yet — Settings → Media → Media toolchain → Install`,
     };
   }
 

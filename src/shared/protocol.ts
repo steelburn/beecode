@@ -1015,12 +1015,6 @@ export interface FeaturesConfig {
   slateLiveByDefault: boolean;
   /** Developer mode: reveals the Console and other browser developer tools. */
   developerMode: boolean;
-  /**
-   * Experimental media pipeline: speech-to-text, text-to-speech, image and video generation
-   * (docs/experimental-media.md). Off by default, and it overrides `media`: while it is
-   * false the media tools are never registered, so the model cannot see them.
-   */
-  experimentalMedia: boolean;
 }
 
 /**
@@ -1206,12 +1200,12 @@ export interface LlmPortalStatus {
   error?: string;
 }
 
-/** The four experimental media capabilities (docs/experimental-media.md). */
+/** The four media capabilities (docs/media.md). */
 export type MediaCapability = 'asr' | 'tts' | 'image' | 'video';
 
 /** One capability's settings. */
 export interface MediaCapabilityConfig {
-  /** The capability runs only while this and `features.experimentalMedia` are both true. */
+  /** The capability runs only while this is on and it still names a preset that exists. */
   enabled: boolean;
   /** Preset in `models` that supplies the endpoint and the credential — never a key here. */
   presetId?: string;
@@ -1228,9 +1222,9 @@ export interface MediaCapabilityConfig {
 }
 
 /**
- * Experimental media pipeline (docs/experimental-media.md). Every capability starts off and
- * needs a preset before it does anything: with no preset the tool stays out of the catalogue,
- * so the model is not offered a call that could only fail.
+ * Speech, image and video capabilities (docs/media.md). Every capability starts off and needs
+ * a preset before it does anything: with no preset the tool stays out of the catalogue, so the
+ * model is not offered a call that could only fail.
  */
 export interface MediaConfig {
   /** Speech to text — the `media_transcribe` tool. */
@@ -1251,8 +1245,7 @@ export interface MediaConfig {
 
 /**
  * What the host voice mode (docs/voice-mode.md) may do right now, read from the live
- * config: a capability is on only while features.experimentalMedia and its own switch
- * agree and its preset still exists — exactly what the media tools require.
+ * config: a capability is on only while its own switch is on and its preset still exists — exactly what the media tools require.
  */
 export interface MediaVoiceState {
   /** Speech to text is configured: the composer's microphone can transcribe. */
@@ -1502,7 +1495,7 @@ export interface BeeCodeConfig {
   plugins: PluginsConfig;
   /** Independent telemetry review and session retention (docs/housekeeping.md). */
   housekeeping: HousekeepingConfig;
-  /** Experimental media pipeline — ASR, TTS, image and video (docs/experimental-media.md). */
+  /** Speech, image and video capabilities — ASR, TTS, image, video (docs/media.md). */
   media: MediaConfig;
   workspace: WorkspaceConfig;
   features: FeaturesConfig;

@@ -694,7 +694,9 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
     // fixture page is mirrored as a remote source, so the image shows rows the service
     // actually produced rather than a mock-up. The form is then opened on a WebDAV source —
     // the kind with credentials — so the whole surface fits in one shot.
-    const fixtureRoot = resolve(opts.outDir, '..', '..', 'dist-test', 'docs-workspace');
+    // `.local/dist-test/` is the one scratch root (AGENTS.md); resolving from `docs/images`
+    // without the `.local` segment dropped a `dist-test/` folder in the repository root.
+    const fixtureRoot = resolve(opts.outDir, '..', '..', '.local', 'dist-test', 'docs-workspace');
     const shelfDir = join(fixtureRoot, 'design-notes');
     await rm(fixtureRoot, { recursive: true, force: true });
     await mkdir(join(fixtureRoot, 'src'), { recursive: true });

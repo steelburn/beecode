@@ -1,14 +1,14 @@
-# Experimental media: speech, images and video
+# Media: speech, images and video
 
 > Listening to and playing what this produces — and the executables that let speech run on
 > this machine — is described in [media-playback.md](media-playback.md).
 
 beeCode can transcribe audio, speak text, and generate images and video — four capabilities
-that each name a provider endpoint and are billed by it. They are **experimental**, so they
-ship off, and they stay invisible until two switches agree. Speech is the exception: pointed
-at `local` it runs whisper.cpp and piper on this machine, with no endpoint, no key and no
-bill ([media-playback.md](media-playback.md)), and a second speaker — Kokoro — is picked
-with `media.tts.localEngine`.
+that each name a provider endpoint and are billed by it. Every one of them ships off,
+because a media call spends money, so an unticked capability registers no tool at all.
+Speech is the exception: pointed at `local` it runs whisper.cpp and piper on this
+machine, with no endpoint, no key and no bill ([media-playback.md](media-playback.md)), and
+a second speaker — Kokoro — is picked with `media.tts.localEngine`.
 
 | Capability | `media.*` key | Tool | Provider endpoint |
 | --- | --- | --- | --- |
@@ -23,22 +23,20 @@ OpenAI-compatible gateway works the same way.
 
 ## Turning it on
 
-Three things must be true before a tool exists:
+Two things must be true before a tool exists:
 
-1. **`features.experimentalMedia`** — Settings → **Experimental** → Media (experimental) → *Enable
-   experimental media*. Off by default, unlike every other feature switch, because this is
-   the one that spends money. The card has a Configuration section of its own in the
-   dialog's left nav, beside the local media toolchain card, rather than sitting at the
-   bottom of **Models**.
-2. **`media.<capability>.enabled`** — the capability's own tick box.
-3. **`media.<capability>.presetId`** — an id that is present in `models`. The **preset**
+1. **`media.<capability>.enabled`** — the capability's own tick box in
+   **Settings → Media**, the section of its own the card has in the dialog's left nav, beside
+   the local media toolchain card. Off by default, unlike every other feature switch, because
+   this is the one that spends money.
+2. **`media.<capability>.presetId`** — an id that is present in `models`. The **preset**
    supplies both the endpoint and the credential, so no media key is stored anywhere new; a
    capability whose preset was deleted registers nothing until it is pointed at a live one.
    The one other id allowed is the reserved `local`: it names this machine's own whisper.cpp
    and piper (or Kokoro — see the next item), so it needs nothing in `models`, and it registers
    only once the toolchain has what that engine runs on *and* its weights on disk. An `image`
    or `video` capability set to it is refused — those two always need an endpoint.
-4. **`media.tts.localEngine`** — `piper` (the default) or `kokoro`, honoured only while `tts`
+3. **`media.tts.localEngine`** — `piper` (the default) or `kokoro`, honoured only while `tts`
    is on the `local` preset. It is the *Local engine* switch beside the Voice field, so changing
    the speaker never rewrites the preset; a `local:kokoro` preset id is migrated to this pair
    when the configuration is loaded, and an engine nobody ships is dropped.
@@ -85,12 +83,12 @@ beside it takes anything else and wins over the dropdown while it is non-empty.
 replies read out loud ([docs/voice-mode.md](./voice-mode.md)) while the tools keep it.
 
 Because registration itself is the gate, the model never sees a media tool it cannot run:
-with the feature off the catalogue is byte-for-byte what it was before.
+with every capability off the catalogue is byte-for-byte what it was before.
 
-Saving the Settings card takes effect immediately: a `config.set` that changes the feature
-flag, a capability or the preset list rebuilds the tool registry, so the tools appear — and
-disappear — without a restart. The card draws one row per capability while the master switch
-is on (`mediaSettingsRows` in `src/renderer/panels.ts`), and marks a row `live` only when
+Saving the Settings card takes effect immediately: a `config.set` that changes a capability
+or the preset list rebuilds the tool registry, so the tools appear — and
+disappear — without a restart. The card draws one row per capability (`mediaSettingsRows` in
+`src/renderer/panels.ts`), and marks a row `live` only when
 the service would really register it: switched on, and its preset still in `models`. A
 capability whose preset was deleted stays switched on in the card but registers no tool.
 
@@ -100,11 +98,14 @@ and `tts` name the built-in local provider (`localPresetChoices`), which never a
 neither configured nor local. A working local provider therefore reads *Local (this machine
 — no endpoint, no key)* and not a missing entry.
 
+This pipeline used to sit behind a `features.experimentalMedia` master switch. The switch is
+gone: a config that still carries it is read as usual, it enables no capability on its own, and
+the next save writes the config without it.
+
 ## Configuration reference
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `features.experimentalMedia` | `false` | Master switch. False means no media tool exists at all. |
 | `media.asr` | `{ enabled: false }` | Speech to text — `media_transcribe`. |
 | `media.tts` | `{ enabled: false }` | Text to speech — `media_speak`. |
 | `media.image` | `{ enabled: false }` | Image generation — `media_image`. |
@@ -120,7 +121,6 @@ A minimal `config.json` snippet:
 
 ```json
 {
-  "features": { "experimentalMedia": true },
   "media": {
     "asr": { "enabled": true, "presetId": "openai", "model": "whisper-1" },
     "tts": { "enabled": true, "presetId": "openai", "model": "tts-1", "voice": "nova" },
@@ -175,7 +175,7 @@ chronologically and stay legal on Windows.
   microphone or speaker path and nothing here records the user. The desktop app's voice mode
   ([docs/voice-mode.md](./voice-mode.md)) is the one live path: the renderer captures a clip
   only while the microphone button is armed and uploads it through `media.transcribe`, on the
-  same two switches described above — so voice mode can never be on while these are off.
+  same capability switches described above — so voice mode can never be on while these are off.
 * **No retries.** A failed provider call returns the provider's own message; the agent can
   decide whether to try again.
 * **One image per call.** `n` is fixed at 1: batching hides the cost.
@@ -184,11 +184,11 @@ chronologically and stay legal on Windows.
 
 | Concern | File |
 | --- | --- |
-| Config types and the feature switch | `src/shared/protocol.ts` |
+| Config types | `src/shared/protocol.ts` |
 | Defaults and normalization | `src/shared/defaults.ts` |
 | Provider calls (transport only) | `src/service/media/client.ts` |
 | The four tools and the registration gate | `src/service/tools/media.ts` |
-| Wiring and the `experimentalMedia` gate | `src/service/service.ts` (`mediaToolDeps`) |
-| Settings nav item and section dispatch | `src/renderer/index.html` (`data-settings="experimental"`), `src/renderer/main.ts` (`SettingsSection`) |
-| Settings card | `src/renderer/panels.ts` (`Media (experimental)`, `ConfigTab` = `experimental`) |
+| Wiring and the per-capability gate | `src/service/service.ts` (`mediaToolDeps`) |
+| Settings nav item and section dispatch | `src/renderer/index.html` (`data-settings="media"`), `src/renderer/main.ts` (`SettingsSection`) |
+| Settings card | `src/renderer/panels.ts` (`Media`, `ConfigTab` = `media`) |
 | Local toolchain card on the same section | `src/renderer/mediaToolchainPanel.ts` |

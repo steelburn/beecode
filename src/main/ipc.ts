@@ -209,6 +209,7 @@ export function registerIpc(deps: IpcDeps): void {
     chrome: process.versions.chrome ?? '',
     node: process.versions.node,
     platform: process.platform,
+    arch: process.arch,
     workspace: root(),
     home: beeCodeHome(),
     servicePid: deps.supervisor.pid,

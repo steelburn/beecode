@@ -182,11 +182,11 @@ function describeKnowledgeOrigin(folder: KnowledgeFolder): string {
 }
 
 /**
- * Everything in the config that decides whether a media tool is registered: the feature flag,
- * each capability, and the preset list its presetId has to resolve in.
+ * Everything in the config that decides whether a media tool is registered: each capability,
+ * and the preset list its presetId has to resolve in.
  */
 function mediaRegistryKey(config: BeeCodeConfig): string {
-  return JSON.stringify([config.features.experimentalMedia, config.media, (config.models ?? []).map((preset) => preset.id)]);
+  return JSON.stringify([config.media, (config.models ?? []).map((preset) => preset.id)]);
 }
 
 /** Grace period before the CLI-agent catalogue is probed at start-up. */
@@ -797,7 +797,7 @@ export class BeeCodeService {
       },
       mcpServers: normalizeMcpServers({ ...base.mcpServers, ...(loaded.mcpServers ?? {}) }),
       skills: { ...base.skills, ...(loaded.skills ?? {}) },
-      // The experimental media pipeline: normalized like every other section, so a hand-edited
+      // The media capabilities: normalized like every other section, so a hand-edited
       // config.json cannot turn a capability on with a value the tools would not understand.
       media: normalizeMedia(loaded.media ?? base.media, base.media),
       memory: {
@@ -1984,8 +1984,8 @@ export class BeeCodeService {
         const previousGoalTodo = this.config.features.goalTodo;
         const previousDesktop = JSON.stringify(this.config.desktop);
         const previousTools = JSON.stringify(this.config.tools);
-        // The experimental media tools exist only while the feature flag, a capability and its
-        // preset agree, so a save that flips any of those has to rebuild too.
+        // The media tools exist only while a capability and its preset agree, so a save that
+        // flips either of those has to rebuild too.
         const previousMedia = mediaRegistryKey(this.config);
         const previousPortal = JSON.stringify(this.config.portal);
         // The workspace is changed through `workspace.set` (it validates the folder) and
@@ -2123,7 +2123,6 @@ export class BeeCodeService {
         const voice = this.requireString(args, 'voice').trim();
         if (!voice) throw new Error('nothing to hear: voice is empty');
         const client = this.mediaClient();
-        if (!client) throw new MediaError('the experimental media feature is off (Settings -> Experimental)');
         const sample = await client.preview(voice);
         return {
           audioBase64: Buffer.from(sample.data).toString('base64'),
@@ -2471,19 +2470,12 @@ export class BeeCodeService {
     this.log.info('service stopping');
   }
 
-  /**
-   * The client the host voice mode rides (docs/voice-mode.md): the same experimental media
-   * pipeline the tools use, rebuilt from the live config so switching a capability on in
-   * Settings takes effect without a restart.
-   */
   /** The local speech provider: whisper and piper on this machine, behind the `local` preset. */
   private readonly localMedia = new LocalMedia();
 
-  private mediaClient(): MediaClient | undefined {
+  private mediaClient(): MediaClient {
     const deps = this.mediaToolDeps();
-    return deps
-      ? new MediaClient({ config: deps.config, presets: deps.presets, local: this.localMedia })
-      : undefined;
+    return new MediaClient({ config: deps.config, presets: deps.presets, local: this.localMedia });
   }
 
   /**
@@ -2512,13 +2504,12 @@ export class BeeCodeService {
    */
   private voiceClient(capability: 'asr' | 'tts'): MediaClient {
     const client = this.mediaClient();
-    if (!client) throw new MediaError('the experimental media feature is off (Settings -> Experimental)');
     if (!client.enabled(capability)) {
       const label = capability === 'asr' ? 'speech to text' : 'text to speech';
       // The switch is on and the preset is the local one, so "pick a preset" would send the
       // user to the wrong page: what is missing is the toolchain.
       const local = this.config.media[capability].enabled ? this.localSpeechHint(capability) : undefined;
-      throw new MediaError(local ?? `${label} is off or has no preset (Settings -> Experimental)`);
+      throw new MediaError(local ?? `${label} is off or has no preset (Settings -> Media)`);
     }
     return client;
   }
@@ -2529,13 +2520,6 @@ export class BeeCodeService {
    */
   private mediaVoiceState(): MediaVoiceState {
     const client = this.mediaClient();
-    if (!client) {
-      return {
-        asr: false,
-        tts: false,
-        reason: 'Turn on Settings -> Experimental to use voice mode.',
-      };
-    }
     const asr = client.enabled('asr');
     const tts = client.enabled('tts');
     // The pack's voices travel with the state: the picker cannot offer a name it was never
@@ -2552,8 +2536,8 @@ export class BeeCodeService {
       voice: tts ? this.config.media.tts.voice : undefined,
       pack,
       reason: asr
-        ? silent ?? 'Pick a text-to-speech preset in Settings -> Experimental to hear replies.'
-        : deaf ?? 'Pick a speech-to-text preset in Settings -> Experimental to talk to the agent.',
+        ? silent ?? 'Pick a text-to-speech preset in Settings -> Media to hear replies.'
+        : deaf ?? 'Pick a speech-to-text preset in Settings -> Media to talk to the agent.',
     };
   }
 
@@ -2566,16 +2550,11 @@ export class BeeCodeService {
     const half = capability === 'asr' ? 'whisper.cpp' : 'piper';
     const preset = capability === 'asr' ? 'speech-to-text' : 'text-to-speech';
     return (
-      `${half} is not installed yet — Settings -> General -> Media toolchain -> Install runs ` +
-      `it on this machine, or pick a ${preset} preset in Settings -> Experimental.`
+      `${half} is not installed yet — Settings -> Media -> Media toolchain -> Install runs ` +
+      `it on this machine, or pick a ${preset} preset in Settings -> Media.`
     );
   }
 
-  /**
-   * What the experimental media tools need, or undefined while the feature is off — in which
-   * case none of them exist. Read from the live config on every rebuild, so turning the
-   * feature or a capability on takes effect without a restart.
-   */
   /** Modalities per `presetId + model`, filled by `modelCatalog` from each endpoint's `models.list`. */
   private readonly modalityCache = new Map<string, ModelModalities>();
 
@@ -2587,8 +2566,11 @@ export class BeeCodeService {
     return this.modalityCache.get(modalityKey(preset.id, capability.model ?? preset.model));
   }
 
-  private mediaToolDeps(): MediaToolDeps | undefined {
-    if (!this.config.features.experimentalMedia) return undefined;
+  /**
+   * What the media tools need. Read from the live config on every rebuild, so turning a
+   * capability on takes effect without a restart; which of them exist is the client's call.
+   */
+  private mediaToolDeps(): MediaToolDeps {
     return {
       config: this.config.media,
       presets: this.config.models,
@@ -2607,8 +2589,8 @@ export class BeeCodeService {
    */
   private rebuildRegistries(): void {
     this.deps.goalTodoEnabled = this.config.features.goalTodo;
-    // The media tools are registered only while the feature is on, so a rebuild is how
-    // enabling the feature (or a capability's preset) takes effect mid-session.
+    // Each media tool is registered only while its capability is on, so a rebuild is how
+    // a capability switch or a new preset takes effect mid-session.
     this.deps.media = this.mediaToolDeps();
     this.deps.disabledTools = this.config.tools.disabled;
     this.registry = buildToolRegistry(this.deps, { allowDelegation: true });

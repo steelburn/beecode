@@ -357,10 +357,9 @@ Nothing else in the document is taken from the file — the next save writes thi
   **Open DevTools (Console)** button, and the switch also arms `Ctrl+Shift+I`; with it off
   the shortcut does nothing, so the tools stay shut for a user who never asked for them.
 
-Experimental media generation (speech to text, text to speech, images and video) is
-registered the same way: four `media_*` tools exist only while
-`features.experimentalMedia` and the capability's own switch are both on and its preset
-resolves. Details: [experimental-media.md](./experimental-media.md).
+Media generation (speech to text, text to speech, images and video) is registered the same
+way: each `media_*` tool exists only while its capability's own switch is on and its preset
+resolves — there is no master switch above them. Details: [media.md](./media.md).
 
 ## Storage
 

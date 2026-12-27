@@ -224,8 +224,8 @@ const TOOL_GROUP_ORDER: Array<ToolInfo['group']> = [
 ];
 
 /**
- * The four experimental media capabilities, in the order Settings lists them
- * (docs/experimental-media.md): the capability id, its label, its tool and how a listed model
+ * The four media capabilities, in the order Settings lists them (docs/media.md): the
+ * capability id, its label, its tool and how a listed model
  * is recognised as belonging to it. The dropdown offers the provider's own list
  * (`models.list`) narrowed by `match` — the spelling of a dedicated model family — or by the
  * modalities the catalogue declares for that id (`declaresMediaCapability`), which is how
@@ -322,7 +322,7 @@ export function mediaModelsNote(
   return `none of the ${many(total)} this endpoint advertises look like ${kind} — type the model id in the box`;
 }
 
-/** One row of the Settings → Experimental media card, resolved from the config being edited. */
+/** One row of the Settings → Media card, resolved from the config being edited. */
 export interface MediaSettingsRow {
   id: MediaCapability;
   label: string;
@@ -370,16 +370,14 @@ export interface MediaModelReport {
 }
 
 /**
- * The Settings → Experimental "Media (experimental)" card as data (docs/experimental-media.md).
- * With the master switch off the card draws no capability rows at all: nothing would be
- * registered, so there is nothing to configure. `live` mirrors the service's own gate
- * (feature on, capability on, preset still in `models`) so an inert row can say so.
+ * The Settings → Media card as data (docs/media.md): one row per capability, with the
+ * presets that capability may use. `live` mirrors the service's own gate (capability on,
+ * preset still in `models`) so an inert row can say so.
  */
 export function mediaSettingsRows(
   config: BeeCodeConfig,
   reported: Readonly<Record<string, MediaModelReport>> = {},
 ): MediaSettingsRow[] {
-  if (!config.features.experimentalMedia) return [];
   const knownPresets = [
     { value: '', label: '— none —' },
     ...(config.models ?? []).map((model) => ({ value: model.id, label: model.label || model.id })),
@@ -639,7 +637,7 @@ const TOOL_GROUP_LABELS: Record<ToolInfo['group'], string> = {
   skills: 'Skills & memory',
   slate: 'Slates',
   scheduler: 'Scheduled runs',
-  media: 'Media (experimental)',
+  media: 'Media',
   mcp: 'MCP servers',
   plugins: 'Plugins',
 };
@@ -2977,7 +2975,7 @@ function packVoiceField(input: {
 }
 
 /** Which Settings page a config card belongs to. General used to hold all of them. */
-export type ConfigTab = 'general' | 'models' | 'workspace' | 'desktop' | 'agents' | 'experimental';
+export type ConfigTab = 'general' | 'media' | 'models' | 'workspace' | 'desktop' | 'agents';
 
 /**
  * The heading card a split page opens with. The sub line carries the whole of the page's
@@ -3004,9 +3002,9 @@ const CONFIG_TAB_HEAD: Record<ConfigTab, { title: string; sub: string }> = {
     title: 'Agents',
     sub: 'How the loop behaves and who it may delegate to: the step cap, subagents, and the external CLI agents it can call.',
   },
-  experimental: {
-    title: 'Experimental',
-    sub: 'Opt-in features that may still change: the media pipeline (speech, images, video) and the local media toolchain. Changes are saved automatically.',
+  media: {
+    title: 'Media',
+    sub: 'Speech, image and video generation for the agent, and the local toolchain that runs speech on this machine. Changes are saved automatically.',
   },
 };
 
@@ -3983,29 +3981,24 @@ export function renderSettings(
       );
     }
 
-    if (tab === 'experimental') {
-      /* ----- experimental media (docs/experimental-media.md) ----- */
+    if (tab === 'media') {
+      /* ----- media: speech, images and video (docs/media.md) ----- */
       const mediaCard = h(
         'div',
         { class: 'card' },
-        h('h4', { text: 'Media (experimental)' }),
+        h('h4', { text: 'Media' }),
         h('p', {
           class: 'sub',
           text:
             'Speech to text, text to speech, image and video generation for the agent. A ' +
-            'capability runs only while this feature is on, the capability is ticked and its ' +
-            'preset still exists — while it is off the tools are not registered at all, so the ' +
+            'capability runs while it is ticked and its preset still exists — until then the tools ' +
+            'are not registered at all, so the ' +
             'model never sees them. Every call is billed by the preset’s provider — unless the ' +
             'capability names “Local”, which runs whisper.cpp and piper on this machine, with ' +
             'no endpoint and no key, once the media toolchain is installed. Speech to ' +
             'text and text to speech also power voice mode in the composer (docs/voice-mode.md): ' +
             'a microphone button appears there once speech to text is on, and a speaker toggle ' +
             'reads replies back once text to speech is on.',
-        }),
-        toggle('Enable experimental media', draft.features.experimentalMedia, (checked) => {
-          draft.features.experimentalMedia = checked;
-          paint();
-          setNote('unsaved changes');
         }),
       );
       // What the endpoint already reported per preset, so the first paint of a repaint

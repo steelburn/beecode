@@ -4,7 +4,7 @@ import type { MediaVoicePack, MediaVoiceState, RpcMethod, RpcRequests } from '..
 /**
  * Voice mode (docs/voice-mode.md): talk to the agent, and hear it answer.
  *
- * Two halves, both riding the experimental media pipeline through the service:
+ * Two halves, both riding the media pipeline through the service:
  *
  *   listen — the microphone captures a clip, `media.transcribe` turns it into text
  *   speak  — `media.speak` turns an assistant reply into audio the renderer plays

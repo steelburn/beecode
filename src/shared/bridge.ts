@@ -22,6 +22,8 @@ export interface AppInfo {
   chrome: string;
   node: string;
   platform: NodeJS.Platform;
+  /** `process.arch` of the host, so About can say which build of Electron is running. */
+  arch: string;
   workspace: string;
   home: string;
   servicePid?: number;
@@ -235,7 +237,7 @@ export const RENDERER_METHODS: RpcMethod[] = [
   'scheduler.run',
   'scheduler.save',
   // Voice mode (docs/voice-mode.md): the composer microphone transcribes, the speaker plays a
-  // reply. Both ride the experimental media pipeline, so they are ordinary service calls.
+  // reply. Both ride the media pipeline, so they are ordinary service calls.
   'media.voice',
   'media.voiceGallery',
   'media.voicePreview',

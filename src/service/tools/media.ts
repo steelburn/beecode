@@ -1,11 +1,11 @@
 /**
- * The experimental media tools: `media_transcribe`, `media_speak`, `media_image` and
- * `media_video` (docs/experimental-media.md).
+ * The media tools: `media_transcribe`, `media_speak`, `media_image` and `media_video`
+ * (docs/media.md).
  *
- * A tool exists only while two switches agree: `features.experimentalMedia` (Settings →
- * Media) and the capability's own `media.<cap>.enabled`, and the capability must name a
- * preset that is still in `models`. With the feature off nothing is registered, so the model
- * is never offered a call that could only fail — and the catalogue stays exactly as it was.
+ * A tool exists only while two things agree: the capability's own `media.<cap>.enabled`
+ * (Settings → Media) and a preset in `models` that it names. Until then nothing is
+ * registered, so the model is never offered a call that could only fail — and the catalogue
+ * stays exactly as it was.
  *
  * Each tool writes its output as a real file and returns the path, the same contract
  * `desktop_screenshot save` uses: the bytes outlive the turn, the user can open them and a
@@ -205,7 +205,7 @@ function transcribeTool(client: MediaClient, deps: MediaToolDeps): ToolDefinitio
   return {
     name: 'media_transcribe',
     description:
-      'Transcribe an audio or video file to text (experimental speech-to-text). Give `path` to a ' +
+      'Transcribe an audio or video file to text. Give `path` to a ' +
       'file the session can read, e.g. a recording the user dropped into the workspace. Returns ' +
       'the transcript; nothing is written to disk. Needs a preset whose model is a transcription ' +
       'model (whisper-1, gpt-4o-transcribe) — or the local provider, when the service runs ' +
@@ -272,7 +272,7 @@ function speakTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
   return {
     name: 'media_speak',
     description:
-      'Speak text out loud by generating an audio file (experimental text-to-speech) and saving ' +
+      'Speak text out loud by generating an audio file and saving ' +
       'it in the session. Returns the file path. The voice comes from `voice` here or ' +
       'media.tts.voice in Settings; the model (tts-1, gpt-4o-mini-tts) must be a speech model. ' +
       'With the local provider the service runs piper on this machine instead, and nothing is ' +
@@ -335,7 +335,7 @@ function imageTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
     name: 'media_image',
     description:
       'Generate an image from a text prompt, or edit one when `reference` names an image file ' +
-      '(experimental image generation). Saves the file and returns its path. The model must be an ' +
+      'Saves the file and returns its path. The model must be an ' +
       'image model (gpt-image-1, dall-e-3, or an OpenAI-compatible image-edit model); each call is ' +
       'billed by the provider, so write the prompt carefully the first time.',
     mutating: true,
@@ -391,8 +391,8 @@ function videoTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
     name: 'media_video',
     description:
       'Generate a short video clip from a text prompt, or condition it on a reference when ' +
-      '`reference` names an image (image-to-video) or a video (video-to-video). Experimental video ' +
-      'generation. Saves the file and returns its path. Rendering takes minutes, so the call waits ' +
+      '`reference` names an image (image-to-video) or a video (video-to-video). Saves the file ' +
+      'and returns its path. Rendering takes minutes, so the call waits ' +
       'for the render (up to media.videoTimeoutSeconds) and is billed by the provider.',
     mutating: true,
     group: 'media',

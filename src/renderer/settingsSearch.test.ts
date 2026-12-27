@@ -38,6 +38,17 @@ test('the section ids are the ones main.ts switches on', () => {
   );
 });
 
+test('the catalogue is grouped in nav order', () => {
+  // A tie in the ranking keeps catalogue order, so an entry filed out of nav order would rank
+  // a later section above an earlier one.
+  const order = SETTINGS_ENTRIES.map((entry) => SECTIONS.indexOf(entry.section));
+  assert.deepEqual(
+    order,
+    [...order].sort((a, b) => a - b),
+    'the catalogue is not grouped in nav order',
+  );
+});
+
 test('every entry names a row that is actually drawn', () => {
   // The title is the anchor the dialog scrolls to, so a card renamed without its entry would
   // make the search open the right section and then silently lose the row.
@@ -81,8 +92,8 @@ test('a title outranks a setting that only mentions the word', () => {
   // "model" is on the Model card; the media override only has it in its hint.
   const hits = searchSettings('model');
   assert.equal(hits[0].entry.title, 'Model');
-  assert.ok(hits.some((hit) => hit.entry.title === 'Media (experimental)'));
-  assert.ok(hits.findIndex((hit) => hit.entry.title === 'Model') < hits.findIndex((hit) => hit.entry.title === 'Media (experimental)'));
+  assert.ok(hits.some((hit) => hit.entry.title === 'Media'));
+  assert.ok(hits.findIndex((hit) => hit.entry.title === 'Model') < hits.findIndex((hit) => hit.entry.title === 'Media'));
 });
 
 test('every word of the query has to match', () => {

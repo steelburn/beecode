@@ -22,7 +22,7 @@ import type {
 
 /**
  * The service half of voice mode (docs/voice-mode.md): `media.voice` reports what the
- * experimental media pipeline may do and the two calls ride it. A stand-in provider on
+ * media pipeline may do and the two calls ride it. A stand-in provider on
  * loopback answers both halves, so the base64 round trip through the RPC is what is being
  * tested — not the provider.
  */
@@ -77,7 +77,6 @@ function mediaConfig(preset: Record<string, unknown>, on: boolean): Record<strin
   return {
     models: [preset],
     defaultModelId: 'voice-local',
-    features: { experimentalMedia: on },
     media: {
       asr: { enabled: on, presetId: 'voice-local', model: 'whisper-1' },
       tts: { enabled: on, presetId: 'voice-local', model: 'tts-1', voice: 'alloy' },
@@ -112,10 +111,11 @@ test('voice mode: media.voice reports the gates and the calls refuse while they 
       return (await res.json()) as { result?: unknown; error?: { message: string } };
     };
 
-    // Shipped off: the composer hides both buttons and neither call reaches a provider.
+    // Ships off: no capability is ticked, so the composer hides both buttons and neither
+    // call reaches a provider.
     const shut = (await rpc('media.voice')).result as MediaVoiceState;
     assert.deepEqual({ asr: shut.asr, tts: shut.tts }, { asr: false, tts: false });
-    assert.match(shut.reason ?? '', /Settings -> Experimental/);
+    assert.match(shut.reason ?? '', /Settings -> Media/);
     const refusedTranscribe = await rpc('media.transcribe', {
       dataBase64: Buffer.from('clip').toString('base64'),
       mime: 'audio/webm',
@@ -125,7 +125,7 @@ test('voice mode: media.voice reports the gates and the calls refuse while they 
     assert.match(refusedSpeak.error?.message ?? '', /media/i);
     assert.equal(provider.seen.length, 0, 'a shut gate never calls the provider');
 
-    // Turn the feature and both halves on: the state follows, without a restart.
+    // Turn both capabilities on: the state follows, without a restart.
     const base = (await rpc('config.get')).result as BeeCodeConfig;
     await rpc('config.set', {
       config: { ...base, ...mediaConfig(voicePreset(provider.baseUrl), true) } as BeeCodeConfig,

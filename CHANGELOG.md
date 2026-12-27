@@ -8,8 +8,38 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Added
+
+- **Settings → About names what this build is, what it runs on and where it keeps its files.**
+  The page paints the version, the Electron, Chromium and Node versions, the platform and the
+  architecture (a new `AppInfo.arch` the main process sends), the config folder, the workspace
+  and the service's pid, with the update check, the changelog and the source link beside them.
+  It answers the "which build am I actually running" question that used to need a terminal, and
+  it is the one place the folders can be read without opening a file manager.
+
 ### Changed
 
+- **The Settings nav is ordered by relevance instead of by history.** The old list was in the
+  order the sections had been written, so Voice came before Models — the one thing that has to
+  be right before anything answers at all — and Workspace sat above the agent's own settings.
+  The nav now reads the way the app is set up: General and Appearance for the app itself,
+  Models, Agents, Tools and Permissions for who answers and what it may do, Desktop and
+  Workspace for what it may touch, Voice and Media for how it speaks and plays, MCP & skills
+  and Scheduled runs for extending and automating it, and About last (Safe Wallet keeps its
+  developer-mode slot just above it). The settings search catalogue is filed in the same order,
+  so a tie in the ranking no longer favours a section that sits lower down. Only the order
+  moved — every section keeps its name, its id and its path, and both orders are pinned by a
+  test now.
+
+- **Media is an ordinary feature: Settings → Experimental is now Settings → Media and the
+  `features.experimentalMedia` master switch is gone.** The master flag only ever said "this
+  spends money", which each capability's own tick box already says, and it made the whole
+  pipeline invisible to a user who wanted it. The four capabilities (`media.asr`, `media.tts`,
+  `media.image`, `media.video`) are now the entire gate: each ships off, so nothing is
+  registered and no tool reaches the model until one is ticked, and the section keeps a nav
+  item of its own under the new name. A `config.json` that still carries the old flag is read
+  as usual — the flag enables nothing on its own and the next save writes the config without
+  it — and `docs/experimental-media.md` is now `docs/media.md`.
 - **The side panel's tab strip insets itself by the card's corner radius, so its labels stop
   sitting inside the curve.** The strip's top inset was the tab's own fixed 11px, while the
   corner above it reads `--radius-16` and therefore grows with `--curve` - at 1.75 that is 28px,
@@ -52,6 +82,14 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   forty rules and hoping none was missed. The rungs are `calc(<n>px * var(--curve))` now and
   those literals read a rung, so 1 is the old scale and the whole UI gets rounder or
   squarer by editing one number in `styles/01-tokens.css`.
+
+### Fixed
+
+- **`npm run docs:screenshots` no longer leaves a `dist-test/` folder in the repository root.**
+  The knowledge-sources shot stages a fixture workspace by resolving two levels up from
+  `docs/images`, which landed outside the `.local/` scratch root every other generator uses
+  (`scripts/paths.mjs`). The fixture now resolves to `.local/dist-test/docs-workspace`, where
+  generated output belongs.
 
 ## [0.4.1] - 2026-12-27
 

@@ -8,6 +8,7 @@ import { attachmentLabel } from '../shared/attachmentPaths';
 import type { WhatsNewView } from '../shared/changelog';
 import { updateNotice, type UpdateDownloadState, type UpdateStatus } from '../shared/update';
 import { paintUpdateBadge, renderUpdateSection } from './updateBadge';
+import { REPO_URL, renderAbout } from './aboutPanel';
 import { openMcpSetupWizard } from './mcpWizard';
 import { bootPhase, bootPlaceholder, timeoutSurvives } from './bootPhase';
 import { openSkillInstallWizard } from './skillWizard';
@@ -366,7 +367,8 @@ type SettingsSection =
   | 'permissions'
   | 'integrations'
   | 'scheduled'
-  | 'experimental'
+  | 'media'
+  | 'about'
   // Developer mode only for now: paintSettingsNav hides the nav item without it.
   | 'wallet';
 
@@ -2878,13 +2880,16 @@ function handleEvent(event: import('../shared/protocol').ServiceEvent): void {
 
 /**
  * Updates are app-wide, so they surface in two places and nowhere else: a badge in the rail
- * foot that exists only while something can be installed, and Settings → General, which also
- * offers the manual check. A background check the app started itself must stay quiet — the
+ * foot that exists only while something can be installed, and the Updates card Settings →
+ * General and Settings → About both carry, which also offers the manual check.A background check the app started itself must stay quiet — the
  * badge is the whole of its voice.
  */
 function paintUpdates(): void {
   paintUpdateBadge(els.updateBadge, state.update, state.download);
-  if (state.settings.open && state.settings.section === 'general') {
+  if (
+    state.settings.open &&
+    (state.settings.section === 'general' || state.settings.section === 'about')
+  ) {
     renderUpdateSection(els.settingsBody, state.update, {
       version: state.info?.version ?? '',
       onCheck: () => void checkForUpdates(),
@@ -4693,6 +4698,15 @@ function renderPanels(): void {
     }
     if (section === 'scheduled') {
       renderScheduler(host, state.schedules, callbacks);
+      return;
+    }
+    if (section === 'about') {
+      renderAbout(host, state.info, {
+        check: () => void checkForUpdates(),
+        notes: () =>
+          void (state.update.state === 'available' ? openReleaseNotes() : openChangelog()),
+        openRepo: () => void api.openExternal(REPO_URL),
+      });
       return;
     }
     if (state.config) {

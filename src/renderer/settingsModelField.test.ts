@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 /**
- * The Media (experimental) card's model field (`mediaModelField` in panels.ts) is two rows: the
+ * The Media card's model field (`mediaModelField` in panels.ts) is two rows: the
  * advertised-model dropdown beside the override input, then the probe note with its Refresh
  * button. The function is DOM-bound, so what is pinned here is the stylesheet contract that
  * keeps that button off the field above it: the wrapper owns the spacing between the rows, the

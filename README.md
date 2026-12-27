@@ -112,10 +112,12 @@ shape.
 
 **Settings** — the gear in the topbar, or `Ctrl+,` — is where the endpoint, the model and
 the working directory are chosen, no file editing required. It is one dialog with a section
-per subject down its left side: **General**, **Appearance**, **Voice**, **Models**,
-**Workspace**, **Desktop**, **Agents**, **Tools**, **Permissions**, **MCP & skills**,
-**Scheduled runs** and **Experimental** — plus **Safe Wallet**, which appears only while
-Developer mode is on.
+per subject down its left side, in the order the app is set up: **General** and
+**Appearance** for the app itself, **Models**, **Agents**, **Tools** and **Permissions**
+for who answers and what it may do, **Desktop** and **Workspace** for what it may touch,
+**Voice** and **Media** for how it speaks and plays, **MCP & skills** and
+**Scheduled runs** for extending and automating it, and **About** last — plus
+**Safe Wallet**, which appears only while Developer mode is on and sits just above About.
 
 Nothing in that list has to be hunted for. The search box above it matches every section at
 once — `theme`, `model`, `api key`, `browser`, `font size` — and swaps the section list for the
@@ -672,9 +674,9 @@ src/
 * The 50 most recently used sessions stay live in memory; each transcript is also persisted
   under `~/.beecode/sessions/`, alongside the durable records that are the audit log, the
   workspace memory notes and `~/.beecode/config.json`.
-* Voice mode is **experimental** and off by default: the microphone, the spoken replies and
-  conversation mode appear only when `features.experimentalMedia` is on and speech to text
-  and text to speech are each configured with a preset that names a model
+* Voice mode is off by default: the microphone, the spoken replies and conversation mode
+  appear only once speech to text and text to speech are each switched on in
+  **Settings → Media** with a preset that names a model, or the local toolchain
   ([docs/voice-mode.md](docs/voice-mode.md)). A clip is uploaded when you stop speaking,
   every spoken sentence is its own provider call, and there is no barge-in — talking over a
   reply waits instead of interrupting it.

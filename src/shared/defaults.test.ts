@@ -248,9 +248,9 @@ test('normalizeConfig defaults developer mode off and preserves it when set', ()
   const on = { ...defaultConfig(), features: { ...defaultConfig().features, developerMode: true } };
   assert.equal(normalizeConfig(on).features.developerMode, true);
 });
-test('normalizeConfig keeps the experimental media pipeline off by default', () => {
+test('normalizeConfig keeps every media capability off by default', () => {
   const base = defaultConfig();
-  assert.equal(base.features.experimentalMedia, false, 'an experimental feature is opt-in');
+  assert.equal('experimentalMedia' in base.features, false, 'the retired master switch is gone');
   assert.equal(base.media.asr.enabled, false);
   assert.equal(base.media.tts.enabled, false);
   assert.equal(base.media.image.enabled, false);
@@ -261,16 +261,28 @@ test('normalizeConfig keeps the experimental media pipeline off by default', () 
 
   const raw = configWith([{ id: 'first', label: 'First', provider: 'openai', model: 'gpt-4o' }]);
   delete (raw as { media?: unknown }).media;
-  delete (raw.features as { experimentalMedia?: boolean }).experimentalMedia;
   const normalized = normalizeConfig(raw);
-  assert.equal(normalized.features.experimentalMedia, false);
   assert.equal(normalized.media.asr.enabled, false);
+});
+
+test('normalizeConfig drops the retired experimentalMedia master switch', () => {
+  // A profile written while the feature was still experimental carries the flag. Reading it
+  // must not resurrect anything, and the next save writes the config without it.
+  const raw = {
+    ...defaultConfig(),
+  };
+  const normalized = normalizeConfig(raw as unknown as BeeCodeConfig);
+  assert.equal('experimentalMedia' in normalized.features, false, 'the master switch is dropped');
+  assert.equal(
+    normalized.media.asr.enabled,
+    false,
+    'and it turns on no capability on the way out',
+  );
 });
 
 test('normalizeConfig trims media settings and drops the ones that are not set', () => {
   const raw = {
     ...defaultConfig(),
-    features: { ...defaultConfig().features, experimentalMedia: true },
     media: {
       asr: { enabled: true, presetId: '  first  ', model: ' whisper-1 ' },
       tts: { enabled: 'yes' },
@@ -282,7 +294,6 @@ test('normalizeConfig trims media settings and drops the ones that are not set',
     },
   };
   const media = normalizeConfig(raw as unknown as BeeCodeConfig).media;
-  assert.equal(normalizeConfig(raw as unknown as BeeCodeConfig).features.experimentalMedia, true);
   assert.deepEqual(media.asr, { enabled: true, presetId: 'first', model: 'whisper-1' });
   assert.deepEqual(media.tts, { enabled: false }, 'a non-boolean switch leaves the capability off');
   assert.deepEqual(media.image, { enabled: false });
@@ -297,7 +308,6 @@ test('normalizeConfig folds a legacy local:kokoro preset into the tts engine swi
   const withTts = (tts: Record<string, unknown>) =>
     normalizeConfig({
       ...base,
-      features: { ...base.features, experimentalMedia: true },
       media: { ...base.media, tts: { enabled: true, ...tts } },
     } as unknown as BeeCodeConfig).media.tts;
 

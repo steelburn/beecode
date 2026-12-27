@@ -1,14 +1,14 @@
-# Voice mode (experimental): talk to the agent
+# Voice mode: talk to the agent
 
 beeCode can hold a **spoken** conversation: press the microphone, say what you want, and the
 transcript goes out as an ordinary prompt — then the agent's reply is read back to you. Both
-halves are experimental and ship **off**, riding the same two gates as the media tools
-([docs/experimental-media.md](./experimental-media.md)):
+halves ship **off**, riding the same per-capability switches as the media tools
+([docs/media.md](./media.md)):
 
 | Half | Needs | What it calls |
 | --- | --- | --- |
-| Listen | `features.experimentalMedia` + `media.asr.enabled` | `media.transcribe` → `POST /audio/transcriptions` |
-| Speak | `features.experimentalMedia` + `media.tts.enabled` | `media.speak` → `POST /audio/speech` |
+| Listen | `media.asr.enabled` | `media.transcribe` → `POST /audio/transcriptions` |
+| Speak | `media.tts.enabled` | `media.speak` → `POST /audio/speech` |
 
 Both capabilities can also point at **Local (this machine)**: `presetId: "local"` runs
 whisper.cpp and piper out of the media toolchain, with no endpoint and no key at all — see
@@ -18,7 +18,7 @@ a capability registers only while the
 toolchain has what that engine runs on *and* its weights on disk. Local clips are written
 behind 250 ms of silence (`SPEECH_LEAD_MS`), so an output device that was asleep cannot
 swallow the opening word. There is no separate voice key: otherwise the
-capability rows in **Settings → Experimental → Media (experimental)** point at a model preset, and
+capability rows in **Settings → Media** point at a model preset, and
 that preset is what voice mode spends. A capability that is off (or whose provider cannot be
 resolved) leaves its button **hidden** rather than present-but-failing, so the composer only
 ever offers a control the service would honour.

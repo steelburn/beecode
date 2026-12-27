@@ -48,14 +48,11 @@ export function defaultConfig(): BeeCodeConfig {
       goalTodo: true,
       slateLiveByDefault: true,
       developerMode: false,
-      // The one feature switch that defaults OFF: it is experimental, and turning it on is
-      // how the user opts into a pipeline that spends money on external media endpoints.
-      experimentalMedia: false,
     },
     tools: { disabled: [] },
     portal: { ...DEFAULT_LLM_PORTAL },
-    // Experimental media pipeline: four capabilities, all off, so the tools are not
-    // registered until the user enables the feature and picks a preset (docs/experimental-media.md).
+    // The media capabilities: all off, so the tools are not registered until the user switches
+    // one on and picks a preset (docs/media.md).
     media: {
       asr: { enabled: false },
       tts: { enabled: false },
@@ -391,7 +388,7 @@ export function normalizeMediaCapability(
   return capability;
 }
 
-/** The experimental media pipeline: every capability off unless the config says otherwise. */
+/** The media capabilities: every one off unless the config says otherwise. */
 export function normalizeMedia(input: Partial<MediaConfig> | undefined, fallback: MediaConfig): MediaConfig {
   const seconds = (value: unknown, base: number, min: number, max: number): number =>
     typeof value === 'number' && Number.isFinite(value)
@@ -420,8 +417,6 @@ export function normalizeFeatures(
         ? input.slateLiveByDefault
         : fallback.slateLiveByDefault,
     developerMode: typeof input?.developerMode === 'boolean' ? input.developerMode : fallback.developerMode,
-    experimentalMedia:
-      typeof input?.experimentalMedia === 'boolean' ? input.experimentalMedia : fallback.experimentalMedia,
   };
 }
 

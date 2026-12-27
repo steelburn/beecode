@@ -203,3 +203,8 @@ textarea.settings-input { resize: vertical; min-height: 88px; }
 }
 
 .voice-pack-hear:hover { border-color: var(--accent); background: var(--bg-active); color: var(--text); }
+
+/* Settings → About: the label/value lines of the Runtime and Folders cards. */
+.about-row { display: flex; align-items: baseline; gap: var(--space-8); min-width: 0; }
+.about-key { flex: 0 0 12ch; color: var(--text-dim); }
+.about-value { flex: 1 1 auto; min-width: 0; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

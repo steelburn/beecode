@@ -20,7 +20,7 @@ function expects(pattern: RegExp, message: string, window = MAIN): void {
 test('voice controls: a config save repaints the composer before the save resolves', () => {
   expects(
     /\/\/ The media gates live in this config:[\s\S]{0,300}?await refreshVoice\(\);/,
-    'saveConfig is where Settings → Experimental and the capability switches land',
+    'saveConfig is where Settings → Media and the capability switches land',
   );
 });
 

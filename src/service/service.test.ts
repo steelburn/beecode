@@ -545,18 +545,16 @@ test('background service answers JSON-RPC over loopback HTTP', async () => {
     const restored = (await rpc('tools.list')).result as Array<{ enabled: boolean }>;
     assert.ok(restored.every((tool) => tool.enabled), 'clearing the list turns every tool back on');
 
-    // Experimental media (docs/experimental-media.md) is opt-in through config, and the tool
-    // catalogue is where that gate shows: with features.experimentalMedia off no media tool
-    // exists at all, with it on only the capability that is switched on *and* whose preset
-    // still resolves. Rebuilding on config.set is what makes the round trip work.
+    // Media (docs/media.md) is opt-in per capability, and the tool catalogue is where that
+    // gate shows: a capability that is off registers nothing, and one that is on only once
+    // its preset still resolves. Rebuilding on config.set makes the round trip work.
     const mediaBase = (await rpc('config.get')).result as {
       models: Array<Record<string, unknown>>;
-      features: Record<string, unknown>;
     };
     const mediaBefore = (await rpc('tools.list')).result as Array<{ name: string }>;
     assert.ok(
       !mediaBefore.some((tool) => tool.name.startsWith('media_')),
-      'no media tool is offered while the feature is off',
+      'no media tool is offered while every capability is off',
     );
     const mediaPreset = {
       id: 'media-preset',
@@ -567,7 +565,6 @@ test('background service answers JSON-RPC over loopback HTTP', async () => {
     const mediaOn = {
       ...mediaBase,
       models: [...mediaBase.models, mediaPreset],
-      features: { ...mediaBase.features, experimentalMedia: true },
       media: {
         asr: { enabled: true, presetId: mediaPreset.id },
         tts: { enabled: true, presetId: 'ghost-preset' },
@@ -584,13 +581,13 @@ test('background service answers JSON-RPC over loopback HTTP', async () => {
       'speech to text is on and its preset resolves; a dangling preset registers nothing',
     );
     const mediaOff = await rpc('config.set', {
-      config: { ...mediaOn, features: { ...mediaOn.features, experimentalMedia: false } },
+      config: { ...mediaOn, media: { ...mediaOn.media, asr: { enabled: false } } },
     });
     assert.equal(mediaOff.error, undefined, mediaOff.error?.message);
     const afterMediaOff = (await rpc('tools.list')).result as Array<{ name: string }>;
     assert.ok(
       !afterMediaOff.some((tool) => tool.name.startsWith('media_')),
-      'turning the feature back off removes the tool again',
+      'turning the capability back off removes the tool again',
     );
 
     const created = (await rpc('session.create', { title: 'e2e' })).result as { id: string; mode: string };
@@ -965,7 +962,7 @@ test('the sign-in runs as the app registration id the form sends, and the wallet
  * The seam between the service and the renderer: the Media rows pick their models out of
  * `models.list`, so the modalities the service reads off a catalogue have to survive the RPC.
  * Without them `openai/gpt-audio` is just another chat model id and the Audio row stays empty
- * (docs/experimental-media.md), which is the bug this pins down.
+ * (docs/media.md), which is the bug this pins down.
  */
 test('models.list hands the renderer the modalities the catalogue declares', async () => {
   const home = await mkdtemp(join(tmpdir(), 'beecode-modalities-'));
