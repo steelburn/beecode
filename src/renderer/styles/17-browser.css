@@ -99,6 +99,18 @@ body.dragging-browser-dock { cursor: row-resize; user-select: none; }
 
 .browser-actions { display: flex; align-items: center; gap: var(--space-6); flex: 1 1 auto; min-width: 0; }
 
+/* The chrome buttons draw a glyph instead of a word, so the icon gets the box the word used
+   to fill: the row keeps its height and the buttons keep their alignment. */
+.browser-actions .btn svg { width: 14px; height: 14px; display: block; }
+
+/* Clearing wipes cookies, storage and cache for good, so the first click only arms the button
+   — and an armed button has to look armed, or the second click is a trap. */
+.browser-actions .btn.is-armed {
+  color: var(--danger-text);
+  border-color: var(--line-danger);
+  background: var(--bg-danger-soft);
+}
+
 /* "↓ page.pdf": a page download always lands in <workspace>/Downloads — the chip says which
    file, the tooltip says where, and it fades out on its own so the bar stays short. */
 .browser-download-note {

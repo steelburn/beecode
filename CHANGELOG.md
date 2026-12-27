@@ -21,6 +21,17 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   window a real press opens, and a page that draws its own menu keeps it - Electron asks the
   host for the event only when the page left it alone. Prove it with `probe-page-menu`.
 
+### Changed
+
+- **The docked browser's chrome buttons are icons now, and Clear asks before it wipes.** "take
+  over", "mark", "cursor" and "clear" were four words sitting in the middle of the bar, wide
+  enough to squeeze the address field; they are glyphs now - a mouse, a marker, a pointer, a bin -
+  and the words moved into the tooltip and `aria-label`. Take-over swaps its icon to a bent-back
+  arrow when the page is in your hands, so the state reads without a label. Clear throws away
+  cookies, storage and cache with no undo, so it takes two clicks: the first arms the button (it
+  turns red and swaps to a tick and the tooltip says "click again"), the second clears. Escape,
+  losing focus or four idle seconds disarm it again.
+
 ## [0.4.0] - 2026-12-27
 
 ### Added

@@ -7,7 +7,7 @@ import {
   tabLabel,
   tabsSignature,
 } from './browserTabs';
-import { clear, h } from './dom';
+import { clear, h, svgIcon } from './dom';
 import { floatingSheet, stageBoundsOf, stageCovered, stageFreeBox,
   chromeStrips,
   chromeFreeBox,
@@ -52,6 +52,41 @@ const CHROME_RESERVE = 220;
 /** Backstop for a report the compositor never asked for (occluded or restoring window). */
 const BOUNDS_BACKSTOP_MS = 120;
 
+/**
+ * The chrome buttons draw a glyph instead of a word: four words sat in the middle of the bar
+ * and squeezed the address field. Whatever the icon cannot say moves into the button's
+ * `title` and `aria-label`.
+ */
+const CHROME_GLYPHS = {
+  /** A mouse in your hand: you drive the page and the agent waits. */
+  takeOver: { paths: ['M8.6 4.4h6.8a3 3 0 0 1 3 3v6.4a6.4 6.4 0 0 1-12.8 0V7.4a3 3 0 0 1 3-3Z', 'M12 4.4v4.6'] },
+  /** An arrow bent back: the page returns to the agent. */
+  giveBack: { paths: ['M9.6 6.6 6 10.2l3.6 3.6', 'M6 10.2h8.4a4.2 4.2 0 0 1 0 8.4h-3.2'] },
+  /** A marker: draw on the page and tell the agent what is wrong there. */
+  mark: { paths: ['M4.9 19.1h4.3L19 9.3l-4.3-4.3L4.9 14.8Z', 'M13.2 6.5l4.3 4.3'] },
+  /** The pointer the agent moves across the page. */
+  cursor: { paths: ['M6 3.5 18.6 12l-5.9.9 2.8 5.9-2.6 1.3-2.8-5.9L6 17.8Z'] },
+  /** A bin: cookies, storage and cache go away for good. */
+  clear: {
+    paths: [
+      'M4.8 7.4h14.4',
+      'M9.8 7.4V4.9h4.4v2.5',
+      'M6.7 7.4 7.9 19.6h8.2l1.2-12.2',
+      'M10.4 10.4v6',
+      'M13.6 10.4v6',
+    ],
+  },
+  /** The second, confirming click on Clear. */
+  confirm: { paths: ['M6.8 12.4 10.2 15.8 17.2 8.2'] },
+};
+
+/** Put a glyph on a chrome button and name it: the icon is the only label left on screen, so
+ *  the words move into `aria-label` while the caller's `title` hint stays as it is. */
+function paintIcon(btn: HTMLButtonElement, glyph: { paths: readonly string[] }, label: string): void {
+  btn.replaceChildren(svgIcon(glyph));
+  btn.setAttribute('aria-label', label);
+}
+
 /** Collapsed to the title bar, filling the workspace column, or the size the user dragged. */
 export type DockMode = 'normal' | 'minimized' | 'maximized';
 
@@ -78,16 +113,16 @@ export function mountBrowserDock(
   const markBtn = h('button', {
     type: 'button',
     class: 'btn ghost small',
-    text: 'mark',
     title: 'Mark areas of the page and tell the agent what is wrong with them — click again to stop',
   });
+  paintIcon(markBtn, CHROME_GLYPHS.mark, 'Mark areas of the page');
   markBtn.setAttribute('aria-pressed', 'false');
   const cursorBtn = h('button', {
     type: 'button',
     class: 'btn ghost small',
-    text: 'cursor',
     title: 'Show or hide the AI cursor over the page',
   });
+  paintIcon(cursorBtn, CHROME_GLYPHS.cursor, 'Show or hide the AI cursor');
   // Stop and reload share one slot: a page is either coming or it is there, and the dock has
   // no room for two buttons that are never both useful.
   const reloadBtn = h('button', {
@@ -131,17 +166,16 @@ export function mountBrowserDock(
   const takeOverBtn = h('button', {
     type: 'button',
     class: 'btn ghost small',
-    text: 'take over',
     title: 'Drive the page yourself — the agent stops clicking until you give it back',
   });
+  paintIcon(takeOverBtn, CHROME_GLYPHS.takeOver, 'Take over the page yourself');
   takeOverBtn.setAttribute('aria-pressed', 'false');
   const clearBtn = h('button', {
     type: 'button',
     class: 'btn ghost small',
-    text: 'clear',
     title: 'Clear the internal browser\u2019s cookies, storage and cache',
   });
-  clearBtn.setAttribute('aria-label', 'Clear the internal browser\u2019s cookies, storage and cache');
+  paintIcon(clearBtn, CHROME_GLYPHS.clear, 'Clear the internal browser\u2019s cookies, storage and cache');
   const closeBtn = h('button', {
     type: 'button',
     class: 'btn ghost small browser-window-btn',
@@ -558,7 +592,15 @@ export function mountBrowserDock(
     zoomBtn.classList.toggle('active', Math.abs(zoom - 1) > 0.001);
     stopBtn.title = active?.url ? `Stop loading ${active.url}` : 'Stop loading';
     reloadBtn.title = active?.url ? `Reload ${active.url}` : 'Reload the page';
-    takeOverBtn.textContent = userDriving ? 'give back' : 'take over';
+    // The glyph is the whole label on this button, so the tooltip has to follow the state too.
+    paintIcon(
+      takeOverBtn,
+      userDriving ? CHROME_GLYPHS.giveBack : CHROME_GLYPHS.takeOver,
+      userDriving ? 'Give the page back to the agent' : 'Take over the page yourself',
+    );
+    takeOverBtn.title = userDriving
+      ? 'Hand the page back to the agent — it starts clicking again'
+      : 'Drive the page yourself — the agent stops clicking until you give it back';
     takeOverBtn.classList.toggle('active', userDriving);
     takeOverBtn.setAttribute('aria-pressed', String(userDriving));
     const cursorOn = Boolean(next.cursor?.enabled);
@@ -653,9 +695,43 @@ export function mountBrowserDock(
   zoomOutBtn.addEventListener('click', () => api.command({ kind: 'zoom', delta: -0.1 }));
   zoomInBtn.addEventListener('click', () => api.command({ kind: 'zoom', delta: 0.1 }));
   zoomBtn.addEventListener('click', () => api.command({ kind: 'zoom', delta: 0 }));
-  clearBtn.addEventListener('click', () => api.command({ kind: 'clear-data' }));
+  // Clearing wipes the internal browser's cookies, storage and cache and there is no undo — a
+  // signed-in page stays signed out — so it takes two clicks: the first arms the button (it
+  // turns red and swaps to a tick), the second clears. Escape, focus loss or four idle seconds
+  // disarm it again, so a stray click cannot be finished off by accident much later.
+  const CLEAR_ARM_MS = 4000;
+  let clearArmed = false;
+  let clearArmTimer: number | undefined;
+  const disarmClear = (): void => {
+    if (clearArmTimer !== undefined) window.clearTimeout(clearArmTimer);
+    clearArmTimer = undefined;
+    if (!clearArmed) return;
+    clearArmed = false;
+    clearBtn.classList.remove('is-armed');
+    paintIcon(clearBtn, CHROME_GLYPHS.clear, 'Clear the internal browser\u2019s cookies, storage and cache');
+    clearBtn.title = 'Clear the internal browser\u2019s cookies, storage and cache';
+  };
+  const armClear = (): void => {
+    clearArmed = true;
+    clearBtn.classList.add('is-armed');
+    paintIcon(clearBtn, CHROME_GLYPHS.confirm, 'Click again to clear the browser data');
+    clearBtn.title = 'Click again to clear the internal browser\u2019s cookies, storage and cache';
+    clearArmTimer = window.setTimeout(disarmClear, CLEAR_ARM_MS);
+  };
+  clearBtn.addEventListener('click', () => {
+    if (!clearArmed) {
+      armClear();
+      return;
+    }
+    disarmClear();
+    api.command({ kind: 'clear-data' });
+  });
+  clearBtn.addEventListener('blur', disarmClear);
+  clearBtn.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') disarmClear();
+  });
   // Take-over is a toggle the host owns: the click only asks, and the state that comes back
-  // decides what the button says — the agent can give the page back from its own side too.
+  // decides what the button shows — the agent can give the page back from its own side too.
   takeOverBtn.addEventListener('click', () => {
     api.command({ kind: 'take-over', enabled: current?.driver !== 'user' });
   });
