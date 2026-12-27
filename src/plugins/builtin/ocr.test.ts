@@ -487,7 +487,11 @@ test("findTesseract honours TESSERACT_PATH before anything else", async () => {
   }
 });
 
-test("tesseractCandidates knows the install folders the installer never puts on PATH", () => {
+// The candidate list is built from %ProgramFiles% and friends — the Windows installer is
+// the only one that leaves tesseract off PATH.
+test("tesseractCandidates knows the install folders the installer never puts on PATH", {
+  skip: process.platform === 'win32' ? false : 'the install folders are Windows env vars',
+}, () => {
   assert.ok(tesseractCandidates().some((candidate) => candidate.includes('Tesseract-OCR')));
 });
 

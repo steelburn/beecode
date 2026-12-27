@@ -1,15 +1,25 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { DEFAULT_SHELL_RUNTIMES, defaultPolicy } from '../shared/defaults';
 import { POLICY_DOCUMENT_VERSION } from '../shared/protocol';
 import type { DesktopAction } from '../shared/protocol';
 import { migratePolicy, PolicyEngine } from './policy';
 
+/**
+ * Fixtures are built with the host's own separator. The engine resolves the roots and the
+ * targets it judges with \`node:path\`, so a hard-coded \`C:\work\demo\` is a *relative* path
+ * on POSIX and the containment assertions would grade the runner's cwd instead of a root.
+ */
+const WORKSPACE = resolve('work', 'demo');
+const WINDOWS = resolve('Windows');
+const OUTSIDE = resolve('other', 'proj');
+const KNOWLEDGE = resolve('lib', 'knowledge');
+
 async function engine(): Promise<PolicyEngine> {
-  const policy = new PolicyEngine(defaultPolicy(), ['C:\\work\\demo']);
+  const policy = new PolicyEngine(defaultPolicy(), [WORKSPACE]);
   return policy;
 }
 
@@ -111,8 +121,8 @@ test('launch requires an absolute path that matches the rule', async () => {
   const policy = await engine();
   const rule = policy.findApp('notepad')!;
   assert.equal(policy.evaluateLaunch(rule, 'notepad.exe').allowed, false);
-  assert.equal(policy.evaluateLaunch(rule, 'C:\\Windows\\notepad.exe').allowed, true);
-  assert.equal(policy.evaluateLaunch(rule, 'C:\\Windows\\System32\\cmd.exe').allowed, false);
+  assert.equal(policy.evaluateLaunch(rule, join(WINDOWS, 'notepad.exe')).allowed, true);
+  assert.equal(policy.evaluateLaunch(rule, join(WINDOWS, 'System32', 'cmd.exe')).allowed, false);
 });
 
 test('shell policy refuses blocked patterns and non-allow-listed prefixes', async () => {
@@ -145,46 +155,46 @@ test('the bundled Python is allowed by default, also when named by absolute path
 
 test('filesystem policy keeps tools inside the workspace', async () => {
   const policy = await engine();
-  assert.equal(policy.evaluateFile('C:\\work\\demo\\notes.txt', false).allowed, true);
-  assert.equal(policy.evaluateFile('C:\\work\\demo\\..\\secrets.txt', false).allowed, false);
-  assert.equal(policy.evaluateFile('C:\\Windows\\win.ini', false).allowed, false);
+  assert.equal(policy.evaluateFile(join(WORKSPACE, 'notes.txt'), false).allowed, true);
+  assert.equal(policy.evaluateFile(join(WORKSPACE, '..', 'secrets.txt'), false).allowed, false);
+  assert.equal(policy.evaluateFile(join(WINDOWS, 'win.ini'), false).allowed, false);
 });
 
 test('a session working directory is allowed as an extra file root for that call only', async () => {
   const policy = await engine();
-  assert.equal(policy.evaluateFile('C:\\other\\proj\\notes.txt', false).allowed, false);
-  assert.equal(policy.evaluateFile('C:\\other\\proj\\notes.txt', false, ['C:\\other\\proj']).allowed, true);
-  assert.equal(policy.evaluateFile('C:\\other\\proj\\..\\..\\Windows\\win.ini', false, ['C:\\other\\proj']).allowed, false);
+  assert.equal(policy.evaluateFile(join(OUTSIDE, 'notes.txt'), false).allowed, false);
+  assert.equal(policy.evaluateFile(join(OUTSIDE, 'notes.txt'), false, [OUTSIDE]).allowed, true);
+  assert.equal(policy.evaluateFile(join(OUTSIDE, '..', '..', 'Windows', 'win.ini'), false, [OUTSIDE]).allowed, false);
   // the extra root does not leak into the next call
-  assert.equal(policy.evaluateFile('C:\\other\\proj\\notes.txt', false).allowed, false);
+  assert.equal(policy.evaluateFile(join(OUTSIDE, 'notes.txt'), false).allowed, false);
 });
 
 test('knowledge folders are readable but never writable', async () => {
   const policy = await engine();
-  policy.setKnowledgeRoots(['D:\\lib\\knowledge']);
+  policy.setKnowledgeRoots([KNOWLEDGE]);
 
   // A knowledge root outside the workspace is readable, and only inside it.
-  assert.equal(policy.evaluateFile('D:\\lib\\knowledge\\notes.md', false).allowed, true);
-  assert.equal(policy.evaluateFile('D:\\lib\\knowledge\\src\\a.ts', false).allowed, true);
-  assert.equal(policy.evaluateFile('D:\\lib\\knowledge\\..\\secrets.txt', false).allowed, false);
-  assert.equal(policy.evaluateFile('D:\\lib\\other\\notes.md', false).allowed, false);
+  assert.equal(policy.evaluateFile(join(KNOWLEDGE, 'notes.md'), false).allowed, true);
+  assert.equal(policy.evaluateFile(join(KNOWLEDGE, 'src', 'a.ts'), false).allowed, true);
+  assert.equal(policy.evaluateFile(join(KNOWLEDGE, '..', 'secrets.txt'), false).allowed, false);
+  assert.equal(policy.evaluateFile(join(KNOWLEDGE, '..', 'other', 'notes.md'), false).allowed, false);
 
   // Every write is refused, and the refusal says why so the model can adapt.
-  const denied = policy.evaluateFile('D:\\lib\\knowledge\\notes.md', true);
+  const denied = policy.evaluateFile(join(KNOWLEDGE, 'notes.md'), true);
   assert.equal(denied.allowed, false);
   assert.match(denied.reason ?? '', /read-only/);
 
   // Reading is not an approval gate: a knowledge folder is reference material.
-  assert.equal(policy.evaluateFile('D:\\lib\\knowledge\\notes.md', false).requiresApproval, false);
+  assert.equal(policy.evaluateFile(join(KNOWLEDGE, 'notes.md'), false).requiresApproval, false);
 });
 
 test('a knowledge folder inside the workspace still shadows the write grant', async () => {
   const policy = await engine();
-  policy.setKnowledgeRoots(['C:\\work\\demo\\docs']);
+  policy.setKnowledgeRoots([join(WORKSPACE, 'docs')]);
 
-  assert.equal(policy.evaluateFile('C:\\work\\demo\\src\\app.ts', true).allowed, true);
-  assert.equal(policy.evaluateFile('C:\\work\\demo\\docs\\guide.md', true).allowed, false);
-  assert.equal(policy.evaluateFile('C:\\work\\demo\\docs\\guide.md', false).allowed, true);
+  assert.equal(policy.evaluateFile(join(WORKSPACE, 'src', 'app.ts'), true).allowed, true);
+  assert.equal(policy.evaluateFile(join(WORKSPACE, 'docs', 'guide.md'), true).allowed, false);
+  assert.equal(policy.evaluateFile(join(WORKSPACE, 'docs', 'guide.md'), false).allowed, true);
 });
 
 test('policy round-trips through disk', async () => {
@@ -195,7 +205,7 @@ test('policy round-trips through disk', async () => {
     policy.set({ ...defaultPolicy(), allowedApps: [] });
     await policy.save(file);
 
-    const reloaded = new PolicyEngine(defaultPolicy(), ['C:\\work\\demo']);
+    const reloaded = new PolicyEngine(defaultPolicy(), [WORKSPACE]);
     await reloaded.load(file);
     assert.equal(reloaded.get().allowedApps.length, 0);
   } finally {

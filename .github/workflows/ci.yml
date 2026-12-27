@@ -12,10 +12,16 @@ concurrency:
 
 jobs:
   check:
-    name: typecheck · styles · test
-    # The test suite is Windows-bound (registry, .cmd shims, ;-separated PATH, UI Automation),
-    # so it runs where it is verified - 29 tests fail on a Linux runner.
-    runs-on: windows-latest
+    name: typecheck · styles · test · ${{ matrix.os }}
+    # Both runners run the whole suite. It is Windows-first (registry, .cmd shims,
+    # ;-separated PATH, UI Automation), so the genuinely Windows-only tests skip themselves
+    # off win32 (the tesseract candidate list, the Shell frame host lookup); the rest is
+    # platform-neutral, and a hardcoded C:\ path in a fixture fails the ubuntu job.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

@@ -257,10 +257,12 @@ test('leaves node_modules out of a folder install', async () => {
 });
 
 test('installs into the first configured root, and the fallback when none is set', () => {
-  const first = pluginInstallRoot({ dirs: [join('C:', 'a'), join('C:', 'b')], fallbackRoot: join('C:', 'z') });
-  assert.equal(first, join('C:', 'a'));
-  const blankIgnored = pluginInstallRoot({ dirs: ['  '], fallbackRoot: join('C:', 'z') });
-  assert.equal(blankIgnored, join('C:', 'z'));
+  // A root has to be absolute on the host: `C:\a` only is on Windows.
+  const root = (name: string): string => join(tmpdir(), name);
+  const first = pluginInstallRoot({ dirs: [root('a'), root('b')], fallbackRoot: root('z') });
+  assert.equal(first, root('a'));
+  const blankIgnored = pluginInstallRoot({ dirs: ['  '], fallbackRoot: root('z') });
+  assert.equal(blankIgnored, root('z'));
 });
 
 test('needs at least one source', async () => {

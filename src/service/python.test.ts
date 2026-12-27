@@ -58,10 +58,12 @@ test('childEnvironment leads PATH with the bundled runtime and keeps the inherit
   process.env.BEECODE_PYTHON_HOME = home;
   resetPythonRuntime();
 
-  const env = childEnvironment({ PATH: ['C:\\inherited', '/usr/inherited'].join(delimiter) });
+  // No drive letters in the fixture: on POSIX the list is `:`-joined, and the drive
+  // colon would split the entry in half.
+  const env = childEnvironment({ PATH: ['/inherited/tools', '/usr/inherited'].join(delimiter) });
   const dirs = (env.PATH ?? '').split(delimiter);
   assert.equal(dirs[0], toolPathDirs()[0]);
-  assert.ok(dirs.includes('C:\\inherited'));
+  assert.ok(dirs.includes('/inherited/tools'));
   assert.ok(dirs.includes('/usr/inherited'));
   assert.equal(env.PYTHONUTF8, '1');
   assert.equal(env.PYTHONIOENCODING, 'utf-8');

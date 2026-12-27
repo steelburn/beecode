@@ -19,6 +19,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Changed
 
+- **CI runs the check job on Linux as well as Windows.** The job was a single
+  `windows-latest` run because the suite assumed Windows everywhere — 29 of its tests failed on
+  an `ubuntu-latest` runner, on hardcoded `C:\` paths, `;`-separated `PATH` fixtures and a
+  drive-lettered `python` probe. Those fixtures are platform-neutral now, and the two tests that
+  really are Windows-only — the `tesseract` candidate list and the Shell frame host lookup —
+  skip themselves off `win32`, so the same steps run on both runners. `src/renderer/styles/**`
+  also declares `eol=crlf` in `.gitattributes`: the stylesheet guard rejects a bare LF, and it
+  only passed locally because of `core.autocrlf`.
+
 - **The README screenshots are recaptured, and the capture now pins its own window geometry.**
   The hero image, the two collapsed-panel states, the three `setup-*.png` and
   `knowledge-sources.png` still showed the window the island layout replaced: they were captured
@@ -128,6 +137,17 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   squarer by editing one number in `styles/01-tokens.css`.
 
 ### Fixed
+
+- **A registry `Path` value splits on `;` whatever the host path delimiter is.**
+  `splitRegistryPath` in `src/service/executables.ts` split the `REG_SZ` value on
+  `path.delimiter`, which is `:` on macOS and Linux, so a multi-entry `Path` collapsed into one
+  entry off Windows. The registry stores the list `;`-delimited on every host, so that is what
+  the split uses now.
+
+- **The desktop controller tests no longer race their own audit log on cleanup.** The audit
+  append is async and the `rm` could reach the folder first, which failed with `ENOTEMPTY` on a
+  Linux runner; the tests flush before they delete, and the mock driver gets a `notepad` stub
+  on `PATH` instead of reaching for the Windows binary.
 
 - **`npm run docs:screenshots` no longer leaves a `dist-test/` folder in the repository root.**
   The knowledge-sources shot stages a fixture workspace by resolving two levels up from

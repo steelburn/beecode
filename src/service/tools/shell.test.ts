@@ -128,8 +128,10 @@ test('a document a shell command produced is stamped and reported', async (t) =>
     'utf8',
   );
 
+  // `python` is not a POSIX name: Debian and Ubuntu ship the interpreter as `python3`.
+  const python = process.platform === 'win32' ? 'python' : 'python3';
   const result = await h.tools.get('shell_run')!.handler(
-    { command: 'python make_deck.py' },
+    { command: `${python} make_deck.py` },
     h.ctx,
   );
   if (result.failed) {

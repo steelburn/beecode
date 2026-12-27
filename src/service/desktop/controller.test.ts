@@ -1,17 +1,39 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { defaultPolicy } from '../../shared/defaults';
 import { AuditLog } from '../audit';
+import { resetExecutableCache } from '../executables';
 import { PolicyEngine } from '../policy';
 import { DesktopController, DesktopDeniedError } from './controller';
 import { MockDriver } from './mockDriver';
 import type { CuaMcpClient } from './cuaDriver';
 
+/**
+ * `notepad` is the app these tests drive. The driver is a mock and never runs anything, so a
+ * stub of the same name on PATH is enough for the launch to resolve it — Windows already has
+ * the real one, and POSIX has no notepad at all.
+ */
+function stubNotepad(dir: string): () => void {
+  if (process.platform === 'win32') return () => {};
+  const bin = join(dir, 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'notepad.exe'), '#!/bin/sh\n', { mode: 0o755 });
+  const before = process.env.PATH;
+  process.env.PATH = [bin, before ?? ''].join(delimiter);
+  resetExecutableCache();
+  return () => {
+    process.env.PATH = before;
+    resetExecutableCache();
+  };
+}
+
 async function harness() {
   const dir = await mkdtemp(join(tmpdir(), 'beecode-desktop-'));
+  const restorePath = stubNotepad(dir);
   const audit = new AuditLog(join(dir, 'audit.jsonl'));
   const policy = new PolicyEngine(defaultPolicy(), [dir]);
   const controller = new DesktopController(policy, audit, { allowInput: true, driver: 'mock' });
@@ -20,7 +42,12 @@ async function harness() {
     audit,
     policy,
     controller,
-    cleanup: async () => rm(dir, { recursive: true, force: true }),
+    cleanup: async () => {
+      restorePath();
+      // An audit append can still be in flight; deleting the folder under it fails ENOTEMPTY.
+      await audit.flush();
+      await rm(dir, { recursive: true, force: true });
+    },
   };
 }
 

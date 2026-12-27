@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { TOOLCHAIN_COMPONENTS, releaseFor, toolchainComponent } from '../../shared/mediaToolchain';
+import type { ToolchainArchive, ToolchainRelease } from '../../shared/mediaToolchain';
 import { zipArchive } from '../../shared/zip';
 import { resetExecutableCache } from '../executables';
 import { pythonRuntime } from '../python';
@@ -82,6 +83,22 @@ function stubFetch(bytes: Buffer): { calls: () => number; restore: () => void } 
   };
 }
 
+/**
+ * A fixture archive is never the upstream asset: the manifest pins a hash for the host's own
+ * file (Linux pins piper's tarball, Windows leaves its zip unpinned) and names the host's own
+ * format. An install test therefore drops the pin and, when its bytes are a zip, asks for the
+ * zip branch — the returned function puts the manifest entry back.
+ */
+function fixtureRelease(release: ToolchainRelease, format?: ToolchainArchive): () => void {
+  const before = { format: release.format, sha256: release.sha256 };
+  if (format) (release as { format: string }).format = format;
+  (release as { sha256: string }).sha256 = '';
+  return () => {
+    (release as { format: string }).format = before.format;
+    (release as { sha256: string }).sha256 = before.sha256;
+  };
+}
+
 test('toolchainStates reports one entry per component, in manifest order', async () => {
   await withHomes(async () => {
     const states = toolchainStates();
@@ -132,6 +149,7 @@ test('installing a component writes its files and reports the executable', async
     assert.ok(piper);
     const release = releaseFor(piper);
     assert.ok(release);
+    const restore = fixtureRelease(release, 'zip');
     const archive = zipArchive([{ name: 'piper', data: Buffer.from('#!/bin/sh\n') }]);
 
     // The manifest ships unpinned hashes for the upstream assets, so an install of a real
@@ -151,6 +169,7 @@ test('installing a component writes its files and reports the executable', async
       assert.ok(progress.includes('done'));
     } finally {
       stub.restore();
+      restore();
     }
   });
 });
@@ -202,6 +221,9 @@ test('an archive wrapped in a folder of its own is unwrapped into the component 
     assert.ok(piper);
     // piper's upstream release ships as `piper/piper.exe` with `piper/espeak-ng-data/…`
     // beside it, so the wrapper folder must not survive the extraction.
+    const release = releaseFor(piper);
+    assert.ok(release);
+    const restore = fixtureRelease(release, 'zip');
     const archive = zipArchive([
       { name: 'piper/piper', data: Buffer.from('#!/bin/sh\n') },
       { name: 'piper/espeak-ng-data/af_dict', data: Buffer.from('dict') },
@@ -218,6 +240,7 @@ test('an archive wrapped in a folder of its own is unwrapped into the component 
       assert.equal(toolchainState(piper).executable, join(componentDir(piper), 'piper'));
     } finally {
       stub.restore();
+      restore();
     }
   });
 });
@@ -240,8 +263,7 @@ test('a tarball release is unpacked the same way a zip is', async () => {
     const archive = readFileSync(packed);
     rmSync(source, { recursive: true, force: true });
 
-    const format = release.format;
-    (release as { format: string }).format = 'tar.gz';
+    const restore = fixtureRelease(release, 'tar.gz');
     const stub = stubFetch(archive);
     try {
       fakeWeights('piper');
@@ -257,7 +279,7 @@ test('a tarball release is unpacked the same way a zip is', async () => {
       if (process.platform !== 'win32') assert.equal(statSync(installed).mode & 0o111, 0o111);
     } finally {
       stub.restore();
-      (release as { format: string }).format = format;
+      restore();
     }
   });
 });
@@ -281,6 +303,9 @@ test('an archive that escapes its folder fails and writes nothing outside it', a
   await withHomes(async (home) => {
     const piper = toolchainComponent('piper');
     assert.ok(piper);
+    const release = releaseFor(piper);
+    assert.ok(release);
+    const restore = fixtureRelease(release, 'zip');
     const archive = zipArchive([
       { name: 'piper', data: Buffer.from('ok') },
       { name: '../../escaped.txt', data: Buffer.from('should never land') },
@@ -293,6 +318,7 @@ test('an archive that escapes its folder fails and writes nothing outside it', a
       assert.match(result.error ?? '', /escape|outside|path/i);
     } finally {
       stub.restore();
+      restore();
     }
 
     assert.equal(existsSync(join(home, 'escaped.txt')), false);

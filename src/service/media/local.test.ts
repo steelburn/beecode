@@ -277,7 +277,8 @@ test('local: the kokoro engine speaks through the interpreter the app ships', as
     assert.equal(calls.length, 1);
     const call = calls[0];
     assert.ok(call, 'the interpreter was never spawned');
-    assert.match(call.executable, /python(\.exe)?$/, 'the shipped interpreter, not piper');
+    // The bundled runtime is `python.exe` on Windows and `bin/python3` on POSIX.
+    assert.match(call.executable, /python3?(\.exe)?$/, 'the shipped interpreter, not piper');
     assert.equal(call.stdin, 'hello there', 'the text goes on stdin, so nothing is quoted');
     assert.equal(call.args.length, 6);
     assert.equal(basename(call.args[0] as string), 'kokoro_speak.py');

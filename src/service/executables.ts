@@ -109,8 +109,9 @@ export function splitRegistryPath(output: string): string[] {
   if (!line) return [];
   const value = line.replace(/^.*?REG_(?:EXPAND_)?SZ\s+/i, '').trim();
   if (!value) return [];
+  // The registry stores a `;`-delimited list whatever the host separator is.
   return expandEnvVars(value)
-    .split(delimiter)
+    .split(';')
     .map((dir) => dir.trim())
     .filter(Boolean);
 }

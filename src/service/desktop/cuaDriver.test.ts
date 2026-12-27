@@ -207,7 +207,10 @@ test('listWindows reads the app list and observes each app for its window ids', 
   assert.deepEqual(parts.calls[1].args, { select: 42 });
 });
 
-test('listWindows with an exe filter finds a Store app through its frame host', async () => {
+// identify() only unwraps a frame host on Windows: the child-process lookup is PowerShell.
+test('listWindows with an exe filter finds a Store app through its frame host', {
+  skip: process.platform === 'win32' ? false : 'a Store app is a Windows frame host',
+}, async () => {
   const parts = harness({ frameHost: true });
   const driver = driverOf(parts);
   // On Windows PowerShell reads the frame's child process; here it is already known.

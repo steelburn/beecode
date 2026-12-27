@@ -430,6 +430,9 @@ test('setLive is the user switch and persists both edges', async () => {
     content: '<html><script>/* none */</script></html>',
   });
 
+  // `updatedAt` has millisecond resolution: without a tick the rewrite can land in the same
+  // millisecond as the create and the comparison below would read as "not touched".
+  await new Promise((resolve) => setTimeout(resolve, 5));
   const on = await store.setLive({
     cwd,
     sessionId: 'session-switch',

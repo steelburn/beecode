@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, test } from 'node:test';
@@ -33,6 +33,8 @@ function stub(dir: string, name: string): string {
   mkdirSync(dir, { recursive: true });
   const file = join(dir, name);
   writeFileSync(file, process.platform === 'win32' ? '@echo off\r\n' : '#!/bin/sh\n', 'utf8');
+  // POSIX only runs a file that carries the executable bit; Windows needs no mode.
+  if (process.platform !== 'win32') chmodSync(file, 0o755);
   return file;
 }
 
@@ -110,8 +112,8 @@ test('spawnSpec leaves a real executable and a non-Windows command alone', () =>
   assert.deepEqual(spawnSpec('/usr/bin/npx', ['x'], 'linux'), { file: '/usr/bin/npx', args: ['x'] });
 });
 test('splitRegistryPath reads the persisted user PATH and expands %VARS%', () => {
-  const persisted =
-    'C:\\Tools' + delimiter + '%BEECODE_TEST_UV_HOME%' + delimiter + 'C:\\Program Files\\Git';
+  // The registry stores a `;`-delimited list on every host — Windows data, not a host path.
+  const persisted = 'C:\\Tools;%BEECODE_TEST_UV_HOME%;C:\\Program Files\\Git';
   const output = '\r\n    HKEY_CURRENT_USER\\Environment\r\n    Path    REG_EXPAND_SZ    ' + persisted + '\r\n';
   process.env.BEECODE_TEST_UV_HOME = 'C:\\Users\\me\\AppData\\Local\\hermes\\bin';
   try {
@@ -151,7 +153,8 @@ test('parseAppPaths falls back to the Path value when a key has no default value
     'HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\bee-tool.exe',
     '    Path    REG_SZ    D:\\Tools\\bee',
   ].join('\r\n');
-  assert.deepEqual(parseAppPaths(output), [['bee-tool.exe', 'D:\\Tools\\bee\\bee-tool.exe']]);
+  // `Path` holds a bare folder, so the parser joins the exe name with the host separator.
+  assert.deepEqual(parseAppPaths(output), [['bee-tool.exe', join('D:\\Tools\\bee', 'bee-tool.exe')]]);
 });
 
 test('a rule that only names an exe resolves through the App Paths registration', () => {
