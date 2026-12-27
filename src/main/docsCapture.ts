@@ -20,6 +20,8 @@
  *   - `settings-models.png`  the same dialog on Models: a card per preset, with the provider
  *     sign-in row where the provider offers one.
  *   - `settings-mcp-skills.png`  the same dialog on its MCP & skills section.
+ *   - `settings-search.png`  the dialog's search box with a query typed into the nav column:
+ *     the hits standing where the section list was.
  *   - `terminal-panel.png`  the terminal panel with a real command in the scrollback.
  *   - `knowledge-sources.png`  the knowledge section of the Files panel: an attached folder
  *     next to a mirrored remote source, with the "add remote" form open on a WebDAV source.
@@ -599,6 +601,44 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
         .catch(() => 0),
     );
     await shoot('settings-mcp-skills.png');
+
+    // The search box: one query typed into the nav column, the hits standing where the
+    // section list was. Nothing is picked, so the dialog is still on MCP & skills when the
+    // Escape below closes it.
+    await opts.window.webContents
+      .executeJavaScript(
+        `(() => {
+           const input = document.getElementById('settings-search');
+           if (!input) return false;
+           input.value = 'browser';
+           input.dispatchEvent(new Event('input', { bubbles: true }));
+           return true;
+         })()`,
+      )
+      .catch(() => false);
+    const hitsScript = `document.querySelectorAll('#settings-search-results .settings-search-hit').length`;
+    const searchHits = await poll(hitsScript, (n) => n >= 3);
+    surfaces['settings.searchHits'] = Number(
+      await opts.window.webContents.executeJavaScript(hitsScript).catch(() => 0),
+    );
+    if (!searchHits) {
+      errors.push(`the settings search listed ${surfaces['settings.searchHits']} browser hits`);
+    }
+    await shoot('settings-search.png');
+    // Empty the box before the dialog's own Escape: while there is a query the box swallows
+    // the first Escape to clear itself, and the dialog would stay open behind it.
+    await opts.window.webContents
+      .executeJavaScript(
+        `(() => {
+           const input = document.getElementById('settings-search');
+           if (input) {
+             input.value = '';
+             input.dispatchEvent(new Event('input', { bubbles: true }));
+           }
+           return true;
+         })()`,
+      )
+      .catch(() => undefined);
     await opts.window.webContents
       .executeJavaScript(
         `(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true; })()`,
@@ -1102,6 +1142,7 @@ export async function runDocsCapture(opts: CaptureOptions): Promise<CaptureRepor
   for (const [first, second] of [
     ['settings-dialog.png', 'settings-models.png'],
     ['settings-models.png', 'settings-mcp-skills.png'],
+    ['settings-mcp-skills.png', 'settings-search.png'],
     ['setup-permissions.png', 'setup-appearance.png'],
     ['setup-appearance.png', 'setup-ready.png'],
     ['panel-pinned.png', 'panel-unpinned.png'],

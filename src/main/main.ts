@@ -1472,6 +1472,45 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           document.getElementById('close-settings')?.click();
           return out;
         })(),
+        // Settings → the search box: a word a user would type finds the card, picking the hit
+        // opens the section it lives in, flashes the row and hands the nav back.
+        settingsSearch: await (async () => {
+          const input = document.getElementById('settings-search');
+          const results = document.getElementById('settings-search-results');
+          const nav = document.getElementById('settings-nav');
+          if (!input || !results || !nav) return { input: false };
+          const modal = document.getElementById('settings-modal');
+          if (modal && modal.classList.contains('hidden')) {
+            document.getElementById('open-settings')?.click();
+          }
+          await waitFor(() => !modal?.classList.contains('hidden'));
+          const items = () => Array.from(nav.querySelectorAll('.modal-nav-item'));
+          const shown = (el) => !el.hidden && getComputedStyle(el).display !== 'none';
+          input.value = 'theme';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          await waitFor(() => results.querySelectorAll('.settings-search-hit').length > 0);
+          const hits = Array.from(results.querySelectorAll('.settings-search-hit'));
+          const first = hits[0]?.querySelector('.settings-search-hit-title')?.textContent ?? '';
+          const navHidden = items().every((item) => !shown(item));
+          hits[0]?.click();
+          await waitFor(() =>
+            items().some((item) => item.dataset.settings === 'appearance' && item.classList.contains('active')),
+          );
+          const section = items().find((item) => item.classList.contains('active'))?.dataset.settings ?? '';
+          const target = document.querySelector('#settings-body .settings-search-target h4')?.textContent ?? '';
+          const general = items().find((item) => item.dataset.settings === 'general');
+          const restored = input.value === '' && results.hidden && !!general && shown(general);
+          document.getElementById('close-settings')?.click();
+          return {
+            input: true,
+            hits: hits.length,
+            first,
+            navHidden,
+            section,
+            target,
+            restored,
+          };
+        })(),
         // The per-tool switches: the section lists the whole catalogue, one checkbox per
         // tool. The probe never flips one — that would rewrite the user's config.
         tools: await (async () => {

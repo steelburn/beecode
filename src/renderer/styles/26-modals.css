@@ -159,6 +159,107 @@
 /* Developer-mode-only sections keep their nav item in the DOM and hide it. */
 .modal-nav-item[hidden] { display: none; }
 
+/* --------------------------------------------------------- settings search */
+
+/* The nav column doubles as the search box: while a query is typed the section buttons step
+   aside and the hits take their place, so the dialog never grows a second column. */
+.settings-search-row {
+  flex: none;
+  padding-bottom: var(--space-6);
+}
+
+.settings-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: var(--font-size-12);
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.settings-search::placeholder {
+  color: var(--text-faint);
+}
+
+.settings-search:focus-visible {
+  outline: none;
+  border-color: var(--accent, var(--line));
+}
+
+.modal-nav.searching .modal-nav-item {
+  display: none;
+}
+
+.settings-search-results {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.settings-search-results[hidden] {
+  display: none;
+}
+
+.settings-search-hit {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-6) var(--space-8);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-search-hit.active,
+.settings-search-hit:hover {
+  background: var(--bg-active);
+}
+
+.settings-search-hit-title {
+  font-size: var(--font-size-13);
+}
+
+.settings-search-hit-where {
+  font-size: var(--font-size-11);
+  color: var(--amber);
+}
+
+.settings-search-hit-hint {
+  font-size: var(--font-size-11);
+  line-height: 1.35;
+  color: var(--text-faint);
+}
+
+.settings-search-empty {
+  margin: 0;
+  padding: var(--space-8);
+  font-size: var(--font-size-12);
+  line-height: 1.4;
+  color: var(--text-faint);
+}
+
+/* The card a hit opened: lit for a moment so the eye finds it at the end of a long section. */
+@keyframes settings-target-flash {
+  0% { box-shadow: 0 0 0 2px var(--amber); }
+  100% { box-shadow: 0 0 0 2px transparent; }
+}
+
+.settings-search-target {
+  animation: settings-target-flash 1.6s ease-out;
+}
+
 .modal-body {
   display: flex;
   flex: 1;

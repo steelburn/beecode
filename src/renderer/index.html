@@ -291,6 +291,11 @@
         </header>
         <div class="modal-main">
           <nav class="modal-nav" id="settings-nav" aria-label="Settings sections">
+            <div class="settings-search-row">
+              <input type="search" id="settings-search" class="settings-search"
+                     placeholder="Search settings" aria-label="Search settings"
+                     autocomplete="off" spellcheck="false">
+            </div>
             <button type="button" class="modal-nav-item active" data-settings="general">General</button>
             <button type="button" class="modal-nav-item" data-settings="appearance">Appearance</button>
             <button type="button" class="modal-nav-item" data-settings="voice">Voice</button>
@@ -306,6 +311,8 @@
             <!-- Safe Wallet is its own section; for now it is Developer mode only, so the item
                  starts hidden and paintSettingsNav reveals it when features.developerMode is on. -->
             <button type="button" class="modal-nav-item" data-settings="wallet" hidden>Safe Wallet</button>
+            <!-- The hits replace the nav items while there is a query; see settingsSearchBox.ts. -->
+            <div class="settings-search-results" id="settings-search-results" hidden></div>
           </nav>
           <div class="modal-body" id="settings-body"></div>
         </div>

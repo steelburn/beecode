@@ -117,6 +117,13 @@ per subject down its left side: **General**, **Appearance**, **Voice**, **Models
 **Scheduled runs** and **Experimental** — plus **Safe Wallet**, which appears only while
 Developer mode is on.
 
+Nothing in that list has to be hunted for. The search box above it matches every section at
+once — `theme`, `model`, `api key`, `browser`, `font size` — and swaps the section list for the
+hits; ↑ and ↓ move through them, Enter opens the hit's section and flashes the row it names,
+and Esc empties the box before the dialog closes.
+
+![The search box with "browser" typed in: the four settings that mention it, in place of the section list](docs/images/settings-search.png)
+
 ![The settings dialog on its General section: run setup again, the background service, and developer mode](docs/images/settings-dialog.png)
 
 ![The Models section: a card per model — its name strip, then provider and Base URL above the model, its sign-in and its API key](docs/images/settings-models.png)

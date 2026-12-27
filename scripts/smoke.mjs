@@ -219,6 +219,17 @@ const settingsOk =
   generalSwitches.restored === true &&
   (generalSwitches.saveButtons ?? 0) >= 2;
 
+// Settings → the search box: a word a user types finds the card, picking the hit opens the
+// section it lives in and lights the row, and the query clears so the nav is what is left.
+const settingsSearch = report.dom?.settingsSearch ?? {};
+const settingsSearchOk =
+  settingsSearch.input === true &&
+  (settingsSearch.hits ?? 0) > 0 &&
+  settingsSearch.navHidden === true &&
+  settingsSearch.section === 'appearance' &&
+  settingsSearch.target === 'Colour scheme' &&
+  settingsSearch.restored === true;
+
 const panelTabsOk =
   panelTabs.count === 6 &&
   JSON.stringify(panelTabs.panels) ===
@@ -1052,6 +1063,7 @@ const ok =
   layoutOk &&
   panelTabsOk &&
   settingsOk &&
+  settingsSearchOk &&
   slatesOk &&
   liveSlateOk &&
   versionOk &&
@@ -1120,6 +1132,8 @@ if (!panelTabsOk)
 if (!markdownOk) console.error(`[smoke] markdown/chart render check failed: ${JSON.stringify(rendered)}`);
 if (!settingsOk)
   console.error(`[smoke] settings switch check failed: ${JSON.stringify(settings)}`);
+if (!settingsSearchOk)
+  console.error(`[smoke] settings search check failed: ${JSON.stringify(settingsSearch)}`);
 if (!versionOk) console.error(`[smoke] title-bar version check failed: ${JSON.stringify(version)}`);
 if (!toolsOk) console.error(`[smoke] tools section check failed: ${JSON.stringify(tools)}`);
 if (!appearanceOk)

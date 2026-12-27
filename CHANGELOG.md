@@ -10,6 +10,16 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **Settings has a search box.** Settings is thirteen sections of cards, and "where do I
+  change the model" had to be answered by clicking through them. The box at the top of the nav
+  searches every section at once (`src/renderer/settingsSearch.ts`): a query is matched against
+  a catalogue of card headings and field labels plus the words people actually type — `theme`,
+  `dark mode`, `api key`, `cron`, `subagent` — every word has to match, and a title that starts
+  with what was typed outranks one that merely mentions it. Picking a hit opens the section the
+  setting lives in, scrolls the card into view and lights it for a moment, then clears the box
+  so the nav is back with that section selected; the Safe Wallet is only offered while developer
+  mode is on. A test fails when a card is renamed and its catalogue entry is left behind, and
+  `npm run smoke` types into the box, picks the hit and checks the section and the flash.
 - **The Skills card installs from a pasted `npx skills add owner/repo[@slug]` line.** Installing
   a skill meant dropping a `SKILL.md` or a `.zip` or pasting a direct link, but gallery pages and
   READMEs print a command instead, so the line had to be decoded by hand. The box under the drop

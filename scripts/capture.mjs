@@ -45,7 +45,12 @@ for (const key of [
 rmSync(reportPath, { force: true });
 
 const userDataDir = join(distTestDir, 'docs-user-data');
-const result = spawnSync(exe, ['.', `--capture-docs=${outDir}`, `--user-data-dir=${userDataDir}`], {
+// 1x so the committed set has one scale: a 1.5x display would otherwise write every image
+// 1.5x larger and the pair checks would compare pictures at two different sizes.
+const result = spawnSync(
+  exe,
+  ['.', '--force-device-scale-factor=1', `--capture-docs=${outDir}`, `--user-data-dir=${userDataDir}`],
+  {
   encoding: 'utf8',
   env,
   cwd: root,

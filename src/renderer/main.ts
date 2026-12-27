@@ -200,6 +200,8 @@ import {
 import { renderPlan, renderWorkspaceGate, type WorkspaceActions } from './plan';
 import { openOnboardingWizard } from './onboardingWizard';
 import { renderMicSettings } from './micSettings';
+import { SETTINGS_SECTION_LABELS, type SettingsEntry, type SettingsSectionId } from './settingsSearch';
+import { revealSetting, settingsSearchBox, type SettingsSearchBox } from './settingsSearchBox';
 import { renderAppearance, type ThemeControl } from './themeChoice';
 import { VERBOSITY_DEFAULT, clampVerbosity } from '../shared/verbosity';
 
@@ -587,6 +589,8 @@ const els = {
   panelNoticeClose: document.getElementById('panel-notice-close') as HTMLButtonElement,
   settingsModal: document.getElementById('settings-modal') as HTMLElement,
   settingsNav: document.getElementById('settings-nav') as HTMLElement,
+  settingsSearch: document.getElementById('settings-search') as HTMLInputElement,
+  settingsSearchResults: document.getElementById('settings-search-results') as HTMLElement,
   settingsBody: document.getElementById('settings-body') as HTMLElement,
   openGallery: document.getElementById('open-gallery') as HTMLButtonElement,
   openVoices: document.getElementById('open-voices') as HTMLButtonElement,
@@ -1362,6 +1366,16 @@ function bindUi(): void {
       setSettingsOpen(true, section);
     });
   }
+
+  // The nav's search box: it filters the catalogue and the dialog opens whichever section the
+  // picked entry lives in (see gotoSettingsEntry).
+  settingsSearch = settingsSearchBox({
+    input: els.settingsSearch,
+    results: els.settingsSearchResults,
+    nav: els.settingsNav,
+    onPick: gotoSettingsEntry,
+    available: settingsSectionsOnOffer,
+  });
 
   els.toggleTerminal.addEventListener('click', () => toggleTerminalTab());
   els.toggleBrowser.addEventListener('click', () => openBrowser());
@@ -4834,6 +4848,29 @@ window.__whatsNewReleaseSample = async (): Promise<Record<string, unknown>> => {
  * Open or close the settings dialog. Configuration belongs to the app rather than to a
  * session, so it is a single modal instead of three more tabs in the side panel.
  */
+/** Kept so closing the dialog can forget the query the nav was searching with. */
+let settingsSearch: SettingsSearchBox | undefined;
+
+/** The sections the dialog offers right now: Safe Wallet is developer-mode only. */
+function settingsSectionsOnOffer(): SettingsSectionId[] {
+  const developer = state.config?.features?.developerMode === true;
+  return (Object.keys(SETTINGS_SECTION_LABELS) as SettingsSectionId[]).filter(
+    (id) => id !== 'wallet' || developer,
+  );
+}
+
+/**
+ * Open the section an entry lives in and flash the row it names. The section paints its cards
+ * synchronously, but the ones that load a list (tools, memory, the agent catalogue) paint a
+ * second time when their data lands and put the reader back at the top with it, so the row is
+ * revealed once more after that has had its chance to happen.
+ */
+function gotoSettingsEntry(entry: SettingsEntry): void {
+  setSettingsOpen(true, entry.section);
+  revealSetting(els.settingsBody, entry.title);
+  window.setTimeout(() => revealSetting(els.settingsBody, entry.title), 250);
+}
+
 function setSettingsOpen(open: boolean, section?: SettingsSection): void {
   // Another section is another page and opens at the top; repainting the one on screen — a
   // ticked checkbox, a save — keeps the reader's place (see clear()).
@@ -4846,6 +4883,7 @@ function setSettingsOpen(open: boolean, section?: SettingsSection): void {
   if (!open) {
     clearSettingsDraft();
     clearAgentsDraft();
+    settingsSearch?.clear();
   }
   // Repaint whichever surface is on screen: opening paints the dialog, closing paints the tab
   // strip again, because an edit made in the dialog can change what a tab shows.

@@ -814,10 +814,20 @@ short way to an answer.
     title: 'Settings, models and endpoints',
     category: 'Reference',
     summary: 'Where the model, the endpoint and the app preferences are set.',
-    keywords: ['settings', 'model', 'endpoint', 'llm', 'api key', 'config', 'theme', 'palette'],
+    keywords: ['settings', 'model', 'endpoint', 'llm', 'api key', 'config', 'theme', 'palette', 'search'],
     body: `
 **Settings** — the gear in the topbar, or \`Ctrl+,\` — is where the endpoint, the model and
 the app preferences live. It opens as a dialog over the workspace and closes with \`Esc\`.
+
+## Finding a setting
+
+The box at the top of the list searches every section at once: type what the setting is for
+— \`theme\`, \`api key\`, \`cron\`, \`subagent\` — and the sections step aside for the cards that
+match, each under the name of the section it lives in. Picking one (or pressing \`Enter\` on
+the first) opens that section, scrolls the card into view and lights it for a moment; the
+box clears itself, so the list of sections is back with the one you landed on selected. The
+arrows move through the hits, and \`Esc\` in the box clears the search rather than closing the
+dialog. The Safe Wallet is not offered unless developer mode is on.
 
 ## What is in there
 
