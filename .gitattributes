@@ -1,0 +1,6 @@
+# CRLF is the working-tree convention in this repo, but the blobs are stored LF and nothing
+# declared the convention - so a Linux/macOS checkout (CI on ubuntu-latest) came out LF and
+# scripts/check-styles.mjs failed on every stylesheet module. Declaring eol=crlf here makes
+# the checkout match the Windows working tree the guard was written against.
+src/renderer/styles/*.css text eol=crlf
+src/renderer/styles.css   text eol=crlf
