@@ -86,8 +86,10 @@ test('parseMcpSnippet maps stdio servers, args and env', () => {
     transport: 'stdio',
     command: 'npx',
     args: ['-y', 'demo-mcp'],
-    env: { DEMO_KEY: 'value' },
+    env: { DEMO_KEY: 'value', skip: '42' },
   });
+  // A number in a pasted env map is kept as text: the config only stores strings, so dropping it
+  // would quietly change what the child is started with.
   assert.equal(parseMcpSnippet('not json'), undefined);
   assert.equal(parseMcpSnippet('{"mcpServers":{"x":{"foo":"bar"}}}'), undefined);
 });

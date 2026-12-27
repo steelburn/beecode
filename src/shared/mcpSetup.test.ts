@@ -7,6 +7,7 @@ import {
   describeServer,
   isPlaceholderEnvValue,
   missingCommand,
+  parseMcpConfigText,
   placeholderArgs,
   serverNameFrom,
   serverNameFromCommand,
@@ -178,4 +179,66 @@ test('an unknown runner still gets actionable advice', () => {
   });
   assert.match(advice, /^hermes-thing could not be found\./);
   assert.equal(commandHint('uvx.cmd'), commandHint('uvx'));
+});
+
+test('a pasted mcpServers block yields every server it names, all disabled', () => {
+  const parsed = parseMcpConfigText(
+    [
+      'Add this to your config:',
+      '```json',
+      '{',
+      '  "mcpServers": {',
+      '    "files": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/data"], "env": { "ROOT": "/data" } },',
+      '    "remote": { "type": "http", "url": "https://mcp.example.com/v1", "headers": { "Authorization": "Bearer x" } }',
+      '  }',
+      '}',
+      '```',
+    ].join('\n'),
+  );
+  assert.equal(parsed.error, undefined);
+  assert.deepEqual(parsed.servers.map((entry) => entry.name), ['files', 'remote']);
+  assert.deepEqual(parsed.servers[0]?.config, {
+    enabled: false,
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-filesystem', '/data'],
+    env: { ROOT: '/data' },
+    timeoutMs: 30_000,
+  });
+  // A paste never enables anything: the user reviews the definition, then turns it on.
+  assert.equal(parsed.servers[1]?.config.transport, 'http');
+  assert.equal(parsed.servers[1]?.config.enabled, false);
+  assert.equal(parsed.servers[1]?.config.headers?.Authorization, 'Bearer x');
+});
+
+test('a bare name map, a lone definition and a url-only entry are all readable', () => {
+  const bare = parseMcpConfigText(
+    '{"github": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"]}}',
+  );
+  assert.deepEqual(bare.servers.map((entry) => entry.name), ['github']);
+  // A README usually shows just the one object, without the `mcpServers` wrapper.
+  const lone = parseMcpConfigText('{"command": "uvx", "args": ["mcp-server-git"]}');
+  assert.deepEqual(lone.servers.map((entry) => entry.name), ['mcp-server-git']);
+  const urlOnly = parseMcpConfigText('{"url": "https://mcp.acme.io/mcp"}');
+  assert.deepEqual(urlOnly.servers.map((entry) => entry.name), ['acme']);
+});
+
+test('a pasted command line and duplicate names still produce usable entries', () => {
+  const parsed = parseMcpConfigText(
+    '{"mcpServers": {"files": "npx -y pkg --dir \\"a b\\"", "Files": {"command": "node", "args": [1, "server.js"]}}}',
+  );
+  assert.deepEqual(parsed.servers.map((entry) => entry.name), ['files', 'files-2']);
+  assert.deepEqual(parsed.servers[0]?.config.args, ['-y', 'pkg', '--dir', 'a b']);
+  // JSON allows numbers in args; the config only stores strings.
+  assert.deepEqual(parsed.servers[1]?.config.args, ['1', 'server.js']);
+});
+
+test('junk and entries with nothing to run are reported, not silently dropped', () => {
+  assert.match(parseMcpConfigText('nothing here').error ?? '', /no JSON object/);
+  assert.match(parseMcpConfigText('{"mcpServers": ').error ?? '', /could not be read/);
+  assert.match(parseMcpConfigText('{"mcpServers": {"empty": {}}}').error ?? '', /"command" or a "url"/);
+  const mixed = parseMcpConfigText('{"mcpServers": {"good": {"command": "npx"}, "empty": {"type": "stdio"}}}');
+  assert.deepEqual(mixed.servers.map((entry) => entry.name), ['good']);
+  assert.deepEqual(mixed.skipped, ['empty']);
+  assert.equal(mixed.error, undefined);
 });

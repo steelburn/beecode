@@ -1792,6 +1792,7 @@ export class BeeCodeService {
         const cwd = this.skillsCwd(args);
         const result = await installSkills({
           fileName: typeof args.fileName === 'string' ? args.fileName : undefined,
+          command: typeof args.command === 'string' ? args.command.trim() || undefined : undefined,
           url: typeof args.url === 'string' ? args.url.trim() || undefined : undefined,
           text: typeof args.text === 'string' ? args.text : undefined,
           base64: typeof args.base64 === 'string' ? args.base64 : undefined,

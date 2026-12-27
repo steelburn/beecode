@@ -1,3 +1,4 @@
+import { parseMcpConfigText } from '../shared/mcpSetup';
 import type {
   GalleryDetail,
   GalleryItem,
@@ -118,52 +119,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * Turn a copy-pastable `{"mcpServers": {...}}` snippet into one server definition.
- * Only `stdio` (command/args/env) and `http` (url) servers can be adopted.
- */
-
-/**
- * Turn a copy-pastable `{"mcpServers": {...}}` snippet into one server definition.
- * Only `stdio` (command/args/env) and `http` (url) servers can be adopted.
+ * Delegates to the shared reader, so the wizard, the chat tool and the gallery all accept the
+ * same shapes: `stdio` (command/args/env) and `http` (url) servers only.
  */
 export function parseMcpSnippet(code: string): GalleryMcpConfig | undefined {
-  const start = code.indexOf('{');
-  if (start < 0) return undefined;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(code.slice(start));
-  } catch {
-    return undefined;
-  }
-  if (!isRecord(parsed)) return undefined;
-  // `mcpServers` is the Claude Desktop wrapper, `servers` the one VS Code and GitHub print.
-  const container = isRecord(parsed.mcpServers)
-    ? parsed.mcpServers
-    : isRecord(parsed.servers)
-      ? parsed.servers
-      : parsed;
-  for (const entry of Object.values(container)) {
-    if (!isRecord(entry)) continue;
-    const url = typeof entry.url === 'string' ? entry.url.trim() : '';
-    if (url) return { transport: 'http', url };
-    const command = typeof entry.command === 'string' ? entry.command.trim() : '';
-    if (!command) continue;
-    const args = Array.isArray(entry.args)
-      ? entry.args.filter((arg): arg is string => typeof arg === 'string')
-      : undefined;
-    const env: Record<string, string> = {};
-    if (isRecord(entry.env)) {
-      for (const [key, value] of Object.entries(entry.env)) {
-        if (typeof value === 'string') env[key] = value;
-      }
-    }
-    return {
-      transport: 'stdio',
-      command,
-      ...(args?.length ? { args } : {}),
-      ...(Object.keys(env).length ? { env } : {}),
-    };
-  }
-  return undefined;
+  const first = parseMcpConfigText(code).servers[0];
+  if (!first) return undefined;
+  const { transport, command, args, url, env } = first.config;
+  return {
+    transport,
+    ...(command ? { command } : {}),
+    ...(args?.length ? { args } : {}),
+    ...(url ? { url } : {}),
+    ...(env ? { env } : {}),
+  };
 }
 
 /**

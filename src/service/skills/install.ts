@@ -1,7 +1,9 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { SkillInstallInput } from '../../shared/protocol';
+import { parseSkillInstallCommand } from '../../shared/skillCommand';
 import { beeCodeHome } from '../../shared/tools';
+import { skillMarkdownUrls } from '../gallery';
 import { downloadSkill } from './download';
 import { missingFilesWarning, missingSkillFiles, writeSkillProvenance } from './package';
 import { slug } from './store';
@@ -99,6 +101,26 @@ export async function installSkills(input: SkillInstallInput, source?: string): 
     installed.push(written.folder);
     warnings.push(...written.warnings);
   };
+
+  // A pasted install line (`npx skills add owner/repo@slug`) names a repo rather than a file.
+  // The gallery resolver already knows the `SKILL.md` layouts such a repo uses, so the line is
+  // read back into repo + skill and its candidates are tried in that same order: the first one
+  // that downloads is installed through the URL branch below, provenance and all.
+  if (typeof input.command === 'string' && input.command.trim() && !input.text && !input.base64 && !input.url) {
+    const command = parseSkillInstallCommand(input.command);
+    if (!command) throw new Error('that is not an `npx skills add owner/repo[@slug]` line');
+    const skill = command.skill ?? command.repo.split('/').pop() ?? '';
+    const candidates = skillMarkdownUrls(command.repo, skill, command.path ? { path: command.path } : {});
+    let failure: Error | undefined;
+    for (const candidate of candidates) {
+      try {
+        return await installSkills({ url: candidate }, candidate);
+      } catch (error) {
+        failure = error as Error;
+      }
+    }
+    throw new Error(`no installable SKILL.md in ${command.repo}${failure ? ` (${failure.message})` : ''}`);
+  }
 
   // A URL install is downloaded first and then handed to the same code a dropped file
   // takes, so naming, validation and the /skills/<slug>/ layout cannot drift apart.

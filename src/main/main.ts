@@ -1796,6 +1796,75 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           document.getElementById('close-settings')?.click();
           return out;
         })(),
+        // A pasted JSON block adds every server it names, disabled, and leaves the rest of the
+        // config - and the profile it runs in - exactly as it found them.
+        mcpPaste: await (async () => {
+          document.getElementById('open-settings')?.click();
+          const opened = await waitFor(
+            () => !document.getElementById('settings-modal')?.classList.contains('hidden'),
+          );
+          if (!opened) return { dialog: false };
+          const nav = document.querySelector(
+            '#settings-nav .modal-nav-item[data-settings="integrations"]',
+          );
+          if (!nav) return { dialog: true, nav: false };
+          nav.click();
+          await waitFor(() => document.querySelectorAll('#settings-body .card').length > 0);
+          const body = document.getElementById('settings-body');
+          const area = body?.querySelector('textarea');
+          const button = Array.from(body?.querySelectorAll('button') ?? []).find(
+            (node) => (node.textContent ?? '').trim() === 'Add from JSON',
+          );
+          if (!area || !button) return { dialog: true, area: Boolean(area), button: Boolean(button) };
+          const before = await window.beeCode.getConfig();
+          area.value = JSON.stringify({
+            mcpServers: {
+              'smoke-pasted': {
+                command: 'npx',
+                args: ['-y', '@modelcontextprotocol/server-everything', '--smoke'],
+                env: { SMOKE_LEVEL: 3 },
+              },
+              'smoke-remote': { type: 'http', url: 'https://mcp.smoke.invalid/v1' },
+            },
+          });
+          button.click();
+          let after;
+          for (let attempt = 0; attempt < 50 && !after; attempt += 1) {
+            const config = await window.beeCode.getConfig();
+            if (config.mcpServers['smoke-pasted'] && config.mcpServers['smoke-remote']) after = config;
+            else await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+          const pasted = after?.mcpServers ?? {};
+          const out = {
+            dialog: true,
+            area: true,
+            button: true,
+            added: Boolean(pasted['smoke-pasted'] && pasted['smoke-remote']),
+            disabled:
+              pasted['smoke-pasted']?.enabled === false && pasted['smoke-remote']?.enabled === false,
+            stdio: pasted['smoke-pasted']?.transport === 'stdio',
+            http: pasted['smoke-remote']?.transport === 'http',
+            args: (pasted['smoke-pasted']?.args ?? []).join(' ') === '-y @modelcontextprotocol/server-everything --smoke',
+            env: pasted['smoke-pasted']?.env?.SMOKE_LEVEL === '3',
+            // Adding by paste must not drop what the profile already had.
+            kept: Object.keys(before.mcpServers).every((name) => name in pasted),
+            before: Object.keys(before.mcpServers).length,
+          };
+          if (after) {
+            // Let the service finish the config write the paste started: two writes racing on one
+            // temp file is what makes config.json.tmp disappear under the rename.
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            for (let attempt = 0; attempt < 3 && !out.restored; attempt += 1) {
+              const restored = await window.beeCode.getConfig();
+              delete restored.mcpServers['smoke-pasted'];
+              delete restored.mcpServers['smoke-remote'];
+              await window.beeCode.saveConfig(restored).catch(() => undefined);
+              out.restored = !('smoke-pasted' in (await window.beeCode.getConfig()).mcpServers);
+            }
+          }
+          document.getElementById('close-settings')?.click();
+          return out;
+        })().catch((error) => ({ error: String(error) })),
         configRoundTrip: await (async () => {
           const before = await window.beeCode.getConfig();
           const saved = await window.beeCode.saveConfig(before);

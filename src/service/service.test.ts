@@ -286,6 +286,40 @@ test('background service answers JSON-RPC over loopback HTTP', async () => {
       await new Promise<void>((resolve) => served.close(() => resolve()));
     }
 
+    // Installing from a pasted install line: `npx skills add owner/repo@slug` names a repo, not
+    // a file, so the service reads repo and skill out of the line and walks the gallery
+    // resolver's SKILL.md candidates in order â€” the order the gallery's own button uses.
+    const github = createServer((request, response) => {
+      if (request.url === '/gh/skills/from-cli/SKILL.md') {
+        response.setHeader('content-type', 'text/markdown');
+        response.end('---\nname: from-cli\ndescription: Installed from an npx line.\n---\nRun it.');
+        return;
+      }
+      response.statusCode = 404;
+      response.end('missing');
+    });
+    await new Promise<void>((resolve) => github.listen(0, '127.0.0.1', resolve));
+    const ghOrigin = 'http://127.0.0.1:' + (github.address() as AddressInfo).port;
+    const realFetch = globalThis.fetch;
+    const rawPrefix = 'https://raw.githubusercontent.com/owner/repo/HEAD/';
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      return realFetch(url.startsWith(rawPrefix) ? ghOrigin + '/gh/' + url.slice(rawPrefix.length) : url, init);
+    }) as typeof fetch;
+    try {
+      const fromCommand = (await rpc('skill.install', { command: 'npx skills add owner/repo@from-cli' }))
+        .result as SkillInstallResult;
+      assert.deepEqual(fromCommand.installed, ['from-cli']);
+      assert.match(await readFile(join(home, 'skills', 'from-cli', 'SKILL.md'), 'utf8'), /Run it/);
+
+      const notALine = await rpc('skill.install', { command: 'npm install left-pad' });
+      assert.match(notALine.error?.message ?? '', /npx skills add/);
+      const nowhere = await rpc('skill.install', { command: 'npx skills add owner/repo@missing' });
+      assert.match(nowhere.error?.message ?? '', /no installable SKILL\.md in owner\/repo/);
+    } finally {
+      globalThis.fetch = realFetch;
+      await new Promise<void>((resolve) => github.close(() => resolve()));
+    }
     // Workspace explorer: the renderer gets the tree from the service, so the listing has to
     // describe folders and files and every path has to stay inside the roots.
     await writeFile(join(workspace, 'notes.txt'), 'hello explorer', 'utf8');

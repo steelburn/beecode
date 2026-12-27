@@ -195,6 +195,211 @@ export function applyArgEdits(args: string[] | undefined, edits: Record<number, 
   return (args ?? []).map((value, index) => (index in edits ? edits[index] : value));
 }
 
+/** Which server names a pasted block produced, and which entries had nothing to store. */
+export interface PastedMcpServer {
+  name: string;
+  config: McpServerConfig;
+}
+
+export interface PastedMcpConfig {
+  servers: PastedMcpServer[];
+  /** Entries that named neither a command nor a url. */
+  skipped: string[];
+  /** Why the paste could not be read at all; set only when `servers` is empty. */
+  error?: string;
+}
+
+const PASTED_TIMEOUT_MS = 30_000;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The first balanced `{...}` block, so the code fence, the "add this to your config" sentence and
+ * the trailing full stop a page prints around a snippet do not have to be trimmed off by hand.
+ */
+function jsonObjectIn(text: string): string | undefined {
+  const start = text.indexOf('{');
+  if (start < 0) return undefined;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') inString = true;
+    else if (char === '{') depth += 1;
+    else if (char === '}') {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, index + 1);
+    }
+  }
+  // Unbalanced: hand the rest back so JSON.parse reports the real syntax error.
+  return text.slice(start);
+}
+
+/** `npx -y pkg --flag "a b"` → the argv a stdio child would get. */
+function splitCommandLine(line: string): string[] {
+  const tokens: string[] = [];
+  let current = '';
+  let quote = '';
+  for (const char of line.trim()) {
+    if (quote) {
+      if (char === quote) quote = '';
+      else current += char;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      if (current) tokens.push(current);
+      current = '';
+      continue;
+    }
+    current += char;
+  }
+  if (current) tokens.push(current);
+  return tokens;
+}
+
+/** A pasted `env`/`headers` map: JSON allows numbers and booleans, the config stores strings. */
+function stringMap(value: unknown): Record<string, string> | undefined {
+  if (!isPlainObject(value)) return undefined;
+  const entries = Object.entries(value)
+    .filter(([, entry]) => entry !== null && entry !== undefined && String(entry).trim() !== '')
+    .map(([key, entry]): [string, string] => [key, String(entry)]);
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
+/** One entry of a pasted block, or the whole block when the user pasted a single definition. */
+function pastedDefinition(raw: unknown): McpServerConfig | undefined {
+  if (typeof raw === 'string') {
+    const [command, ...args] = splitCommandLine(raw);
+    if (!command) return undefined;
+    return { enabled: false, transport: 'stdio', command, args, timeoutMs: PASTED_TIMEOUT_MS };
+  }
+  if (!isPlainObject(raw)) return undefined;
+  const command = typeof raw.command === 'string' ? raw.command.trim() : '';
+  // `serverUrl` is Cursor's spelling, `httpUrl` VS Code's — the same endpoint either way.
+  const url = [raw.url, raw.serverUrl, raw.httpUrl]
+    .map((value) => (typeof value === 'string' ? value.trim() : ''))
+    .find(Boolean);
+  // `command` wins over `url`: a definition carrying both still has to spawn something.
+  if (command) {
+    const args = Array.isArray(raw.args) ? raw.args.map((arg) => String(arg)) : [];
+    const env = stringMap(raw.env);
+    return {
+      enabled: false,
+      transport: 'stdio',
+      command,
+      args,
+      ...(env ? { env } : {}),
+      timeoutMs: PASTED_TIMEOUT_MS,
+    };
+  }
+  if (url) {
+    const headers = stringMap(raw.headers);
+    return {
+      enabled: false,
+      transport: 'http',
+      url,
+      ...(headers ? { headers } : {}),
+      timeoutMs: PASTED_TIMEOUT_MS,
+    };
+  }
+  return undefined;
+}
+
+/** `https://mcp.example.com/v1` → `example`; a url-only paste still needs a config key. */
+function nameFromUrl(url: string): string {
+  try {
+    const labels = new URL(url).hostname.replace(/^www\./, '').split('.');
+    // The middle label is the product (`mcp.example.com`); the subdomain only says it speaks MCP.
+    return serverNameFrom(labels.length > 1 ? (labels[labels.length - 2] ?? '') : (labels[0] ?? ''));
+  } catch {
+    return 'mcp-server';
+  }
+}
+
+function looksLikeOneServer(value: Record<string, unknown>): boolean {
+  return (
+    typeof value.command === 'string' ||
+    typeof value.url === 'string' ||
+    typeof value.serverUrl === 'string' ||
+    typeof value.httpUrl === 'string'
+  );
+}
+
+/**
+ * Read a pasted MCP configuration into every server it defines, ready to be stored disabled.
+ *
+ * People paste blocks, not fields: Claude Desktop's `{"mcpServers": {...}}`, the `{"servers":
+ * {...}}` map VS Code and Cursor print, a bare name→definition map, or one `{"command": ...}`
+ * object lifted out of a README. Whatever the shape, every entry comes back disabled — a paste
+ * must never start a process before the user has seen what would run, the same rule the Add form
+ * follows. Names are sanitised and de-duplicated within the paste; collisions with servers
+ * already configured are the caller's to resolve, because only it knows what is stored.
+ */
+export function parseMcpConfigText(text: string): PastedMcpConfig {
+  const body = jsonObjectIn(text);
+  if (!body) return { servers: [], skipped: [], error: 'no JSON object found — paste a configuration to add' };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch (error) {
+    return {
+      servers: [],
+      skipped: [],
+      error: `that JSON could not be read: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  if (!isPlainObject(parsed)) return { servers: [], skipped: [], error: 'the pasted JSON is not an object' };
+  const container = isPlainObject(parsed.mcpServers)
+    ? parsed.mcpServers
+    : isPlainObject(parsed.servers)
+      ? parsed.servers
+      : isPlainObject(parsed.mcp_servers)
+        ? parsed.mcp_servers
+        : parsed;
+  let entries: Array<[string, unknown]>;
+  if (looksLikeOneServer(container)) {
+    const command = typeof container.command === 'string' ? container.command : '';
+    const named = command
+      ? serverNameFromCommand(command, Array.isArray(container.args) ? container.args.map(String) : undefined)
+      : nameFromUrl(String(container.url ?? container.serverUrl ?? container.httpUrl ?? ''));
+    entries = [[named, container]];
+  } else {
+    entries = Object.entries(container);
+  }
+
+
+  const servers: PastedMcpServer[] = [];
+  const skipped: string[] = [];
+  const used = new Set<string>();
+  for (const [rawName, raw] of entries) {
+    const config = pastedDefinition(raw);
+    if (!config) {
+      skipped.push(String(rawName));
+      continue;
+    }
+    const name = uniqueServerName(serverNameFrom(String(rawName)), used);
+    used.add(name);
+    servers.push({ name, config });
+  }
+  if (!servers.length) {
+    return { servers, skipped, error: 'no server in that JSON has a "command" or a "url"' };
+  }
+  return { servers, skipped };
+}
+
 export function describeServer(server: McpServerConfig): string {
   if (server.transport === 'http') return server.url ?? '(no url)';
   return [server.command ?? '(no command)', ...(server.args ?? [])].join(' ');

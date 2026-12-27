@@ -203,6 +203,14 @@ server map back through `config.set`: name, transport, command or URL, space-sep
 arguments and `KEY=VALUE` env lines. Renaming a server replaces its entry, so the old
 connection goes with the old key; *Remove* deletes the entry and the tools it contributed.
 
+The same card also takes a pasted block: *Add from JSON* reads a `{"mcpServers": {...}}` snippet
+(a `{"servers": {...}}` map, a bare name → definition map, or a single `{"command": ...}` object
+lifted out of a README all work), and adds **every** server it names with `enabled: false`, with
+its command, arguments, `env`, `url` and `headers`. Names are slugged and de-duplicated, and a
+collision with a server you already have gets a `-2`, `-3` suffix instead of overwriting it. The
+text around the JSON — fenced code, the "add this to your config" line — is ignored; if no entry
+carries a `command` or a `url`, the card says so and adds nothing.
+
 Nothing is applied optimistically. The panel re-reads `mcp.list` after saving and renders
 whatever state the service reached, so a server that fails to start shows `error` with its
 message instead of vanishing — and a server that cannot start never fails the save.
@@ -214,6 +222,17 @@ nothing) and `skill.remove` deletes the skill and re-scans. The folder that hold
 removed only for a skill that sits flat in a root. Nothing outside a scan root is ever
 deleted: a record pointing elsewhere, or a name that is already gone, is refused instead of
 guessed at.
+
+The drop zone installs more than a drop. *Choose file…* takes a `SKILL.md` or a skill `.zip`,
+and the box beside it takes a link **or** an install line: `npx skills add owner/repo@slug` is
+what gallery pages print, so it is read the way it is printed. `parseSkillInstallCommand` (in
+`src/shared/skillCommand.ts`) pulls the repo, the skill (`@slug` or `--skill slug`) and the
+folder of a `…/tree/<branch>/<path>` link out of the line — any runner (`npx`, `bunx`,
+`pnpm dlx`) and a copied `$` or backtick prompt marker aside — and `skill.install` walks the
+same `SKILL.md` candidates the gallery resolver orders for that repo, installing the first one
+that answers and recording that URL as the skill's provenance. Text that is not such a line is
+still treated as an `https://` link to a `SKILL.md` or a `.zip`, so nothing about the URL
+install changed.
 
 A skill in `<workspace>/.beecode/skills` is local to that workspace. Its row carries a
 *Make global* button that copies the whole folder — scripts and references included — into

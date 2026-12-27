@@ -1736,9 +1736,16 @@ export interface SkillAuthorResult {
 
 /**
  * A skill to install: the text of a `SKILL.md`, the base64 of a ZIP that carries one or
- * more skill folders, or an `https://` URL the service downloads and installs the same way.
+ * more skill folders, an `https://` URL the service downloads and installs the same way, or a
+ * pasted install line (`npx skills add owner/repo@slug`) the service resolves to one of those.
  */
 export interface SkillInstallInput {
+  /**
+   * A pasted install line, e.g. `npx skills add owner/repo@slug`. The service reads the repo
+   * and the skill out of it (`shared/skillCommand`) and installs the first `SKILL.md` candidate
+   * the gallery resolver finds, so the card takes the page's own recipe as well as a link.
+   */
+  command?: string;
   fileName?: string;
   /** Markdown body of a dropped `SKILL.md`. */
   text?: string;

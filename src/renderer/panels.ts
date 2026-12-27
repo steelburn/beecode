@@ -41,6 +41,8 @@ import type {
   WalletEntryView,
   WalletTestResult,
 } from '../shared/protocol';
+import { parseMcpConfigText, uniqueServerName } from '../shared/mcpSetup';
+import { parseSkillInstallCommand } from '../shared/skillCommand';
 import { MODE_LABELS } from '../shared/modes';
 import { cuaDriverCard, type CuaDriverCallbacks } from './cuaDriverCard';
 import { VERBOSITY_MAX, VERBOSITY_MIN, clampVerbosity, verbosityLabel } from '../shared/verbosity';
@@ -2033,6 +2035,15 @@ export function renderIntegrations(
     const transport = transportSelect('stdio');
     const commandInput = textInput('', 'command (e.g. npx)');
     const urlInput = textInput('', 'https://host/mcp');
+    // A pasted block is what people actually copy out of a README, so the same card takes it:
+    // the textarea and its note live beside the fields they sit under.
+    const pasteArea = h('textarea', {
+      rows: '5',
+      placeholder:
+        '{"mcpServers": {"files": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\\\data"]}}}',
+    }) as HTMLTextAreaElement;
+    Object.assign(pasteArea.style, inputStyle, { resize: 'vertical', fontFamily: 'var(--font-mono, monospace)' });
+    const pasteNote = h('p', { class: 'sub', text: '' });
     return h(
       'div',
       { class: 'card' },
@@ -2073,6 +2084,39 @@ export function renderIntegrations(
           },
         }),
       ),
+      h('p', {
+        class: 'sub',
+        style: 'margin-top:12px',
+        text:
+          'Or paste a JSON configuration — an {"mcpServers": {...}} block, a {"servers": {...}} map ' +
+          'or one {"command": ...} object adds every server it names, disabled with its command, ' +
+          'arguments, env and headers.',
+      }),
+      pasteArea,
+      h(
+        'div',
+        { class: 'actions', style: 'margin-top:8px' },
+        h('button', {
+          class: 'btn small',
+          text: 'Add from JSON',
+          on: {
+            click: () => {
+              const parsed = parseMcpConfigText(pasteArea.value);
+              if (parsed.error) {
+                pasteNote.classList.add('warn');
+                pasteNote.textContent = parsed.error;
+                return;
+              }
+              saveServers((draft) => {
+                for (const entry of parsed.servers) {
+                  draft[uniqueServerName(entry.name, Object.keys(draft))] = entry.config;
+                }
+              });
+            },
+          },
+        }),
+      ),
+      pasteNote,
     );
   }
 
@@ -2181,24 +2225,29 @@ function renderSkillsCard(skills: SkillInfo[], cb: PanelCallbacks): HTMLElement 
       : 'Nothing installable in that drop.';
   };
 
-  const urlInput = h('input', { class: 'skill-url-input settings-input', type: 'text', placeholder: 'https://…/SKILL.md or …/skill.zip' }) as HTMLInputElement;
-  const urlButton = h('button', { class: 'btn ghost small', type: 'button', text: 'Install from URL' }) as HTMLButtonElement;
+  const urlInput = h('input', { class: 'skill-url-input settings-input', type: 'text', placeholder: 'npx skills add owner/repo, or https://…/SKILL.md or …/skill.zip' }) as HTMLInputElement;
+  const urlButton = h('button', { class: 'btn ghost small', type: 'button', text: 'Install' }) as HTMLButtonElement;
   const installFromUrl = async (): Promise<void> => {
-    const url = urlInput.value.trim();
-    if (!url) {
-      note.textContent = 'Paste an https:// URL of a SKILL.md or a skill .zip first.';
+    const pasted = urlInput.value.trim();
+    // A gallery recipe (`npx skills add owner/repo[@slug]`) goes in the same box as a link: the
+    // service resolves the repo to its SKILL.md, so the card only has to say which it read.
+    const command = parseSkillInstallCommand(pasted);
+    if (!pasted) {
+      note.textContent = 'Paste a SKILL.md or .zip https:// URL, or an npx skills add owner/repo line.';
       return;
     }
     urlButton.disabled = true;
-    note.textContent = `Downloading ${url}…`;
+    note.textContent = `Installing ${command ? command.repo : pasted}…`;
     try {
-      const installed = (await cb.installSkill?.({ url })) ?? [];
+      const installed = (await cb.installSkill?.(command ? { command: pasted } : { url: pasted })) ?? [];
       note.textContent = installed.length
         ? `Installed ${installed.join(', ')} ✓`
-        : 'Nothing installable at that URL.';
+        : command
+          ? `Nothing installable in ${command.repo}.`
+          : 'Nothing installable at that URL.';
       if (installed.length) urlInput.value = '';
     } catch (error) {
-      note.textContent = `Could not install from ${url}: ${(error as Error).message}`;
+      note.textContent = `Could not install from ${pasted}: ${(error as Error).message}`;
     } finally {
       urlButton.disabled = false;
     }

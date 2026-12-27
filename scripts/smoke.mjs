@@ -343,6 +343,25 @@ const integrationsOk =
 // the card is gone from here and the nav item is in the DOM but hidden by default.
 const walletGateOk = integrations.walletCard === false && integrations.walletNav === 'hidden';
 
+// Pasting a JSON configuration into the Add card must store every server it names, disabled,
+// with its command, arguments and env — and leave the servers already configured alone.
+// The probe that fills this in is `dom.mcpPaste` in runSmokeCheck (src/main/main.ts); when it
+// has not run at all the report carries no key, which is a different failure from a bad paste.
+const mcpPaste = report.dom?.mcpPaste ?? {};
+const mcpPasteProbe = Object.keys(mcpPaste).length > 0;
+const mcpPasteOk =
+  mcpPaste.dialog === true &&
+  mcpPaste.area === true &&
+  mcpPaste.button === true &&
+  mcpPaste.added === true &&
+  mcpPaste.disabled === true &&
+  mcpPaste.stdio === true &&
+  mcpPaste.http === true &&
+  mcpPaste.args === true &&
+  mcpPaste.env === true &&
+  mcpPaste.kept === true &&
+  mcpPaste.restored === true;
+
 // Every bundled plugin must reach the Plugins card as a row with its source badge, so a
 // starter that fails to load fails the smoke run instead of only the service log.
 const builtinBadges = (integrations.badges ?? []).filter((badge) => badge === 'builtin').length;
@@ -1044,6 +1063,7 @@ const ok =
   permissionsOk &&
   integrationsOk &&
   walletGateOk &&
+  mcpPasteOk &&
   pluginsOk &&
   composerOk &&
   composerUiOk &&
@@ -1116,6 +1136,10 @@ if (!integrationsOk)
   console.error(`[smoke] integrations section check failed: ${JSON.stringify(integrations)}`);
 if (!walletGateOk)
   console.error(`[smoke] Safe Wallet section gate check failed: ${JSON.stringify(integrations)}`);
+if (!mcpPasteProbe)
+  console.error('[smoke] MCP paste probe did not run: report.dom.mcpPaste is missing');
+else if (!mcpPasteOk)
+  console.error(`[smoke] MCP paste check failed: ${JSON.stringify(mcpPaste)}`);
 if (!pluginsOk) console.error(`[smoke] plugins card check failed: ${JSON.stringify(integrations)}`);
 if (!silentOk) console.error(`[smoke] silent browser drive check failed: ${JSON.stringify(silent)}`);
 if (!isolationOk)

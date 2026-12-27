@@ -10,6 +10,29 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **The Skills card installs from a pasted `npx skills add owner/repo[@slug]` line.** Installing
+  a skill meant dropping a `SKILL.md` or a `.zip` or pasting a direct link, but gallery pages and
+  READMEs print a command instead, so the line had to be decoded by hand. The box under the drop
+  zone now takes the command: `parseSkillInstallCommand` (`src/shared/skillCommand.ts`) reads the
+  repo, the skill (`@slug` or `--skill slug`) and the folder of a `…/tree/<branch>/<path>` link
+  out of it - any runner (`npx`, `bunx`, `pnpm dlx`) and a copied `$` or backtick prompt marker
+  aside - and `skill.install` walks the same `SKILL.md` candidates the gallery resolver already
+  orders for that repo, installing the first one that answers and recording its URL as the
+  skill's provenance. Anything that is not such a line is still a link, so the URL install is
+  unchanged.
+- **Settings → MCP & skills accepts a pasted configuration, not just one field at a time.** The
+  *Add a server* card asked for a name, a transport and a command or URL, so a block copied out
+  of a README had to be retyped by hand — and a Claude Desktop config with three servers had to
+  be retyped three times. *Add from JSON* now reads the paste: `{"mcpServers": {...}}`, the
+  `{"servers": {...}}` map VS Code and Cursor print, a bare name → definition map, or a single
+  `{"command": ...}` object all land as every server the block names, each stored
+  `enabled: false` with its command, arguments, `env`, `url` and `headers` (a command pasted as a
+  string becomes argv, a number in an env map becomes text). Names are slugged and
+  de-duplicated, a clash with a server already configured gets a `-2` suffix instead of
+  overwriting it, and the code fence or prose around the JSON is ignored. When nothing in the
+  JSON carries a `command` or a `url` the card says so rather than adding an empty definition.
+  The reading lives in one shared parser (`parseMcpConfigText`), which the gallery wizard and the
+  chat's `mcp_add` tool now use too, so a snippet that works in one place works in all of them.
 - **A right-click inside the docked browser page now opens a native menu.** The dock had a
   right-click menu on its tab strip but none on the page, so the one place a browser is always
   right-clicked - a link, a picture, a field with a selection - did nothing at all. The rows are
