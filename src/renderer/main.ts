@@ -1603,6 +1603,9 @@ async function changeWorkingDirectory(): Promise<void> {
   try {
     const summary = await api.invoke('session.setCwd', { sessionId: state.current.id, cwd: picked });
     state.current.cwd = summary.cwd;
+    // The rail files the session by its workspace, which the service moves with the folder
+    // when the pick leaves it — keep the loaded snapshot in step so the panels follow too.
+    state.current.workspace = summary.workspace ?? summary.cwd;
     state.lastCwd = summary.cwd;
     state.sessions = await api.invoke('session.list', {});
     renderSessions();

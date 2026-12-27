@@ -7,12 +7,13 @@
 //   - ELECTRON_NO_ATTACH_CONSOLE swallows the child's stdout, i.e. the report.
 //   - the app takes a single-instance lock, so a beeCode instance the user already has
 //     open would make this child quit before it checks anything — hence a private
-//     --user-data-dir.
+//     --user-data-dir and a private BEECODE_HOME, so the sessions, policy grants, skills
+//     and audit trail the run produces land in the scratch root, not in ~/.beecode.
 // The Electron binary is also invoked directly instead of through a shell shim.
 // The run is time-boxed and killed as a tree: a probe that never finishes must not leave
 // an Electron process (and whatever it put on screen) behind for the user to clean up.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { root, distTestDir } from './paths.mjs';
 
@@ -52,6 +53,41 @@ const smokeWorkspace = join(distTestDir, 'smoke-workspace');
 rmSync(smokeWorkspace, { recursive: true, force: true });
 mkdirSync(smokeWorkspace, { recursive: true });
 if (!env.BEECODE_WORKSPACE) env.BEECODE_WORKSPACE = smokeWorkspace;
+
+// ... and a home of its own. BEECODE_HOME is where the service keeps config.json, the session
+// store, policy.json, audit.jsonl, skills, themes and the gallery cache — the user's own data
+// whenever the variable is left unset. Without it a smoke run files its housekeeping sessions
+// into the real session list, grants its test app in the real policy and attaches its "Smoke
+// shelf" to the real knowledge list, which is the pollution this scratch home exists to stop.
+const smokeHome = join(distTestDir, 'smoke-home');
+rmSync(smokeHome, { recursive: true, force: true });
+mkdirSync(smokeHome, { recursive: true });
+// A home with no config names no workspace, and workspace.set refuses a folder that is not on
+// disk — so the seed names the throwaway workspace the run just created, fresh every time.
+writeFileSync(
+  join(smokeHome, 'config.json'),
+  `${JSON.stringify({ version: 1, workspace: { root: smokeWorkspace } }, null, 2)}\n`,
+);
+// The Skills card is asserted to list installed skills and to drop a row when its remove
+// button is pressed: the home carries one fixture skill, so that check never depends on the
+// user's own skills being installed.
+const fixtureSkill = join(smokeHome, 'skills', 'smoke-probe');
+mkdirSync(fixtureSkill, { recursive: true });
+writeFileSync(
+  join(fixtureSkill, 'SKILL.md'),
+  [
+    '---',
+    'name: smoke-probe',
+    'description: Smoke-gate fixture skill; it only exists so the Skills card has a row to remove.',
+    '---',
+    '',
+    '# Smoke probe',
+    '',
+    'Written by scripts/smoke.mjs into the throwaway smoke home. Safe to delete.',
+    '',
+  ].join('\n'),
+);
+env.BEECODE_HOME = smokeHome;
 
 const userDataDir = join(distTestDir, 'smoke-user-data');
 const reportPath = join(distTestDir, 'smoke-report.json');

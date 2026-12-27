@@ -58,6 +58,10 @@ _…digest cut at 600 characters._
   profiles), `.local/logs/` (`app-out.log` / `app-err.log` from a local run) and
   `.local/release-local/` (scratch packaging, so `release/` stays untouched). The paths are
   defined once in `scripts/paths.mjs` — import them instead of re-deriving a path by hand.
+- Anything that boots the app — smoke gate, probes, `manual:check` — must also point
+  `BEECODE_HOME` at a scratch folder (`smoke.mjs` uses `.local/dist-test/smoke-home`). With the
+  variable unset the app writes sessions, `policy.json`, `audit.jsonl`, skills, themes and
+  knowledge shelves into the developer's real `~/.beecode`.
 - `dist/` (build) and `release/` (packaged installers) are the only generated directories kept
   in place: electron-builder, `package.json`'s `main` and the docs all assume those names.
 - Scripts the npm scripts run sit at the top of `scripts/`. One-off harnesses are grouped:

@@ -335,6 +335,23 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **The smoke gate now runs against a throwaway home, so it stops writing into `~/.beecode`.**
+  It already gave itself a scratch workspace and Electron profile, but `BEECODE_HOME` was left
+  unset, so every `npm run smoke` filed its housekeeping sessions into the real session list,
+  granted its test app in the real `policy.json`, attached its "Smoke shelf" to the user's
+  knowledge folders and put the scratch path back into `workspace.recent` — the source of the
+  leftover `smoke-workspace` groups in the rail. The home is recreated per run
+  (`.local/dist-test/smoke-home`) and seeded with a config naming the scratch workspace and one
+  fixture skill, so the Skills-card checks no longer depend on what the user has installed.
+- **A session moved to another folder is now filed under the folder it moved to.** The rail rolls
+  sessions up by workspace, but picking a new working directory moved only the session's `cwd`, so
+  a conversation working in `D:\AI-Workspace` stayed under the group of the folder it was created
+  in (`smoke-workspace`) while its own header showed the new path. Leaving the workspace now makes
+  the folder it moved to its workspace — a move inside the workspace keeps the group as before —
+  and a transcript an older build stored with the two out of step is re-filed when it is read —
+  the conversation itself stays as it is, while the rail's cached index row is corrected in place,
+  so the wrong group is gone from the list and from `_index.json` after one read.
+
 - **The transcript stays locked to its newest entry while it grows, not only when a new entry
   lands.** Conversation mode made it obvious: an answer streaming into a bubble that is already
   on screen, the reader's own message, a tool card filling in, an image decoding after it

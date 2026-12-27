@@ -9,6 +9,7 @@ import {
 } from '../../shared/sessionTitle';
 import type { LlmMessage } from '../llm/types';
 import type { Logger } from '../logger';
+import { sessionWorkspace } from './sessionWorkspace';
 
 /** Bump when the on-disk shape changes; older files are then ignored, not migrated. */
 const SCHEMA_VERSION = 1;
@@ -52,7 +53,18 @@ function summarize(record: PersistedSession): SessionSummary {
   void messages;
   void todos;
   void archivedGoals;
-  return summary as unknown as SessionSummary;
+  return filedByWorkspace(summary as unknown as SessionSummary);
+}
+
+/**
+ * A summary as the rail reads it: filed under the folder the session works in.
+ *
+ * A transcript an older build wrote can name a workspace its working directory has since
+ * left (see `sessionWorkspace`); re-filing on read corrects it without rewriting history.
+ */
+function filedByWorkspace(summary: SessionSummary): SessionSummary {
+  const workspace = sessionWorkspace(summary.workspace, summary.cwd);
+  return workspace === summary.workspace ? summary : { ...summary, workspace };
 }
 
 /** Map with a concurrency cap, keeping the input order. */
@@ -332,7 +344,15 @@ export class SessionStore {
     }
     const cached = meta.get(id);
     if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
-      return cached.summary;
+      const summary = filedByWorkspace(cached.summary);
+      // The row was parsed by an older build: a session whose working directory had already
+      // left its workspace still carries the stale group here. Correct the entry itself, so the
+      // wrong workspace does not outlive this read in `_index.json` either.
+      if (summary !== cached.summary) {
+        meta.set(id, { ...cached, summary });
+        progress.changed = true;
+      }
+      return summary;
     }
     const record = await this.load(id);
     if (!record) return undefined;

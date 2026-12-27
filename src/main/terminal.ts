@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { resolve, sep } from 'node:path';
+import { resolve } from 'node:path';
 import { childEnvironment } from '../service/python';
+import { isInsideFolder } from '../shared/insideFolder';
 import type { TerminalLine, TerminalState } from '../shared/terminal';
 
 /**
@@ -33,12 +34,7 @@ export interface WorkspaceTerminalOptions {
 
 /** True when `target` is `root` itself or a folder below it. */
 export function isInsideWorkspace(root: string, target: string): boolean {
-  const base = resolve(root);
-  const candidate = resolve(target);
-  const prefix = base.endsWith(sep) ? base : base + sep;
-  return WINDOWS
-    ? candidate.toLowerCase() === base.toLowerCase() || candidate.toLowerCase().startsWith(prefix.toLowerCase())
-    : candidate === base || candidate.startsWith(prefix);
+  return isInsideFolder(root, target);
 }
 
 /** Strip the quotes a user typed around a path, so `cd "my folder"` works. */

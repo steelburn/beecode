@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -26,7 +26,7 @@ function record(
     schemaVersion: 1,
     id,
     title,
-    cwd: 'C:/work',
+    cwd: workspace ?? 'C:/work',
     workspace,
     mode: 'ask',
     model: 'preset',
@@ -122,6 +122,39 @@ test('a transcript added or removed by another run is picked up', async () => {
   assert.deepEqual(
     (await reopened.summaries()).map((summary) => summary.id),
     ['c', 'b'],
+  );
+});
+
+test('an index row filed under the workspace the session left is corrected on disk', async () => {
+  const dir = await box();
+  // What an older build wrote: the session moved to another folder but kept its old group.
+  const moved = { ...record('a', 'Alpha', '2024-01-01T10:00:00.000Z', 'C:/old'), cwd: 'C:/new' };
+  const file = join(dir, 'a.json');
+  await writeFile(file, JSON.stringify(moved), 'utf8');
+  const info = await stat(file);
+  const { messages, entries, todos, archivedGoals, ...cached } = moved;
+  void messages;
+  void entries;
+  void todos;
+  void archivedGoals;
+  await writeFile(
+    join(dir, '_index.json'),
+    JSON.stringify({ version: 1, entries: { a: { mtimeMs: info.mtimeMs, size: info.size, summary: cached } } }),
+    'utf8',
+  );
+
+  const store = new SessionStore(silent, dir);
+  const [summary] = await store.summaries();
+  assert.equal(summary?.workspace, 'C:/new');
+  await store.flush();
+
+  const written = JSON.parse(await readFile(join(dir, '_index.json'), 'utf8')) as {
+    entries: Record<string, { summary: { workspace?: string } }>;
+  };
+  assert.equal(
+    written.entries.a?.summary.workspace,
+    'C:/new',
+    'the stale row is rewritten, not just healed for this one read',
   );
 });
 

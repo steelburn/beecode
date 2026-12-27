@@ -173,7 +173,9 @@ export interface SessionSummary {
   slates?: number;
   /**
    * Workspace root the session belongs to. Stable even when the session's working directory
-   * is moved inside it, and what the session rail rolls the list up by.
+   * is moved inside it, and what the session rail rolls the list up by. A session moved to a
+   * folder outside it takes that folder as its workspace, so the rail never files a
+   * conversation under a folder it no longer works in.
    */
   workspace?: string;
   mode: AgentMode;

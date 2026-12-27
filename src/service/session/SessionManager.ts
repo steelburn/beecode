@@ -18,6 +18,7 @@ import type { GoalStore, TodoStore } from '../stores';
 import { AgentLoop, snapshotSession, summarizeSession } from './AgentLoop';
 import type { SessionState } from './AgentLoop';
 import type { PersistedSession, SessionStore } from './persistence';
+import { sessionWorkspace } from './sessionWorkspace';
 
 export interface SessionManagerDeps {
   loop: AgentLoop;
@@ -86,7 +87,7 @@ export class SessionManager {
       ...this.snap(session),
       schemaVersion: 1,
       messages: session.messages,
-      workspace: session.workspace ?? session.cwd,
+      workspace: sessionWorkspace(session.workspace, session.cwd),
     };
     if (immediate) void store.save(record);
     else store.saveSoon(record);
@@ -100,7 +101,7 @@ export class SessionManager {
       cwd: record.cwd || this.deps.defaultCwd(),
       // Older records only stored the workspace alongside the working directory; fall back
       // to that rather than inventing one the session never had.
-      workspace: record.workspace ?? record.cwd ?? this.deps.defaultCwd(),
+      workspace: sessionWorkspace(record.workspace, record.cwd) ?? this.deps.defaultCwd(),
       mode: record.mode,
       model: record.model,
       status: 'idle',
@@ -364,14 +365,19 @@ export class SessionManager {
     return summarizeSession(session);
   }
 
-  /** Move a session to another working directory; the folder must exist. */
+  /**
+   * Move a session to another working directory; the folder must exist. The workspace it is
+   * filed under follows when the move leaves it — see `sessionWorkspace`.
+   */
   async setCwd(id: string, cwd: string): Promise<SessionSummary> {
     const session = this.get(id);
     const abs = resolve(cwd.trim());
     const info = await stat(abs).catch(() => undefined);
     if (!info?.isDirectory()) throw new Error(`working directory is not an existing folder: ${abs}`);
-    if (session.cwd === abs) return summarizeSession(session);
+    const workspace = sessionWorkspace(session.workspace, abs);
+    if (session.cwd === abs && session.workspace === workspace) return summarizeSession(session);
     session.cwd = abs;
+    session.workspace = workspace;
     session.updatedAt = new Date().toISOString();
     this.deps.emit({ type: 'session.snapshot', payload: this.snap(session) });
     this.persist(session, true);
