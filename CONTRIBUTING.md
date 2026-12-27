@@ -70,9 +70,11 @@ A release is one commit and one tag. The installers are built by the workflow, n
 5. A platform can be rebuilt without moving the tag:
    `gh workflow run release.yml -f tag=v0.4.2`.
 
-A self-hosted runner needs git and, for the build, `fakeroot` on Linux (the workflow installs
-it when it is missing). Node comes from `.nvmrc` on every run. The macOS `.dmg` is unsigned —
-no Developer ID certificate lives on that machine.
+A self-hosted runner needs no tooling of its own: `actions/setup-node` fetches Node from
+`.nvmrc` on every run, and checkout downloads the tree without git. The one thing the workflow
+cannot supply is `fakeroot` on Linux — the `.deb` goes through fpm, the runner has no
+passwordless sudo — so without it the release goes out with no `.deb` and the job says so. The
+macOS `.dmg` is unsigned: no Developer ID certificate lives on that machine.
 
 ## Reporting a problem
 

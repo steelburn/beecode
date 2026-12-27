@@ -60,17 +60,19 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Debian packaging prerequisites
+      - name: Check the Debian tooling
         if: matrix.name == 'linux'
         run: |
-          # `npm run dist` builds a .deb, which needs fakeroot. Installed only when absent, so
-          # a prepared runner pays nothing; a runner without passwordless sudo says so here
-          # rather than failing minutes later inside electron-builder.
-          if ! command -v fakeroot >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq fakeroot
+          # The .deb goes through fpm, which needs fakeroot. It cannot be installed from here —
+          # the self-hosted runner has no passwordless sudo, and sudoing at it only burns the
+          # job until sudo gives up — so a missing fakeroot is reported and the .deb is skipped
+          # by the Package step below instead of failing the whole release.
+          if command -v fakeroot >/dev/null; then
+            echo 'fakeroot is present: the .deb will be built' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '::warning::fakeroot is missing on this runner, so the .deb is skipped. Install it (sudo apt-get install -y fakeroot) and re-run the release to ship it.'
+            echo 'fakeroot is missing: the .deb is skipped' >> "$GITHUB_STEP_SUMMARY"
           fi
-          command -v dpkg-deb fakeroot
 
       - name: Build
         run: npm run build
@@ -84,7 +86,17 @@ jobs:
       # platform that has no build for them (macOS). `--publish never` keeps electron-builder
       # from uploading on its own — the publish job owns the release.
       - name: Package
+        if: matrix.name != 'linux'
         run: npm run dist -- --publish never
+
+      - name: Package (Linux)
+        if: matrix.name == 'linux'
+        run: |
+          if command -v fakeroot >/dev/null; then
+            npm run dist -- --publish never
+          else
+            npm run dist -- --publish never --linux AppImage tar.gz
+          fi
 
       - name: Upload the installers
         uses: actions/upload-artifact@v4
@@ -125,6 +137,13 @@ jobs:
           mkdir -p assets
           find installers -type f -print0 | xargs -0 -I{} mv {} assets/
           ls -l assets
+
+      - name: Check that every platform delivered
+        run: |
+          for pattern in 'beeCode.Setup.*.exe' 'beeCode-*.AppImage' 'beecode-*.tar.gz' 'beeCode-*.dmg'; do
+            compgen -G "assets/$pattern" >/dev/null || { echo "::error::no asset matches $pattern"; exit 1; }
+          done
+          compgen -G 'assets/beecode_*_amd64.deb' >/dev/null || echo '::warning::this release carries no .deb - fakeroot was missing on the Linux runner'
 
       - name: Read the notes out of the CHANGELOG
         run: node scripts/release-notes.mjs "$TAG" > notes.md
