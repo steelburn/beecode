@@ -169,6 +169,15 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   (`scripts/paths.mjs`). The fixture now resolves to `.local/dist-test/docs-workspace`, where
   generated output belongs.
 
+- **A `desktop` block in `config.json` is adopted as the file holds it now, not as it held it
+  when the watch fired.** The watch reads the file a quarter second after the last change and
+  adopts what it read, so a save landing in that window let the older document in behind it:
+  Settings switching the driver away from `cua` went back to `cua`, and the save — comparing
+  against the block the adoption had just reverted — saw no change and skipped its rebuild.
+  It surfaced as "switching away from cua is just as immediate" failing on CI's Windows
+  runner. Adoption now reads the file itself and stands aside while a save of its own is
+  running.
+
 ## [0.4.1] - 2026-12-27
 
 ### Added

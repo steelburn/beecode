@@ -251,6 +251,12 @@ export class BeeCodeService {
   private workspaceWatch?: WorkspaceWatch;
   /** Disposer for the config-file watch (see watchConfigEdits). */
   private configWatch?: () => void;
+  /**
+   * Saves of `config.json` in flight. The watcher adopts a document read off disk, and while
+   * this service is writing that document the read is one of our own — or an older one. So
+   * adoption stands aside while a save runs, and `persistConfig` re-checks once it is done.
+   */
+  private configSaves = 0;
 
   private readonly secrets = installSecrets();
 
@@ -951,13 +957,24 @@ export class BeeCodeService {
   private watchConfigEdits(): void {
     this.configWatch = watchConfigFile<Partial<BeeCodeConfig>>(
       paths().config,
-      (raw) => this.adoptDesktopEdit(raw),
+      () => this.adoptDesktopEdit(),
       (message) => this.log.info(message),
     );
   }
 
-  private async adoptDesktopEdit(raw: Partial<BeeCodeConfig>): Promise<void> {
-    if (this.stopping) return;
+  private async adoptDesktopEdit(): Promise<void> {
+    if (this.stopping || this.configSaves > 0) return;
+    // Read here rather than taken from the watcher: the watcher hands over the document it
+    // read 250 ms after the last change, so a `config.set` landing in that window leaves it
+    // holding an older one — adopting that reverted the desktop block to the driver the user
+    // had just switched away from, and the save that was already in flight then saw no change
+    // to rebuild for. Reading now means the block adopted is the file's current one.
+    let raw: Partial<BeeCodeConfig>;
+    try {
+      raw = JSON.parse(await readFile(paths().config, 'utf8')) as Partial<BeeCodeConfig>;
+    } catch {
+      return; // gone, or caught mid-write: the next change or save settles the file
+    }
     const incoming = (raw as { desktop?: Partial<DesktopConfig> }).desktop;
     if (!incoming || typeof incoming !== 'object') return;
     // A hand edit usually sets one key ("driver": "cua") and leaves the rest out, so the block
@@ -1993,6 +2010,7 @@ export class BeeCodeService {
         sanitized.workspace = { ...this.config.workspace, ...(sanitized.workspace ?? {}) };
         sanitized.features = { ...this.config.features, ...(sanitized.features ?? {}) };
         this.config = this.mergeConfig(normalizeConfig(sanitized, { strict: true }));
+        const savedDesktop = JSON.stringify(this.config.desktop);
         // Drop secrets for presets the normalizer rejected or the user removed.
         this.secrets.prune([...(this.config.models.map((preset) => preset.id)), PORTAL_PASSWORD_SECRET]);
         if (JSON.stringify(this.config.portal) !== previousPortal) {
@@ -2018,7 +2036,7 @@ export class BeeCodeService {
         }
         // A different driver (or turning desktop control on/off) is a different controller:
         // switching to the CUA driver must not need a restart to take effect.
-        if (previousDesktop !== JSON.stringify(this.config.desktop)) await this.rebuildDesktop();
+        if (previousDesktop !== savedDesktop) await this.rebuildDesktop();
         // Turning the goal/to-do surface (or a single tool) off removes it from the
         // schema: the registry is rebuilt so the model cannot plan into a UI that is
         // not there. rebuildRegistries() re-reads both switches from config.
@@ -2880,8 +2898,16 @@ export class BeeCodeService {
 
   private async persistConfig(): Promise<void> {
     const p = paths();
-    await mkdir(p.home, { recursive: true });
-    await writeJsonFile(p.config, this.config);
+    this.configSaves += 1;
+    try {
+      await mkdir(p.home, { recursive: true });
+      await writeJsonFile(p.config, this.config);
+    } finally {
+      this.configSaves -= 1;
+      // A hand edit that landed while this save ran was skipped by the watcher; the file now
+      // holds what this service wrote, so reading it costs one no-op and cannot be stale.
+      if (this.configSaves === 0) void this.adoptDesktopEdit().catch(() => undefined);
+    }
   }
 
   /**

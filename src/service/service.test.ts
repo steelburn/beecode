@@ -1294,6 +1294,31 @@ test('a desktop block written straight into config.json is adopted without a res
     });
     const restored = (await service.handle('service.health', {})) as { desktopDriver: string };
     assert.equal(restored.desktopDriver, 'mock');
+
+    // ...and the watcher settling afterwards must not undo that save. It reads config.json
+    // 250 ms after the last change, so a save landing in that window once left it holding the
+    // previous document: adopting that put the driver back on `cua`, and the save in flight
+    // then compared against the reverted block, saw no change and skipped its rebuild —
+    // "switching away from cua is just as immediate" failed on CI's Windows runner. The block
+    // is therefore read when it is adopted, and not taken from the watcher.
+    await writeFile(
+      configFile,
+      JSON.stringify({ ...doc, desktop: { ...doc.desktop, driver: 'cua' } }),
+      'utf8',
+    );
+    await service.handle('config.set', {
+      config: {
+        ...((await service.handle('config.get', {})) as object),
+        desktop: { enabled: true, driver: 'mock', allowInput: true },
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const settled = (await service.handle('service.health', {})) as { desktopDriver: string };
+    assert.equal(
+      settled.desktopDriver,
+      'mock',
+      'a hand edit the watcher read before the save cannot undo it',
+    );
   } finally {
     await service.shutdown();
     if (previousHome === undefined) delete process.env.BEECODE_HOME;
