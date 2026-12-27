@@ -8,6 +8,8 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-28
+
 ### Added
 
 - **Settings → About names what this build is, what it runs on and where it keeps its files.**
