@@ -10,6 +10,13 @@ speaks the JSON protocol through `src/service/desktop/helperClient.ts` (phase 2,
 `list`, `foreground` and `window`; no driver uses it yet. It uses `serde_json`; whether to take the
 `windows` crate is decided when UI Automation starts (phase 5).
 
+Phase 3 is done: the helper serves the window operations through
+`src/service/desktop/helperWindows.ts`, and the record mapping and launch wording shared with the
+PowerShell driver are in `windowRecords.ts`. The app does not use it before phase 7. Against
+Calculator: list about 60 ms, launch about 0.9-1.3 s, resize about 300 ms (a deliberate settle
+wait), activating a minimized window about 100 ms. Launch with arguments or a working directory,
+and the hand-off to a running instance, still need a live check.
+
 ## Baseline (PowerShell driver)
 
 Milliseconds against Calculator, from `node scripts/verify/bench-driver.mjs` on an attended

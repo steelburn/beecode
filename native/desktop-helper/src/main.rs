@@ -4,6 +4,8 @@
 //! stdout line, `{"id":N,"ok":...}` or `{"id":N,"error":"..."}`. It exits when stdin closes,
 //! so it cannot outlive the service that started it.
 
+mod ops;
+
 use serde_json::{json, Value};
 use std::ffi::c_void;
 use std::io::{BufRead, Write};
@@ -213,6 +215,20 @@ fn handle_command(command: &str, args: &Value) -> Result<Value, String> {
             }
             Ok(json!([describe(h, foreground).1()]))
         }
+        "activate" => {
+            let h = ops::live_window(args)?;
+            let before = describe(h, foreground).1();
+            let cloaked = before["cloaked"].as_i64().unwrap_or(0) as i32;
+            ops::activate(h, cloaked, before["title"].as_str().unwrap_or(""))?;
+            Ok(json!([describe(h, unsafe { GetForegroundWindow() }).1()]))
+        }
+        "close" => {
+            ops::close(ops::live_window(args)?);
+            Ok(Value::Null)
+        }
+        "resize" => ops::resize(args),
+        "spawn" => ops::spawn(args),
+        "process" => ops::process(args),
         other => Err(format!("unknown command: {other}")),
     }
 }

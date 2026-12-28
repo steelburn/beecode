@@ -10,6 +10,7 @@ import type {
   UiTreeResult,
   WindowInfo,
 } from './types';
+import { toLaunchResult, toWindows, type RawLaunch, type RawWindow } from './windowRecords';
 import { DESKTOP_POINTER_GLIDE_MS, type DesktopMarkerKind } from '../../shared/browser';
 import { clampSize, isPlausibleBounds, BOUNDS_LIMIT, MAX_TYPED_CHARS, TEXT_PREFIX_LIMIT } from './types';
 import { assertSafeKeyChord, chunkSendKeys, parseJsonOutput, PowerShellError, runPowerShell } from './powershell';
@@ -228,37 +229,6 @@ public static class BeeWindowBox {
 
 const isWindows = process.platform === 'win32';
 
-/**
- * One window record as the PowerShell layer emits it. Everything downstream derives from
- * this shape, so the identity fields and the state flags are always read from the same
- * enumeration — never re-derived per call.
- */
-interface RawWindow {
-  handle: string;
-  title?: string;
-  processId?: number;
-  exe?: string;
-  className?: string;
-  isForeground?: boolean;
-  isVisible?: boolean;
-  isMinimized?: boolean;
-  /** Raw DWMWA_CLOAKED value: 0 visible on this desktop, 1 suspended app, 2 other desktop. */
-  cloaked?: number;
-  offscreen?: boolean;
-  bounds?: { x?: number; y?: number; width?: number; height?: number };
-}
-
-/** One record plus the raw shape used by the launch handoff probe. */
-interface RawLaunch {
-  spawner?: number;
-  spawnerAlive?: boolean;
-  /** The window belongs to a process the launcher activated (packaged/MSIX app). */
-  activated?: boolean;
-  /** Several new windows appeared at once: the launch target is ambiguous. */
-  ambiguous?: string[];
-  created?: RawWindow | null;
-  existing?: RawWindow | null;
-}
 
 
 /**
@@ -901,7 +871,7 @@ ConvertTo-Json -InputObject @(Get-WindowRecords) -Compress -Depth 5
 `,
       { timeoutMs: 30_000 },
     );
-    return this.toWindows(parseJsonOutput<RawWindow[]>(raw));
+    return toWindows(parseJsonOutput<RawWindow[]>(raw));
   }
 
   async foregroundWindow(): Promise<WindowInfo | undefined> {
@@ -912,7 +882,7 @@ $fg = [BeeNative]::GetForegroundWindow()
 if ($fg -eq [IntPtr]::Zero) { ConvertTo-Json -InputObject @() -Compress; exit 0 }
 ConvertTo-Json -InputObject @((Find-WindowRecord $fg)) -Compress -Depth 5
 `);
-    return this.toWindows(parseJsonOutput<RawWindow[]>(raw))[0];
+    return toWindows(parseJsonOutput<RawWindow[]>(raw))[0];
   }
 
   /**
@@ -935,7 +905,7 @@ ConvertTo-Json -InputObject @((Find-WindowRecord $h)) -Compress -Depth 5
 `,
       { timeoutMs: 30_000 },
     );
-    const window = this.toWindows(parseJsonOutput<RawWindow[]>(raw))[0];
+    const window = toWindows(parseJsonOutput<RawWindow[]>(raw))[0];
     // The record must describe the handle that was asked for — anything else is a bug here,
     // not something to hand back to the caller.
     return window && window.handle === h ? window : undefined;
@@ -969,7 +939,7 @@ ConvertTo-Json -InputObject @((Find-WindowRecord $h)) -Compress -Depth 5
 `,
       { timeoutMs: 30_000 },
     );
-    const window = this.toWindows(parseJsonOutput<RawWindow[]>(raw))[0];
+    const window = toWindows(parseJsonOutput<RawWindow[]>(raw))[0];
     if (!window || window.handle !== h) {
       throw new PowerShellError(`window handle ${h} changed identity during desktop_focus`, '');
     }
@@ -1268,7 +1238,7 @@ ConvertTo-Json -InputObject @{
       truncated?: boolean;
       expanded?: number;
     }>(raw);
-    const window = this.toWindows(parsed.window)[0];
+    const window = toWindows(parsed.window)[0];
     if (!window) throw new PowerShellError(`window handle ${h} went away during desktop_ui_tree`, '');
     return {
       window,
@@ -1601,43 +1571,7 @@ ConvertTo-Json -InputObject @{
       { timeoutMs: 60_000 },
     );
     const parsed = parseJsonOutput<RawLaunch>(raw);
-    const created = this.toWindows(parsed.created ?? undefined)[0];
-    const existing = this.toWindows(parsed.existing ?? undefined)[0];
-    const spawner = parsed.spawner;
-
-    if (created) {
-      return {
-        spawnerProcessId: spawner,
-        window: created,
-        windowCreated: true,
-        tabAdded: false,
-        detail: parsed.activated
-          ? `${exeName} started (launcher pid ${spawner}); the app activated a separate process (a packaged/MSIX app), and the new window belongs to ${created.exe ?? 'another executable'} (pid ${created.processId}) — not to the launcher, so it was matched by launch time, not by exe name`
-          : `${exeName} started (launcher pid ${spawner}); a new window appeared: ${created.title} [${created.handle}] owned by pid ${created.processId}`,
-      };
-    }
-    if (existing) {
-      const why = parsed.spawnerAlive
-        ? `the launcher (pid ${spawner}) is still running but created no window`
-        : `the launcher (pid ${spawner}) exited without creating a window`;
-      return {
-        spawnerProcessId: spawner,
-        window: existing,
-        windowCreated: false,
-        tabAdded: true,
-        detail: `${exeName}: ${why}, so the document went to the running instance — it is a tab in ${existing.title} [${existing.handle}] (pid ${existing.processId}). A tab is not separately addressable: address that window.`,
-      };
-    }
-    if (parsed.ambiguous && parsed.ambiguous.length > 1) {
-      throw new PowerShellError(
-        `launched ${exeName} (launcher pid ${spawner}) but ${parsed.ambiguous.length} different new windows appeared at once (${parsed.ambiguous.join(', ')}) — refusing to guess which one the launch produced`,
-        '',
-      );
-    }
-    throw new PowerShellError(
-      `launched ${exeName} (launcher pid ${spawner}) but no window of ${exeName} appeared within 8000ms and no running instance was found — the app may still be starting; check with desktop_list_windows`,
-      '',
-    );
+    return toLaunchResult(parsed, exeName);
   }
   /* ------------------------------------------------------------------ helpers */
 
@@ -1646,40 +1580,6 @@ ConvertTo-Json -InputObject @{
     return handle;
   }
 
-  /**
-   * Maps the raw enumeration into the one window shape everything else uses. Identity is
-   * copied, never re-derived; implausible geometry is dropped rather than passed on.
-   */
-  private toWindows(raw: RawWindow[] | RawWindow | undefined | null): WindowInfo[] {
-    const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
-    const windows: WindowInfo[] = [];
-    for (const item of list) {
-      if (!item || !item.handle) continue;
-      const cloaked = Number(item.cloaked ?? 0);
-      const box = {
-        x: Number(item.bounds?.x ?? 0),
-        y: Number(item.bounds?.y ?? 0),
-        width: Number(item.bounds?.width ?? 0),
-        height: Number(item.bounds?.height ?? 0),
-      };
-      const bounds = isPlausibleBounds(box) ? box : undefined;
-      windows.push({
-        handle: String(item.handle),
-        title: String(item.title ?? ''),
-        processId: Number(item.processId ?? 0),
-        exe: item.exe ? String(item.exe) : undefined,
-        className: String(item.className ?? ''),
-        isForeground: Boolean(item.isForeground),
-        isVisible: Boolean(item.isVisible),
-        isMinimized: Boolean(item.isMinimized),
-        isCloaked: cloaked !== 0,
-        isOffscreen: Boolean(item.offscreen) || bounds === undefined,
-        virtualDesktop: cloaked === 2 ? 'other' : cloaked !== 0 ? 'unknown' : 'current',
-        bounds,
-      });
-    }
-    return windows;
-  }
   private selectorScript(selector: ElementSelector): string {
     const autoId = selector.automationId ? psLiteral(selector.automationId) : "''";
     const name = selector.name ? psLiteral(selector.name) : "''";
