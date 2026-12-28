@@ -42,7 +42,7 @@ export function diffConfig(before: unknown, after: unknown, path: string[] = [])
   return [{ path, before: copy(before), after: copy(after) }];
 }
 
-function describe(change: FieldChange): string {
+export function describe(change: FieldChange): string {
   const name = change.path.map((p) => p.replace(/^#/, '')).join(' › ');
   const { before, after } = change;
   if (before === undefined) return `${name}: added`;
@@ -68,6 +68,15 @@ export function historyEntries(): readonly HistoryEntry[] {
 
 export function dropHistory(ids: readonly number[]): void {
   entries = entries.filter((e) => !ids.includes(e.id));
+}
+
+/** A copy of `target` with the changes of these entries (newest first) taken back. */
+export function applyBefore<T>(target: T, selected: readonly { changes: FieldChange[] }[]): T {
+  const result = copy(target);
+  for (const entry of selected) {
+    for (const change of entry.changes) setAt(result, change.path, copy(change.before));
+  }
+  return result;
 }
 
 /** `config` with the selected entries reverted, newest first. Later edits are overwritten. */
@@ -98,4 +107,23 @@ function setAt(target: unknown, path: string[], value: unknown): void {
   if (rest.length) setAt(target[head], rest, value);
   else if (value === undefined) delete target[head];
   else target[head] = value;
+}
+
+/**
+ * Carry a write made elsewhere into a copy that is still being edited, in place. A field the
+ * copy has changed itself is left alone, so a newer unsaved edit wins.
+ */
+export function rebaseChanges(draft: unknown, before: unknown, after: unknown): void {
+  for (const change of diffConfig(before, after)) {
+    if (same(valueAt(draft, change.path), change.before)) {
+      setAt(draft, change.path, change.after === undefined ? undefined : structuredClone(change.after));
+    }
+  }
+}
+
+function valueAt(target: unknown, path: string[]): unknown {
+  return path.reduce<unknown>((value, key) => {
+    if (key.startsWith('#')) return isIdList(value) ? value.find((x) => x.id === key.slice(1)) : undefined;
+    return isObject(value) ? value[key] : undefined;
+  }, target);
 }

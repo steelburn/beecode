@@ -51,3 +51,9 @@ test('the provider sign-in control stacks picker row, code row and note in a col
   assert.match(CSS, /\.signin-field\s+\.sub\s*\{[^}]*margin:\s*0;/);
   assert.match(CSS, /\.signin-field\s+\.settings-row\s*>\s*\.btn\s*\{[^}]*flex:\s*0\s+0\s+auto/);
 });
+
+test('removing a model or picking the default marks the Settings draft unsaved', () => {
+  const panels = readFileSync('src/renderer/panels.ts', 'utf8').replace(/\r\n/g, '\n');
+  assert.match(panels, /draft\.models\.splice\(index, 1\);[\s\S]{0,400}?setNote\('unsaved changes'\)/);
+  assert.match(panels, /draft\.defaultModelId = preset\.id;\s*paint\(\);\s*setNote\('unsaved changes'\)/);
+});

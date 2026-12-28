@@ -1,4 +1,4 @@
-import { dropHistory, historyEntries, revertChanges } from './configHistory';
+import { dropHistory, historyEntries, rebaseChanges, revertChanges } from './configHistory';
 import type {
   AgentInfo,
   AgentMode,
@@ -60,6 +60,7 @@ import {
 import { describeKind, describeSchedule, formatMoment, formatWhen } from '../shared/schedule';
 import type { DirectoryPickerOptions, InstalledApp } from '../shared/bridge';
 import { clear, h } from './dom';
+import { policyEntries, restoredAccess } from './policyHistory';
 import { renderWalletCard } from './walletPanel';
 import { workspaceGuideList } from './workspaceGuide';
 import { providerSignInRow } from './providerSignIn';
@@ -94,7 +95,7 @@ export interface PanelCallbacks extends MediaToolchainCallbacks, CuaDriverCallba
   saveWallet?(input: WalletEntryInput): Promise<void>;
   removeWallet?(id: string): Promise<void>;
   testWallet?(id: string): Promise<WalletTestResult>;
-  saveConfig?(next: BeeCodeConfig, options?: { record?: boolean }): Promise<void>;
+  saveConfig?(next: BeeCodeConfig, options?: { record?: boolean; fromDraft?: boolean }): Promise<void>;
   /** Drop a server through the service, so a stale config snapshot cannot resurrect it. */
   removeMcpServer?(name: string): Promise<void>;
   /** Bounce the background service (Settings → General keeps the only button for it). */
@@ -3434,6 +3435,11 @@ export function settingsDraftMoved(sent: string, draft: BeeCodeConfig): boolean 
   return JSON.stringify(draft) !== sent;
 }
 
+/** Keep a held draft from writing old values back over a change saved from somewhere else. */
+export function rebaseSettingsDraft(before: BeeCodeConfig, after: BeeCodeConfig): void {
+  if (pendingSettings) rebaseChanges(pendingSettings.draft, before, after);
+}
+
 /** Forget the draft — the dialog was closed, so its unsaved edits go with it. */
 export function clearSettingsDraft(): void {
   // Closing the dialog must not drop an edit that is still waiting for its auto-save.
@@ -3520,7 +3526,7 @@ export function renderSettings(
           const typed = keys[preset.id];
           return typed ? { ...preset, apiKey: typed } : { ...preset };
         }),
-      });
+      }, { fromDraft: true });
       // Only the keys that actually travelled are cleared — one typed during the flight
       // is still an unsaved edit.
       // So is the key of an unfinished card: the saved config left that card out.
@@ -3597,15 +3603,10 @@ export function renderSettings(
           : 'No changes in this session yet.',
       }),
       ...rows,
-      h(
-        'div',
-        { class: 'settings-actions' },
-        h('button', {
-          class: 'btn primary small',
-          type: 'button',
-          text: 'Undo selected',
-          on: { click: () => void undo([...selected]) },
-        }),
+      undoButton(
+        () => [...selected],
+        (ids) => configRestores(draft, ids),
+        (ids) => void undo(ids),
       ),
     );
   };
@@ -3668,6 +3669,7 @@ export function renderSettings(
         radio.addEventListener('change', () => {
           draft.defaultModelId = preset.id;
           paint();
+          setNote('unsaved changes');
         });
 
         const provider = h('select', { class: 'settings-input' });
@@ -3732,6 +3734,9 @@ export function renderSettings(
                     draft.models.splice(index, 1);
                     if (draft.defaultModelId === preset.id) draft.defaultModelId = draft.models[0]?.id ?? '';
                     paint();
+                    // Without this the draft is not dirty: nothing autosaves and the next
+                    // render starts again from the stored list, card included.
+                    setNote('unsaved changes');
                   },
                 },
               }),
@@ -4827,3 +4832,110 @@ export function renderSlates(
   host.append(section);
 }
 
+
+/**
+ * Undo for the pages that save without a Settings draft (tools, MCP, housekeeping). The list
+ * is read when it is opened, so it includes changes made since the page was painted.
+ */
+export function appendRecentChanges(
+  host: HTMLElement,
+  undo: (ids: number[]) => Promise<void>,
+  restores: (ids: number[]) => string[],
+  source: { title: string; entries: typeof historyEntries } = {
+    title: 'Recent changes',
+    entries: historyEntries,
+  },
+): void {
+  const body = h('div', {});
+  const status = h('p', { class: 'sub', text: '' });
+  const card = h('details', { class: 'card' }, h('summary', { text: source.title }), body, status);
+  card.addEventListener('toggle', () => {
+    const selected = new Set<number>();
+    const rows = source.entries().map((entry) => {
+      const box = h('input', { type: 'checkbox' }) as HTMLInputElement;
+      box.addEventListener('change', () => {
+        if (box.checked) selected.add(entry.id);
+        else selected.delete(entry.id);
+      });
+      const time = new Date(entry.time).toLocaleTimeString();
+      return h('label', { class: 'undo-row' }, box, h('span', { text: `${time} — ${entry.label}` }));
+    });
+    clear(body);
+    body.append(
+      h('p', {
+        class: 'sub',
+        text: rows.length
+          ? 'Tick the changes to revert. This session only, last 20.'
+          : 'No changes in this session yet.',
+      }),
+      ...rows,
+      undoButton(
+        () => [...selected],
+        restores,
+        (ids) =>
+          void undo(ids).catch((error: Error) => {
+            status.textContent = `undo failed: ${error.message}`;
+          }),
+      ),
+    );
+  });
+  host.append(card);
+}
+
+/** Undo for the Permissions page's own document. */
+export function appendPermissionChanges(
+  host: HTMLElement,
+  undo: (ids: number[]) => Promise<void>,
+  restores: (ids: number[]) => string[],
+): void {
+  appendRecentChanges(host, undo, restores, { title: 'Recent permission changes', entries: policyEntries });
+}
+
+/** What undoing these entries would let beeCode do again without asking. */
+export function configRestores(config: BeeCodeConfig, ids: number[]): string[] {
+  return restoredAccess(
+    { autoApproveTools: config.agent.autoApproveTools },
+    { autoApproveTools: revertChanges(config, ids).agent.autoApproveTools },
+  );
+}
+
+/** "Undo selected", which lists what would be restored and asks before granting access. */
+function undoButton(
+  selected: () => number[],
+  restores: (ids: number[]) => string[],
+  run: (ids: number[]) => void,
+): HTMLElement {
+  const box = h('div', {});
+  const button = (text: string, kind: string, click: () => void): HTMLElement =>
+    h('button', { class: `btn small ${kind}`, type: 'button', text, on: { click } });
+  const ask = (): void => {
+    clear(box);
+    box.append(
+      h(
+        'div',
+        { class: 'settings-actions' },
+        button('Undo selected', 'primary', () => {
+          const ids = selected();
+          if (!ids.length) return;
+          const lines = restores(ids);
+          if (!lines.length) return run(ids);
+          clear(box);
+          box.append(
+            h('p', { class: 'hint error', text: `This restores access: ${lines.join('; ')}` }),
+            h(
+              'div',
+              { class: 'settings-actions' },
+              button('Restore access', 'danger', () => {
+                ask();
+                run(ids);
+              }),
+              button('Cancel', 'ghost', ask),
+            ),
+          );
+        }),
+      ),
+    );
+  };
+  ask();
+  return box;
+}
