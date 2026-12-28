@@ -138,3 +138,14 @@ Phase 6 is done: the helper answers `screenshot` (`capture.rs`, wrapped by
   success. The check disables `CalculateNativeWinOcclusion` in its test app. Not tested against the
   PowerShell driver, which uses the same `PrintWindow` flag.
 - Not checked live: Calculator and other packaged apps, scaled displays, very large windows.
+
+## Phase 7: helper driver behind a setting
+
+- `desktop.driver: "helper"` selects `helperDriver.ts`; `windows` (PowerShell) stays the default.
+- The helper binary is found through `BEECODE_DESKTOP_HELPER`, the app resources or the cargo
+  release folder. Installers do not ship it until phase 8.
+- Live check: `node scripts/verify/verify-helper-driver.mjs` (Calculator).
+- Reading `CalculatorResults` returns the window title with both drivers, so it is not a
+  regression. The invokes on the number buttons are therefore not confirmed by a read-back.
+- Still to do before deleting the PowerShell driver: live use through the app, the on-screen
+  marker, and making `helper` the default.

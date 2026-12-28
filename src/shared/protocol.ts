@@ -786,7 +786,7 @@ export interface DesktopConfig {
    * `windows` uses PowerShell + UI Automation, `cua` hands the same calls to an external
    * `cua-driver` MCP server (macOS, Windows and Linux), `mock` is for tests and CI.
    */
-  driver: 'windows' | 'mock' | 'cua';
+  driver: 'windows' | 'helper' | 'mock' | 'cua';
   /** Hard stop for every desktop tool when false. */
   allowInput: boolean;
   /**

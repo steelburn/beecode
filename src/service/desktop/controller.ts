@@ -5,6 +5,7 @@ import type { DesktopMarkerKind } from '../../shared/browser';
 import type { AuditLog } from '../audit';
 import type { PolicyDecision, PolicyEngine } from '../policy';
 import { CuaDriver, type CuaDriverOptions } from './cuaDriver';
+import { HelperDriver } from './helperDriver';
 import { MockDriver } from './mockDriver';
 import type {
   DesktopDriver,
@@ -62,9 +63,10 @@ export interface DesktopControllerOptions {
   ) => Promise<void>;
   /**
    * `cua` hands every call to an external `cua-driver` MCP server (macOS, Windows, Linux);
-   * `windows` is this repo's own PowerShell + UI Automation driver; `mock` is for tests and CI.
+   * `windows` is this repo's own PowerShell + UI Automation driver; `helper` is the same on the
+   * resident native helper; `mock` is for tests and CI.
    */
-  driver: 'windows' | 'mock' | 'cua';
+  driver: 'windows' | 'helper' | 'mock' | 'cua';
   /** Command line for the `cua` driver; `cua-driver mcp` when omitted. */
   cuaDriver?: CuaDriverOptions;
   onAudit?: (entry: AuditEntry) => void;
@@ -76,7 +78,10 @@ function createDriver(options: DesktopControllerOptions): DesktopDriver {
     ? new CuaDriver(options.cuaDriver)
     : options.driver === 'mock' || process.platform !== 'win32'
       ? new MockDriver()
-      : new WindowsDriver({ pointerGlide: options.pointerGlide !== false, marker: options.marker });
+      : new (options.driver === 'helper' ? HelperDriver : WindowsDriver)({
+          pointerGlide: options.pointerGlide !== false,
+          marker: options.marker,
+        });
 }
 
 /**
