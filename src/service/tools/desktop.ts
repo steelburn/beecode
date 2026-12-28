@@ -6,10 +6,13 @@ import type { PolicyEngine } from '../policy';
 import { errorResult, jsonResult, num, requireStr, str } from './registry';
 import { parseRedaction, REDACT_COLOR_SCHEMA, REDACT_RELATIVE_SCHEMA, REDACT_SCHEMA, redactPng } from './redact';
 import { SAVE_SCHEMA, saveShot, shotVerdict } from './shotFile';
+import { desktopActivityMessage } from './desktopActivity';
 
 interface DesktopToolDeps {
   controller: DesktopController;
   policy: PolicyEngine;
+  /** Called before a desktop tool runs, with a short line for the user. */
+  desktopBusy?: (sessionId: string, message: string) => void;
 }
 
 /** Shared target schema fragment: address a window by app id (preferred) or handle. */
@@ -62,6 +65,18 @@ function denyPayload(err: unknown) {
 }
 
 export function desktopTools(deps: DesktopToolDeps): ToolDefinition[] {
+  // Every desktop tool announces itself before it runs, so the user never has to guess.
+  return definitions(deps).map((tool) => ({
+    ...tool,
+    handler: (args, ctx) => {
+      const message = desktopActivityMessage(tool.name, args);
+      if (message) deps.desktopBusy?.(ctx.sessionId, message);
+      return tool.handler(args, ctx);
+    },
+  }));
+}
+
+function definitions(deps: DesktopToolDeps): ToolDefinition[] {
   const { controller, policy } = deps;
 
   const selector = (args: Record<string, unknown>): ElementSelector => ({

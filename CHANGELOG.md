@@ -15,6 +15,9 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **You can see when the agent is using your desktop.** An orange outline surrounds every screen
+  and the tray says briefly what it is doing, so you are not left guessing. The outline goes away
+  when the run stops.
 - **The internal browser explains Google's sign-in block.** Google refuses sign-in from embedded
   browsers, which left a dead-end page. A notice under the toolbar now says to use the
   site's own email or username and password instead. Google sign-in itself still does not work there.

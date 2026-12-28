@@ -472,6 +472,8 @@ export class BeeCodeService {
 
     this.deps = {
       controller: this.desktop,
+      desktopBusy: (sessionId, message) =>
+        this.emit({ type: 'desktop.busy', payload: { sessionId, message } }),
       browser: this.browser,
       policy: this.policy,
       audit: this.audit,

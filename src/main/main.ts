@@ -1,3 +1,5 @@
+import { DesktopOutline } from './desktopOutline';
+import { DesktopPresence } from './desktopPresence';
 import { app, BrowserWindow, dialog, globalShortcut, Menu, nativeImage, nativeTheme, net, Notification, protocol, session, shell, Tray } from 'electron';
 import { WINDOW_BACKGROUND } from '../shared/theme';
 import { USER_THEME_DIR } from '../shared/themes';
@@ -179,10 +181,18 @@ async function bootstrap(): Promise<void> {
   // Mirror the service's session status so the host knows when a page is still being worked on.
   supervisor.on('event', (event) => {
     const serviceEvent = event as ServiceEvent | undefined;
-    if (serviceEvent?.type !== 'session.status') return;
+    if (serviceEvent?.type !== 'session.status') {
+      desktopPresence.handle(serviceEvent, busySessions.size > 0);
+      return;
+    }
     const { sessionId, status } = serviceEvent.payload;
     if (SESSION_BUSY.has(status)) busySessions.add(sessionId);
     else busySessions.delete(sessionId);
+    desktopPresence.handle(serviceEvent, busySessions.size > 0);
+  });
+  // A service that stops or crashes reports no final status, so take the outline down here.
+  supervisor.on('status', (status) => {
+    if (status !== 'ready') desktopPresence.reset();
   });
   // Kept in a local too: the module-level binding is a mutable let, so it does not narrow
   // inside the callback below.
@@ -825,6 +835,25 @@ async function checkForUpdatesFromMenu(): Promise<void> {
   }
   await notifyUpdate('Could not check for updates', updateNotice(status) ?? 'The check failed.', ['OK']);
 }
+
+const desktopOutline = new DesktopOutline();
+const TRAY_TOOLTIP = 'beeCode — agentic desktop';
+
+/** Tells the user when, and roughly what, the agent is doing on their desktop. */
+const desktopPresence = new DesktopPresence({
+  outline: (visible) => (visible ? desktopOutline.show() : desktopOutline.hide()),
+  tooltip: (message) => tray?.setToolTip(message ? `beeCode: ${message}` : TRAY_TOOLTIP),
+  notify: (message) => {
+    // No tray (smoke runs, quitting) means no pop-ups either.
+    if (!tray || tray.isDestroyed()) return;
+    if (process.platform === 'win32') {
+      tray.removeBalloon();
+      tray.displayBalloon({ title: 'beeCode', content: message, noSound: true, respectQuietTime: true });
+    } else if (Notification.isSupported()) {
+      new Notification({ title: 'beeCode', body: message, silent: true }).show();
+    }
+  },
+});
 
 function createTray(): void {
   const image = nativeImage.createFromPath(iconPath());
@@ -4111,6 +4140,7 @@ app.on('before-quit', (event) => {
     pluginHostBridge?.closeViewers();
     terminal.dispose();
     await supervisor?.stop();
+    desktopPresence.reset();
     tray?.destroy();
     app.exit(0);
   })();
