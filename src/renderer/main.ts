@@ -1,4 +1,5 @@
-import { recordChange } from './configHistory';
+import { diffConfig, dropHistory, recordChange, revertChanges } from './configHistory';
+import { dropPolicyHistory, recordPolicyChange, restoredAccess, revertPolicy } from './policyHistory';
 import type { BrowserAnnotation } from '../shared/browserAnnotation';
 import { annotationsPromptText } from '../shared/browserAnnotation';
 import type { AppInfo, AttachmentImport, BeeCodeBridge, ServiceStatusPayload } from '../shared/bridge';
@@ -186,7 +187,11 @@ import { archivedRowMeta, normalizeQuery, searchArchived, searchSessions } from 
 import type { FileView } from './preview';
 import {
   clearAgentsDraft,
+  appendRecentChanges,
+  appendPermissionChanges,
+  configRestores,
   clearSettingsDraft,
+  rebaseSettingsDraft,
   renderActivity,
   renderIntegrations,
   renderPermissions,
@@ -2621,9 +2626,34 @@ async function respondApproval(approvalId: string, decision: 'allow' | 'allow-se
 }
 
 async function savePolicy(next: PolicyDocument): Promise<void> {
-  state.policy = await api.savePolicy(next);
+  const before = state.policy;
+  // Set before the call, so a second quick edit is recorded against this one.
+  state.policy = next;
+  try {
+    const saved = await api.savePolicy(next);
+    if (before) recordPolicyChange(before, next);
+    if (state.policy === next) state.policy = saved;
+  } catch (error) {
+    if (state.policy === next) state.policy = before;
+    throw error;
+  } finally {
+    renderPanels();
+  }
+}
+
+async function undoPolicyChanges(ids: number[]): Promise<void> {
+  if (!state.policy) return;
+  state.policy = await api.savePolicy(revertPolicy(state.policy, ids));
+  dropPolicyHistory(ids);
   renderPanels();
 }
+
+function policyRestores(ids: number[]): string[] {
+  return state.policy ? restoredAccess(state.policy, revertPolicy(state.policy, ids)) : [];
+}
+
+const configUndoRestores = (ids: number[]): string[] =>
+  state.config ? configRestores(state.config, ids) : [];
 
 /* ----------------------------------------------------------------- events */
 
@@ -4337,13 +4367,44 @@ const housekeepingCallbacks: HousekeepingCallbacks = {
     void housekeepingAct(async () => {
       const config = state.config;
       if (!config) return 'The config is not loaded yet.';
-      state.config = await api.saveConfig({
+      adoptSavedConfig(await api.saveConfig({
         ...config,
         housekeeping: { ...config.housekeeping, ...patch },
-      });
+      }));
       return 'Saved.';
     }),
 };
+
+/** Take a config a Settings page just saved: record it for undo and update the held draft. */
+function adoptSavedConfig(next: BeeCodeConfig, record = true, fromDraft = false): void {
+  const before = state.config;
+  state.config = next;
+  if (!before) return;
+  if (record) recordChange(before, next);
+  // The draft's own save is already in the draft; rebasing it would undo a newer toggle.
+  if (!fromDraft) rebaseSettingsDraft(before, next);
+}
+
+/** Undo on the pages without a draft of their own. */
+async function undoConfigChanges(ids: number[]): Promise<void> {
+  if (!state.config) return;
+  const before = state.config;
+  adoptSavedConfig(await api.saveConfig(revertChanges(before, ids)), false);
+  dropHistory(ids);
+  await refreshAgentsIfChanged(before);
+  populateModels();
+  await refreshVoice();
+  renderPanels();
+}
+
+/** An undone agent switch has to show on the agent list and card as well. */
+async function refreshAgentsIfChanged(before: BeeCodeConfig): Promise<void> {
+  if (!diffConfig(before.subagents, state.config?.subagents).length) return;
+  const { agents } = await api.invoke('agents.detect', { probe: false });
+  state.detectedAgents = agents;
+  state.agents = withInternalAgent(agents);
+  clearAgentsDraft();
+}
 
 function renderPanels(): void {
   const callbacks = {
@@ -4417,10 +4478,10 @@ function renderPanels(): void {
       state.config = config;
       renderPanels();
     },
-    saveConfig: async (next: BeeCodeConfig, options?: { record?: boolean }) => {
+    saveConfig: async (next: BeeCodeConfig, options?: { record?: boolean; fromDraft?: boolean }) => {
       const before = state.config;
-      state.config = await api.saveConfig(next);
-      if (before && options?.record !== false) recordChange(before, state.config);
+      adoptSavedConfig(await api.saveConfig(next), options?.record !== false, options?.fromDraft);
+      if (before && options?.record === false) await refreshAgentsIfChanged(before);
       populateModels();
       // The media gates live in this config: a save can switch voice mode on or off, so the
       // composer is repainted before the save resolves instead of one frame later.
@@ -4519,7 +4580,7 @@ function renderPanels(): void {
       const result = await api.invoke('agents.save', { agents: next });
       state.detectedAgents = result.agents;
       state.agents = withInternalAgent(result.agents);
-      state.config = await api.getConfig();
+      adoptSavedConfig(await api.getConfig());
       // No `renderPanels()` here: rebuilding Settings on every checkbox click threw
       // away the caret in the command box and the scroll position. The card keeps its
       // own enable state and re-renders only on an explicit detect.
@@ -4640,10 +4701,10 @@ function renderPanels(): void {
     if (section === 'tools' && state.config) {
       if (!state.memory) void loadMemory();
       renderTools(host, state.tools, state.config, async (disabled) => {
-        state.config = await api.saveConfig({
+        adoptSavedConfig(await api.saveConfig({
           ...state.config!,
           tools: { ...(state.config!.tools ?? { disabled: [] }), disabled },
-        });
+        }));
         // The service rebuilt its catalogue — re-read the flags so a reopen tells the truth.
         state.tools = await api.invoke('tools.list', {});
       });
@@ -4682,14 +4743,18 @@ function renderPanels(): void {
           void loadMemory();
         },
       });
+      appendRecentChanges(host, undoConfigChanges, configUndoRestores);
       return;
     }
     if (section === 'permissions') {
       renderPermissions(host, state.policy, state.config, callbacks);
+      appendPermissionChanges(host, undoPolicyChanges, policyRestores);
+      appendRecentChanges(host, undoConfigChanges, configUndoRestores);
       return;
     }
     if (section === 'integrations') {
       renderIntegrations(host, state.mcpServers, state.skills, state.plugins, state.config, callbacks);
+      appendRecentChanges(host, undoConfigChanges, configUndoRestores);
       return;
     }
     if (section === 'wallet') {

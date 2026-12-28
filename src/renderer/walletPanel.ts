@@ -165,7 +165,20 @@ function renderWalletRow(entry: WalletEntryView, cb: WalletPanelCallbacks): HTML
   }
   if (cb.removeWallet) {
     const remove = h('button', { class: 'btn small danger', text: 'Remove', type: 'button' });
-    remove.addEventListener('click', () => void cb.removeWallet?.(entry.id));
+    // A stored secret cannot be brought back, so the first press only arms the button.
+    remove.addEventListener('click', () => {
+      if (remove.textContent === 'Remove') {
+        remove.textContent = 'Confirm remove';
+        note.textContent = 'This deletes the stored secret and cannot be undone.';
+        return;
+      }
+      void cb.removeWallet?.(entry.id).catch((error: unknown) => {
+        note.textContent = error instanceof Error ? error.message : String(error);
+      });
+    });
+    remove.addEventListener('blur', () => {
+      remove.textContent = 'Remove';
+    });
     row.append(remove);
   }
   return row;
