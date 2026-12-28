@@ -6,6 +6,7 @@
 
 mod input;
 mod ops;
+mod uia;
 
 use serde_json::{json, Value};
 use std::ffi::c_void;
@@ -125,7 +126,38 @@ fn app_of(h: Hwnd) -> (u32, String) {
 }
 
 /// WM_GETTEXT with SMTO_ABORTIFHUNG, so one hung application cannot stall the listing.
-fn title_of(h: Hwnd) -> String {
+/// A child window of another process (hosted UWP content), a visible one if there is any.
+pub(crate) fn hosted_child(parent: Hwnd) -> Hwnd {
+    struct Search {
+        parent_pid: u32,
+        visible: Hwnd,
+        any: Hwnd,
+    }
+    unsafe extern "system" fn visit(h: Hwnd, l: isize) -> i32 {
+        let search = &mut *(l as *mut Search);
+        let pid = pid_of(h);
+        if pid == 0 || pid == search.parent_pid {
+            return 1;
+        }
+        if search.any == 0 {
+            search.any = h;
+        }
+        if IsWindowVisible(h) != 0 {
+            search.visible = h;
+            return 0;
+        }
+        1
+    }
+    let mut search = Search { parent_pid: pid_of(parent), visible: 0, any: 0 };
+    unsafe { EnumChildWindows(parent, visit, &mut search as *mut Search as isize) };
+    if search.visible != 0 {
+        search.visible
+    } else {
+        search.any
+    }
+}
+
+pub(crate) fn title_of(h: Hwnd) -> String {
     let mut buf = [0u16; 512];
     let mut result = 0usize;
     unsafe {
@@ -233,6 +265,11 @@ fn handle_command(command: &str, args: &Value) -> Result<Value, String> {
             Ok(Value::Null)
         }
         "resize" => ops::resize(args),
+        "tree" => uia::tree(args),
+        "invoke" => uia::invoke(args),
+        "setValue" => uia::set_value(args),
+        "readText" => uia::read_text(args),
+        "point" => uia::point(args),
         "spawn" => ops::spawn(args),
         "process" => ops::process(args),
         other => Err(format!("unknown command: {other}")),

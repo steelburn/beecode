@@ -17,6 +17,17 @@ Calculator: list about 60 ms, launch about 0.9-1.3 s, resize about 300 ms (a del
 wait), activating a minimized window about 100 ms. Launch with arguments or a working directory,
 and the hand-off to a running instance, still need a live check.
 
+Phase 5 is done: `native/desktop-helper/src/uia.rs` serves the tree, invoke, set-value, text
+read-back and marker point, and `src/service/desktop/helperUi.ts` verifies typing and key chords
+by reading back. Result shaping shared with the PowerShell driver is in `uiRecords.ts`. It uses the
+`windows` crate at 0.58: 0.101 needs a `dlltool` on PATH, which the GNU toolchain does not provide.
+Selectors still match without regard to case, and indices count in the same order.
+
+Live, `node scripts/verify/verify-helper-uia.mjs` (Electron window): tree 237 ms (PowerShell
+2.6 s), invoke 76 ms, set value 64 ms, read 49 ms, verified typing 175 ms. On the same window and
+on Calculator (90 nodes, 0.49 s against 3.5 s) both drivers gave the same depth, type, name,
+automation id and patterns for every node. Values, text and bounds were not compared.
+
 ## Baseline (PowerShell driver)
 
 Milliseconds against Calculator, from `node scripts/verify/bench-driver.mjs` on an attended
