@@ -3,21 +3,29 @@
 Goal: the fastest Windows desktop actions, with no PowerShell in the driver.
 The `DesktopDriver` interface, permissions and tool behaviour stay the same.
 
-## Where things stand (HEAD `ae6f4c7`)
+## Where things stand
 
-Nothing below is committed.
+Phases 0 and 1 are done, on branch `feat/native-driver`. The spike in `native/desktop-helper/`
+builds and answers `list` and `foreground`; it is not connected to the app.
 
-- **Outline and tray messages:** `src/main/desktopOutline.ts`, `desktopPresence.ts` (and test),
-  `src/service/tools/desktopActivity.ts`, plus edits to `main.ts`, `service.ts`, `tools/`,
-  `protocol.ts`. Window and tray code has no automated test.
-- **cua fixes:** `cuaDriver.ts` and its test (brings the window forward, types text sent as
-  hotkeys), and a stale-handle message in `windowsDriver.ts`.
-- **Rust spike:** `native/desktop-helper/` (no dependencies, hand-written Win32 bindings),
-  ignored build output in `.gitignore`. It builds, and answers `list` and `foreground`.
-  It is not connected to the app. Read `handle_command` for what it covers.
+## Baseline (PowerShell driver)
 
-Baseline for listing windows: new PowerShell process 1000-1160 ms; resident compiled C#
-process 42-52 ms. These are not Rust numbers. No click has been timed by stage.
+Milliseconds against Calculator, from `node scripts/verify/bench-driver.mjs` on an attended
+desktop. These are driver times only, with no model or service involved.
+
+| Action | First | Median |
+|---|---|---|
+| listWindows | 1718 | 1669 |
+| foregroundWindow | 1553 | 1675 |
+| resolveWindow | 1723 | 1667 |
+| activate | 1697 | 1642 |
+| uiTree | 3900 | 3309 |
+| readText | 1940 | 1882 |
+| invoke | 1916 | 1877 |
+| click | 2953 | 2757 |
+| typeText | 5787 | 5206 |
+| sendKeys | 5296 | 5023 |
+| screenshot | 1549 | 1433 |
 
 Toolchain: `cargo` is not on PATH; use `%USERPROFILE%\.cargo\bin\cargo.exe`.
 The only installed toolchain is `stable-x86_64-pc-windows-gnu`.
