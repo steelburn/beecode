@@ -1642,7 +1642,7 @@ ConvertTo-Json -InputObject @{
   /* ------------------------------------------------------------------ helpers */
 
   private handle(handle: string): string {
-    if (!/^\d+$/.test(String(handle))) throw new PowerShellError(`invalid window handle: ${handle}`, '');
+    if (!/^\d+$/.test(String(handle))) throw new PowerShellError(`invalid window handle: ${handle} — it is not from the Windows driver (the desktop driver may have been switched). Call desktop_list_windows and use a new handle.`, '');
     return handle;
   }
 

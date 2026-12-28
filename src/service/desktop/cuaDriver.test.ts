@@ -422,6 +422,17 @@ test('sendKeys refuses a key the 0.84 surface does not publish', async () => {
   );
 });
 
+test('sendKeys inserts plain characters as text, one action per run', async () => {
+  const parts = harness();
+  await driverOf(parts).sendKeys('cua:42:100', 'Ab84{ENTER}7~');
+  assert.deepEqual(parts.calls.at(-1)?.args.actions, [
+    { insert: 'Ab84' },
+    { key: 'enter' },
+    { insert: '7' },
+    { key: 'enter' },
+  ]);
+});
+
 test('close clicks the window Close button the driver lists', async () => {
   const parts = harness();
   await driverOf(parts).close('cua:42:100');
@@ -466,10 +477,9 @@ test('screenshot returns the image block with the PNG own size', async () => {
   assert.ok(shot.png.length > 0);
 });
 
-test('activate and resize are refused instead of faked', async () => {
+test('resize is refused instead of faked', async () => {
   const parts = harness();
   const driver = driverOf(parts);
-  await assert.rejects(() => driver.activate('cua:42:100'), /cannot focus a window/);
   await assert.rejects(() => driver.resize('cua:42:100', 100, 100), /cannot resize a window/);
 });
 

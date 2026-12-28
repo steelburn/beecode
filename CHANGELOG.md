@@ -28,6 +28,13 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 - **A design proposal for filling browser logins from the Safe Wallet** is in
   `docs/wallet-autofill.md`. It is a proposal only; none of it is implemented.
 
+### Fixed
+
+- **The cua driver types characters instead of pressing them as hotkeys, and brings the window
+  forward first.** Plain text sent as keys was lost or acted on the wrong window.
+- **A window handle left over from another desktop driver now says what to do.** The message asks
+  for a fresh window list, so the run can recover after the driver is switched.
+
 ## [0.4.3] - 2026-12-28
 
 ### Changed
