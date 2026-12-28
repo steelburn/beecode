@@ -47,7 +47,7 @@ export interface DesktopControllerOptions {
   allowInput: boolean;
   /**
    * Let the pointer travel to a click target instead of appearing on it, so the user can see
-   * where the agent is about to act. Defaults to on; only the Windows driver can show it.
+   * where the agent is about to act. Defaults to on; only the helper driver can show it.
    */
   pointerGlide?: boolean;
   /**
@@ -62,8 +62,7 @@ export interface DesktopControllerOptions {
   ) => Promise<void>;
   /**
    * `cua` hands every call to an external `cua-driver` MCP server (macOS, Windows, Linux);
-   * `windows` is this repo's own PowerShell + UI Automation driver; `helper` is the same on the
-   * resident native helper; `mock` is for tests and CI.
+   * `helper` is this repo's own Windows driver, built on the resident native helper; `mock` is for tests and CI.
    */
   driver: 'helper' | 'mock' | 'cua';
   /** Command line for the `cua` driver; `cua-driver mcp` when omitted. */

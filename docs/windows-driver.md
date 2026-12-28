@@ -37,7 +37,7 @@ Windows:
 
 | `desktop.driver` | On Windows | Off Windows |
 | --- | --- | --- |
-| `windows` (default) | `WindowsDriver` | `CuaDriver` if `cua-driver` is on `PATH`, else `MockDriver` |
+| `helper` (default) | `HelperDriver` | `CuaDriver` if `cua-driver` is on `PATH`, else `MockDriver` |
 | `cua` | `CuaDriver` | `CuaDriver` |
 | `mock` | `MockDriver` | `MockDriver` |
 
@@ -142,7 +142,7 @@ Input is the part of the surface that takes the most translation:
 A window owned by `ApplicationFrameHost.exe` is a packaged (UWP) app — Calculator, Settings,
 Store apps — and the host's image matches none of their policy rules. The frame's child
 process belongs to the real app, so that hop is read once per window through
-`[BeeNative]::ChildPid` (the same one the Windows driver makes), cached, and substituted
+the helper's `childPid` request (the same lookup `HelperDriver` relies on), cached, and substituted
 before the policy sees the window: a Calculator window reports `CalculatorApp.exe`, matches a
 `calculator` rule, and is found by `listWindows({exe: ['CalculatorApp.exe']})` — the exe
 filter has to observe the frame hosts for exactly that reason, since the app list itself

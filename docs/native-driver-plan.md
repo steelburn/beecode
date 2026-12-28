@@ -5,6 +5,15 @@ The `DesktopDriver` interface, permissions and tool behaviour stay the same.
 
 ## Where things stand
 
+The switch is complete (phases 7 and 8): `helper` is the default driver, the PowerShell driver is
+deleted and Windows packages include the helper. The notes below are the record of each phase.
+
+Open before a release:
+
+- Typing into Windows 11 Notepad stopped after 16 of 83 characters. It did not reproduce against
+  a test text control (80 characters, five of five runs), and the cause is unknown.
+- Rust is not confirmed on the Windows release runner; packaging fails without it.
+
 Phases 0 and 1 are done, on branch `feat/native-driver`. The spike in `native/desktop-helper/`
 speaks the JSON protocol through `src/service/desktop/helperClient.ts` (phase 2, done) and answers
 `list`, `foreground` and `window`; no driver uses it yet. It uses `serde_json`; whether to take the

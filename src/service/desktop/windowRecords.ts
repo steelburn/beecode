@@ -3,7 +3,7 @@ import { isPlausibleBounds } from './types';
 import { DesktopError } from './errors';
 
 /**
- * One window record as the PowerShell layer emits it. Everything downstream derives from
+ * One window record as the native helper emits it. Everything downstream derives from
  * this shape, so the identity fields and the state flags are always read from the same
  * enumeration — never re-derived per call.
  */

@@ -1,4 +1,4 @@
-/** Result shaping both Windows drivers share, so they report evidence the same way. */
+/** Result shaping for the helper driver, so every operation reports evidence the same way. */
 import { type TextReadback, type TypeResult, type UiNode, isPlausibleBounds } from './types';
 
 /**
