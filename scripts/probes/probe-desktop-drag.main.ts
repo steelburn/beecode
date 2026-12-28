@@ -9,11 +9,17 @@
  * each click is its own press and release at one point, which is what a canvas renders as
  * dots, so a spray of down/up pairs is exactly what this probe fails on.
  */
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { runPowerShell } from '../../src/service/desktop/powershell';
-import { WindowsDriver } from '../../src/service/desktop/windowsDriver';
+import { HelperDriver } from '../../src/service/desktop/helperDriver';
+
+/** Runs a script for the pixel check; encoded so no quoting can mangle it. */
+function runPowerShell(script: string): string {
+  const encoded = Buffer.from(script, 'utf16le').toString('base64');
+  const args = ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded];
+  return execFileSync('powershell.exe', args, { encoding: 'utf8', windowsHide: true });
+}
 
 const TITLE = 'beeCode drag target';
 const CLIENT_FROM = { x: 80, y: 120 };
@@ -134,7 +140,7 @@ function readLog(logPath: string): { origin?: { x: number; y: number }; lines: L
   return { origin, lines };
 }
 
-async function waitForWindow(driver: WindowsDriver, deadline: number): Promise<string | undefined> {
+async function waitForWindow(driver: HelperDriver, deadline: number): Promise<string | undefined> {
   while (Date.now() < deadline) {
     const w = (await driver.listWindows()).find((win) => win.title.includes(TITLE));
     if (w) return w.handle;
@@ -165,7 +171,7 @@ async function main(): Promise<void> {
     { detached: false, stdio: 'ignore' },
   );
 
-  const driver = new WindowsDriver();
+  const driver = new HelperDriver();
   const report: Record<string, unknown> = { ok: false };
   try {
     const handle = await waitForWindow(driver, Date.now() + 20_000);
@@ -239,7 +245,7 @@ async function main(): Promise<void> {
     const bnds = window?.bounds ?? { x: 0, y: 0 };
     const sx = (x: number) => Math.round(origin.x - bnds.x + x);
     const sy = (y: number) => Math.round(origin.y - bnds.y + y);
-    const raw = await runPowerShell(`
+    const raw = runPowerShell(`
 Add-Type -AssemblyName System.Drawing
 $bmp = New-Object System.Drawing.Bitmap('${pngPath.replace(/'/g, "''")}')
 function Test-Ink([int]$qx, [int]$qy) {

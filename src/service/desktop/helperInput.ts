@@ -6,7 +6,7 @@
  * unverified. Pointer markers belong to the driver that assembles these operations.
  */
 import type { HelperClient } from './helperClient';
-import { assertSafeKeyChord } from './powershell';
+import { assertSafeKeyChord } from './errors';
 import { MAX_TYPED_CHARS, type TypeResult } from './types';
 
 interface Point {

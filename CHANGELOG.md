@@ -8,6 +8,12 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Changed
+
+- Windows desktop control now runs on a resident native helper instead of PowerShell, so actions are much faster. A saved `windows` driver setting moves to it automatically.
+
+## [Unreleased]
+
 ### Unattended runs
 
 - **Start at login** (tray menu, Windows and macOS): starts beeCode in the tray so schedules run after a reboot.

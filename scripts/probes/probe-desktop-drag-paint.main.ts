@@ -4,7 +4,7 @@
  *
  * probe-desktop-drag judges the gesture against a WinForms form whose canvas the probe owns.
  * This one is the real subject: the Paint window on the desktop, driven through the same
- * WindowsDriver + DesktopMarker the app wires together, with the screen captured before and
+ * HelperDriver + DesktopMarker the app wires together, with the screen captured before and
  * after — so "a stroke" means ink along the line where a row of clicks left dots.
  *
  * Paint must already be open and blank: the probe never launches, restarts or closes it. It does
@@ -18,8 +18,8 @@ import { app, desktopCapturer, screen } from 'electron';
 import { writeFileSync } from 'node:fs';
 import { DesktopMarker } from '../../src/main/desktopMarker';
 import { MARKER_ACCENTS } from '../../src/main/desktopMarkerPage';
-import type { WindowsDriverOptions } from '../../src/service/desktop/windowsDriver';
-import { WindowsDriver } from '../../src/service/desktop/windowsDriver';
+import type { HelperDriverOptions } from '../../src/service/desktop/helperDriver';
+import { HelperDriver } from '../../src/service/desktop/helperDriver';
 
 const flag = (name: string): string => {
   const hit = process.argv.find((value) => value.startsWith(`--${name}=`));
@@ -224,7 +224,7 @@ app.whenReady().then(async () => {
       win: (BrowserWindow & { webContents: WebContents }) | null;
     };
 
-    const options: WindowsDriverOptions = {
+    const options: HelperDriverOptions = {
       pointerGlide: true,
       ...(noMarker
         ? {}
@@ -234,7 +234,7 @@ app.whenReady().then(async () => {
             },
           }),
     };
-    const driver = new WindowsDriver(options);
+    const driver = new HelperDriver(options);
 
     const windows = await driver.listWindows();
     const paint =

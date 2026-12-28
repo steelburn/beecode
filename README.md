@@ -655,7 +655,7 @@ src/
     llm/         provider-agnostic streaming client + system prompts
     session/     agent loop, session manager, approval handshake
     tools/       tool catalogue (desktop, files, shell, control, subagents)
-    desktop/     driver interface, Windows PowerShell/UIA driver, cua-driver adapter, mock driver, controller
+    desktop/     driver interface, Windows native-helper driver, cua-driver adapter, mock driver, controller
     subagents/   runner + CLI adapters
     transports/  stdio JSON-RPC and loopback HTTP/SSE
   plugins/   plugin contract, host (discovery + permissions) and bundled starters
@@ -684,7 +684,7 @@ src/
 | `npm run python:fetch` | vendors the bundled Python runtime into `resources/python` for the host platform (also runs before `npm run dist` / `npm run package`, as the `prepackage` / `predist` hooks) |
 | `npm run media:fetch` | vendors the bundled media toolchain (whisper.cpp) into `resources/media` for the host platform |
 | `npm run docs:screenshots` | boots the app, drives the internal browser, opens the settings dialog, the terminal panel and the setup wizard's last pages, and regenerates `docs/images/*.png` |
-| `npm run verify:driver` | drives the real Windows driver against Calculator — UI Automation, coordinate clicks, resize (`scripts/verify/verify-driver.mjs`) |
+| `npm run verify:driver` | drives the real Windows driver against Calculator — UI Automation, coordinate clicks, resize (`scripts/verify/verify-helper-driver.mjs`) |
 | `npm run verify:llm` | round-trips the `.env.llm` endpoint through the agent loop (`scripts/verify/verify-llm.mjs`) |
 | `npm run verify:installer` | boots the service out of the packaged `app.asar` and checks the shipped tools, driver and Settings panel (`scripts/verify/verify-installer.mjs`) |
 | `node scripts/verify/verify-llm.mjs` | round-trips the `.env.llm` endpoint through the agent loop |
@@ -702,7 +702,7 @@ src/
   the host as well — a Linux package carries `python3` and `whisper-cli`, never the Windows
   binaries — so build it on Linux rather than cross-packaging from Windows.
 * beeCode's own desktop driver is **Windows-only** (User32 + UI Automation through
-  PowerShell). [`cua-driver`](https://github.com/trycua/cua) covers the other platforms, and
+  a native helper). [`cua-driver`](https://github.com/trycua/cua) covers the other platforms, and
   **Settings → Desktop → Cua driver** manages it: *Use the CUA driver* installs it when it is
   missing, switches the driver to `cua` and takes effect at once — no restart — while the
   same card updates, reinstalls or removes it and prints what the installer says. The

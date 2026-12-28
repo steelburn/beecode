@@ -4,7 +4,7 @@
  */
 import type { HelperClient } from './helperClient';
 import { HelperInput } from './helperInput';
-import { PowerShellError } from './powershell';
+import { DesktopError } from './errors';
 import { mutationResult, sanitizeNodes } from './uiRecords';
 import type { ElementSelector, TextReadback, TypeResult, UiNode, UiTreeResult, WindowInfo } from './types';
 
@@ -34,7 +34,7 @@ export class HelperUi {
       budgetMs + 10_000,
     );
     const window = await this.resolveWindow(handle);
-    if (!window) throw new PowerShellError(`window handle ${handle} went away during desktop_ui_tree`, '');
+    if (!window) throw new DesktopError(`window handle ${handle} went away during desktop_ui_tree`, '');
     return { window, nodes: sanitizeNodes(raw.nodes), truncated: raw.truncated, expanded: raw.expanded };
   }
 
@@ -65,7 +65,7 @@ export class HelperUi {
     const result = mutationResult(text, before, await this.tryReadText(handle));
     const wanted = text.replace(/\r\n/g, '\n').length;
     if (result.verified && result.delta !== undefined && result.delta < wanted) {
-      throw new PowerShellError(
+      throw new DesktopError(
         `only ${result.delta} of ${wanted} characters reached window ${handle}. ` +
           `Read the tree back with desktop_ui_tree before typing again to avoid duplicating text.`,
         '',

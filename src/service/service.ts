@@ -890,7 +890,7 @@ export class BeeCodeService {
     if (!this.config.desktop.enabled) return 'mock';
     const configured = this.config.desktop.driver;
     if (configured === 'cua') return 'cua';
-    if ((configured === 'windows' || configured === 'helper') && process.platform !== 'win32') {
+    if (configured === 'helper' && process.platform !== 'win32') {
       return this.cua.executable() ? 'cua' : 'mock';
     }
     return configured;

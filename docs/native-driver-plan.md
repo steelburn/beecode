@@ -28,7 +28,7 @@ Live, `node scripts/verify/verify-helper-uia.mjs` (Electron window): tree 237 ms
 on Calculator (90 nodes, 0.49 s against 3.5 s) both drivers gave the same depth, type, name,
 automation id and patterns for every node. Values, text and bounds were not compared.
 
-## Baseline (PowerShell driver)
+## Baseline (PowerShell driver, removed)
 
 Milliseconds against Calculator, from `node scripts/verify/bench-driver.mjs` on an attended
 desktop. These are driver times only, with no model or service involved.
@@ -165,3 +165,10 @@ Phase 6 is done: the helper answers `screenshot` (`capture.rs`, wrapped by
   statically.
 - Not checked: the release workflow. The Windows release runner needs Rust, and whether it has
   it is unknown. Neither the NSIS installer nor an MSVC build has been tried.
+
+## Phase 7: switch-over
+
+`helper` is the default and the PowerShell driver is deleted. A saved `"windows"` setting is read as
+`"helper"`. The cua adapter asks the helper for the app behind a UWP frame. OCR still uses
+PowerShell; it is a separate plugin and outside this plan. The Windows release runner still needs
+Rust, which has not been confirmed.

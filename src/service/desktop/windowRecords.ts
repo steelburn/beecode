@@ -1,6 +1,6 @@
 import type { LaunchResult, WindowInfo } from './types';
 import { isPlausibleBounds } from './types';
-import { PowerShellError } from './powershell';
+import { DesktopError } from './errors';
 
 /**
  * One window record as the PowerShell layer emits it. Everything downstream derives from
@@ -99,12 +99,12 @@ export function toLaunchResult(parsed: RawLaunch, exeName: string): LaunchResult
     };
   }
   if (parsed.ambiguous && parsed.ambiguous.length > 1) {
-    throw new PowerShellError(
+    throw new DesktopError(
       `launched ${exeName} (launcher pid ${spawner}) but ${parsed.ambiguous.length} different new windows appeared at once (${parsed.ambiguous.join(', ')}) — refusing to guess which one the launch produced`,
       '',
     );
   }
-  throw new PowerShellError(
+  throw new DesktopError(
     `launched ${exeName} (launcher pid ${spawner}) but no window of ${exeName} appeared within 8000ms and no running instance was found — the app may still be starting; check with desktop_list_windows`,
     '',
   );

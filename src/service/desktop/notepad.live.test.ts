@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { WindowsDriver } from './windowsDriver';
+import { HelperDriver } from './helperDriver';
 
 /**
  * Regression test for the task that started this work: "Open Notepad and write a haiku about
@@ -23,7 +23,7 @@ test(
   'live: launch Notepad, type the haiku, read it back, capture that window',
   { skip: live ? false : 'set BEECODE_LIVE_DESKTOP=1 to drive the real desktop' },
   async () => {
-    const driver = new WindowsDriver();
+    const driver = new HelperDriver();
 
     const launched = await driver.launch('notepad.exe', []);
     const window = launched.window;

@@ -17,7 +17,6 @@ import type {
   UiTreeResult,
   WindowInfo,
 } from './types';
-import { WindowsDriver } from './windowsDriver';
 
 export class DesktopDeniedError extends Error {
   constructor(
@@ -66,7 +65,7 @@ export interface DesktopControllerOptions {
    * `windows` is this repo's own PowerShell + UI Automation driver; `helper` is the same on the
    * resident native helper; `mock` is for tests and CI.
    */
-  driver: 'windows' | 'helper' | 'mock' | 'cua';
+  driver: 'helper' | 'mock' | 'cua';
   /** Command line for the `cua` driver; `cua-driver mcp` when omitted. */
   cuaDriver?: CuaDriverOptions;
   onAudit?: (entry: AuditEntry) => void;
@@ -78,7 +77,7 @@ function createDriver(options: DesktopControllerOptions): DesktopDriver {
     ? new CuaDriver(options.cuaDriver)
     : options.driver === 'mock' || process.platform !== 'win32'
       ? new MockDriver()
-      : new (options.driver === 'helper' ? HelperDriver : WindowsDriver)({
+      : new HelperDriver({
           pointerGlide: options.pointerGlide !== false,
           marker: options.marker,
         });

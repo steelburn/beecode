@@ -1,7 +1,7 @@
 /**
  * The desktop driver that hands beeCode's calls to an external `cua-driver`.
  *
- * beeCode's own driver is Windows-only (PowerShell + UI Automation). On macOS and Linux the
+ * beeCode's own driver is Windows-only (a native helper over UI Automation). On macOS and Linux the
  * controller fell back to `MockDriver`, so the whole `desktop_*` tool family could only
  * pretend. [trycua/cua](https://github.com/trycua/cua) ships a driver that does the same job
  * on all three platforms, and — usefully — exposes it over MCP (`cua-driver mcp`), which this
@@ -47,7 +47,7 @@ import { promisify } from 'node:util';
 import type { McpServerConfig } from '../../shared/protocol';
 import type { Logger } from '../logger';
 import { McpClient, type McpCallResult } from '../mcp/client';
-import { parseJsonOutput, runPowerShell } from './powershell';
+import { defaultClient } from './helperDriver';
 import { TEXT_PREFIX_LIMIT } from './types';
 import type {
   DesktopDriver,
@@ -691,25 +691,21 @@ export class CuaDriver implements DesktopDriver {
     if (known) return known;
     const parsed = parseCuaHandle(handle);
     if (!parsed || !/^\d+$/.test(parsed.windowId)) return undefined;
+    const helper = defaultClient();
     try {
-      const script = [
-        '$h = [IntPtr]' + parsed.windowId,
-        '$child = [BeeNative]::ChildPid($h)',
-        '$procId = if ($child -ne 0) { [int]$child } else { [int][BeeNative]::PidOf($h) }',
-        '$p = Get-Process -Id $procId -ErrorAction SilentlyContinue',
-        "$exe = if ($p) { $p.ProcessName + '.exe' } else { '' }",
-        '[pscustomobject]@{ pid = $procId; exe = $exe } | ConvertTo-Json -Compress',
-      ].join('\n');
-      const found = parseJsonOutput<{ pid: number; exe: string }>(
-        await runPowerShell(script, { timeoutMs: 15_000 }),
+      const found = await helper.request<{ processId: number; processName: string } | null>(
+        'window',
+        { handle: parsed.windowId },
       );
-      if (!found?.pid || !found.exe) return undefined;
-      const real = { pid: Number(found.pid), exe: String(found.exe) };
-      this.hosted.set(handle, real);
-      return real;
-    } catch (error) {
-      this.log().debug('cua-driver: could not resolve the app behind a frame host', error);
+      if (!found?.processName) return undefined;
+      const app = { pid: found.processId, exe: found.processName };
+      this.hosted.set(handle, app);
+      return app;
+    } catch {
+      // Identity stays the host's: the policy then treats it as ApplicationFrameHost.
       return undefined;
+    } finally {
+      helper.dispose();
     }
   }
 

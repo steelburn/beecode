@@ -1,6 +1,6 @@
 /**
- * Live check of the helper's UI Automation commands against a throwaway Electron window, with
- * the PowerShell driver reading the same window for comparison. NOT part of `npm run check`.
+ * Live check of the helper's UI Automation commands against a throwaway Electron window.
+ * NOT part of `npm run check`.
  *
  * It types on the real keyboard: `node scripts/verify/verify-helper-uia.mjs`, unattended input off.
  */
@@ -9,7 +9,6 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join, resolve } from 'node:path';
 import { HelperClient } from '../../src/service/desktop/helperClient';
 import { HelperUi } from '../../src/service/desktop/helperUi';
-import { WindowsDriver } from '../../src/service/desktop/windowsDriver';
 import { toWindows, type RawWindow } from '../../src/service/desktop/windowRecords';
 import type { UiNode } from '../../src/service/desktop/types';
 
@@ -54,9 +53,6 @@ async function read(): Promise<Seen> {
   return JSON.parse(readFileSync(state, 'utf8')) as Seen;
 }
 
-const shape = (n: UiNode) =>
-  `${n.depth} ${n.controlType} "${n.name}" #${n.automationId} [${[...n.patterns].sort().join(',')}]`;
-
 async function main(): Promise<void> {
   const exe = resolve('native/desktop-helper/target/release/beecode-desktop-helper.exe');
   if (!existsSync(exe)) throw new Error(`build the helper first: ${exe}`);
@@ -98,14 +94,6 @@ async function main(): Promise<void> {
       `${tree.nodes.length} nodes`,
       treeMs,
     );
-
-    const [old, oldMs] = await timed(() => new WindowsDriver().uiTree(handle, 24, 400));
-    const mine = tree.nodes.map(shape);
-    const theirs = old.nodes.map(shape);
-    const differences = Array.from({ length: Math.max(mine.length, theirs.length) }, (_, i) => i)
-      .filter((i) => mine[i] !== theirs[i])
-      .map((i) => ({ i, helper: mine[i], powershell: theirs[i] }));
-    check('same tree as PowerShell', differences.length === 0, differences.slice(0, 8), oldMs);
 
     const [pressed, invokeMs] = await timed(() => ui.invoke(handle, { controlType: 'Button', name: 'press' }));
     check('invoke', pressed.ok && (await read()).clicks === 1, pressed.detail, invokeMs);

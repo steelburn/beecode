@@ -1,5 +1,5 @@
 /**
- * The Windows desktop driver on the resident helper (`desktop.driver: 'helper'`). It joins the
+ * The Windows desktop driver on the resident helper (`desktop.driver: 'helper'`, the default). It joins the
  * window, input and UI Automation operations and adds the pointer marker.
  */
 import { existsSync } from 'node:fs';
@@ -19,7 +19,6 @@ import type {
   UiTreeResult,
   WindowInfo,
 } from './types';
-import type { WindowsDriverOptions } from './windowsDriver';
 
 const HELPER_EXE = 'beecode-desktop-helper.exe';
 /** The helper's drag step, used only to size how long the marker stays up. */
@@ -35,6 +34,27 @@ interface Point {
  * Where the helper binary is: an explicit override, the installed app's resources, or a
  * `cargo build --release` in this checkout.
  */
+export interface HelperDriverOptions {
+  /**
+   * Glide the pointer to the click target instead of teleporting to it, so someone watching
+   * the screen can see where the agent is about to act. False restores the instant jump.
+   */
+  pointerGlide?: boolean;
+  /**
+   * Draw the AI marker on the click target. The OS pointer itself cannot be restyled, so this is
+   * the only thing on the desktop that says where the agent is about to act.
+   * `kind` picks the glyph the marker draws, so the shape itself says which action is coming —
+   * the default arrow for a click, that same arrow with a dotted trail for a drag, an I-beam for
+   * typing, a keycap for a key, a mouse for a scroll.
+   */
+  marker?: (
+    point: { x: number; y: number },
+    ms: number,
+    kind: DesktopMarkerKind,
+    travelMs?: number,
+  ) => Promise<void>;
+}
+
 export function findDesktopHelper(): string | undefined {
   const override = process.env.BEECODE_DESKTOP_HELPER?.trim();
   if (override) return existsSync(override) ? override : undefined;
@@ -59,7 +79,7 @@ export class HelperDriver implements DesktopDriver {
   private readonly glideMs: number;
 
   constructor(
-    private readonly options: WindowsDriverOptions = {},
+    private readonly options: HelperDriverOptions = {},
     client?: Pick<HelperClient, 'request' | 'dispose'>,
   ) {
     this.client = client ?? defaultClient();
@@ -177,14 +197,14 @@ function rounded(point: Point, message: string): Point {
   return at;
 }
 
-function defaultClient(): Pick<HelperClient, 'request' | 'dispose'> {
+export function defaultClient(): Pick<HelperClient, 'request' | 'dispose'> {
   const command = findDesktopHelper();
   if (command) return new HelperClient({ command });
   const missing = () =>
     Promise.reject(
       new Error(
         `the desktop helper (${HELPER_EXE}) was not found. Build it with "cargo build --release" in ` +
-          'native/desktop-helper, or set the desktop driver back to "windows".',
+          'native/desktop-helper.',
       ),
     );
   return { request: missing, dispose: () => undefined };

@@ -3178,8 +3178,7 @@ function renderConfigCards(
       'Driver',
       settingsChoice<DesktopConfig['driver']>(
         [
-          { value: 'windows', label: 'windows — UI Automation + CDP' },
-          { value: 'helper', label: 'helper — native Windows helper (preview)' },
+          { value: 'helper', label: 'helper — UI Automation + CDP' },
           { value: 'cua', label: 'cua — an external cua-driver, all platforms' },
           { value: 'mock', label: 'mock — tests and CI' },
         ],

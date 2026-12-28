@@ -1,10 +1,7 @@
 /**
- * Live check of the assembled helper driver against Calculator, with the PowerShell driver
- * reading the same window for comparison. Opens its own Calculator window and closes it.
+ * Live check of the assembled helper driver against Calculator. Opens its own Calculator window and closes it.
  */
 import { HelperDriver } from '../../src/service/desktop/helperDriver';
-import { WindowsDriver } from '../../src/service/desktop/windowsDriver';
-import type { DesktopDriver } from '../../src/service/desktop/types';
 
 async function attempt(label: string, run: () => Promise<unknown>): Promise<void> {
   const started = Date.now();
@@ -20,7 +17,6 @@ async function attempt(label: string, run: () => Promise<unknown>): Promise<void
 async function main(): Promise<void> {
   let marks = 0;
   const helper = new HelperDriver({ marker: async () => void (marks += 1) });
-  const powershell = new WindowsDriver();
   const launched = await helper.launch('C:\\Windows\\System32\\calc.exe', []);
   const handle = launched.window?.handle;
   if (!handle) throw new Error(`Calculator did not open: ${JSON.stringify(launched)}`);
@@ -29,11 +25,8 @@ async function main(): Promise<void> {
     for (const id of ['num7Button', 'plusButton', 'num5Button', 'equalButton']) {
       await attempt(`invoke ${id}`, () => helper.invoke(handle, { automationId: id }));
     }
-    const drivers: DesktopDriver[] = [helper, powershell];
-    for (const driver of drivers) {
-      await attempt(`${driver.name} display`, () => driver.readText(handle, { automationId: 'CalculatorResults' }));
-      await attempt(`${driver.name} window text`, () => driver.readText(handle));
-    }
+    await attempt('display', () => helper.readText(handle, { automationId: 'CalculatorResults' }));
+    await attempt('window text', () => helper.readText(handle));
     await attempt('keys Escape', () => helper.sendKeys(handle, '{ESC}'));
     await attempt('display after Escape', () => helper.readText(handle, { automationId: 'CalculatorResults' }));
     console.log(`marks drawn: ${marks}`);

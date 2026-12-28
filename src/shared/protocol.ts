@@ -783,10 +783,10 @@ export interface AgentConfig {
 export interface DesktopConfig {
   enabled: boolean;
   /**
-   * `windows` uses PowerShell + UI Automation, `cua` hands the same calls to an external
+   * `helper` uses the native Windows helper, `cua` hands the same calls to an external
    * `cua-driver` MCP server (macOS, Windows and Linux), `mock` is for tests and CI.
    */
-  driver: 'windows' | 'helper' | 'mock' | 'cua';
+  driver: 'helper' | 'mock' | 'cua';
   /** Hard stop for every desktop tool when false. */
   allowInput: boolean;
   /**
