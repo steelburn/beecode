@@ -680,6 +680,7 @@ src/
 | `npm run help:mcp` | the help catalogue as an MCP server ([docs/help.md](./docs/help.md)) |
 | `npm run manual:check` | the flows only the real app can prove: it launches Electron against a scratch home and walks the wizard, step-limit and queue cases |
 | `npm run dist` | NSIS installer in `release/` via electron-builder (on Linux: `npx electron-builder --linux` — AppImage, `.deb` and `.tar.gz`) |
+| `npm run helper:build` | builds the Windows desktop helper (needs [Rust](https://rustup.rs); also runs before `npm run dist` and `npm run package`) |
 | `npm run python:fetch` | vendors the bundled Python runtime into `resources/python` for the host platform (also runs before `npm run dist` / `npm run package`, as the `prepackage` / `predist` hooks) |
 | `npm run media:fetch` | vendors the bundled media toolchain (whisper.cpp) into `resources/media` for the host platform |
 | `npm run docs:screenshots` | boots the app, drives the internal browser, opens the settings dialog, the terminal panel and the setup wizard's last pages, and regenerates `docs/images/*.png` |

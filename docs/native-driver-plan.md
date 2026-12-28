@@ -154,3 +154,14 @@ Phase 6 is done: the helper answers `screenshot` (`capture.rs`, wrapped by
   "move" instead of "click". The marker code is unchanged from main.
 - Not checked: the marker by eye, scaled displays, a real model.
 - Still to do before deleting the PowerShell driver: making `helper` the default.
+
+## Phase 8: packaging
+
+- `scripts/build-helper.mjs` (`npm run helper:build`, also run by `predist` and `prepackage`)
+  builds the helper on Windows. `electron-builder.yml` copies it to
+  `resources/desktop-helper/`.
+- Checked locally with `electron-builder --dir` and the GNU toolchain: the packaged helper
+  answers `list` with only System32 on PATH. An MSVC build is set to link the C runtime
+  statically.
+- Not checked: the release workflow. The Windows release runner needs Rust, and whether it has
+  it is unknown. Neither the NSIS installer nor an MSVC build has been tried.
