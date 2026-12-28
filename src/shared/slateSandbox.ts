@@ -16,6 +16,7 @@
  */
 
 import type { SlateSubmitSchema } from './slateSubmit';
+import { UI_RUNTIME_FILE } from './uiRuntime';
 
 export const SLATE_LIVE_SCHEME = 'slate';
 export const SLATE_LIVE_HOST = 'live';
@@ -116,9 +117,15 @@ export function slateLiveCsp(
   options: { submit?: boolean } = {},
 ): string {
   const connect = [...origins, ...(options.submit ? ["'self'"] : [])].join(' ') || "'none'";
+  // A widget that collects input loads `ui-runtime.js` from this origin instead of carrying
+  // a script in the markup, so a form-bearing page needs `'self'` for scripts and nothing
+  // more; every other live slate keeps inline-only.
+  const script = options.submit
+    ? "script-src 'unsafe-inline' 'self'"
+    : "script-src 'unsafe-inline'";
   return [
     "default-src 'none'",
-    "script-src 'unsafe-inline'",
+    script,
     "style-src 'unsafe-inline'",
     'img-src data: blob:',
     'font-src data:',
@@ -182,6 +189,29 @@ export function parseSlateLiveSubmitUrl(raw: string): SlateLiveTarget | undefine
   const match = /^v([1-9][0-9]{0,2})$/.exec(versionPart);
   if (!match) return undefined;
   return { sessionId, id, version: Number(match[1]) };
+}
+
+/**
+ * `slate://live/<session>/<id>/ui-runtime.js` — the submit runtime the page asks for by
+ * relative name.
+ *
+ * It resolves one segment up from the version URL, so it carries no version of its own: the
+ * host serves the runtime of the version it is hosting, which is the page that asked.
+ */
+export function parseSlateLiveRuntimeUrl(
+  raw: string,
+): { sessionId: string; id: string } | undefined {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== `${SLATE_LIVE_SCHEME}:` || url.host !== SLATE_LIVE_HOST) return undefined;
+  const parts = url.pathname.split('/').filter(Boolean);
+  if (parts.length !== 3 || parts[2] !== UI_RUNTIME_FILE) return undefined;
+  const [sessionId, id] = parts.slice(0, 2).map(decodeURIComponent);
+  return { sessionId, id };
 }
 
 /** Is this URL inside the slate's allowlist? Used to police anything script tries to open. */

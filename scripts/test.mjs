@@ -5,6 +5,7 @@ import { readdir, rm } from 'node:fs/promises';
 import { spawn, spawnSync } from 'node:child_process';
 import { join, relative, resolve } from 'node:path';
 import { root, distTestDir } from './paths.mjs';
+import { uiRuntimeTextFromSource } from './ui-runtime.mjs';
 
 const outDir = distTestDir;
 const only = process.argv.slice(2).filter((a) => !a.startsWith('-'));
@@ -43,6 +44,9 @@ if (!selected.length) {
 
 await rm(outDir, { recursive: true, force: true });
 
+/** Built once per run, in memory: the runtime text every test bundle shares. */
+const uiRuntimeText = uiRuntimeTextFromSource();
+
 const outputs = [];
 try {
   // A few bundles in flight at once: esbuild keeps one process per build, so the whole suite
@@ -62,6 +66,8 @@ try {
           target: 'node24',
           sourcemap: 'inline',
           logLevel: 'warning',
+          // A test that reaches the submit runtime gets the bundled bytes, as the app does.
+          plugins: [uiRuntimeText],
         })
         .then(() => console.log(`[test] bundled ${relative(root, file)}`)),
     );

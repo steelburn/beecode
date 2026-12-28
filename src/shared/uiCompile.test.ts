@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { uiCompile, uiDocument, UI_SUBMIT_SCRIPT } from './uiCompile';
+import { uiCompile, uiDocument } from './uiCompile';
 import { uiComponentNames, uiPrompt } from './uiRegistry';
 
 function html(source: string): string {
@@ -185,17 +185,14 @@ test('uiDocument carries the submit runtime for an input widget and only then', 
   assert.deepEqual(page.submit, {
     fields: [{ name: 'answer', type: 'text', label: 'What next?', required: true }],
   });
-  assert.match(page.content, /<script>\(function\(\)\{/);
-  assert.ok(page.content.includes("location.pathname+'/submit'"));
+  // The runtime is a file the page asks for, never a script inside the markup the model
+  // wrote — which is what lets a host serve it under script-src 'self'.
+  assert.ok(page.content.includes('<script src="ui-runtime.js" defer></script>'));
   assert.match(page.content, /<\/script>\n<\/body>/);
+  assert.ok(!page.content.includes('<script>('));
   const plain = uiDocument('root = Callout("hi")');
   assert.equal(plain.ok, true);
   if (!plain.ok) return;
   assert.equal(plain.submit, undefined);
   assert.ok(!plain.content.includes('<script'));
-});
-
-test('the submit runtime is valid JavaScript', () => {
-  // A syntax error here would only surface in a live slate, which no unit test opens.
-  assert.doesNotThrow(() => new Function(UI_SUBMIT_SCRIPT));
 });

@@ -7,6 +7,7 @@ import { slateAppManifest, slateArchivePlan, slateEntryName } from '../shared/sl
 import { zipArchive } from '../shared/zip';
 import { canSlateGoLive, normaliseSlateOrigins } from '../shared/slateSandbox';
 import { normaliseSlateRecipe, type SlateRecipeStep } from '../shared/slateRecipe';
+import { UI_RUNTIME_VERSION, recompilableRuntime } from '../shared/uiRuntime';
 import {
   SLATE_SUBMIT_LIMITS,
   normaliseSlateSubmit,
@@ -51,6 +52,11 @@ export interface SlateVersion {
   createdAt: string;
   /** What the version was built from — references only, no payloads. */
   recipe?: SlateRecipeStep[];
+  /**
+   * The submit runtime the version's page was written for. Absent means the version predates
+   * the bundled runtime, so nothing is claimed about which one it needs.
+   */
+  runtime?: number;
   /**
    * The form this version accepts, if any. It belongs to the version and not to the
    * slate: a submission is validated against the schema of the version the page was
@@ -355,7 +361,7 @@ export class SlateStore {
           file,
           bytes: Buffer.byteLength(input.content, 'utf8'),
           createdAt: now,
-          ...(submit ? { submit } : {}),
+          ...(submit ? { submit, runtime: UI_RUNTIME_VERSION } : {}),
         },
       ],
       createdAt: now,
@@ -400,7 +406,16 @@ export class SlateStore {
     await writeFile(join(dir, file), input.content, 'utf8');
     // `submit` omitted keeps the previous form (revise the body, keep the input), `null`
     // withdraws it, an object replaces it — the same shape `recipe` uses.
-    const carried = meta.versions.find((version) => version.n === meta.current)?.submit;
+    const previous = meta.versions.find((version) => version.n === meta.current);
+    // A page written for a newer runtime may use a field or an endpoint this build does not
+    // know. Recompiling it here would quietly downgrade it, so the stored bytes stand and
+    // the version keeps the form it declared.
+    if (!recompilableRuntime(previous?.runtime)) {
+      throw new Error(
+        `this slate was written for submit runtime ${previous?.runtime}, newer than the ${UI_RUNTIME_VERSION} this build bundles — its pages are left as they are`,
+      );
+    }
+    const carried = previous?.submit;
     const submit = input.submit === undefined ? carried : normaliseSlateSubmit(input.submit);
     if (submit && meta.kind !== 'html') {
       throw new Error(`a ${meta.kind} slate cannot take a form — only html slates have script to submit from`);
@@ -410,7 +425,7 @@ export class SlateStore {
       file,
       bytes: Buffer.byteLength(input.content, 'utf8'),
       createdAt: now,
-      ...(submit ? { submit } : {}),
+      ...(submit ? { submit, runtime: UI_RUNTIME_VERSION } : {}),
     });
     meta.current = n;
     meta.updatedAt = now;

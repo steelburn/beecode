@@ -28,6 +28,7 @@ import {
   type Session,
   type WebContents,
 } from 'electron';
+import { slateRuntimeAllowed } from './liveRuntime';
 import {
   SLATE_LIVE_FILE_SESSION,
   SLATE_LIVE_FILE_VERSION,
@@ -36,6 +37,7 @@ import {
   SLATE_LIVE_PARTITION_PREFIX,
   SLATE_LIVE_SCHEME,
   normaliseSlateOrigin,
+  parseSlateLiveRuntimeUrl,
   parseSlateLiveSubmitUrl,
   parseSlateLiveUrl,
   slateLiveCsp,
@@ -48,6 +50,7 @@ import {
 } from '../../shared/slateSandbox';
 import { SLATE_SUBMIT_LIMITS, type SlateSubmission, type SlateSubmitError, type SlateSubmitSchema } from '../../shared/slateSubmit';
 import { attachStage, detachStage, stageCovered, stageRect } from '../nativeStage';
+import { UI_RUNTIME_TEXT } from '../../shared/uiRuntimeBundle';
 import { LiveNavigation } from './liveNav';
 import { annotateSource, cancelAnnotateSource } from '../browser/annotator';
 import { cropMarks } from '../browser/annotationShots';
@@ -259,6 +262,28 @@ export class SlateLiveHost {
    * answer: same CSP, same allowlist, same submit endpoint — only the document differs, and the
    * browser's copy outlives the view the app had of it.
    */
+  /**
+   * The submit runtime a form-bearing page asks for by relative name.
+   *
+   * Served over the same origin as the page that wants it, and only while that page is the
+   * one being hosted: a document that declared no form has nothing to run, so the path stays
+   * dead for every other slate.
+   */
+  private handleRuntime(
+    target: { sessionId: string; id: string },
+    request: Request,
+    headers: Record<string, string>,
+    hosted: Hosted | null,
+  ): Response {
+    if (!slateRuntimeAllowed(target, request.method, hosted)) {
+      return new Response('no submit runtime is served here', { status: 404, headers });
+    }
+    return new Response(UI_RUNTIME_TEXT, {
+      status: 200,
+      headers: { ...headers, 'content-type': 'text/javascript; charset=utf-8' },
+    });
+  }
+
   private answer(request: Request, hosted: Hosted | null): Response | Promise<Response> {
     const headers: Record<string, string> = {
       'cache-control': 'no-store',
@@ -266,6 +291,8 @@ export class SlateLiveHost {
     };
     const submitTarget = parseSlateLiveSubmitUrl(request.url);
     if (submitTarget) return this.handleSubmit(submitTarget, request, headers, hosted);
+    const runtimeTarget = parseSlateLiveRuntimeUrl(request.url);
+    if (runtimeTarget) return this.handleRuntime(runtimeTarget, request, headers, hosted);
     const target = parseSlateLiveUrl(request.url);
     const matches =
       target !== undefined &&

@@ -1,9 +1,11 @@
-// beeCode build: four esbuild bundles (main, preload, service, renderer) + static assets.
+// beeCode build: the app bundles (main, preload, service, help mcp, live host, renderer),
+// the slate submit runtime and static assets.
 // No runtime dependencies — everything the app executes is either bundled or a Node builtin.
 import * as esbuild from 'esbuild';
 import { cp, mkdir, rm } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildUiRuntime, uiRuntimeTarget, uiRuntimeTextFromFile } from './ui-runtime.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = resolve(root, 'dist');
@@ -59,6 +61,12 @@ const targets = [
   },
 ];
 
+/**
+ * Every app bundle resolves `ui-runtime:text` to the pass-one output — one resolver, so
+ * the same resolver also gives a watch build the file edge it needs to rebuild on an edit.
+ */
+const bundles = targets.map((target) => ({ ...target, plugins: [uiRuntimeTextFromFile()] }));
+
 async function copyAssets() {
   await mkdir(out, { recursive: true });
   await cp(resolve(root, 'src/renderer'), resolve(out, 'renderer'), {
@@ -71,14 +79,20 @@ async function copyAssets() {
 }
 
 await rm(out, { recursive: true, force: true });
+// Pass one: the submit runtime, because the bundles below import it as text.
+await buildUiRuntime();
 
 if (watch) {
-  const contexts = await Promise.all(targets.map((t) => esbuild.context(t)));
+  // The runtime keeps its own context, so editing it rewrites dist/ui-runtime.js and the
+  // bundles that read the file rebuild from there.
+  const runtime = await esbuild.context(uiRuntimeTarget);
+  await runtime.watch();
+  const contexts = await Promise.all(bundles.map((t) => esbuild.context(t)));
   await Promise.all(contexts.map((c) => c.watch()));
   await copyAssets();
   console.log('[build] watching — edit, then relaunch Electron');
 } else {
-  await Promise.all(targets.map((t) => esbuild.build(t)));
+  await Promise.all(bundles.map((t) => esbuild.build(t)));
   await copyAssets();
   console.log('[build] dist/ ready');
 }

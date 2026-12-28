@@ -985,6 +985,7 @@ test('a packaged form slate carries its submissions', async () => {
       'hours/index.html',
       'hours/versions/001-hours.html',
       'hours/submissions.json',
+      'hours/ui-runtime.js',
       'hours/serve.mjs',
       'hours/README.md',
     ]);

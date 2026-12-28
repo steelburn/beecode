@@ -8,6 +8,7 @@ import {
   slateEntryName,
   type SlateManifestSource,
 } from './slateApp';
+import { UI_RUNTIME_FILE, UI_RUNTIME_VERSION } from './uiRuntime';
 
 const form = { fields: [{ name: 'hours', label: 'Hours', type: 'number' }] } as never;
 
@@ -135,4 +136,71 @@ test('submissions ride along when there are any, and the readme explains the fol
   assert.match(readme, /document\.md/);
   assert.match(readme, /serve\.mjs/, 'the readme says how to run the archive host');
   assert.match(readme, /node serve\.mjs/);
+});
+
+
+test('a version that collects input takes its submit runtime into the archive', () => {
+  const withRuntime = slateAppManifest(
+    source({
+      kind: 'html',
+      versions: [
+        {
+          n: 1,
+          file: '001-sales-q3.html',
+          bytes: 4,
+          createdAt: '2024-01-01T00:00:00.000Z',
+          submit: form,
+          runtime: UI_RUNTIME_VERSION,
+        },
+        { n: 2, file: '002-sales-q3.html', bytes: 8, createdAt: '2024-01-02T00:00:00.000Z' },
+      ],
+    }),
+    { entry: 'index.html', version: 1 },
+  );
+  // The page asks for the runtime by name, so the manifest says which one it was written for.
+  assert.deepEqual(withRuntime.runtime, { version: UI_RUNTIME_VERSION, file: UI_RUNTIME_FILE });
+
+  const plan = slateArchivePlan({
+    manifest: withRuntime,
+    entryContent: '<form id="f"></form>',
+    versions: [{ file: '001-sales-q3.html', content: '<form id="f"></form>' }],
+  });
+  const shipped = plan.files.find((file) => file.name === `sales-q3/${UI_RUNTIME_FILE}`);
+  assert.ok(shipped, 'the archive carries the runtime beside the page that asks for it');
+  assert.match(shipped.data, /submit/, 'the shipped file is the built runtime, not a placeholder');
+  assert.match(slateArchiveReadme(withRuntime), /ui-runtime\.js/);
+
+  // A page that declared no form never asked for the runtime, so nothing is shipped for it.
+  const plain = slateAppManifest(source({ kind: 'html' }), { entry: 'index.html' });
+  assert.equal(plain.runtime, undefined);
+  const bare = slateArchivePlan({
+    manifest: plain,
+    entryContent: 'x\n',
+    versions: [{ file: '002-sales-q3.html', content: 'x\n' }],
+  });
+  assert.equal(bare.names.includes(`sales-q3/${UI_RUNTIME_FILE}`), false);
+});
+
+test('a version written for a newer submit runtime is refused, not shipped', () => {
+  assert.throws(
+    () =>
+      slateAppManifest(
+        source({
+          kind: 'html',
+          versions: [
+            {
+              n: 1,
+              file: '001-sales-q3.html',
+              bytes: 4,
+              createdAt: '2024-01-01T00:00:00.000Z',
+              submit: form,
+              runtime: UI_RUNTIME_VERSION + 1,
+            },
+            { n: 2, file: '002-sales-q3.html', bytes: 8, createdAt: '2024-01-02T00:00:00.000Z' },
+          ],
+        }),
+        { entry: 'index.html', version: 1 },
+      ),
+    /submit runtime/,
+  );
 });

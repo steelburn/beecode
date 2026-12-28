@@ -19,6 +19,7 @@ import { isElement, uiParse } from './uiLang';
 import type { UiComponent, UiFormSpec, UiPropSpec, UiRenderContext } from './uiRegistry';
 import { uiComponent, uiComponentNames } from './uiRegistry';
 import type { SlateSubmitField, SlateSubmitSchema } from './slateSubmit';
+import { UI_RUNTIME_FILE } from './uiRuntime';
 import { isSlateFieldName } from './slateSubmit';
 
 export const UI_CSS = [
@@ -293,59 +294,14 @@ export function uiCompile(source: string): UiCompileResult {
 }
 
 /**
-/**
- * The submit runtime a live slate carries when its widget collects input.
- *
- * It is the whole of a widget's behaviour: collect the fields, post `{ submissionId,
- * fields }` to the slate's own submit path and say what happened. It knows nothing about
- * the fields it sends — which is what lets the compiler keep handing markup to a host that
- * runs it under `script-src 'unsafe-inline'` and nothing wider.
- */
-export const UI_SUBMIT_SCRIPT = [
-  '(function(){',
-  "var forms=document.querySelectorAll('form[data-ui-form]');",
-  'for(var i=0;i<forms.length;i++){(function(form){',
-  "var status=form.querySelector('.ui-form-status');",
-  "var button=form.querySelector('.ui-form-send');",
-  'function say(text,kind){if(!status)return;status.textContent=text;' +
-    "status.className='ui-form-status'+(kind?' ui-form-status-'+kind:'');}",
-  "form.addEventListener('submit',function(event){",
-  'event.preventDefault();',
-  'var fields={};',
-  'new FormData(form).forEach(function(value,key){fields[key]=String(value);});',
-  'var id=(self.crypto&&self.crypto.randomUUID)?self.crypto.randomUUID():' +
-    "String(Date.now())+'-'+Math.random().toString(16).slice(2);",
-  'if(button)button.disabled=true;',
-  "say('Sending...','');",
-  "fetch(location.pathname+'/submit',{method:'POST'," +
-    "headers:{'content-type':'application/json'}," +
-    'body:JSON.stringify({submissionId:id,fields:fields})})',
-  '.then(function(response){return response.json();})',
-  '.then(function(body){',
-  'if(body&&body.ok){say(\'Sent.\',\'ok\');' +
-    "var done=form.querySelectorAll('input,button,select,textarea');" +
-    'for(var k=0;k<done.length;k++)done[k].disabled=true;return;}',
-  'var errors=(body&&body.errors)||[];',
-  "say(errors.length?errors.map(function(e){return (e&&e.field?e.field+': ':'')+" +
-    "((e&&e.message)||'refused');}).join('; '):'the app refused the answer','err');",
-  'if(button)button.disabled=false;',
-  '})',
-  '.catch(function(error){',
-  "say('could not send: '+(error&&error.message?error.message:error),'err');",
-  'if(button)button.disabled=false;',
-  '});',
-  '});',
-  '})(forms[i]);}',
-  '})();',
-].join('');
-
-/**
  * A whole page for a promoted slate: the compiled widget, its stylesheet and a body that
  * matches the other auto-promoted documents.
  *
- * A widget that collects input carries the submit runtime and returns `submit`, which says
- * the page has to be served live — the transcript can post nothing back. A display-only
- * widget carries no script at all, so it keeps the `script-src 'none'` of a static slate.
+ * A widget that collects input asks for the submit runtime by name and returns `submit`,
+ * which says the page has to be served live — the transcript can post nothing back. The
+ * script is a file next to the page, never markup this file writes, so a host serves it
+ * under `script-src 'self'` and the reviewed bytes stay markup. A display-only widget asks
+ * for nothing at all, so it keeps the `script-src 'none'` of a static slate.
  */
 export function uiDocument(
   source: string,
@@ -367,7 +323,7 @@ export function uiDocument(
       '</head>',
       '<body class="ui-doc">',
       compiled.html,
-      ...(compiled.submit ? [`<script>${UI_SUBMIT_SCRIPT}</script>`] : []),
+      ...(compiled.submit ? [`<script src="${UI_RUNTIME_FILE}" defer></script>`] : []),
       '</body>',
       '</html>',
       '',

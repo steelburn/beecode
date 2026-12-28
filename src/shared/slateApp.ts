@@ -8,6 +8,8 @@ import {
   SLATE_SINK_DB,
   SLATE_SINK_JSONL,
 } from './slateServe';
+import { UI_RUNTIME_FILE, UI_RUNTIME_VERSION, recompilableRuntime } from './uiRuntime';
+import { UI_RUNTIME_TEXT } from './uiRuntimeBundle';
 
 /**
  * A promoted slate is an app of the workspace, and an app has a manifest: what it is,
@@ -40,6 +42,8 @@ export interface SlateAppVersion {
   createdAt: string;
   /** The form this version accepts, when it has one. */
   submit?: SlateSubmitSchema;
+  /** The submit runtime the version's page was written for. */
+  runtime?: number;
   /** What the version was built from — references only. */
   recipe?: SlateRecipeStep[];
 }
@@ -58,6 +62,12 @@ export interface SlateManifestSource {
   versions: SlateAppVersion[];
 }
 
+/** The runtime a page that collects input asks for by name. */
+export interface SlateAppRuntime {
+  version: number;
+  file: string;
+}
+
 export interface SlateAppManifest {
   schema: typeof SLATE_APP_SCHEMA;
   id: string;
@@ -69,6 +79,11 @@ export interface SlateAppManifest {
   entry: string;
   createdAt: string;
   updatedAt: string;
+  /**
+   * The submit runtime the entry file asks for. Present only when the page collects input —
+   * the one case where a script ships next to it.
+   */
+  runtime?: SlateAppRuntime;
   /** Set for a workspace app: when it left its session. */
   promotedAt?: string;
   /** Scripts may run, and which origins they may reach. */
@@ -101,8 +116,18 @@ export function slateAppManifest(
   if (!picked) throw new Error(`slate "${source.id}" has no version ${version}`);
   // The form and the recipe belong to the version the entry file holds, so an unpacked
   // copy still knows what it accepts and where it came from.
+  // An archive has to carry the runtime its page asks for. This build ships one, so a
+  // version written for a newer one cannot be packaged here.
+  if (!recompilableRuntime(picked.runtime)) {
+    throw new Error(
+      `version ${version} of slate "${source.id}" was written for submit runtime ${picked.runtime}, newer than the ${UI_RUNTIME_VERSION} this build ships`,
+    );
+  }
   const carriable = {
     ...(picked.submit ? { submit: picked.submit } : {}),
+    ...(picked.submit && picked.runtime
+      ? { runtime: { version: picked.runtime, file: UI_RUNTIME_FILE } }
+      : {}),
     ...(picked.recipe?.length ? { recipe: [...picked.recipe] } : {}),
   };
   const manifest: SlateAppManifest = {
@@ -169,6 +194,11 @@ export function slateArchiveReadme(manifest: SlateAppManifest): string {
     '',
     '- `app.json` — the manifest: id, kind, version, every version file, and what the app may reach.',
     `- \`${manifest.entry}\` — the packaged version.`,
+    ...(manifest.runtime
+      ? [
+          `- \`${manifest.runtime.file}\` — the submit runtime the page loads (runtime ${manifest.runtime.version}); it has to stay beside \`${manifest.entry}\`.`,
+        ]
+      : []),
     '- `versions/` — the full history, oldest first.',
     `- \`${SLATE_SERVE_NAME}\` — the host this archive runs on (Node, no dependencies).`,
   ];
@@ -225,6 +255,9 @@ export function slateArchivePlan(input: {
   }
   if (input.submissions) {
     files.push({ name: `${folder}/submissions.json`, data: input.submissions });
+  }
+  if (manifest.runtime) {
+    files.push({ name: `${folder}/${manifest.runtime.file}`, data: UI_RUNTIME_TEXT });
   }
   files.push({ name: `${folder}/${SLATE_SERVE_NAME}`, data: SLATE_SERVE_SCRIPT });
   files.push({ name: `${folder}/README.md`, data: slateArchiveReadme(manifest) });

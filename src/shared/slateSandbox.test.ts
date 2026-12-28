@@ -8,6 +8,7 @@ import {
   isSlateOriginAllowed,
   normaliseSlateOrigin,
   normaliseSlateOrigins,
+  parseSlateLiveRuntimeUrl,
   parseSlateLiveSubmitUrl,
   parseSlateLiveUrl,
   slateLiveCsp,
@@ -112,6 +113,26 @@ test('a form-only slate reaches its own origin and no other', () => {
   assert.equal(slateLiveCsp([], { submit: true }).includes("connect-src 'self'"), true);
   assert.equal(slateLiveCsp([], { submit: true }).includes("connect-src 'none'"), false);
   assert.match(slateLiveCsp([]), /connect-src 'none'/);
+});
+
+test('only a form-bearing page may load a script from its own origin', () => {
+  // The submit runtime is a file, not markup, so the page needs 'self' for scripts — and a
+  // page that declared no form keeps inline-only.
+  assert.match(slateLiveCsp([], { submit: true }), /script-src 'unsafe-inline' 'self'/);
+  assert.match(slateLiveCsp([]), /script-src 'unsafe-inline';/);
+});
+
+test('the runtime URL is the page that asked, one path up from its version', () => {
+  const url = slateLiveUrl('session-1', 'sales q3', 2);
+  // A relative src="ui-runtime.js" resolves against the version URL, which is the parent.
+  assert.deepEqual(parseSlateLiveRuntimeUrl(new URL('ui-runtime.js', url).toString()), {
+    sessionId: 'session-1',
+    id: 'sales q3',
+  });
+  assert.equal(parseSlateLiveRuntimeUrl('slate://live/s/i/v1'), undefined);
+  assert.equal(parseSlateLiveRuntimeUrl('slate://live/s/i/other.js'), undefined);
+  assert.equal(parseSlateLiveRuntimeUrl('slate://live/s/ui-runtime.js'), undefined);
+  assert.equal(parseSlateLiveRuntimeUrl('https://live/s/ui-runtime.js'), undefined);
 });
 
 test('the submit URL is the served URL one path deeper', () => {

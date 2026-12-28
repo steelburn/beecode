@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { slateArchivePlan, type SlateAppManifest } from './slateApp';
 import { SLATE_SERVE_NAME, SLATE_SERVE_SCRIPT } from './slateServe';
+import { UI_RUNTIME_TEXT } from './uiRuntimeBundle';
 
 /**
  * The archive carries its own host, so these tests unpack a folder, start that file the way
@@ -667,5 +668,32 @@ test('a declared limit becomes the archive default, without --max', async () => 
   } finally {
     await server.stop();
     await cleanup(dir);
+  }
+});
+
+
+test('a packaged page loads its submit runtime from its own folder', async () => {
+  const manifest = {
+    ...liveManifest(),
+    runtime: { version: 1, file: 'ui-runtime.js' },
+  } as SlateAppManifest;
+  const dir = await unpack(manifest, {
+    'index.html': '<!doctype html><form id="f"></form><script src="ui-runtime.js" defer></script>',
+    'ui-runtime.js': UI_RUNTIME_TEXT,
+  });
+  const server = await start(dir);
+  try {
+    const page = await fetch(`${server.base}/`);
+    assert.equal(page.status, 200);
+    // The same origin the page came from is what the script tag resolves against.
+    assert.match(page.headers.get('content-security-policy') ?? '', /script-src 'self'/);
+
+    const runtime = await fetch(`${server.base}/ui-runtime.js`);
+    assert.equal(runtime.status, 200);
+    assert.match(runtime.headers.get('content-type') ?? '', /javascript/);
+    assert.equal(await runtime.text(), UI_RUNTIME_TEXT);
+  } finally {
+    await server.stop();
+    await rm(dir, { recursive: true, force: true });
   }
 });

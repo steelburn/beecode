@@ -48,6 +48,13 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
   posts `{ submissionId, fields }` to its own `.../submit` path, the store validates it
   against that schema, and the answer lands in `slate_submissions` for the next turn. A
   display-only widget still carries no script and stays a static slate.
+- **A widget's submit runtime is now a served file, not an inline script.** The script that
+  collects a form and posts it used to be a string embedded in the compiled page. It is now a
+  built asset (`ui-runtime.js`, about 1.5 kB) that the live host serves from the page's own
+  origin and that a packaged archive ships beside its page, so the answer still works off a
+  static host. A page whose version declared no form keeps both the script tag and the script
+  permission, and a version written for a newer runtime is refused rather than run with the
+  wrong one.
 - **You can see when the agent is using your desktop.** An orange outline surrounds every screen
   and the tray says briefly what it is doing, so you are not left guessing. The outline goes away
   when the run stops.
