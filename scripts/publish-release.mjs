@@ -8,9 +8,11 @@
 // of their own, which is why this is not a sequence of `gh` calls.
 //
 // The release body is the CHANGELOG section for the tag (`release-notes.mjs`), so the notes are
-// whatever the release commit wrote. Creating the release is a race two jobs can both win —
-// the loser gets GitHub's 422 and re-reads the release the winner just made. Uploading clobbers
-// an asset of the same name, so a re-run replaces the file instead of stacking a duplicate.
+// whatever the release commit wrote. Jobs can create a draft each, and GitHub accepts that: it
+// only refuses to publish the second one. So drafts are looked up in the release list (the
+// by-tag endpoint does not return them), and every job settles on the same release: the
+// published one, else the oldest draft. Uploading clobbers an asset of the same name, so a
+// re-run replaces the file instead of stacking a duplicate.
 //
 // Usage: node scripts/publish-release.mjs <tag> "<glob> [<glob>…]" [--dry-run]
 //   the globs are matched by this script (not by the shell), so the Windows job's pwsh does not
@@ -89,11 +91,13 @@ async function describe(res) {
   return `${res.status} ${(await res.text()).slice(0, 400)}`;
 }
 
+// The list includes drafts, which `/releases/tags/<tag>` does not. A release for the tag being
+// published is among the newest, so one page is enough.
 async function findRelease() {
-  const res = await fetch(url(`/releases/tags/${encodeURIComponent(tag)}`), { headers });
-  if (res.status === 404) return null;
-  if (!res.ok) fail(`reading the release failed: ${await describe(res)}`);
-  return res.json();
+  const res = await fetch(url('/releases?per_page=100'), { headers });
+  if (!res.ok) fail(`reading the releases failed: ${await describe(res)}`);
+  const same = (await res.json()).filter((r) => r.tag_name === tag).sort((a, b) => a.id - b.id);
+  return same.find((r) => !r.draft) ?? same[0] ?? null;
 }
 
 let release = await findRelease();
@@ -110,15 +114,15 @@ if (!release) {
       prerelease: false,
     }),
   });
-  if (res.status === 422) {
-    // Another platform's job created it between our read and our write. Its notes and title
-    // are the same ones, so the release it made is the release we want.
-    release = await findRelease();
-    if (!release) fail(`creating the release failed: ${await describe(res)}`);
-  } else if (!res.ok) {
-    fail(`creating the release failed: ${await describe(res)}`);
-  } else {
-    release = await res.json();
+  if (!res.ok && res.status !== 422) fail(`creating the release failed: ${await describe(res)}`);
+  const created = res.ok ? await res.json() : null;
+  // Another job may have created one between our read and our write.
+  release = (await findRelease()) ?? created;
+  if (!release) fail(`creating the release for ${tag} failed`);
+  if (created && created.id !== release.id) {
+    // Ours lost and nothing has been uploaded to it yet.
+    const gone = await fetch(url(`/releases/${created.id}`), { method: 'DELETE', headers });
+    if (!gone.ok && gone.status !== 404) console.warn(`[release] could not delete the spare draft ${created.id}`);
   }
 }
 
@@ -198,7 +202,12 @@ function manifestOf(r) {
 // read again afterwards, still says the same and holds a manifest of that length.
 async function publishManifest() {
   let current = await readRelease();
-  for (let attempt = 1; attempt <= 5; attempt++) {
+  for (let attempt = 1; attempt <= 10; attempt++) {
+    // Jobs that collided must not retry in step.
+    if (attempt > 1) {
+      await new Promise((ok) => setTimeout(ok, Math.random() * 1000 * attempt));
+      current = await readRelease();
+    }
     const manifest = manifestOf(current);
     const old = current.assets.find((a) => a.name === MANIFEST);
     if (old) {
@@ -219,5 +228,5 @@ async function publishManifest() {
       return;
     }
   }
-  fail(`${MANIFEST} did not settle after 5 attempts; re-run this job`);
+  fail(`${MANIFEST} did not settle after 10 attempts; re-run this job`);
 }
