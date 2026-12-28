@@ -4,6 +4,7 @@
 //! stdout line, `{"id":N,"ok":...}` or `{"id":N,"error":"..."}`. It exits when stdin closes,
 //! so it cannot outlive the service that started it.
 
+mod input;
 mod ops;
 
 use serde_json::{json, Value};
@@ -26,6 +27,7 @@ struct Rect {
 
 #[link(name = "user32")]
 extern "system" {
+    fn SetProcessDpiAwarenessContext(context: isize) -> i32;
     fn EnumWindows(cb: EnumProc, l: isize) -> i32;
     fn EnumChildWindows(parent: Hwnd, cb: EnumProc, l: isize) -> i32;
     fn IsWindow(h: Hwnd) -> i32;
@@ -194,6 +196,10 @@ unsafe extern "system" fn collect(h: Hwnd, l: isize) -> i32 {
 fn handle_command(command: &str, args: &Value) -> Result<Value, String> {
     let foreground = unsafe { GetForegroundWindow() };
     match command {
+        "click" => input::click(args),
+        "drag" => input::drag(args),
+        "type" => input::type_text(args),
+        "keys" => input::send_keys(args),
         "list" => {
             let mut handles: Vec<Hwnd> = Vec::new();
             unsafe { EnumWindows(collect, &mut handles as *mut _ as isize) };
@@ -234,6 +240,8 @@ fn handle_command(command: &str, args: &Value) -> Result<Value, String> {
 }
 
 fn main() {
+    // Per-monitor aware, so every rectangle and point is in real pixels, as UI Automation reports them.
+    unsafe { SetProcessDpiAwarenessContext(-4) };
     unsafe { SetProcessDPIAware() };
     let stdout = std::io::stdout();
     for line in std::io::stdin().lock().lines() {

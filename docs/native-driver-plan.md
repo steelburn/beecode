@@ -102,3 +102,18 @@ It found that `launch` gave up as soon as the launcher exited if a window of the
 already open, and reported that window instead of the one still opening. The helper path now waits
 2 s after the launcher exits, so a real hand-off takes about 2.4 s instead of 0.3 s. The
 PowerShell driver has the same early exit and is left as it is until phase 7 removes it.
+
+## Phase 4 results
+
+The helper serves `click`, `drag`, `type` and `keys` (`input.rs`, wrapped by `helperInput.ts`)
+and is now per-monitor DPI aware. `node scripts/verify/verify-helper-input.mjs` passed against a
+throwaway Electron window: click about 640 ms and drag about 840 ms (both with a 250 ms glide),
+typing a short two-line string about 25 ms.
+
+- Text is sent as Unicode key events, not through `SendKeys`; chords keep the `SendKeys` syntax.
+- Typing and chords stop if the window loses the foreground partway through.
+- Text read-back waits for phase 5, so typing reports `verified: false`. The typing time is
+  therefore not comparable with the baseline, which includes read-back.
+- Pointer markers are left to the driver assembled in phase 7.
+- Not checked live: the refusal when another window covers the target pixel, elevated targets,
+  and more than one monitor.

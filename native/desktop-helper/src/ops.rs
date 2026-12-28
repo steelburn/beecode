@@ -71,7 +71,7 @@ pub fn live_window(args: &Value) -> Result<isize, String> {
 
 /// Plain SetForegroundWindow is refused unless the caller owns the foreground, so unlock it with
 /// a synthetic Alt press and, failing that, attach to the foreground thread's input queue.
-unsafe fn force_foreground(h: isize) -> bool {
+pub unsafe fn force_foreground(h: isize) -> bool {
     if IsIconic(h) != 0 {
         ShowWindow(h, 9);
     }
