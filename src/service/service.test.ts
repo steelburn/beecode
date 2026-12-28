@@ -740,7 +740,7 @@ test('background service answers JSON-RPC over loopback HTTP', async () => {
     await service.shutdown();
     if (previousHome === undefined) delete process.env.BEECODE_HOME;
     else process.env.BEECODE_HOME = previousHome;
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -798,7 +798,7 @@ test('a pinned agent working directory survives a workspace switch', async () =>
     await service.shutdown();
     if (previousHome === undefined) delete process.env.BEECODE_HOME;
     else process.env.BEECODE_HOME = previousHome;
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -857,7 +857,7 @@ test('a session folder outside the live workspace can be walked up and is browsa
     await service.shutdown();
     if (previousHome === undefined) delete process.env.BEECODE_HOME;
     else process.env.BEECODE_HOME = previousHome;
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -906,7 +906,7 @@ test('a sharepoint sign-in files a Microsoft 365 wallet entry the user never has
     await service.shutdown();
     if (previousHome === undefined) delete process.env.BEECODE_HOME;
     else process.env.BEECODE_HOME = previousHome;
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -954,7 +954,7 @@ test('the sign-in runs as the app registration id the form sends, and the wallet
     await service.shutdown();
     if (previousHome === undefined) delete process.env.BEECODE_HOME;
     else process.env.BEECODE_HOME = previousHome;
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -1024,7 +1024,7 @@ test('models.list hands the renderer the modalities the catalogue declares', asy
     await service.shutdown();
     if (previousHome === undefined) delete process.env.BEECODE_HOME;
     else process.env.BEECODE_HOME = previousHome;
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -1132,7 +1132,7 @@ test('signing in with Microsoft unblocks a pasted SharePoint URL — a list is r
     await service.shutdown();
     if (previousHome === undefined) delete process.env.BEECODE_HOME;
     else process.env.BEECODE_HOME = previousHome;
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -1240,7 +1240,7 @@ test('the desktop driver switches to cua through config.set, and the binary is m
     await service.shutdown();
     if (previousHome === undefined) delete process.env.BEECODE_HOME;
     else process.env.BEECODE_HOME = previousHome;
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -1323,6 +1323,6 @@ test('a desktop block written straight into config.json is adopted without a res
     await service.shutdown();
     if (previousHome === undefined) delete process.env.BEECODE_HOME;
     else process.env.BEECODE_HOME = previousHome;
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

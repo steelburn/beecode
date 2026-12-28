@@ -2247,7 +2247,20 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           const laneEl = document.querySelector(".gallery-installed");
           const laneRect = laneEl?.getBoundingClientRect();
           const topRect = document.querySelector(".topbar")?.getBoundingClientRect();
+          // Overfill the list for one measurement: it must scroll rather than grow.
+          const installedScrolls = (() => {
+            if (!laneEl) return false;
+            const height = laneEl.getBoundingClientRect().height;
+            const filler = document.createElement("div");
+            filler.style.cssText = "flex: 0 0 auto; height: 3000px";
+            laneEl.append(filler);
+            const scrolls = laneEl.scrollHeight > laneEl.clientHeight &&
+              Math.abs(laneEl.getBoundingClientRect().height - height) <= 1;
+            filler.remove();
+            return scrolls;
+          })();
           installedView.geometry = {
+            installedScrolls,
             app: document.querySelector(".app")?.className,
             window: { w: window.innerWidth, h: window.innerHeight },
             pane: box("#doc-pane"),

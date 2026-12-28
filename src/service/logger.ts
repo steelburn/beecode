@@ -76,6 +76,22 @@ export async function readJsonFile<T>(file: string, fallback: T): Promise<T> {
   }
 }
 
+/**
+ * Rename over the target. Windows refuses while anything else has the target open (a reader,
+ * a file watcher, antivirus), usually for a few milliseconds, so those errors are retried.
+ */
+async function replaceFile(from: string, to: string): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await rename(from, to);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? '';
+      if (attempt >= 10 || !['EPERM', 'EACCES', 'EBUSY'].includes(code)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, attempt * 20));
+    }
+  }
+}
+
 export async function writeJsonFile(file: string, value: unknown): Promise<void> {
   await mkdir(dirname(file), { recursive: true });
   const temp = `${file}.tmp`;
@@ -83,7 +99,7 @@ export async function writeJsonFile(file: string, value: unknown): Promise<void>
     await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
     // Rename is atomic: a process that exits mid-write can never leave a truncated
     // (0-byte) json file behind, which a write straight onto the target could.
-    await rename(temp, file);
+    await replaceFile(temp, file);
   } catch (error) {
     await rm(temp, { force: true }).catch(() => undefined);
     throw error;

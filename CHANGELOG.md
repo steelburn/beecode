@@ -8,6 +8,10 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Fixed
+
+- **A settings save no longer fails when Windows has the file open for a moment.** The write is retried.
+
 ### Changed
 
 - Windows desktop control now runs on a resident native helper instead of PowerShell, so actions are much faster. A saved `windows` driver setting moves to it automatically.
