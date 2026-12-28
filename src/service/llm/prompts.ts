@@ -4,6 +4,7 @@ import {
   type AgentInfo,
   type SubagentCapability,
 } from '../../shared/protocol';
+import { uiPrompt } from '../../shared/uiRegistry';
 import { verbosityDirective } from '../../shared/verbosity';
 import { SCRATCH_RELATIVE } from '../scratch';
 
@@ -166,6 +167,29 @@ export function buildSystemPrompt(ctx: PromptContext): string {
     '- Keep your visible messages short: state intent before a tool call and the outcome after.',
     '- Prefer the smallest action that advances the task. Verify with a read after every mutation.',
     '- Ask the user (ask_user) when the task is ambiguous or when a denied capability blocks you.',
+    '',
+    'WIDGETS — the ```ui fence',
+    'Prose is the default. When the shape of the data is the message — a table the user',
+    'would otherwise read as comma-separated lines, a checklist, a summary of key/value',
+    'pairs — emit a ```ui fence instead of prose. It is a tiny assignment DSL: one',
+    'component per line, `root` is the entry.',
+    '',
+    '```ui',
+    'root = Stack([summary, files])',
+    'summary = Callout("3 files changed", tone="info")',
+    'files = Table(["File", "Change"], [["a.ts", "+12"], ["b.ts", "-3"]], caption="Unstaged")',
+    '```',
+    '',
+    'An assigned name can be referenced later; positional arguments bind to the props in',
+    'the order listed, named ones bind by name. Every value is escaped text, never markup.',
+    'Components:',
+    uiPrompt(),
+    '',
+    'A display widget is stateless: nothing in it reports a click back to you, so never use',
+    'one to act. To ask the user something, use Choice (pick one) or Ask (free text): those',
+    'collect input, so they are promoted into a live slate whose form posts the answer into',
+    'that slate, and you read it with slate_submissions. Never use a widget for code, for a',
+    'link, or to dress up an answer that reads fine as sentences.',
     '',
     'ANSWER STYLE',
     verbosityDirective(ctx.verbosity),

@@ -1,8 +1,10 @@
 import type { SlateKind } from './protocol';
 import { SLATE_AUTO_PROMOTE_MIN_LINES } from './protocol';
+import type { SlateSubmitSchema } from './slateSubmit';
+import { uiCompile, uiDocument } from './uiCompile';
 
 /**
- * Fenced-block detection for auto-promoting a long `html` / `svg` block out of the
+ * Fenced-block detection for auto-promoting a long `html` / `svg` / `ui` block out of the
  * transcript and into a slate.
  *
  * The transcript is the wrong place for a 60-line HTML page: it interrupts the
@@ -13,10 +15,10 @@ import { SLATE_AUTO_PROMOTE_MIN_LINES } from './protocol';
  * while streaming and the tests can exercise it directly.
  */
 
-/** A fenced block this scanner understands: only the two kinds a slate can render. */
+/** A fenced block this scanner understands: the kinds a slate can render. */
 export interface FenceBlock {
-  /** Lowercased info string of the opening fence (`html` or `svg`). */
-  info: 'html' | 'svg';
+  /** Lowercased info string of the opening fence (`html`, `svg` or `ui`). */
+  info: 'html' | 'svg' | 'ui';
   /** Lines between the fences, verbatim. */
   content: string;
   /** Number of content lines; a trailing newline does not add one. */
@@ -29,9 +31,9 @@ export interface FenceBlock {
   closed: boolean;
 }
 
-/** ``` ```html ``` / ``` ```svg ``` open a block; a bare ``` ``` ``` stays a code block. */
+/** ``` ```html ``` / ``` ```svg ``` / ``` ```ui ``` open a block; a bare ``` ``` ``` stays a code block. */
 export function isSlateFenceInfo(info: string): boolean {
-  return info === 'html' || info === 'svg';
+  return info === 'html' || info === 'svg' || info === 'ui';
 }
 
 function countLines(content: string): number {
@@ -90,7 +92,7 @@ export function scanFences(text: string): FenceBlock[] {
     const content = lines.slice(i + 1, closed ? j : lines.length).join('\n');
 
     blocks.push({
-      info: info as 'html' | 'svg',
+      info: info as FenceBlock['info'],
       content,
       lines: countLines(content),
       start: offsets[i],
@@ -107,7 +109,15 @@ export function promotableFences(
   text: string,
   minLines: number = SLATE_AUTO_PROMOTE_MIN_LINES,
 ): FenceBlock[] {
-  return scanFences(text).filter((block) => block.closed && block.lines >= minLines);
+  return scanFences(text).filter((block) => {
+    if (!block.closed) return false;
+    if (block.lines >= minLines) return true;
+    // A widget that collects input has no life in the transcript at all, so it is lifted at
+    // any length: a chooser is three lines, and three lines is exactly what it should be.
+    if (block.info !== 'ui') return false;
+    const compiled = uiCompile(block.content);
+    return compiled.ok && !!compiled.submit;
+  });
 }
 
 /**
@@ -140,6 +150,7 @@ function stripTags(value: string): string {
 
 /** A title for the slate: `<title>`, else the first `h1` / `h2`, else the fence kind. */
 export function fenceTitle(block: FenceBlock): string {
+  if (block.info === 'ui') return 'UI widget';
   const titleTag = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(block.content);
   const heading = /<h[12][^>]*>([\s\S]*?)<\/h[12]>/i.exec(block.content);
   const raw = stripTags(titleTag?.[1] ?? heading?.[1] ?? '');
@@ -148,11 +159,34 @@ export function fenceTitle(block: FenceBlock): string {
 }
 
 /**
+ * The document a fence becomes, and what the slate store has to know about it.
+ */
+export interface SlateDocument {
+  kind: SlateKind;
+  content: string;
+  /** The form the page collects. Present only for a `ui` widget that asks the reader. */
+  submit?: SlateSubmitSchema;
+  /** True when the page carries the submit runtime and so needs the live host. */
+  live?: boolean;
+}
+
+/**
  * The document a fence becomes. HTML keeps its text; an SVG fragment is wrapped in the
  * minimal page that centres it, because the slate renderer is an HTML viewer.
  */
-export function fenceToDocument(block: FenceBlock, title: string): { kind: SlateKind; content: string } {
+export function fenceToDocument(block: FenceBlock, title: string): SlateDocument {
   if (block.info === 'html') return { kind: 'html', content: `${block.content.trimEnd()}\n` };
+  if (block.info === 'ui') {
+    // The widget compiles to a plain page, so the slate kind stays `html`. A block
+    // that does not compile throws, and the caller leaves it in the transcript as code.
+    const compiled = uiDocument(block.content, { title });
+    if (!compiled.ok) throw new Error(compiled.error);
+    // A widget that collects input asks for the live host: it is the only place the answer
+    // can be posted from, and the only reader of the form it declares.
+    return compiled.submit
+      ? { kind: 'html', content: compiled.content, submit: compiled.submit, live: true }
+      : { kind: 'html', content: compiled.content };
+  }
   return {
     kind: 'html',
     content: [

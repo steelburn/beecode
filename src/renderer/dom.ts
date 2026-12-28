@@ -8,6 +8,7 @@ import {
   renderRasterFrame,
   renderSvgFrame,
 } from './media';
+import { renderUiFence } from './uiFence';
 
 type Props = Record<string, unknown> & {
   class?: string;
@@ -236,6 +237,7 @@ export function renderMarkdown(text: string): string {
         body.push(lines[i] ?? '');
         i += 1;
       }
+      const closed = i < lines.length;
       i += 1; // the closing fence (absent while a message is still streaming)
       const source = body.join('\n');
       if (lang === 'mermaid' || lang === 'diagram' || (lang === 'graph' && isMermaidHeader(source))) {
@@ -253,8 +255,17 @@ export function renderMarkdown(text: string): string {
         // Includes bare ```graph, which is a chart spec unless its first line is a Mermaid header.
         out.push(renderChart(source));
       } else {
-        const label = lang ? ' data-lang="' + escapeHtml(lang) + '"' : '';
-        out.push('<pre class="md-pre"' + label + '><code>' + escapeHtml(source) + '</code></pre>');
+        // Generative UI: a closed ```ui fence compiles to a widget. While the model is still
+        // writing it — or when it does not compile — the fence keeps the code block it would
+        // have shown as any other fence, and a failed widget adds the reason underneath.
+        const widget = lang === 'ui' && closed ? renderUiFence(source) : undefined;
+        if (widget?.ok) {
+          out.push(widget.html);
+        } else {
+          const label = lang ? ' data-lang="' + escapeHtml(lang) + '"' : '';
+          out.push('<pre class="md-pre"' + label + '><code>' + escapeHtml(source) + '</code></pre>');
+          if (widget) out.push('<p class="ui-error">' + escapeHtml(widget.error) + '</p>');
+        }
       }
       continue;
     }

@@ -28,6 +28,26 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Added
 
+- **A reply can now carry a widget instead of a wall of text.** A `ui` fence holds a small
+  component DSL — assignments of `Table`, `List`, `KeyValue`, `Callout`, `Tabs` and `Stack`
+  calls — that the transcript paints as a real widget. The grammar lives in
+  `src/shared/uiLang.ts`, the components are declared once in `src/shared/uiRegistry.ts`, and
+  the prompt text the model reads is generated from that same declaration, so the two cannot
+  drift. Every value the model supplies is escaped (`src/shared/uiCompile.ts`) and no
+  `<script>` is ever emitted. The fence is compiled only once it closes, so a half-written
+  widget stays a code block, and a widget that does not compile keeps its source with the
+  reason underneath instead of vanishing. A long fence promotes to a slate exactly like a
+  long `html` block. A widget that asks the reader something is the next entry; the
+  bundled runtime is still open — see `docs/generative-ui-plan.md`.
+- **A widget can now ask you a question and get the answer back.** `Choice` (pick one) and
+  `Ask` (one line of text) collect a reply, and a widget that uses them is always promoted
+  out of the transcript into a **live** slate, however short it is — the transcript can paint
+  a widget but cannot post anything back, so a form there is refused with the reason instead
+  of being painted dead. The form the page collects is compiled from the same declaration as
+  its markup, so the submit schema cannot promise a field the page does not render: the page
+  posts `{ submissionId, fields }` to its own `.../submit` path, the store validates it
+  against that schema, and the answer lands in `slate_submissions` for the next turn. A
+  display-only widget still carries no script and stays a static slate.
 - **You can see when the agent is using your desktop.** An orange outline surrounds every screen
   and the tray says briefly what it is doing, so you are not left guessing. The outline goes away
   when the run stops.

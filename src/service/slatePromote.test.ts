@@ -100,3 +100,44 @@ test('a refused slate leaves its block inline and keeps going', async () => {
   assert.equal(result.text, message(PAGE));
   assert.deepEqual(refusals, ['Sales Q3: too many slates in this session']);
 });
+
+test('a widget that asks the reader is promoted into a live slate', async () => {
+  const cwd = await workspace();
+  const store = new SlateStore();
+  const location = { cwd, sessionId: 'session-1' };
+  const text = message('root = Choice("Ship it?", ["Yes", "No"])', 'ui');
+
+  const result = await promoteFences(store, location, text);
+
+  assert.equal(result.refs.length, 1);
+  assert.equal(result.refs[0].kind, 'html');
+  assert.equal(result.text, 'Here is the dashboard.\n\nOpen it in the slates tab.');
+
+  const meta = await store.meta({ ...location, id: result.refs[0].id });
+  assert.equal(meta.live, true);
+  assert.deepEqual(meta.versions[0].submit, {
+    fields: [
+      { name: 'choice', type: 'select', label: 'Ship it?', options: ['Yes', 'No'], required: true },
+    ],
+  });
+
+  const stored = await store.read({ ...location, id: result.refs[0].id, version: 1 });
+  assert.ok(stored.content.includes('<form class="ui-form"'));
+});
+
+test('a promoted display widget is not made live', async () => {
+  const cwd = await workspace();
+  const store = new SlateStore();
+  const location = { cwd, sessionId: 'session-1' };
+  const rows = Array.from({ length: 45 }, (_, i) => `row ${i}`);
+  const table = ['root = Table(["Row"], [' + rows.map((r) => `  ["${r}"],`).join('\n') + '\n])'].join(
+    '\n',
+  );
+
+  const result = await promoteFences(store, location, message(table, 'ui'));
+
+  assert.equal(result.refs.length, 1);
+  const meta = await store.meta({ ...location, id: result.refs[0].id });
+  assert.equal(meta.live, undefined);
+  assert.equal(meta.versions[0].submit, undefined);
+});

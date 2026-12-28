@@ -1100,3 +1100,53 @@ test('count answers zero rather than failing for a session the store cannot look
     await rm(cwd, { recursive: true, force: true });
   }
 });
+
+test('create refuses a live slate that can reach nothing', async () => {
+  const cwd = await workspace();
+  try {
+    const store = new SlateStore();
+    await assert.rejects(
+      () =>
+        store.create({
+          cwd,
+          sessionId: 'session-1',
+          title: 'Blank',
+          kind: 'html',
+          content: '<html><body></body></html>',
+          live: true,
+        }),
+      /needs a form to submit or an origin to reach/,
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test('create goes live when the page declares a form, and keeps the schema', async () => {
+  const cwd = await workspace();
+  try {
+    const store = new SlateStore();
+    const created = await store.create({
+      cwd,
+      sessionId: 'session-1',
+      title: 'Ship it?',
+      kind: 'html',
+      content: '<html><body><form></form></body></html>',
+      live: true,
+      submit: {
+    fields: [
+      { name: 'choice', type: 'select', label: 'Ship it?', options: ['Yes', 'No'], required: true },
+    ],
+  },
+    });
+
+    assert.equal(created.live, true);
+    assert.deepEqual(created.versions[0].submit, {
+    fields: [
+      { name: 'choice', type: 'select', label: 'Ship it?', options: ['Yes', 'No'], required: true },
+    ],
+  });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});

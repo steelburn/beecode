@@ -314,6 +314,11 @@ export class SlateStore {
       content: string;
       origins?: string[];
       submit?: unknown;
+      /**
+       * Run the page live without an allowlist. A widget that only posts its own form needs
+       * the host and nothing else — see the check below for when it is refused.
+       */
+      live?: boolean;
     },
   ): Promise<SlateMeta> {
     const kind = normaliseKind(input.kind);
@@ -359,6 +364,15 @@ export class SlateStore {
     const origins = this.originsForCreate(kind, input.origins);
     if (origins.length) {
       meta.origins = origins;
+      meta.live = true;
+    }
+    if (input.live === true && !meta.live) {
+      if (!canSlateGoLive(kind)) {
+        throw new Error(`a ${kind} slate cannot go live — there is no script in it to run`);
+      }
+      // Without a form there is nothing for a script to post and nowhere to go: the flag
+      // would only buy a page the right to run code it does not have.
+      if (!submit) throw new Error('a live slate needs a form to submit or an origin to reach');
       meta.live = true;
     }
     await this.writeMeta(dir, meta);

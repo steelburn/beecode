@@ -203,6 +203,9 @@ export function slateTools(deps: SlateToolDeps): ToolDefinition[] {
             content: requireStr(args, 'content'),
             origins,
             submit: args.submit,
+            // A declared form is the reason to run the page live; without it the submit
+            // endpoint exists and the script that calls it has nowhere to run from.
+            live: args.submit !== undefined && args.submit !== null,
           });
           const attached = await attachRecipe(store, ctx, meta.id, normaliseSlateRecipe(args.recipe));
           if (attached.error) {

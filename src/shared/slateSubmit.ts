@@ -94,6 +94,11 @@ export const SLATE_SUBMIT_LIMITS = {
 } as const;
 
 const FIELD_NAME = /^[a-z][a-zA-Z0-9_]{0,39}$/;
+
+/** The rule a field name obeys. Exported so a widget can be refused before it is painted. */
+export function isSlateFieldName(name: string): boolean {
+  return FIELD_NAME.test(name);
+}
 const MAX_LABEL = 80;
 const MAX_NOTE = 200;
 

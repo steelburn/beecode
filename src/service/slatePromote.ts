@@ -28,7 +28,15 @@ export async function promoteFences(
     const title = fenceTitle(block);
     const document = fenceToDocument(block, title);
     try {
-      const meta = await store.create({ ...location, title, kind: document.kind, content: document.content });
+      const meta = await store.create({
+        ...location,
+        title,
+        kind: document.kind,
+        content: document.content,
+        // A widget that collects input only works live: the answer is posted from the
+        // page, so the slate is created with the form it declared and the host that runs it.
+        ...(document.submit ? { submit: document.submit, live: true } : {}),
+      });
       refs.push({
         id: meta.id,
         title: meta.title,
