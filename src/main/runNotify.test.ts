@@ -79,3 +79,12 @@ test('sessions are tracked apart and can be forgotten', () => {
   notifier.observe('s1', 'idle');
   assert.equal(shown.length, 2, 'a forgotten session starts over instead of finishing twice');
 });
+
+test('a scheduled run that is signed out says so once, even with the window in front', () => {
+  const { notifier, shown } = harness(false);
+  notifier.observeReply('e0', 'user', 'SIGN-IN REQUIRED: quoted by the prompt');
+  notifier.observeReply('e1', 'assistant', 'All done.');
+  notifier.observeReply('e2', 'assistant', 'SIGN-IN REQUIRED: example.com\nStopped.');
+  notifier.observeReply('e2', 'assistant', 'SIGN-IN REQUIRED: example.com\nStopped.');
+  assert.deepEqual(shown, [{ title: 'beeCode: sign-in needed', body: 'example.com' }]);
+});

@@ -114,6 +114,7 @@ import { listModels } from './llm/models';
 import type { ModelModalities } from './media/capabilities';
 import { watchWorkspace, type WorkspaceWatch } from './fsWatch';
 import { watchConfigFile } from './configWatch';
+import { SIGN_IN_INSTRUCTION } from '../shared/schedule';
 import type { MemoryListing, ModelCatalog, ModelCatalogProvider } from '../shared/protocol';
 import type {
   HousekeepingArchiveResult,
@@ -2463,7 +2464,7 @@ export class BeeCodeService {
       cwd: schedule.cwd ?? this.config.agent.workingDir,
       mode: schedule.mode,
     });
-    this.sessions.prompt(session.id, schedule.prompt);
+    this.sessions.prompt(session.id, `${schedule.prompt}\n\n${SIGN_IN_INSTRUCTION}`);
     return Promise.resolve(session.id);
   }
 

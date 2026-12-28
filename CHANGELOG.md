@@ -8,11 +8,20 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Unattended runs
+
+- **Start at login** (tray menu, Windows and macOS): starts beeCode in the tray so schedules run after a reboot.
+- A scheduled run that reaches a sign-in page is told to stop, and raises a "sign-in needed" notification.
+
 ### Added
 
 - **The internal browser explains Google's sign-in block.** Google refuses sign-in from embedded
   browsers, which left a dead-end page. A notice under the toolbar now says to use the
   site's own email or username and password instead. Google sign-in itself still does not work there.
+- **Sign in using Chrome or Edge, on any site.** A dock button, and the notice after Google refuses the internal browser, offer a
+  button that opens the site in a temporary, empty browser profile and copies that site's login
+  cookies back once you close the window. Logins kept only in session cookies or page storage do not
+  carry over. See `docs/browser-external-signin.md`.
 - **A design proposal for filling browser logins from the Safe Wallet** is in
   `docs/wallet-autofill.md`. It is a proposal only; none of it is implemented.
 

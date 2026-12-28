@@ -360,3 +360,9 @@ export function sortSchedules(schedules: Schedule[]): Schedule[] {
     return a.name.localeCompare(b.name);
   });
 }
+
+/** What a scheduled run starts its reply with when it cannot go on without a sign-in. */
+export const SIGN_IN_REQUIRED = 'SIGN-IN REQUIRED';
+
+export const SIGN_IN_INSTRUCTION =
+  `If a page asks you to sign in, do not try to sign in: stop, and start your reply with "${SIGN_IN_REQUIRED}: <site>".`;

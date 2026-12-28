@@ -95,6 +95,9 @@ let tray: Tray | null = null;
 let updates: UpdateChecker;
 let downloads: UpdateDownloader;
 let quitting = false;
+/** Passed by the login item, so a reboot does not put a window in front of the user. */
+const HIDDEN_FLAG = '--hidden';
+let startHidden = true;
 let supervisor: ServiceSupervisor;
 let browserHost: BrowserHost | null = null;
 let pluginHostBridge: PluginHostBridge | null = null;
@@ -592,9 +595,16 @@ function createWindow(): void {
 
   // `showInactive` in a smoke run: no activation, no focus theft from whatever the user is
   // typing in, and no window at the front of the z-order.
-  mainWindow.once('ready-to-show', () =>
-    isSmoke ? mainWindow?.showInactive() : mainWindow?.show(),
-  );
+  // A login start stays in the tray. Only the first window: opening it later must show it.
+  const stayHidden =
+    startHidden &&
+    (process.argv.includes(HIDDEN_FLAG) ||
+      (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin));
+  startHidden = false;
+  mainWindow.once('ready-to-show', () => {
+    if (isSmoke) mainWindow?.showInactive();
+    else if (!stayHidden) mainWindow?.show();
+  });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
@@ -823,6 +833,19 @@ function createTray(): void {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: 'Open beeCode', click: () => showWindow() },
+      // Scheduled runs need the app running after a reboot. Electron has no login items on
+      // Linux, and an unpackaged build would register the bare Electron binary.
+      ...(app.isPackaged && process.platform !== 'linux'
+        ? [
+            {
+              label: 'Start at login',
+              type: 'checkbox' as const,
+              checked: app.getLoginItemSettings({ args: [HIDDEN_FLAG] }).openAtLogin,
+              click: (item: Electron.MenuItem) =>
+                app.setLoginItemSettings({ openAtLogin: item.checked, args: [HIDDEN_FLAG] }),
+            },
+          ]
+        : []),
       { label: 'Check for updates…', click: () => void checkForUpdatesFromMenu() },
       { label: 'Hide window', click: () => mainWindow?.hide() },
       { type: 'separator' },

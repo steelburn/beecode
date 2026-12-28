@@ -223,6 +223,22 @@ export const GOOGLE_SIGNIN_REFUSED_NOTICE =
   "Google does not allow sign-in from this built-in browser. Go back and use the site's own " +
   'email or username and password (use "Forgot password" if you have none).';
 
+/**
+ * True for a provider's sign-in step. The site being signed in to is the one that sent the tab
+ * there, so these pages must not replace it.
+ */
+export function isIdentityProviderStep(url: string): boolean {
+  try {
+    const { hostname, pathname, searchParams } = new URL(url);
+    if (['accounts.google.com', 'login.microsoftonline.com', 'login.live.com'].includes(hostname)) return true;
+    // github.com is also a site of its own: only its OAuth steps belong to somebody else.
+    return hostname === 'github.com' && (pathname.startsWith('/login/oauth/') ||
+      pathname.startsWith('/sessions/') || (pathname === '/login' && searchParams.has('client_id')));
+  } catch {
+    return false;
+  }
+}
+
 /** True for the "Couldn't sign you in" page Google serves to embedded browsers. */
 export function isGoogleSignInRefused(url: string | undefined): boolean {
   if (!url) return false;
@@ -234,8 +250,19 @@ export function isGoogleSignInRefused(url: string | undefined): boolean {
   }
 }
 
+/** The external-browser sign-in the dock offers, or is running. */
+export interface BrowserExternalSignIn {
+  /** Host the cookies will be copied for. */
+  site: string;
+  browser: string;
+  phase: 'offer' | 'waiting' | 'done' | 'failed';
+  /** Outcome, for `done` and `failed`. Never contains cookie data. */
+  message?: string;
+}
+
 export interface BrowserState {
   visible: boolean;
+  externalSignIn?: BrowserExternalSignIn;
   /**
    * What made the dock appear, cleared when it goes away. The renderer splits the main area for
    * `agent` even when the user had folded the split away, and leaves that choice alone for
@@ -486,6 +513,9 @@ export interface BrowserBounds {
 
 /** Renderer commands for the panel chrome (the AI cursor itself lives inside the page). */
 export type BrowserPanelCommand =
+  /** Sign in to the current site through an installed Chrome/Edge. User-only. */
+  | { kind: 'external-signin' }
+  | { kind: 'cancel-external-signin' }
   /** Open a tab because the user asked for one (dock button / shortcut), not the agent. */
   | { kind: 'open'; url?: string }
   /** Load a url in the tab that is on screen — the address bar, once the user has taken over. */

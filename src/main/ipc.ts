@@ -435,6 +435,10 @@ export function pipeServiceEvents(deps: Omit<IpcDeps, 'slateLive' | 'onboarding'
     if (serviceEvent?.type === 'session.status') {
       notifier.observe(serviceEvent.payload.sessionId, serviceEvent.payload.status);
     }
+    if (serviceEvent?.type === 'session.entry') {
+      const { id, role, text } = serviceEvent.payload.entry;
+      notifier.observeReply(id, role, text);
+    }
   });
 
   // Terminal: one command at a time, always started inside the workspace root. Output is

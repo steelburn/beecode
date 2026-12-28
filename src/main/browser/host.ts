@@ -37,6 +37,7 @@ import type {
   BrowserBounds,
   BrowserExecParams,
   BrowserExecResult,
+  BrowserExternalSignIn,
   BrowserPanelCommand,
   BrowserParkedSet,
   BrowserSnapshot,
@@ -46,6 +47,8 @@ import type {
   BrowserUserAgentPreset,
   BrowserDriver,
 } from '../../shared/browser';
+import { cookiesToImport, findInstalledBrowser, startExternalSignIn, type SignInRun } from './externalSignin';
+import { isIdentityProviderStep } from '../../shared/browser';
 import { browserUserAgent, isBrowserUserAgentPreset, isMutatingBrowserAction } from '../../shared/browser';
 import { OFFSCREEN_ORIGIN, OFFSCREEN_SIZE, SURFACE_ACTIONS, surfaceTarget } from './surface';
 import type { BrowserConfig } from '../../shared/protocol';
@@ -225,6 +228,64 @@ export class BrowserHost {
     this.lastOwner = this.owner;
   }
 
+  /* -------------------------------------------------------- external sign-in */
+
+  /** The one sign-in in flight, or the outcome of the last, tied to the tab that asked. */
+  private signIn?: { tabId: string; view: BrowserExternalSignIn; run?: SignInRun };
+
+  private signInState(tab: Tab | undefined): BrowserExternalSignIn | undefined {
+    const current = this.signIn;
+    // A running sign-in stays visible on every tab, so it can always be cancelled.
+    if (current?.run) return current.view;
+    if (!tab) return undefined;
+    if (current && current.tabId === tab.id) return current.view;
+    if (!tab.siteUrl) return undefined;
+    const browser = findInstalledBrowser();
+    return browser ? { site: new URL(tab.siteUrl).hostname, browser: browser.name, phase: 'offer' } : undefined;
+  }
+
+  private async externalSignIn(): Promise<void> {
+    const tab = this.activeTab(this.owner);
+    const browser = findInstalledBrowser();
+    if (this.signIn?.run || !browser || !tab?.view || !tab.siteUrl) return;
+    const siteUrl = tab.siteUrl;
+    // Taken now: the import must reach this workspace's session even if the user moves on.
+    const ses = tab.view.webContents.session;
+    const view: BrowserExternalSignIn = { site: new URL(siteUrl).hostname, browser: browser.name, phase: 'waiting' };
+    const current: NonNullable<BrowserHost['signIn']> = { tabId: tab.id, view };
+    this.signIn = current;
+    try {
+      current.run = startExternalSignIn(browser, siteUrl, app.getPath('temp'));
+      this.emit();
+      const cookies = cookiesToImport(await current.run.cookies, siteUrl);
+      if (this.signIn !== current) return;
+      let imported = 0;
+      for (const cookie of cookies) {
+        // The reason is dropped on purpose: it can quote the cookie.
+        await ses.cookies.set(cookie).then(() => (imported += 1), () => undefined);
+      }
+      await ses.cookies.flushStore();
+      if (!imported) {
+        throw new Error('no lasting login cookie was found. Tick "Stay signed in" if the site offers it');
+      }
+      current.view = { ...view, phase: 'done', message: `Copied the sign-in for ${view.site}.` };
+      this.opts.log?.('info', `[browser] external sign-in: imported ${imported} cookie(s) for ${view.site}`);
+      await tab.view?.webContents.loadURL(siteUrl).catch(() => undefined);
+    } catch (error) {
+      if (this.signIn !== current) return;
+      current.view = { ...view, phase: 'failed', message: `Sign-in was not copied: ${messageOf(error)}.` };
+      this.opts.log?.('warn', `[browser] external sign-in failed: ${messageOf(error)}`);
+    }
+    current.run = undefined;
+    this.emit();
+  }
+
+  private cancelExternalSignIn(): void {
+    const run = this.signIn?.run;
+    this.signIn = undefined;
+    run?.cancel();
+  }
+
   /* ------------------------------------------------------------------- state */
 
   /** State of the tab set the dock is showing. */
@@ -258,6 +319,7 @@ export class BrowserHost {
       zoom: shown?.zoom ?? 1,
       ...(shown?.error ? { error: shown.error } : {}),
       ...(root ? { workspace: root } : {}),
+      externalSignIn: this.signInState(this.activeTab(owner)),
       otherTabs: this.tabs.size - tabs.length,
       ...(parked.length ? { parked } : {}),
       userAgent: this.tabs.get(active ?? '')?.userAgentPreset ?? this.opts.config().userAgent,
@@ -383,6 +445,13 @@ export class BrowserHost {
       }
       case 'take-over':
         this.setDriver(this.owner, command.enabled ? 'user' : 'agent');
+        return;
+      case 'external-signin':
+        void this.externalSignIn();
+        return;
+      case 'cancel-external-signin':
+        this.cancelExternalSignIn();
+        this.emit();
         return;
       case 'clear-data':
         void this.clearData();
@@ -1325,6 +1394,23 @@ export class BrowserHost {
     contents.on('before-input-event', () => {
       this.armUserGesture(tab);
     });
+    contents.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
+      if (!isMainFrame || isInPlace || !/^https?:/i.test(url)) return;
+      if (isIdentityProviderStep(url)) return;
+      tab.siteUrl = url;
+      // Moving on dismisses a finished sign-in's message, but not the reload that follows it.
+      if (this.signIn?.tabId === tab.id && this.signIn.view.phase === 'failed') this.signIn = undefined;
+    });
+    let committed: string | undefined;
+    contents.on('did-navigate', (_event, url) => {
+      committed = url;
+    });
+    // A site's own "Sign in with Google" link redirects straight to Google. Opening that link in
+    // another browser would miss the state cookie set here, so open the page it was on instead.
+    contents.on('did-redirect-navigation', (_event, url, _isInPlace, isMainFrame) => {
+      if (!isMainFrame || !committed || !tab.siteUrl || !isIdentityProviderStep(url)) return;
+      if (new URL(committed).hostname === new URL(tab.siteUrl).hostname) tab.siteUrl = committed;
+    });
     contents.setWindowOpenHandler((details) => {
       // Three callers reach this and they must not be answered alike — see `decidePopup`. The
       // old single test (`allowed && agent gesture`) collapsed them into "deny", which is how a
@@ -1779,6 +1865,8 @@ export class BrowserHost {
    * disk on the next workspace switch.
    */
   private async clearData(): Promise<void> {
+    // A sign-in finishing afterwards would put cookies straight back.
+    this.cancelExternalSignIn();
     const config = this.opts.config();
     for (const tab of this.tabsOf(this.owner)) this.closeTab(tab.id);
     this.store.clear(this.opts.workspaceRoot?.());
@@ -2219,6 +2307,7 @@ export class BrowserHost {
   /* -------------------------------------------------------------------- lifecycle */
 
   dispose(): void {
+    this.cancelExternalSignIn();
     this.disposed = true;
     for (const timer of this.deferredFlush.values()) clearTimeout(timer);
     this.deferredFlush.clear();

@@ -18,6 +18,7 @@ README](../README.md) is the tour; these pages are the detail.
 | [desktop-permissions.md](./desktop-permissions.md) | what "permitted" means, per tool and per window |
 | [windows-driver.md](./windows-driver.md) | the Windows driver: UI Automation tree, input, screenshots |
 | [browser.md](./browser.md) | the internal browser: tabs, session policy, the agent's handle on the DOM |
+| [browser-external-signin.md](./browser-external-signin.md) | sign in with Chrome or Edge when a provider refuses the embedded browser |
 | [computer-use-review.md](./computer-use-review.md) | how beeCode compares with trycua/cua and DeskDive |
 | [design-review-hyperframes.md](./design-review-hyperframes.md) | how beeCode compares with Hyperframes |
 
