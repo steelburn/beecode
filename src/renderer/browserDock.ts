@@ -8,6 +8,7 @@ import {
   tabsSignature,
 } from './browserTabs';
 import { clear, h, svgIcon } from './dom';
+import { GOOGLE_SIGNIN_REFUSED_NOTICE, isGoogleSignInRefused } from '../shared/browser';
 import { floatingSheet, stageBoundsOf, stageCovered, stageFreeBox,
   chromeStrips,
   chromeFreeBox,
@@ -207,6 +208,8 @@ export function mountBrowserDock(
   // Downloads land in `<workspace>/Downloads`; this chip is how the user learns that, and where.
   const downloadNote = h('span', { class: 'browser-download-note' });
   downloadNote.hidden = true;
+  const signInNote = h('div', { class: 'browser-signin-note', role: 'status' }, GOOGLE_SIGNIN_REFUSED_NOTICE);
+  signInNote.hidden = true;
   const bar = h(
     'div',
     { class: 'browser-bar' },
@@ -229,6 +232,7 @@ export function mountBrowserDock(
       maxBtn,
       closeBtn,
     ),
+    signInNote,
   );
 
   clear(host);
@@ -575,6 +579,7 @@ export function mountBrowserDock(
     }
     renderTabs(next);
     const active = next.tabs.find((tab) => tab.id === next.activeTabId && tab.active) ?? next.tabs.find((tab) => tab.active);
+    signInNote.hidden = !isGoogleSignInRefused(active?.url);
     const userDriving = next.driver === 'user';
     // Never rewrite the field while it has focus — the user may be typing a url into it and a
     // state push (a title change, the agent's own navigation) must not eat what they wrote.

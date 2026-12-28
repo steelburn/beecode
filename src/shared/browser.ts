@@ -218,6 +218,22 @@ export type BrowserReveal = 'agent' | 'user';
  */
 export type BrowserDriver = 'agent' | 'user';
 
+/** Shown under the dock's toolbar when Google has refused to sign in from this browser. */
+export const GOOGLE_SIGNIN_REFUSED_NOTICE =
+  "Google does not allow sign-in from this built-in browser. Go back and use the site's own " +
+  'email or username and password (use "Forgot password" if you have none).';
+
+/** True for the "Couldn't sign you in" page Google serves to embedded browsers. */
+export function isGoogleSignInRefused(url: string | undefined): boolean {
+  if (!url) return false;
+  try {
+    const { protocol, hostname, pathname } = new URL(url);
+    return protocol === 'https:' && hostname === 'accounts.google.com' && /\/signin\/rejected\/?$/.test(pathname);
+  } catch {
+    return false;
+  }
+}
+
 export interface BrowserState {
   visible: boolean;
   /**

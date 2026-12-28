@@ -8,6 +8,14 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Added
+
+- **The internal browser explains Google's sign-in block.** Google refuses sign-in from embedded
+  browsers, which left a dead-end page. A notice under the toolbar now says to use the
+  site's own email or username and password instead. Google sign-in itself still does not work there.
+- **A design proposal for filling browser logins from the Safe Wallet** is in
+  `docs/wallet-autofill.md`. It is a proposal only; none of it is implemented.
+
 ## [0.4.3] - 2026-12-28
 
 ### Changed
