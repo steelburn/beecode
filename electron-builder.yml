@@ -30,6 +30,10 @@ win:
   target:
     - nsis
   icon: resources/icon.png
+  # The native desktop helper (scripts/build-helper.mjs). helperDriver.ts looks for it here.
+  extraResources:
+    - from: native/desktop-helper/target/release/beecode-desktop-helper.exe
+      to: desktop-helper/beecode-desktop-helper.exe
 nsis:
   oneClick: false
   perMachine: false
