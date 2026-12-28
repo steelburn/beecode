@@ -4,7 +4,7 @@
  *
  * desktop_click and desktop_drag name a pixel, so the marker has a place to land. invoke,
  * set_value, type and hotkey name an element or a window instead — and the marker still has to
- * say where the agent is about to act, before it acts. This probe drives the real WindowsDriver
+ * say where the agent is about to act, before it acts. This probe drives the real HelperDriver
  * at a WinForms form (a text box and a button) with the marker callback replaced by a recorder,
  * and asks of every action: did a marker appear, carrying that action's own glyph, on the control
  * it acted on? A selector that matches nothing must leave no mark and still fail as it always did.
@@ -13,7 +13,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { WindowsDriver } from '../../src/service/desktop/windowsDriver';
+import { HelperDriver } from '../../src/service/desktop/helperDriver';
 import type { WindowBounds } from '../../src/service/desktop/types';
 
 const TITLE = 'beeCode marker actions';
@@ -127,6 +127,7 @@ async function main(): Promise<void> {
     { detached: false, stdio: ['ignore', 'ignore', 'pipe'] },
   );
   let formErr = '';
+  let disposeDriver = (): void => undefined;
   form.stderr.on('data', (chunk) => (formErr += chunk));
 
   try {
@@ -135,12 +136,13 @@ async function main(): Promise<void> {
 
     let step = '';
     const marks: Mark[] = [];
-    const driver = new WindowsDriver({
+    const driver = new HelperDriver({
       marker: async (point, _holdMs, kind) => {
         marks.push({ step, kind: String(kind), x: point.x, y: point.y });
       },
     });
 
+    disposeDriver = () => driver.dispose();
     await driver.activate(handle);
     await new Promise((r) => setTimeout(r, 600));
     const all = await driver.listWindows();
@@ -213,6 +215,7 @@ async function main(): Promise<void> {
       /* no log yet */
     }
   } finally {
+    disposeDriver();
     try {
       process.kill(form.pid as number);
     } catch {

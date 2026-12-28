@@ -332,3 +332,9 @@ test('normalizeConfig folds a legacy local:kokoro preset into the tts engine swi
   );
 });
 
+
+test('normalizeConfig moves the removed PowerShell driver to the helper', () => {
+  const saved = { ...defaultConfig(), desktop: { ...defaultConfig().desktop, driver: 'windows' } };
+  const result = normalizeConfig(saved as unknown as ReturnType<typeof defaultConfig>);
+  assert.equal(result.desktop.driver, 'helper');
+});

@@ -8,6 +8,7 @@ import {
   tabsSignature,
 } from './browserTabs';
 import { clear, h, svgIcon } from './dom';
+import { GOOGLE_SIGNIN_REFUSED_NOTICE, isGoogleSignInRefused } from '../shared/browser';
 import { floatingSheet, stageBoundsOf, stageCovered, stageFreeBox,
   chromeStrips,
   chromeFreeBox,
@@ -78,6 +79,8 @@ const CHROME_GLYPHS = {
   },
   /** The second, confirming click on Clear. */
   confirm: { paths: ['M6.8 12.4 10.2 15.8 17.2 8.2'] },
+  /** A person: sign in through Chrome or Edge. */
+  signIn: { paths: ['M12 11.6a3.6 3.6 0 1 0 0-7.2 3.6 3.6 0 0 0 0 7.2Z', 'M5.2 19.6c.8-3.4 3.5-5.2 6.8-5.2s6 1.8 6.8 5.2'] },
 };
 
 /** Put a glyph on a chrome button and name it: the icon is the only label left on screen, so
@@ -207,6 +210,21 @@ export function mountBrowserDock(
   // Downloads land in `<workspace>/Downloads`; this chip is how the user learns that, and where.
   const downloadNote = h('span', { class: 'browser-download-note' });
   downloadNote.hidden = true;
+  const signInText = h('span', {});
+  const signInBtn = h('button', { type: 'button', class: 'btn ghost small' });
+  let signInCommand: 'external-signin' | 'cancel-external-signin' = 'external-signin';
+  signInBtn.addEventListener('click', () => api.command({ kind: signInCommand }));
+  const signInNote = h('div', { class: 'browser-signin-note', role: 'status' }, signInText, signInBtn);
+  signInNote.hidden = true;
+  // The offer is there on any site, but its notice only opens on request or after a refusal.
+  const signInToggle = h('button', { type: 'button', class: 'btn ghost small browser-window-btn' });
+  signInToggle.hidden = true;
+  let signInOpenFor: string | undefined;
+  signInToggle.addEventListener('click', () => {
+    const site = current?.externalSignIn?.site;
+    signInOpenFor = signInOpenFor === site ? undefined : site;
+    if (current) renderSignIn(current);
+  });
   const bar = h(
     'div',
     { class: 'browser-bar' },
@@ -224,11 +242,13 @@ export function mountBrowserDock(
       takeOverBtn,
       markBtn,
       cursorBtn,
+      signInToggle,
       clearBtn,
       minBtn,
       maxBtn,
       closeBtn,
     ),
+    signInNote,
   );
 
   clear(host);
@@ -514,6 +534,37 @@ export function mountBrowserDock(
     event.preventDefault();
   });
 
+  /** The toolbar button and the notice under the toolbar. */
+  function renderSignIn(next: BrowserState): void {
+    const signIn = next.externalSignIn;
+    const active = next.tabs.find((tab) => tab.active);
+    const refused = isGoogleSignInRefused(active?.url);
+    const offer = signIn?.phase === 'offer' ? signIn : undefined;
+    signInToggle.hidden = !offer;
+    if (offer) paintIcon(signInToggle, CHROME_GLYPHS.signIn, `Sign in to ${offer.site} using ${offer.browser}`);
+    if (signInOpenFor !== offer?.site) signInOpenFor = undefined;
+    signInNote.hidden = !refused && (!signIn || (Boolean(offer) && !signInOpenFor));
+    signInBtn.hidden = !signIn;
+    if (!signIn) {
+      signInText.textContent = GOOGLE_SIGNIN_REFUSED_NOTICE;
+    } else if (signIn.phase === 'offer') {
+      signInCommand = 'external-signin';
+      signInBtn.textContent = `Sign in using ${signIn.browser}`;
+      const offered = `sign in using ${signIn.browser}: the ${signIn.site} login is copied back here, and the agent can then act as your account.`;
+      signInText.textContent = refused
+        ? `${GOOGLE_SIGNIN_REFUSED_NOTICE} Or ${offered}`
+        : `If signing in does not work here, ${offered}`;
+    } else if (signIn.phase === 'waiting') {
+      signInCommand = 'cancel-external-signin';
+      signInBtn.textContent = 'Cancel';
+      signInText.textContent = `Sign in to ${signIn.site} in the ${signIn.browser} window, then close all of that window.`;
+    } else {
+      signInCommand = signIn.phase === 'failed' ? 'external-signin' : 'cancel-external-signin';
+      signInBtn.textContent = signIn.phase === 'failed' ? 'Try again' : 'Dismiss';
+      signInText.textContent = signIn.message ?? '';
+    }
+  }
+
   /** Announce a page download (it always lands in `<workspace>/Downloads`) for a few seconds. */
   const showDownload = (download: BrowserState['lastDownload']): void => {
     if (!download || download.at === lastDownloadAt) return;
@@ -575,6 +626,7 @@ export function mountBrowserDock(
     }
     renderTabs(next);
     const active = next.tabs.find((tab) => tab.id === next.activeTabId && tab.active) ?? next.tabs.find((tab) => tab.active);
+    renderSignIn(next);
     const userDriving = next.driver === 'user';
     // Never rewrite the field while it has focus — the user may be typing a url into it and a
     // state push (a title change, the agent's own navigation) must not eat what they wrote.

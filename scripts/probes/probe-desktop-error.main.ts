@@ -4,7 +4,7 @@
  *
  * The audit log kept the answer one agent got: a PowerShell position record, a temp `.ps1` path
  * and a CategoryInfo block, under a message that hedged between hidden, minimized and not laid
- * out — three states with three different fixes. This probe drives the real WindowsDriver at a
+ * out — three states with three different fixes. This probe drives the real HelperDriver at a
  * hidden window, a minimized one, one that is gone and one that still works, and judges what
  * came back: one line, the state named, and the tool that fixes it.
  */
@@ -13,7 +13,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ElementSelector } from '../../src/service/desktop/types';
-import { WindowsDriver } from '../../src/service/desktop/windowsDriver';
+import { HelperDriver } from '../../src/service/desktop/helperDriver';
 
 const SELECTOR: ElementSelector = { name: 'Apply', controlType: 'Button' };
 /** The UIA callers wait 2500 ms for a lazily realised tree; the probe wants to see that wait. */
@@ -119,7 +119,7 @@ interface Attempt {
   ms: number;
 }
 
-async function attempt(driver: WindowsDriver, handle: string, selector: ElementSelector): Promise<Attempt> {
+async function attempt(driver: HelperDriver, handle: string, selector: ElementSelector): Promise<Attempt> {
   const started = Date.now();
   try {
     const out = await driver.invoke(handle, selector);
@@ -156,7 +156,7 @@ async function main(): Promise<void> {
   try {
     const handles = await waitForHandles([formLog, wpfLog], ['hidden', 'minimized', 'gone', 'live'], 40_000);
     report.handles = handles;
-    const driver = new WindowsDriver();
+    const driver = new HelperDriver();
 
     const hidden = await attempt(driver, handles.hidden, SELECTOR);
     const minimized = await attempt(driver, handles.minimized, SELECTOR);
@@ -182,6 +182,7 @@ async function main(): Promise<void> {
     };
     report.ok = Object.values(report.checks as Record<string, boolean>).every(Boolean);
     write();
+    driver.dispose();
   } finally {
     forms.kill();
     wpf.kill();

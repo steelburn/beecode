@@ -211,7 +211,7 @@ test('voice mode: media.voice reports the gates and the calls refuse while they 
     provider.server.close();
     if (previousHome === undefined) delete process.env.BEECODE_HOME;
     else process.env.BEECODE_HOME = previousHome;
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -276,7 +276,7 @@ test('voice mode: a capability set to Local asks for the toolchain, not for a pr
     provider.server.close();
     if (previousHome === undefined) delete process.env.BEECODE_HOME;
     else process.env.BEECODE_HOME = previousHome;
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -364,7 +364,7 @@ test('voice mode: an installed voice pack reports the voices it can say', async 
     else process.env.BEECODE_HOME = previousHome;
     if (previousMedia === undefined) delete process.env.BEECODE_MEDIA_HOME;
     else process.env.BEECODE_MEDIA_HOME = previousMedia;
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     await rm(media, { recursive: true, force: true });
   }
 });
@@ -451,7 +451,7 @@ test('voice mode: the gallery lists every piper voice and marks the one on disk'
     else process.env.BEECODE_HOME = previousHome;
     if (previousMedia === undefined) delete process.env.BEECODE_MEDIA_HOME;
     else process.env.BEECODE_MEDIA_HOME = previousMedia;
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     await rm(media, { recursive: true, force: true });
   }
 });

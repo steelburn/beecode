@@ -23,7 +23,7 @@ export interface CuaDriverCallbacks {
   /** Make `cua` the desktop driver now — persisted and live, no restart. */
   cuaDriverUse?(): Promise<void>;
   /** The driver the config asks for right now, read from the live Settings draft. */
-  cuaDriverCurrent?(): 'windows' | 'mock' | 'cua';
+  cuaDriverCurrent?(): 'helper' | 'mock' | 'cua';
 }
 
 const handlers = new Set<(progress: CuaDriverProgress) => void>();

@@ -114,6 +114,7 @@ import { listModels } from './llm/models';
 import type { ModelModalities } from './media/capabilities';
 import { watchWorkspace, type WorkspaceWatch } from './fsWatch';
 import { watchConfigFile } from './configWatch';
+import { SIGN_IN_INSTRUCTION } from '../shared/schedule';
 import type { MemoryListing, ModelCatalog, ModelCatalogProvider } from '../shared/protocol';
 import type {
   HousekeepingArchiveResult,
@@ -471,6 +472,8 @@ export class BeeCodeService {
 
     this.deps = {
       controller: this.desktop,
+      desktopBusy: (sessionId, message) =>
+        this.emit({ type: 'desktop.busy', payload: { sessionId, message } }),
       browser: this.browser,
       policy: this.policy,
       audit: this.audit,
@@ -887,7 +890,7 @@ export class BeeCodeService {
     if (!this.config.desktop.enabled) return 'mock';
     const configured = this.config.desktop.driver;
     if (configured === 'cua') return 'cua';
-    if (configured === 'windows' && process.platform !== 'win32') {
+    if (configured === 'helper' && process.platform !== 'win32') {
       return this.cua.executable() ? 'cua' : 'mock';
     }
     return configured;
@@ -2463,7 +2466,7 @@ export class BeeCodeService {
       cwd: schedule.cwd ?? this.config.agent.workingDir,
       mode: schedule.mode,
     });
-    this.sessions.prompt(session.id, schedule.prompt);
+    this.sessions.prompt(session.id, `${schedule.prompt}\n\n${SIGN_IN_INSTRUCTION}`);
     return Promise.resolve(session.id);
   }
 

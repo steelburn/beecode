@@ -783,10 +783,10 @@ export interface AgentConfig {
 export interface DesktopConfig {
   enabled: boolean;
   /**
-   * `windows` uses PowerShell + UI Automation, `cua` hands the same calls to an external
+   * `helper` uses the native Windows helper, `cua` hands the same calls to an external
    * `cua-driver` MCP server (macOS, Windows and Linux), `mock` is for tests and CI.
    */
-  driver: 'windows' | 'mock' | 'cua';
+  driver: 'helper' | 'mock' | 'cua';
   /** Hard stop for every desktop tool when false. */
   allowInput: boolean;
   /**
@@ -2570,6 +2570,8 @@ export type ServiceEvent =
    */
   | { type: 'agents.changed'; payload: { agents: AgentInfo[] } }
   | { type: 'desktop.activity'; payload: AuditEntry }
+  /** A desktop tool is about to run; `message` is a short line for the user. */
+  | { type: 'desktop.busy'; payload: { sessionId: string; message: string } }
   | { type: 'service.health'; payload: ServiceHealth }
   /** The workspace (root, recents, knowledge folders) changed — repaint the panels. */
   | { type: 'workspace.state'; payload: WorkspaceState }

@@ -1,7 +1,7 @@
 /**
  * The desktop driver that hands beeCode's calls to an external `cua-driver`.
  *
- * beeCode's own driver is Windows-only (PowerShell + UI Automation). On macOS and Linux the
+ * beeCode's own driver is Windows-only (a native helper over UI Automation). On macOS and Linux the
  * controller fell back to `MockDriver`, so the whole `desktop_*` tool family could only
  * pretend. [trycua/cua](https://github.com/trycua/cua) ships a driver that does the same job
  * on all three platforms, and — usefully — exposes it over MCP (`cua-driver mcp`), which this
@@ -42,10 +42,12 @@
  * keys or the four shortcuts the surface publishes.
  */
 
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import type { McpServerConfig } from '../../shared/protocol';
 import type { Logger } from '../logger';
 import { McpClient, type McpCallResult } from '../mcp/client';
-import { parseJsonOutput, runPowerShell } from './powershell';
+import { defaultClient } from './helperDriver';
 import { TEXT_PREFIX_LIMIT } from './types';
 import type {
   DesktopDriver,
@@ -118,6 +120,8 @@ export interface CuaDriverOptions {
   env?: Record<string, string>;
   timeoutMs?: number;
   log?: Logger;
+  /** Brings a window to the front; defaults to `cua-driver call bring_to_front`. */
+  raise?: (pid: number, windowId: number) => Promise<void>;
   /** Stand-in for the spawned client; tests only. */
   client?: CuaMcpClient;
 }
@@ -470,6 +474,8 @@ function keyAction(
 ): Record<string, unknown> {
   const key = chord.key.toLowerCase();
   if (chord.modifiers.length === 0) {
+    // Not a key press to 0.84, but it can be inserted as text.
+    if (chord.key.length === 1) return { insert: chord.key };
     const name = KEY_ACTIONS[KEY_ALIASES[key] ?? key];
     if (!name) {
       throw new CuaCapabilityError(
@@ -514,8 +520,8 @@ function pngSize(data: string): { width: number; height: number } | undefined {
 
 export class CuaDriver implements DesktopDriver {
   readonly name = 'cua';
-  /** See the header: input goes in through the foreground, but the surface cannot raise a window. */
-  readonly capabilities = { activate: false };
+  /** Raising goes through the CLI: the MCP surface has no tool for it. */
+  readonly capabilities = { activate: true };
 
   private client?: CuaMcpClient;
   private starting?: Promise<CuaMcpClient>;
@@ -685,25 +691,22 @@ export class CuaDriver implements DesktopDriver {
     if (known) return known;
     const parsed = parseCuaHandle(handle);
     if (!parsed || !/^\d+$/.test(parsed.windowId)) return undefined;
+    const helper = defaultClient();
     try {
-      const script = [
-        '$h = [IntPtr]' + parsed.windowId,
-        '$child = [BeeNative]::ChildPid($h)',
-        '$procId = if ($child -ne 0) { [int]$child } else { [int][BeeNative]::PidOf($h) }',
-        '$p = Get-Process -Id $procId -ErrorAction SilentlyContinue',
-        "$exe = if ($p) { $p.ProcessName + '.exe' } else { '' }",
-        '[pscustomobject]@{ pid = $procId; exe = $exe } | ConvertTo-Json -Compress',
-      ].join('\n');
-      const found = parseJsonOutput<{ pid: number; exe: string }>(
-        await runPowerShell(script, { timeoutMs: 15_000 }),
+      const found = await helper.request<{ processId: number; exe: string }[]>(
+        'window',
+        { handle: parsed.windowId },
       );
-      if (!found?.pid || !found.exe) return undefined;
-      const real = { pid: Number(found.pid), exe: String(found.exe) };
-      this.hosted.set(handle, real);
-      return real;
-    } catch (error) {
-      this.log().debug('cua-driver: could not resolve the app behind a frame host', error);
+      const real = found[0];
+      if (!real?.exe || /^applicationframehost\.exe$/i.test(real.exe)) return undefined;
+      const app = { pid: real.processId, exe: real.exe };
+      this.hosted.set(handle, app);
+      return app;
+    } catch {
+      // Identity stays the host's: the policy then treats it as ApplicationFrameHost.
       return undefined;
+    } finally {
+      helper.dispose();
     }
   }
 
@@ -833,12 +836,24 @@ export class CuaDriver implements DesktopDriver {
     }
   }
 
-  /** Never — see the header. The controller refuses `focus` before it gets here. */
-  async activate(_handle: string): Promise<WindowInfo> {
-    throw new CuaCapabilityError(
-      'focus a window',
-      'it delivers input into a window in the background, so there is no focus to change',
-      this.version,
+  async activate(handle: string): Promise<WindowInfo> {
+    const parsed = parseCuaHandle(handle);
+    if (!parsed) {
+      throw new CuaDriverError(`"${handle}" is not a cua-driver window handle; list the windows again`);
+    }
+    await this.raise(parsed);
+    const window = await this.resolveWindow(handle);
+    if (!window) throw new CuaDriverError(`window ${handle} is gone; list the windows again`);
+    return { ...window, isForeground: true };
+  }
+
+  private async raise({ pid, windowId }: { pid: number; windowId: string }): Promise<void> {
+    if (this.options.raise) return this.options.raise(pid, Number(windowId));
+    if (this.options.client) return; // an injected client means there is no executable to run
+    await promisify(execFile)(
+      this.options.command ?? 'cua-driver',
+      ['call', 'bring_to_front', JSON.stringify({ pid, window_id: Number(windowId) })],
+      { env: { ...process.env, ...this.options.env }, timeout: 10_000, windowsHide: true },
     );
   }
 
@@ -926,7 +941,14 @@ export class CuaDriver implements DesktopDriver {
   async sendKeys(handle: string, keys: string): Promise<TypeResult> {
     const chords = parseSendKeys(keys);
     if (!chords.length) throw new CuaDriverError('no keys given');
-    const actions = chords.map((chord) => keyAction(chord, this.version));
+    const actions: Array<Record<string, unknown>> = [];
+    for (const chord of chords) {
+      const action = keyAction(chord, this.version);
+      const last = actions.at(-1);
+      // One insert per run of characters: a batch holds 12 actions at most.
+      if (last && 'insert' in last && 'insert' in action) last.insert = `${last.insert}${action.insert}`;
+      else actions.push(action);
+    }
     const result = await this.act(handle, actions, `keys ${keys}`);
     if (!result.ok) throw new CuaDriverError(result.detail);
     return { typed: 0, appended: false, verified: true };
@@ -1049,6 +1071,9 @@ export class CuaDriver implements DesktopDriver {
   ): Promise<{ ok: boolean; detail: string }> {
     const parsed = parseCuaHandle(handle);
     if (!parsed) throw new CuaDriverError(`"${handle}" is not a cua-driver window handle`);
+    // Foreground delivery is refused unless the target is in front. A failure to raise is
+    // only logged: the action's own answer says whether it got through.
+    await this.raise(parsed).catch((error) => this.log().warn('cua raise failed', { error: String(error) }));
     for (let attempt = 0; ; attempt += 1) {
       const snapshot = await this.viewFor(handle);
       if (snapshot.view === undefined) {
@@ -1093,7 +1118,7 @@ export function parseSendKeys(keys: string): Array<{ modifiers: string[]; key: s
     }
     // `^-` style chords are how SendKeys spells Ctrl-something for letters; anything else is
     // one character per token.
-    tokens.push(rest[i]);
+    tokens.push(rest[i] === '~' ? 'enter' : rest[i]);
     i += 1;
   }
   return tokens
@@ -1129,5 +1154,5 @@ function keyName(token: string): string {
   const lower = token.toLowerCase();
   if (KEY_NAMES[lower]) return KEY_NAMES[lower];
   if (/^f([1-9]|1[0-2])$/.test(lower)) return lower;
-  return lower.length === 1 ? lower : token;
+  return token; // a single character keeps its case: it may be inserted as text
 }

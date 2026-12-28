@@ -5,6 +5,7 @@ import type { DesktopMarkerKind } from '../../shared/browser';
 import type { AuditLog } from '../audit';
 import type { PolicyDecision, PolicyEngine } from '../policy';
 import { CuaDriver, type CuaDriverOptions } from './cuaDriver';
+import { HelperDriver } from './helperDriver';
 import { MockDriver } from './mockDriver';
 import type {
   DesktopDriver,
@@ -16,7 +17,6 @@ import type {
   UiTreeResult,
   WindowInfo,
 } from './types';
-import { WindowsDriver } from './windowsDriver';
 
 export class DesktopDeniedError extends Error {
   constructor(
@@ -47,7 +47,7 @@ export interface DesktopControllerOptions {
   allowInput: boolean;
   /**
    * Let the pointer travel to a click target instead of appearing on it, so the user can see
-   * where the agent is about to act. Defaults to on; only the Windows driver can show it.
+   * where the agent is about to act. Defaults to on; only the helper driver can show it.
    */
   pointerGlide?: boolean;
   /**
@@ -62,9 +62,9 @@ export interface DesktopControllerOptions {
   ) => Promise<void>;
   /**
    * `cua` hands every call to an external `cua-driver` MCP server (macOS, Windows, Linux);
-   * `windows` is this repo's own PowerShell + UI Automation driver; `mock` is for tests and CI.
+   * `helper` is this repo's own Windows driver, built on the resident native helper; `mock` is for tests and CI.
    */
-  driver: 'windows' | 'mock' | 'cua';
+  driver: 'helper' | 'mock' | 'cua';
   /** Command line for the `cua` driver; `cua-driver mcp` when omitted. */
   cuaDriver?: CuaDriverOptions;
   onAudit?: (entry: AuditEntry) => void;
@@ -76,7 +76,10 @@ function createDriver(options: DesktopControllerOptions): DesktopDriver {
     ? new CuaDriver(options.cuaDriver)
     : options.driver === 'mock' || process.platform !== 'win32'
       ? new MockDriver()
-      : new WindowsDriver({ pointerGlide: options.pointerGlide !== false, marker: options.marker });
+      : new HelperDriver({
+          pointerGlide: options.pointerGlide !== false,
+          marker: options.marker,
+        });
 }
 
 /**

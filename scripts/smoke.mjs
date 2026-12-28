@@ -212,12 +212,12 @@ const generalSwitches = settings.switches ?? {};
 const settingsOk =
   settings.opener === true &&
   settings.dialog === true &&
-  settings.hasSave === true &&
   generalSwitches.found === true &&
   generalSwitches.flipped === true &&
   generalSwitches.noted === true &&
   generalSwitches.restored === true &&
-  (generalSwitches.saveButtons ?? 0) >= 2;
+  // Settings saves itself, so the form carries no Save button of its own.
+  generalSwitches.saveButtons === 0;
 
 // Settings → the search box: a word a user types finds the card, picking the hit opens the
 // section it lives in and lights the row, and the query clears so the nav is what is left.
@@ -547,7 +547,8 @@ const galleryFillOk =
   Boolean(galleryGeo.pane && galleryGeo.card && galleryGeo.installed) &&
   near(galleryGeo.card.bottom, galleryGeo.pane.bottom) &&
   near(galleryGeo.installed.bottom, galleryGeo.pane.bottom) &&
-  galleryGeo.installed.scrollH > galleryGeo.installed.clientH &&
+  // Proven with filler content: a scratch profile has too little installed to overflow by itself.
+  galleryGeo.installedScrolls === true &&
   (galleryGeo.resultsMaxHeight === "none" || galleryGeo.resultsHasTail === true);
 const overGrip = (hit) => typeof hit === "string" && /resizer/.test(hit);
 const galleryCleanOk =

@@ -100,7 +100,7 @@ export function defaultConfig(): BeeCodeConfig {
     },
     desktop: {
       enabled: true,
-      driver: 'windows',
+      driver: 'helper',
       allowInput: true,
       pointerGlide: true,
       pointerMarker: true,
@@ -602,6 +602,8 @@ function normalizeApiKeyEnv(raw: ModelPreset, strict: boolean): string | undefin
  */
 function normalizeDesktop(input: DesktopConfig | undefined, fallback: DesktopConfig): DesktopConfig {
   const merged = { ...fallback, ...(input ?? {}) };
+  // 'windows' was the PowerShell driver, which the native helper replaced.
+  if ((merged.driver as string) === 'windows') merged.driver = 'helper';
   return {
     ...merged,
     pointerGlide: merged.pointerGlide !== false,

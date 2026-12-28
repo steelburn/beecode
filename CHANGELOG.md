@@ -8,6 +8,43 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+### Fixed
+
+- **A settings save no longer fails when Windows has the file open for a moment.** The write is retried.
+
+### Changed
+
+- Windows desktop control now runs on a resident native helper instead of PowerShell, so actions are much faster. A saved `windows` driver setting moves to it automatically.
+
+## [Unreleased]
+
+### Unattended runs
+
+- **Start at login** (tray menu, Windows and macOS): starts beeCode in the tray so schedules run after a reboot.
+- A scheduled run that reaches a sign-in page is told to stop, and raises a "sign-in needed" notification.
+
+### Added
+
+- **You can see when the agent is using your desktop.** An orange outline surrounds every screen
+  and the tray says briefly what it is doing, so you are not left guessing. The outline goes away
+  when the run stops.
+- **The internal browser explains Google's sign-in block.** Google refuses sign-in from embedded
+  browsers, which left a dead-end page. A notice under the toolbar now says to use the
+  site's own email or username and password instead. Google sign-in itself still does not work there.
+- **Sign in using Chrome or Edge, on any site.** A dock button, and the notice after Google refuses the internal browser, offer a
+  button that opens the site in a temporary, empty browser profile and copies that site's login
+  cookies back once you close the window. Logins kept only in session cookies or page storage do not
+  carry over. See `docs/browser-external-signin.md`.
+- **A design proposal for filling browser logins from the Safe Wallet** is in
+  `docs/wallet-autofill.md`. It is a proposal only; none of it is implemented.
+
+### Fixed
+
+- **The cua driver types characters instead of pressing them as hotkeys, and brings the window
+  forward first.** Plain text sent as keys was lost or acted on the wrong window.
+- **A window handle left over from another desktop driver now says what to do.** The message asks
+  for a fresh window list, so the run can recover after the driver is switched.
+
 ## [0.4.3] - 2026-12-28
 
 ### Changed

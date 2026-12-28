@@ -144,7 +144,7 @@ try {
   check('no literal API key in the packaged config payload', !/sk-[A-Za-z0-9]/.test(configJson));
 
   // Drive the real Windows driver from inside the packaged bundle. A read-only listing
-  // proves the PowerShell -File transport and the driver preludes survive packaging;
+  // proves the desktop helper was packaged and starts;
   // the session is created in ask mode and the prompt forbids any mutation.
   const session = await rpc('session.create', { title: 'packed verify', mode: 'ask' });
   await rpc('session.prompt', {

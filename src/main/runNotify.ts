@@ -1,4 +1,5 @@
 import type { SessionStatus } from '../shared/protocol';
+import { SIGN_IN_REQUIRED } from '../shared/schedule';
 
 /** The two moments worth interrupting someone for, once they are already looking elsewhere. */
 export interface RunNotice {
@@ -62,6 +63,25 @@ export class RunNotifier {
     if (!this.deps.isBackground()) return;
     const notice = runNotice(previous, status);
     if (notice) this.deps.show(notice);
+  }
+
+  private readonly signInReported = new Set<string>();
+
+  /**
+   * A scheduled run that found itself signed out. Raised even when the window is in front:
+   * nothing else will say that the schedule is no longer doing its work.
+   */
+  observeReply(id: string, role: string, text: string): void {
+    // An entry can be sent again as it settles; say it once.
+    if (this.signInReported.has(id)) return;
+    const reply = text.trimStart();
+    if (role !== 'assistant' || !reply.startsWith(SIGN_IN_REQUIRED)) return;
+    this.signInReported.add(id);
+    const site = reply.slice(SIGN_IN_REQUIRED.length).split('\n')[0].replace(/^[\s:-]+/, '');
+    this.deps.show({
+      title: 'beeCode: sign-in needed',
+      body: site.slice(0, 120) || 'A scheduled run stopped at a sign-in page.',
+    });
   }
 
   /** A deleted session should not carry a stale status into its next life. */

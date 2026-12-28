@@ -14,6 +14,10 @@
   border-top: 1px solid var(--line); background: var(--bg-inset);
 }
 
+.browser-signin-note { font-size: 12px; line-height: 1.4; }
+
+.browser-signin-note[hidden] { display: none; }
+
 .browser-splitter { flex: 0 0 auto; height: 6px; cursor: row-resize; }
 
 .browser-splitter:hover, body.dragging-browser-dock .browser-splitter { background: var(--line); }

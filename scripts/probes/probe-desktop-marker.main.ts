@@ -117,7 +117,14 @@ app.whenReady().then(async () => {
   const focusable = window.isFocusable();
 
   // The move arrow rides the crossing; once it lands the glyph is the action's own.
-  const arrival = await readDisplayed(window);
+  // "Landed" above allows 1px, which the eased crossing reaches a frame or so before its last
+  // one — the frame that swaps the glyph. Give the swap a moment rather than racing it.
+  const swapUntil = Date.now() + 250;
+  let arrival = await readDisplayed(window);
+  while (arrival?.glyphs.includes('move') && Date.now() < swapUntil) {
+    await sleep(10);
+    arrival = await readDisplayed(window);
+  }
   const arrivedGlyphs = arrival?.glyphs ?? [];
   const arrivedAccent = (arrival?.accent ?? '').toLowerCase();
 

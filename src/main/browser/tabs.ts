@@ -13,6 +13,8 @@ import type { WebContentsView } from 'electron';
 import type { BrowserTabInfo, BrowserUserAgentPreset } from '../../shared/browser';
 
 export interface Tab {
+  /** Last address the tab headed to outside Google's sign-in pages: what an external sign-in opens. */
+  siteUrl?: string;
   id: string;
   /**
    * The page itself — absent while hibernated. Everything that touches it goes through

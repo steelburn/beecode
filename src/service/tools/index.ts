@@ -26,6 +26,7 @@ import { slateTools } from './slates';
 
 export interface ToolDeps {
   controller: DesktopController;
+  desktopBusy?: (sessionId: string, message: string) => void;
   browser: BrowserController;
   policy: PolicyEngine;
   audit: AuditLog;
@@ -127,7 +128,7 @@ export function buildToolRegistry(
   // ask the live catalogue which tool names a playbook is allowed to mention.
   let registry: ToolRegistry;
   registry = new ToolRegistry().register(
-    ...desktopTools({ controller: deps.controller, policy: deps.policy }),
+    ...desktopTools({ controller: deps.controller, policy: deps.policy, desktopBusy: deps.desktopBusy }),
     ...browserTools({ controller: deps.browser, policy: deps.policy }),
     ...fileTools({ policy: deps.policy, audit: deps.audit }),
     ...shellTools({ policy: deps.policy, audit: deps.audit }),

@@ -1,3 +1,5 @@
+import { DesktopOutline } from './desktopOutline';
+import { DesktopPresence } from './desktopPresence';
 import { app, BrowserWindow, dialog, globalShortcut, Menu, nativeImage, nativeTheme, net, Notification, protocol, session, shell, Tray } from 'electron';
 import { WINDOW_BACKGROUND } from '../shared/theme';
 import { USER_THEME_DIR } from '../shared/themes';
@@ -95,6 +97,9 @@ let tray: Tray | null = null;
 let updates: UpdateChecker;
 let downloads: UpdateDownloader;
 let quitting = false;
+/** Passed by the login item, so a reboot does not put a window in front of the user. */
+const HIDDEN_FLAG = '--hidden';
+let startHidden = true;
 let supervisor: ServiceSupervisor;
 let browserHost: BrowserHost | null = null;
 let pluginHostBridge: PluginHostBridge | null = null;
@@ -176,10 +181,18 @@ async function bootstrap(): Promise<void> {
   // Mirror the service's session status so the host knows when a page is still being worked on.
   supervisor.on('event', (event) => {
     const serviceEvent = event as ServiceEvent | undefined;
-    if (serviceEvent?.type !== 'session.status') return;
+    if (serviceEvent?.type !== 'session.status') {
+      desktopPresence.handle(serviceEvent, busySessions.size > 0);
+      return;
+    }
     const { sessionId, status } = serviceEvent.payload;
     if (SESSION_BUSY.has(status)) busySessions.add(sessionId);
     else busySessions.delete(sessionId);
+    desktopPresence.handle(serviceEvent, busySessions.size > 0);
+  });
+  // A service that stops or crashes reports no final status, so take the outline down here.
+  supervisor.on('status', (status) => {
+    if (status !== 'ready') desktopPresence.reset();
   });
   // Kept in a local too: the module-level binding is a mutable let, so it does not narrow
   // inside the callback below.
@@ -592,9 +605,16 @@ function createWindow(): void {
 
   // `showInactive` in a smoke run: no activation, no focus theft from whatever the user is
   // typing in, and no window at the front of the z-order.
-  mainWindow.once('ready-to-show', () =>
-    isSmoke ? mainWindow?.showInactive() : mainWindow?.show(),
-  );
+  // A login start stays in the tray. Only the first window: opening it later must show it.
+  const stayHidden =
+    startHidden &&
+    (process.argv.includes(HIDDEN_FLAG) ||
+      (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin));
+  startHidden = false;
+  mainWindow.once('ready-to-show', () => {
+    if (isSmoke) mainWindow?.showInactive();
+    else if (!stayHidden) mainWindow?.show();
+  });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
@@ -816,6 +836,25 @@ async function checkForUpdatesFromMenu(): Promise<void> {
   await notifyUpdate('Could not check for updates', updateNotice(status) ?? 'The check failed.', ['OK']);
 }
 
+const desktopOutline = new DesktopOutline();
+const TRAY_TOOLTIP = 'beeCode — agentic desktop';
+
+/** Tells the user when, and roughly what, the agent is doing on their desktop. */
+const desktopPresence = new DesktopPresence({
+  outline: (visible) => (visible ? desktopOutline.show() : desktopOutline.hide()),
+  tooltip: (message) => tray?.setToolTip(message ? `beeCode: ${message}` : TRAY_TOOLTIP),
+  notify: (message) => {
+    // No tray (smoke runs, quitting) means no pop-ups either.
+    if (!tray || tray.isDestroyed()) return;
+    if (process.platform === 'win32') {
+      tray.removeBalloon();
+      tray.displayBalloon({ title: 'beeCode', content: message, noSound: true, respectQuietTime: true });
+    } else if (Notification.isSupported()) {
+      new Notification({ title: 'beeCode', body: message, silent: true }).show();
+    }
+  },
+});
+
 function createTray(): void {
   const image = nativeImage.createFromPath(iconPath());
   tray = new Tray(image.isEmpty() ? nativeImage.createEmpty() : image.resize({ width: 16, height: 16 }));
@@ -823,6 +862,19 @@ function createTray(): void {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: 'Open beeCode', click: () => showWindow() },
+      // Scheduled runs need the app running after a reboot. Electron has no login items on
+      // Linux, and an unpackaged build would register the bare Electron binary.
+      ...(app.isPackaged && process.platform !== 'linux'
+        ? [
+            {
+              label: 'Start at login',
+              type: 'checkbox' as const,
+              checked: app.getLoginItemSettings({ args: [HIDDEN_FLAG] }).openAtLogin,
+              click: (item: Electron.MenuItem) =>
+                app.setLoginItemSettings({ openAtLogin: item.checked, args: [HIDDEN_FLAG] }),
+            },
+          ]
+        : []),
       { label: 'Check for updates…', click: () => void checkForUpdatesFromMenu() },
       { label: 'Hide window', click: () => mainWindow?.hide() },
       { type: 'separator' },
@@ -2195,7 +2247,20 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           const laneEl = document.querySelector(".gallery-installed");
           const laneRect = laneEl?.getBoundingClientRect();
           const topRect = document.querySelector(".topbar")?.getBoundingClientRect();
+          // Overfill the list for one measurement: it must scroll rather than grow.
+          const installedScrolls = (() => {
+            if (!laneEl) return false;
+            const height = laneEl.getBoundingClientRect().height;
+            const filler = document.createElement("div");
+            filler.style.cssText = "flex: 0 0 auto; height: 3000px";
+            laneEl.append(filler);
+            const scrolls = laneEl.scrollHeight > laneEl.clientHeight &&
+              Math.abs(laneEl.getBoundingClientRect().height - height) <= 1;
+            filler.remove();
+            return scrolls;
+          })();
           installedView.geometry = {
+            installedScrolls,
             app: document.querySelector(".app")?.className,
             window: { w: window.innerWidth, h: window.innerHeight },
             pane: box("#doc-pane"),
@@ -4088,6 +4153,7 @@ app.on('before-quit', (event) => {
     pluginHostBridge?.closeViewers();
     terminal.dispose();
     await supervisor?.stop();
+    desktopPresence.reset();
     tray?.destroy();
     app.exit(0);
   })();

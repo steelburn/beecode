@@ -164,10 +164,8 @@ A refusal surfaces as an ordinary `{ "error": … }` tool result whose message n
 reason, so the agent learns that the window is outside its frame, behind another window,
 minimised, hidden or on another desktop — instead of believing a click landed.
 
-Scripts reach PowerShell as a temporary `.ps1` file (`-File`, UTF-8 with a BOM) rather than
-through `-EncodedCommand`: the P/Invoke preludes plus the body exceed the 32767-character
-`CreateProcess` command line once base64 inflates the UTF-16 text, and such a spawn fails
-with `ENAMETOOLONG`.
+These checks run inside the resident native helper; see [windows-driver.md](./windows-driver.md).
+
 ## Window resize
 
 `desktop_resize` moves and resizes an existing top-level window with `SetWindowPos`. It
