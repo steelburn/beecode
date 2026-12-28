@@ -693,12 +693,13 @@ export class CuaDriver implements DesktopDriver {
     if (!parsed || !/^\d+$/.test(parsed.windowId)) return undefined;
     const helper = defaultClient();
     try {
-      const found = await helper.request<{ processId: number; processName: string } | null>(
+      const found = await helper.request<{ processId: number; exe: string }[]>(
         'window',
         { handle: parsed.windowId },
       );
-      if (!found?.processName) return undefined;
-      const app = { pid: found.processId, exe: found.processName };
+      const real = found[0];
+      if (!real?.exe || /^applicationframehost\.exe$/i.test(real.exe)) return undefined;
+      const app = { pid: real.processId, exe: real.exe };
       this.hosted.set(handle, app);
       return app;
     } catch {

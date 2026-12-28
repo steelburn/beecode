@@ -55,7 +55,10 @@ fn from_handle(automation: &IUIAutomation, h: isize) -> Option<Element> {
 fn root_once(automation: &IUIAutomation, h: isize) -> Result<Element, String> {
     let root = from_handle(automation, h);
     if let Some(root) = &root {
-        if !find(automation, root, TreeScope_Children).is_empty() {
+        // A hidden or minimized window still answers with its title bar, which is not a tree.
+        let shown = unsafe { IsIconic(h) == 0 && IsWindowVisible(h) != 0 };
+        let children = find(automation, root, TreeScope_Children);
+        if children.iter().any(|c| shown || control_type(c) != "TitleBar") {
             return Ok(root.clone());
         }
     }
@@ -436,6 +439,10 @@ pub fn point(args: &Value) -> Result<Value, String> {
     } else {
         unsafe { automation.GetFocusedElement() }.ok()
     };
+    // A selector that matches nothing leaves no mark.
+    if selector.is_object() && target.is_none() {
+        return Ok(Value::Null);
+    }
     let found = target
         .as_ref()
         .and_then(bounds_of)

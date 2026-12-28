@@ -127,6 +127,7 @@ async function main(): Promise<void> {
     { detached: false, stdio: ['ignore', 'ignore', 'pipe'] },
   );
   let formErr = '';
+  let disposeDriver = (): void => undefined;
   form.stderr.on('data', (chunk) => (formErr += chunk));
 
   try {
@@ -141,6 +142,7 @@ async function main(): Promise<void> {
       },
     });
 
+    disposeDriver = () => driver.dispose();
     await driver.activate(handle);
     await new Promise((r) => setTimeout(r, 600));
     const all = await driver.listWindows();
@@ -213,6 +215,7 @@ async function main(): Promise<void> {
       /* no log yet */
     }
   } finally {
+    disposeDriver();
     try {
       process.kill(form.pid as number);
     } catch {

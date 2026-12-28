@@ -303,6 +303,7 @@ ConvertTo-Json -InputObject @{ on = $on; off = $off; samples = ${SAMPLES}; radiu
   } catch (err) {
     report.error = err instanceof Error ? err.message : String(err);
   } finally {
+    driver.dispose();
     try {
       harness.kill();
     } catch {

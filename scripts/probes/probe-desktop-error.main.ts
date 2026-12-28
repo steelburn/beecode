@@ -182,6 +182,7 @@ async function main(): Promise<void> {
     };
     report.ok = Object.values(report.checks as Record<string, boolean>).every(Boolean);
     write();
+    driver.dispose();
   } finally {
     forms.kill();
     wpf.kill();
