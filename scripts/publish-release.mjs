@@ -21,6 +21,7 @@ import path from 'node:path';
 import { releaseNotes } from './release-notes.mjs';
 
 const API = 'https://api.github.com';
+const MANIFEST = 'latest.json';
 
 function fail(message) {
   console.error(`[release] ${message}`);
@@ -172,4 +173,51 @@ if (release.draft) {
   console.log(`[release] ${tag} is published`);
 } else {
   console.log(`[release] ${tag} was already published; assets added`);
+}
+
+// `latest.json` is what the app's update check reads first. It is written after publishing,
+// because a draft's download URLs are temporary ones.
+await publishManifest();
+
+async function readRelease() {
+  const res = await fetch(url(`/releases/${release.id}`), { headers });
+  if (!res.ok) fail(`reading the release failed: ${await describe(res)}`);
+  return res.json();
+}
+
+function manifestOf(r) {
+  const { tag_name, name, body, html_url, published_at, draft, prerelease } = r;
+  const assets = r.assets
+    .filter((a) => a.name !== MANIFEST && a.state === 'uploaded')
+    .map(({ name, size, browser_download_url }) => ({ name, size, browser_download_url }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return JSON.stringify({ tag_name, name, body, html_url, published_at, draft, prerelease, assets });
+}
+
+// Every platform's job rewrites the one manifest, so a write is only done once the release,
+// read again afterwards, still says the same and holds a manifest of that length.
+async function publishManifest() {
+  let current = await readRelease();
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    const manifest = manifestOf(current);
+    const old = current.assets.find((a) => a.name === MANIFEST);
+    if (old) {
+      const res = await fetch(url(`/releases/assets/${old.id}`), { method: 'DELETE', headers });
+      if (!res.ok && res.status !== 404) fail(`removing the old ${MANIFEST} failed: ${await describe(res)}`);
+    }
+    const res = await fetch(`${current.upload_url.replace('{?name,label}', '')}?name=${MANIFEST}`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: manifest,
+    });
+    // 422: another job uploaded its manifest between our delete and our upload.
+    if (!res.ok && res.status !== 422) fail(`uploading ${MANIFEST} failed: ${await describe(res)}`);
+    current = await readRelease();
+    const written = current.assets.find((a) => a.name === MANIFEST);
+    if (res.ok && written?.size === Buffer.byteLength(manifest) && manifestOf(current) === manifest) {
+      console.log(`[release] uploaded ${MANIFEST}`);
+      return;
+    }
+  }
+  fail(`${MANIFEST} did not settle after 5 attempts; re-run this job`);
 }

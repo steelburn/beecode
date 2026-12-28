@@ -192,7 +192,8 @@ format and the token contract.
 
 ### Updates
 
-beeCode checks `releases/latest` on GitHub at start and every six hours; a newer
+beeCode checks the latest GitHub release at start and every six hours (its `latest.json` file,
+or the GitHub API if that cannot be read); a newer
 published version shows as a clickable badge at the foot of the rail and as a **Download
 x.y.z** button at the bottom of this dialog. Clicking the badge opens the release notes of
 the version that is waiting instead of downloading at once, and **See complete changelog**

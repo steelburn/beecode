@@ -8,6 +8,12 @@
 
 export const UPDATE_REPO = 'steelburn/beecode';
 export const RELEASES_API_URL = `https://api.github.com/repos/${UPDATE_REPO}/releases/latest`;
+
+/**
+ * The same answer as a release asset (written by `scripts/publish-release.mjs`), in the API's
+ * shape. A download, not a REST call, so it does not spend the API's per-IP rate limit.
+ */
+export const RELEASE_MANIFEST_URL = `https://github.com/${UPDATE_REPO}/releases/latest/download/latest.json`;
 export const RELEASES_PAGE_URL = `https://github.com/${UPDATE_REPO}/releases`;
 
 /**

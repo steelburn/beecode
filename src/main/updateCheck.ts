@@ -1,8 +1,10 @@
 import {
   RELEASES_API_URL,
+  RELEASE_MANIFEST_URL,
   UPDATE_CHECK_INTERVAL_MS,
   UPDATE_FETCH_TIMEOUT_MS,
   evaluateRelease,
+  readLatestRelease,
   type UpdateStatus,
 } from '../shared/update';
 
@@ -19,12 +21,25 @@ export type JsonFetch = (
 ) => Promise<JsonResponseLike>;
 
 /**
- * `releases/latest` as JSON, from the same network stack Electron uses (so the app proxy,
+ * The latest release as JSON: `latest.json` first, the REST API when that is missing, blocked
+ * or unreadable (releases before the manifest have none). Both go through the same network stack Electron uses (so the app proxy,
  * if the user has one, is honoured). The User-Agent is required — GitHub answers 403 without
  * it — and the accept type pins the version of the payload these functions were written for.
  */
 export function githubJsonFetcher(fetch: JsonFetch, userAgent: string, timeoutMs = UPDATE_FETCH_TIMEOUT_MS) {
   return async (): Promise<unknown> => {
+    try {
+      const manifest = await fetch(RELEASE_MANIFEST_URL, {
+        headers: { accept: 'application/json', 'user-agent': userAgent },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (manifest.ok) {
+        const payload = await manifest.json();
+        if (readLatestRelease(payload)) return payload;
+      }
+    } catch {
+      // The API below is the answer, and its failure is the one worth reporting.
+    }
     const response = await fetch(RELEASES_API_URL, {
       headers: {
         accept: 'application/vnd.github+json',

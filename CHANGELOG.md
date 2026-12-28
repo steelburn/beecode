@@ -8,6 +8,14 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-28
+
+### Changed
+
+- **Update checks read `latest.json` from the latest release, with the GitHub API as fallback.** The
+  API allows 60 unauthenticated requests per hour per IP, which other tools share, so a check could
+  fail with `GitHub answered 403`. The release workflow now publishes the file with the installers.
+
 ## [0.4.2] - 2026-12-28
 
 ### Added

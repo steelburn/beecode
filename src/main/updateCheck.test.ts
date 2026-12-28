@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { UpdateChecker } from './updateCheck';
-import { UPDATE_CHECK_INTERVAL_MS, type UpdateStatus } from '../shared/update';
+import { UpdateChecker, githubJsonFetcher, type JsonFetch } from './updateCheck';
+import { RELEASES_API_URL, RELEASE_MANIFEST_URL, UPDATE_CHECK_INTERVAL_MS, type UpdateStatus } from '../shared/update';
 
 const payload = {
   tag_name: 'v0.1.4',
@@ -125,4 +125,35 @@ test('the running version is what the status reports, so the UI can name it', as
   const status = await h.checker.check();
   assert.equal(status.state, 'current');
   if (status.state === 'current') assert.equal(status.version, '0.1.3');
+});
+
+function fetcher(manifest: () => { status: number; body?: unknown }) {
+  const calls: string[] = [];
+  const fetch: JsonFetch = async (url) => {
+    calls.push(url);
+    const { status, body } = url === RELEASE_MANIFEST_URL ? manifest() : { status: 200, body: payload };
+    return { ok: status === 200, status, json: async () => body };
+  };
+  return { calls, run: githubJsonFetcher(fetch, 'test') };
+}
+
+test('a readable latest.json answers without touching the API', async () => {
+  const h = fetcher(() => ({ status: 200, body: payload }));
+  assert.equal(await h.run(), payload);
+  assert.deepEqual(h.calls, [RELEASE_MANIFEST_URL]);
+});
+
+test('a missing, unreachable or unreadable latest.json falls back to the API', async () => {
+  const broken = [
+    () => ({ status: 404 }),
+    () => ({ status: 200, body: { nonsense: true } }),
+    () => {
+      throw new Error('offline');
+    },
+  ];
+  for (const manifest of broken) {
+    const h = fetcher(manifest);
+    assert.equal(await h.run(), payload);
+    assert.deepEqual(h.calls, [RELEASE_MANIFEST_URL, RELEASES_API_URL]);
+  }
 });
