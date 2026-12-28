@@ -10,6 +10,7 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 
 ### Fixed
 
+- **The About page now shows the workspace the window is actually using.** It read the folder from the snapshot taken at launch, so after switching folders it still said "not chosen yet" while the Workspace tab already showed the new one.
 - **Removing a model provider or choosing the default model is now saved.** Neither marked Settings as changed, so the old value could come back.
 - **Settings Undo covers tool switches, coding agents, housekeeping and permissions.** Undo asks first when it would restore access.
 - **Removing a Safe Wallet entry takes a second click.** The stored secret cannot be recovered.

@@ -1048,7 +1048,7 @@ async function readAll(): Promise<void> {
     ]);
     state.config = config;
     state.policy = policy;
-    state.workspace = workspace;
+    adoptWorkspace(workspace);
     state.sessions = sessions;
 
     populateModels();
@@ -2688,7 +2688,7 @@ function handleEvent(event: import('../shared/protocol').ServiceEvent): void {
     case 'workspace.state': {
       // Another window or a direct RPC changed the workspace: adopt it and drop a copy
       // target that no longer exists.
-      state.workspace = event.payload;
+      adoptWorkspace(event.payload);
       const shelves = event.payload.knowledge ?? [];
       const target = state.explorer.copyTarget;
       if (target && !shelves.some((shelf) => shelf.path === target)) {
@@ -4590,7 +4590,7 @@ function renderPanels(): void {
       await applyWorkspace(path);
     },
     forgetWorkspace: async (path: string) => {
-      state.workspace = await api.invoke('workspace.forget', { path });
+      adoptWorkspace(await api.invoke('workspace.forget', { path }));
       state.config = await api.getConfig();
       paintWorkspaceGate();
       renderPanels();
@@ -5089,7 +5089,7 @@ const workspaceActions: WorkspaceActions = {
   },
   useRecent: (path) => applyWorkspace(path),
   forget: async (path) => {
-    state.workspace = await api.invoke('workspace.forget', { path });
+    adoptWorkspace(await api.invoke('workspace.forget', { path }));
     state.config = await api.getConfig();
     paintWorkspaceGate();
     renderPanels();
@@ -5247,13 +5247,26 @@ function paintWorkspaceGate(): void {
 }
 
 /**
+ * Adopt a workspace state the service just handed back. `state.info` carries the workspace
+ * the host reported at boot and About (plus the file dialogs) read it from there, so the new
+ * root has to be written back — otherwise About keeps saying "not chosen yet" while the
+ * Workspace tab already shows the folder.
+ */
+function adoptWorkspace(next: WorkspaceState): WorkspaceState {
+  state.workspace = next;
+  const root = next.root ?? '';
+  if (state.info && state.info.workspace !== root) state.info = { ...state.info, workspace: root };
+  return next;
+}
+
+/**
  * Switch the workspace folder (validated and persisted by the service). Sessions keep the
  * directory they were created in, so a conversation rooted somewhere else is not silently
  * re-pointed: the user gets a fresh session inside the new folder instead.
  */
 async function applyWorkspace(path: string): Promise<void> {
   try {
-    state.workspace = await api.invoke('workspace.set', { path });
+    const switched = adoptWorkspace(await api.invoke('workspace.set', { path }));
     // A folder picked for the previous workspace must not leak into the session started here.
     state.lastCwd = undefined;
     // Document tabs are rooted in the old folder, so they no longer describe the workspace.
@@ -5262,7 +5275,7 @@ async function applyWorkspace(path: string): Promise<void> {
     state.config = await api.getConfig();
     // The explorer is rooted in the workspace, so its cache belongs to the previous one.
     state.explorer = {};
-    if (state.current?.cwd !== state.workspace.root) {
+    if (state.current?.cwd !== switched.root) {
       state.current = undefined;
       state.entries = [];
       state.goal = undefined;
@@ -5276,7 +5289,7 @@ async function applyWorkspace(path: string): Promise<void> {
     renderHeader();
     renderGoalPanel();
     renderPanels();
-    setHint(`Workspace: ${state.workspace.root}`);
+    setHint(`Workspace: ${switched.root}`);
   } catch (error) {
     setHint(`Could not use that folder: ${(error as Error).message}`, 'error');
   }
@@ -5293,7 +5306,7 @@ function knowledgeTarget(): string | undefined {
 
 /** Adopt a returned workspace state and repaint both surfaces that show knowledge. */
 function applyKnowledge(next: WorkspaceState): void {
-  state.workspace = next;
+  adoptWorkspace(next);
   const selected = state.explorer.copyTarget;
   state.explorer = {
     ...state.explorer,
