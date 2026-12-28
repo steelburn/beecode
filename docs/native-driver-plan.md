@@ -147,5 +147,10 @@ Phase 6 is done: the helper answers `screenshot` (`capture.rs`, wrapped by
 - Live check: `node scripts/verify/verify-helper-driver.mjs` (Calculator).
 - Reading `CalculatorResults` returns the window title with both drivers, so it is not a
   regression. The invokes on the number buttons are therefore not confirmed by a read-back.
-- Still to do before deleting the PowerShell driver: live use through the app, the on-screen
-  marker, and making `helper` the default.
+- Through the app: `node scripts/verify/verify-helper-app.mjs` (a scripted local model, a
+  scratch home, Calculator). Launch, UI tree, click, invoke, Escape and close all passed, and
+  the tree showed the display going 0, 7, 78, 0. The marker reached both buttons at 100% scaling.
+- `probe-desktop-marker.mjs` reports FAIL: at the end of its travel check the glyph was still
+  "move" instead of "click". The marker code is unchanged from main.
+- Not checked: the marker by eye, scaled displays, a real model.
+- Still to do before deleting the PowerShell driver: making `helper` the default.
