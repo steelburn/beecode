@@ -1,0 +1,22 @@
+// Bundles scripts/verify/verify-helper-screenshot.ts with esbuild and runs it with plain node.
+import * as esbuild from 'esbuild';
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+import { root, distTestDir } from '../paths.mjs';
+
+const outfile = join(distTestDir, 'verify-helper-screenshot.cjs');
+
+await esbuild.build({
+  entryPoints: [join(root, 'scripts', 'verify', 'verify-helper-screenshot.ts')],
+  outfile,
+  bundle: true,
+  platform: 'node',
+  format: 'cjs',
+  target: 'node24',
+  logLevel: 'warning',
+});
+
+const env = { ...process.env };
+delete env.ELECTRON_RUN_AS_NODE;
+const res = spawnSync(process.execPath, [outfile], { stdio: 'inherit', cwd: root, env });
+process.exit(res.status === null ? 1 : res.status);

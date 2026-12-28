@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import type { HelperClient } from './helperClient';
-import { clampSize, type LaunchResult, type WindowInfo } from './types';
+import { clampSize, type LaunchResult, type ScreenshotResult, type WindowInfo } from './types';
 import { toLaunchResult, toWindows, type RawLaunch, type RawWindow } from './windowRecords';
 
 const LAUNCH_WAIT_MS = 8000;
@@ -47,6 +47,15 @@ export class HelperWindows {
 
   async resize(handle: string, width: number, height: number): Promise<{ width: number; height: number }> {
     return this.helper.request('resize', { handle: checked(handle), ...clampSize(width, height) });
+  }
+
+  /** The window's own pixels; the helper refuses, naming the reason, when it cannot show them. */
+  async screenshot(handle: string): Promise<ScreenshotResult> {
+    const h = checked(handle);
+    const shot = await this.helper.request<{ png: string; width: number; height: number }>('screenshot', {
+      handle: h,
+    });
+    return { ...shot, source: 'window', handle: h };
   }
 
   async launch(exePath: string, args: string[], cwd?: string): Promise<LaunchResult> {

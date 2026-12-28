@@ -4,6 +4,7 @@
 //! stdout line, `{"id":N,"ok":...}` or `{"id":N,"error":"..."}`. It exits when stdin closes,
 //! so it cannot outlive the service that started it.
 
+mod capture;
 mod input;
 mod ops;
 mod uia;
@@ -170,6 +171,18 @@ pub(crate) fn title_of(h: Hwnd) -> String {
     String::from_utf16_lossy(&buf[..len])
 }
 
+/// No area, or wholly outside the virtual screen.
+pub(crate) fn is_offscreen(r: &Rect) -> bool {
+    let (left, top) = unsafe { (GetSystemMetrics(76), GetSystemMetrics(77)) };
+    let (right, bottom) = unsafe { (left + GetSystemMetrics(78), top + GetSystemMetrics(79)) };
+    r.right <= r.left
+        || r.bottom <= r.top
+        || r.right <= left
+        || r.bottom <= top
+        || r.left >= right
+        || r.top >= bottom
+}
+
 /// The window as JSON, and whether it belongs in a listing (something a user could point at).
 fn describe(h: Hwnd, foreground: Hwnd) -> (bool, Box<dyn Fn() -> Value>) {
     let (visible, iconic, tool, cloaked, rect, offscreen) = unsafe {
@@ -179,14 +192,7 @@ fn describe(h: Hwnd, foreground: Hwnd) -> (bool, Box<dyn Fn() -> Value>) {
         let cloaked = cloaked_of(h);
         let mut r = Rect::default();
         GetWindowRect(h, &mut r);
-        let (left, top) = (GetSystemMetrics(76), GetSystemMetrics(77));
-        let (right, bottom) = (left + GetSystemMetrics(78), top + GetSystemMetrics(79));
-        let offscreen = r.right <= r.left
-            || r.bottom <= r.top
-            || r.right <= left
-            || r.bottom <= top
-            || r.left >= right
-            || r.top >= bottom;
+        let offscreen = is_offscreen(&r);
         (visible, iconic, tool, cloaked, r, offscreen)
     };
     let worth_title = !tool && !offscreen && (visible || cloaked != 0);
@@ -272,6 +278,7 @@ fn handle_command(command: &str, args: &Value) -> Result<Value, String> {
         "point" => uia::point(args),
         "spawn" => ops::spawn(args),
         "process" => ops::process(args),
+        "screenshot" => capture::screenshot(args),
         other => Err(format!("unknown command: {other}")),
     }
 }

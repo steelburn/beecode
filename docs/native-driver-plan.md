@@ -128,3 +128,13 @@ typing a short two-line string about 25 ms.
 - Pointer markers are left to the driver assembled in phase 7.
 - Not checked live: the refusal when another window covers the target pixel, elevated targets,
   and more than one monitor.
+
+Phase 6 is done: the helper answers `screenshot` (`capture.rs`, wrapped by
+`HelperWindows.screenshot`) with the same refusals as the PowerShell driver.
+`node scripts/verify/verify-helper-screenshot.mjs` passed: a covered 420x380 window in about 10 ms
+(the 1.4 s baseline was measured on Calculator, so the two are not a like-for-like pair).
+
+- A covered Chromium window with native occlusion detection on came back blank white, reported as a
+  success. The check disables `CalculateNativeWinOcclusion` in its test app. Not tested against the
+  PowerShell driver, which uses the same `PrintWindow` flag.
+- Not checked live: Calculator and other packaged apps, scaled displays, very large windows.
