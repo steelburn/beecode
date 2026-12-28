@@ -6,7 +6,9 @@ The `DesktopDriver` interface, permissions and tool behaviour stay the same.
 ## Where things stand
 
 Phases 0 and 1 are done, on branch `feat/native-driver`. The spike in `native/desktop-helper/`
-builds and answers `list` and `foreground`; it is not connected to the app.
+speaks the JSON protocol through `src/service/desktop/helperClient.ts` (phase 2, done) and answers
+`list`, `foreground` and `window`; no driver uses it yet. It uses `serde_json`; whether to take the
+`windows` crate is decided when UI Automation starts (phase 5).
 
 ## Baseline (PowerShell driver)
 

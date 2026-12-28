@@ -1,9 +1,10 @@
 //! Resident Windows desktop helper.
 //!
-//! Protocol: one request per stdin line, `id<TAB>command[<TAB>argument]`; one reply per
+//! Protocol: one JSON request per stdin line, `{"id":N,"cmd":"...","args":{}}`; one reply per
 //! stdout line, `{"id":N,"ok":...}` or `{"id":N,"error":"..."}`. It exits when stdin closes,
 //! so it cannot outlive the service that started it.
 
+use serde_json::{json, Value};
 use std::ffi::c_void;
 use std::io::{BufRead, Write};
 use std::sync::OnceLock;
@@ -63,21 +64,6 @@ fn cloaked_of(h: Hwnd) -> i32 {
         Some(get) if unsafe { get(h, 14, &mut cloaked as *mut _ as *mut c_void, 4) } == 0 => cloaked,
         _ => 0,
     }
-}
-
-fn json_string(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
-    for c in value.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
 
 fn pid_of(h: Hwnd) -> u32 {
@@ -149,7 +135,7 @@ fn title_of(h: Hwnd) -> String {
 }
 
 /// The window as JSON, and whether it belongs in a listing (something a user could point at).
-fn describe(h: Hwnd, foreground: Hwnd) -> (bool, Box<dyn Fn() -> String>) {
+fn describe(h: Hwnd, foreground: Hwnd) -> (bool, Box<dyn Fn() -> Value>) {
     let (visible, iconic, tool, cloaked, rect, offscreen) = unsafe {
         let visible = IsWindowVisible(h) != 0;
         let iconic = IsIconic(h) != 0;
@@ -176,17 +162,24 @@ fn describe(h: Hwnd, foreground: Hwnd) -> (bool, Box<dyn Fn() -> String>) {
         let mut class = [0u16; 256];
         let len = unsafe { GetClassNameW(h, class.as_mut_ptr(), 256) }.max(0) as usize;
         let (pid, exe) = app_of(h);
-        format!(
-            "{{\"handle\":\"{h}\",\"title\":{},\"processId\":{pid},\"exe\":{},\"className\":{},\"isForeground\":{},\"isVisible\":{visible},\"isMinimized\":{iconic},\"cloaked\":{cloaked},\"offscreen\":{offscreen},\"bounds\":{{\"x\":{},\"y\":{},\"width\":{},\"height\":{}}}}}",
-            json_string(&title),
-            json_string(&exe),
-            json_string(&String::from_utf16_lossy(&class[..len])),
-            h == foreground,
-            rect.left,
-            rect.top,
-            rect.right - rect.left,
-            rect.bottom - rect.top,
-        )
+        json!({
+            "handle": h.to_string(),
+            "title": title,
+            "processId": pid,
+            "exe": exe,
+            "className": String::from_utf16_lossy(&class[..len]),
+            "isForeground": h == foreground,
+            "isVisible": visible,
+            "isMinimized": iconic,
+            "cloaked": cloaked,
+            "offscreen": offscreen,
+            "bounds": {
+                "x": rect.left,
+                "y": rect.top,
+                "width": rect.right - rect.left,
+                "height": rect.bottom - rect.top,
+            },
+        })
     };
     (candidate, Box::new(render))
 }
@@ -196,29 +189,29 @@ unsafe extern "system" fn collect(h: Hwnd, l: isize) -> i32 {
     1
 }
 
-fn handle_command(command: &str, argument: &str) -> Result<String, String> {
+fn handle_command(command: &str, args: &Value) -> Result<Value, String> {
     let foreground = unsafe { GetForegroundWindow() };
     match command {
         "list" => {
             let mut handles: Vec<Hwnd> = Vec::new();
             unsafe { EnumWindows(collect, &mut handles as *mut _ as isize) };
-            let records: Vec<String> = handles
+            Ok(handles
                 .into_iter()
                 .filter_map(|h| {
                     let (candidate, render) = describe(h, foreground);
                     candidate.then(|| render())
                 })
-                .collect();
-            Ok(format!("[{}]", records.join(",")))
+                .collect())
         }
-        "foreground" if foreground == 0 => Ok("[]".into()),
-        "foreground" => Ok(format!("[{}]", describe(foreground, foreground).1())),
+        "foreground" if foreground == 0 => Ok(json!([])),
+        "foreground" => Ok(json!([describe(foreground, foreground).1()])),
         "window" => {
+            let argument = args["handle"].as_str().unwrap_or("");
             let h: Hwnd = argument.parse().map_err(|_| format!("invalid window handle: {argument}"))?;
             if unsafe { IsWindow(h) } == 0 {
-                return Ok("[]".into());
+                return Ok(json!([]));
             }
-            Ok(format!("[{}]", describe(h, foreground).1()))
+            Ok(json!([describe(h, foreground).1()]))
         }
         other => Err(format!("unknown command: {other}")),
     }
@@ -229,12 +222,12 @@ fn main() {
     let stdout = std::io::stdout();
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
-        let mut parts = line.splitn(3, '\t');
-        let Ok(id) = parts.next().unwrap_or("").parse::<u64>() else { continue };
-        let command = parts.next().unwrap_or("");
-        let reply = match handle_command(command, parts.next().unwrap_or("")) {
-            Ok(value) => format!("{{\"id\":{id},\"ok\":{value}}}"),
-            Err(error) => format!("{{\"id\":{id},\"error\":{}}}", json_string(&error)),
+        // A line without an id cannot be answered to anyone.
+        let Ok(request) = serde_json::from_str::<Value>(&line) else { continue };
+        let Some(id) = request["id"].as_u64() else { continue };
+        let reply = match handle_command(request["cmd"].as_str().unwrap_or(""), &request["args"]) {
+            Ok(value) => json!({ "id": id, "ok": value }),
+            Err(error) => json!({ "id": id, "error": error }),
         };
         let mut out = stdout.lock();
         if writeln!(out, "{reply}").and_then(|()| out.flush()).is_err() {
