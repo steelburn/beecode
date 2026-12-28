@@ -92,3 +92,13 @@ Each phase ends with `npx tsc --noEmit`, `npm run test:changed`, and a live chec
 - The driver starts no PowerShell process.
 - Per-action timings are recorded against the phase 1 baseline.
 - The live tests pass, and a packaged Windows build runs the helper.
+
+## Launch live check
+
+`node scripts/verify/verify-helper-launch.mjs` (attended desktop) passes for arguments, working
+directory, Electron single-instance hand-off, Explorer folders and Calculator.
+
+It found that `launch` gave up as soon as the launcher exited if a window of the same exe was
+already open, and reported that window instead of the one still opening. The helper path now waits
+2 s after the launcher exits, so a real hand-off takes about 2.4 s instead of 0.3 s. The
+PowerShell driver has the same early exit and is left as it is until phase 7 removes it.

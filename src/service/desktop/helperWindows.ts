@@ -5,6 +5,8 @@ import { toLaunchResult, toWindows, type RawLaunch, type RawWindow } from './win
 
 const LAUNCH_WAIT_MS = 8000;
 const POLL_MS = 250;
+/** A launcher can exit before the window it asked for exists (explorer.exe with a folder). */
+const HANDOFF_GRACE_MS = 2000;
 /** How long a new window may stay cloaked (splash) before it is reported as it is. */
 const UNCLOAK_WAIT_MS = 3000;
 
@@ -66,6 +68,7 @@ export class HelperWindows {
     let ambiguous: string[] | undefined;
     let activated = false;
     let spawnerAlive = true;
+    let exitedAt: number | undefined;
     while (Date.now() - startedAt < LAUNCH_WAIT_MS) {
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
       const now = await list();
@@ -101,8 +104,10 @@ export class HelperWindows {
       const mine = now.filter((w) => exeOf(w) === exeName);
       existing = mine.find((w) => w.isForeground) ?? existing ?? mine[0];
       spawnerAlive = (await state(spawner)).alive;
-      // A launcher that handed off to a running instance exits at once; stop waiting then.
-      if (!spawnerAlive && existing) break;
+      // A launcher that handed off to a running instance exits at once. Once it has, and its
+      // window has had time to appear, stop waiting for one.
+      if (!spawnerAlive) exitedAt ??= Date.now();
+      if (exitedAt !== undefined && existing && Date.now() - exitedAt >= HANDOFF_GRACE_MS) break;
     }
 
     const observed: RawLaunch = { spawner, spawnerAlive, activated, ambiguous, created, existing };

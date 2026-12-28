@@ -39,6 +39,21 @@ test('launch matches a packaged app by the start time of its process', async () 
   assert.match(result.detail ?? '', /separate process/);
 });
 
+test('launch waits for a window that appears after its launcher has exited', async () => {
+  const home = record('1', 'explorer.exe', 10);
+  let lists = 0;
+  const request = async (cmd: string) => {
+    if (cmd === 'spawn') return { processId: 50 };
+    if (cmd === 'process') return { alive: false, startedAt: 0 };
+    lists += 1;
+    return lists < 4 ? [home] : [home, record('4', 'explorer.exe', 10)];
+  };
+  const windows = new HelperWindows({ request: request as never });
+  const result = await windows.launch('explorer.exe', ['C:\\x']);
+  assert.equal(result.windowCreated, true);
+  assert.equal(result.window?.handle, '4');
+});
+
 test('a handle from another driver is refused before the helper is asked', async () => {
   const { windows, sent } = fake([], () => 0);
   await assert.rejects(windows.close('cua:1'), /invalid window handle/);
