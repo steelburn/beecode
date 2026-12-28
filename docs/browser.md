@@ -109,6 +109,12 @@ keystroke parks it on the focused element (`B.focusTarget()`); a scroll parks it
 of the viewport, which is where the wheel event lands. The travel is a CSS transition on the
 pointer's transform, and `click`/`type` add a pulse so the gesture is legible.
 
+The overlay then takes itself down: `CURSOR_LINGER_MS` (2400 ms) after the last paint the
+page-side cursor removes its whole host — pointer, label and the ring around the element —
+and every new paint pushes that deadline out. Without it the last action of a turn left the
+pointer, its label and the ring sitting on the page until the tab was closed. The host's own
+`hide()` (take over, cursor switched off) runs the same exit, so it also drops the timer.
+
 Each action has its own glyph and accent, so the shape says what is about to happen before it
 does: the default arrow to travel (`#4c8dff`), the same arrow in another colour to click
 (`#ff4d6d`), that arrow again with a dotted trail behind it to drag (`#a3e635`), an I-beam to

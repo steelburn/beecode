@@ -149,6 +149,17 @@ function installAgentBridge(): void {
    */
   let cursorRoot: ShadowRoot | null = null;
 
+  /**
+   * How long the overlay keeps its place after the last paint, ms.
+   *
+   * The cursor is drawn before the input fires and nothing else ever took it down, so the
+   * last action of a turn left the pointer, its label and the ring around the element it hit
+   * sitting on the page until the user closed the tab. Every new paint pushes the deadline
+   * out, so a run of actions keeps the cursor up and a settled turn clears itself away.
+   */
+  const CURSOR_LINGER_MS = 2400;
+  let cursorLinger: ReturnType<typeof setTimeout> | undefined;
+
   const ensureCursor = (): ShadowRoot | null => {
     const existing = document.getElementById('beecode-ai-cursor');
     if (existing && cursorRoot) return cursorRoot;
@@ -239,6 +250,22 @@ function installAgentBridge(): void {
     drag: '#a3e635',
   };
 
+  /** The one way out for the overlay: the linger and the host's `hide()` must agree. */
+  const clearOverlay = (): boolean => {
+    if (cursorLinger) clearTimeout(cursorLinger);
+    cursorLinger = undefined;
+    const host = document.getElementById('beecode-ai-cursor');
+    if (host) host.remove();
+    cursorRoot = null;
+    return true;
+  };
+
+  /** Push the deadline out: the last paint decides when the overlay goes. */
+  const postponeClear = (): void => {
+    if (cursorLinger) clearTimeout(cursorLinger);
+    cursorLinger = setTimeout(clearOverlay, CURSOR_LINGER_MS);
+  };
+
   const cursorApi = {
     move(spot: { x?: number; y?: number; label?: string; kind?: string }) {
       const root = ensureCursor();
@@ -266,13 +293,11 @@ function installAgentBridge(): void {
         void ripple.offsetWidth;
         ripple.classList.add('pulse');
       }
+      postponeClear();
       return true;
     },
     hide() {
-      const host = document.getElementById('beecode-ai-cursor');
-      if (host) host.remove();
-      cursorRoot = null;
-      return true;
+      return clearOverlay();
     },
     /** Redraw the highlight ring around an element the agent is about to touch. */
     marker(rect: { x: number; y: number; width: number; height: number } | null) {
@@ -295,6 +320,7 @@ function installAgentBridge(): void {
       box.style.top = rect.y + 'px';
       box.style.width = rect.width + 'px';
       box.style.height = rect.height + 'px';
+      postponeClear();
       return true;
     },
   };

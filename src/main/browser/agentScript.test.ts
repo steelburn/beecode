@@ -32,3 +32,29 @@ test('the AI cursor declares a glyph and an accent for every action kind', () =>
     assert.ok(source.includes(accent), `no accent ${accent} in the cursor palette`);
   }
 });
+
+/**
+ * The cursor is painted before the input fires and nothing ever took it back down, so the last
+ * action of a turn left the pointer, its label and the ring around the element it hit sitting on
+ * the page until the user closed the tab. Every paint has to re-arm the deadline, and the host's
+ * hide() has to go through the same exit or it leaves a timer behind that kills the next paint.
+ */
+test('the AI cursor takes itself down after a linger instead of staying on the page', () => {
+  const source = agentBootstrapSource();
+
+  const linger = /CURSOR_LINGER_MS\s*=\s*(\d+)/.exec(source);
+  assert.ok(linger, 'no linger constant: the overlay would outlive the turn');
+  assert.ok(Number(linger[1]) >= 1000, 'a linger under a second is a flicker, not a cursor');
+
+  assert.match(
+    source,
+    /cursorLinger\s*=\s*setTimeout\(\s*clearOverlay\s*,\s*CURSOR_LINGER_MS\s*\)/,
+    'the linger must schedule the same clear the host calls',
+  );
+  assert.equal(
+    source.match(/postponeClear\(\);/g)?.length,
+    2,
+    'both paint paths (move and marker) must push the deadline out, or the ring outlives the pointer',
+  );
+  assert.match(source, /hide\(\)\s*\{\s*return clearOverlay\(\);/, 'hide() must run the shared exit');
+});

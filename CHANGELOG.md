@@ -14,6 +14,7 @@ be read without the code. `[Unreleased]` holds work on `main` that has no releas
 - **Settings Undo covers tool switches, coding agents, housekeeping and permissions.** Undo asks first when it would restore access.
 - **Removing a Safe Wallet entry takes a second click.** The stored secret cannot be recovered.
 - **A settings save no longer fails when Windows has the file open for a moment.** The write is retried.
+- **The AI cursor no longer stays on the page after it has acted.** The pointer, its label and the ring around the last element used to sit there until the tab was closed; they now clear themselves a couple of seconds after the last action, the way the desktop marker always did.
 
 ### Changed
 
