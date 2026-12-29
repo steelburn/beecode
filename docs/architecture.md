@@ -326,7 +326,11 @@ composer      always visible
   the composer — and hiding the dock hides the page. Hiding it does not stop the agent:
   `BrowserHost.withSurface()` (`src/main/browser/surface.ts`) moves the view onto an
   invisible holder window for one surface-bound action and returns it, because a view that
-  is attached to nothing has no compositor surface at all and CDP input would hang.
+  is attached to nothing has no compositor surface at all and CDP input would hang. The
+  action only runs once the parked view has really produced a frame
+  (`BrowserHost.waitForFrame()`), so a capture cannot race the reparent. A capture viz still
+  refuses for want of a frame (`UnknownVizError`) is repeated after the next frame
+  (`BrowserHost.capturePage()`).
 
 ## MCP servers and skills
 

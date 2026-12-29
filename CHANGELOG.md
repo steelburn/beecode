@@ -10,6 +10,15 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ## [Unreleased]
 
+### Fixed
+
+- **A parked browser page now waits for a frame instead of a fixed 90 ms before an action runs.**
+  `browser_screenshot` could fail with Chromium's `UnknownVizError` whenever the reparented view
+  had not painted yet; `BrowserHost.waitForFrame` asks the page for two animation frames, with a
+  500 ms ceiling, so a capture or a debugger click only runs once the view really has a surface.
+  A capture viz still refuses for want of a frame is repeated after the next frame, up to three
+  times, before the error reaches the agent.
+
 ## [0.4.4] - 2026-12-29
 
 ### Added

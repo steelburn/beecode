@@ -29,6 +29,7 @@ import {
   type Event as ElectronEvent,
   type MenuItemConstructorOptions,
   type ContextMenuParams,
+  type NativeImage,
   type WebContents,
 } from 'electron';
 import type {
@@ -155,8 +156,14 @@ const POPUP_IDLE_MS = 15_000;
 /** How long a started download may go without moving a byte before its popup is reaped. */
 const POPUP_STALL_MS = 30_000;
 
-/** Time a parked page gets to lay out and produce a frame before input is dispatched at it. */
-const OFFSCREEN_SETTLE_MS = 90;
+/** Ceiling on the wait for a parked view's first compositor frame (`waitForFrame`). */
+const OFFSCREEN_FRAME_TIMEOUT_MS = 500;
+
+/**
+ * How often a capture that viz refused for want of a frame is repeated (`capturePage`).
+ * Every retry waits for a fresh frame first, so three is already generous.
+ */
+const CAPTURE_RETRIES = 3;
 
 export class BrowserHost {
   /** Every tab of every workspace; `Tab.owner` decides which tab set one belongs to. */
@@ -711,7 +718,7 @@ export class BrowserHost {
       }
       case 'screenshot': {
         const tab = this.requireActive(params.tabId);
-        const image = await this.page(tab).webContents.capturePage();
+        const image = await this.capturePage(this.page(tab).webContents);
         const dataBase64 = image.toPNG().toString('base64');
         return {
           ok: true,
@@ -2151,7 +2158,7 @@ export class BrowserHost {
       // painted over it, so the native-page stage rule does not apply here.
       holder.contentView.addChildView(view);
       view.setBounds(this.offscreenBounds());
-      await delay(OFFSCREEN_SETTLE_MS);
+      await this.waitForFrame(view.webContents);
       return await fn();
     } finally {
       const holder = this.holder;
@@ -2165,6 +2172,67 @@ export class BrowserHost {
       this.parked.delete(tab.id);
       this.syncView();
       this.emit();
+    }
+  }
+
+  /**
+   * Wait until the freshly parked view has actually produced a compositor frame.
+   *
+   * A fixed settle is a coin flip. Whenever the page was busy, the reparent itself forced a
+   * resize, or the action followed straight on from another surface action, the copy request
+   * reached a frame sink with nothing to hand over and Chromium answered `UnknownVizError`
+   * (the same family as "Current display surface not available"). Two animation frames inside
+   * the page are the real precondition: rAF only runs while viz is issuing BeginFrames to that
+   * view, which is exactly what `capturePage` and the debugger's input need. `invalidate()`
+   * schedules that frame instead of waiting for the next incidental paint, and tabs run with
+   * `backgroundThrottling: false`, so the frame loop keeps going even off-screen.
+   *
+   * A page that cannot answer — still navigating, already destroyed, no frame loop at all —
+   * falls through on the timeout instead of hanging the action.
+   */
+  private async waitForFrame(contents: WebContents): Promise<void> {
+    if (contents.isDestroyed()) return;
+    let timer: NodeJS.Timeout | undefined;
+    const ceiling = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, OFFSCREEN_FRAME_TIMEOUT_MS);
+    });
+    const painted = contents
+      .executeJavaScript(
+        'new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(() => r(1))); })',
+        false,
+      )
+      .catch(() => undefined);
+    contents.invalidate();
+    try {
+      await Promise.race([painted, ceiling]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /**
+   * `capturePage` repeated while viz answers "there is no frame to copy".
+   *
+   * `withSurface` waits for the parked view to paint, but the copy can still land in a gap the
+   * page itself opened — a scroll in flight, a resize, a navigation that just started — and
+   * Chromium then rejects with `UnknownVizError` (the sibling of "Current display surface not
+   * available") instead of an image. Neither message says anything about the tab, so the request
+   * is repeated after the next frame, which is the frame it was waiting for. The last failure is
+   * re-thrown unchanged, so a capture that genuinely cannot work still reaches the agent.
+   */
+  private async capturePage(contents: WebContents): Promise<NativeImage> {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await contents.capturePage();
+      } catch (error) {
+        if (attempt >= CAPTURE_RETRIES || !isFrameGapError(error)) throw error;
+        this.opts.log?.(
+          'info',
+          `[browser] capture found no frame to copy (${messageOf(error)}), retrying`,
+        );
+        contents.invalidate();
+        await this.waitForFrame(contents);
+      }
     }
   }
 
@@ -2346,6 +2414,15 @@ export class BrowserHost {
 function messageOf(error: unknown): string {
   if (error instanceof Error) return error.message;
   return typeof error === 'string' ? error : JSON.stringify(error);
+}
+
+/**
+ * Whether a capture failed only because viz had no frame to hand over at that instant.
+ * `UnknownVizError` is Chromium's bare copy-output rejection; "Current display surface not
+ * available" is the same gap seen by CDP. Neither is a property of the tab itself.
+ */
+function isFrameGapError(error: unknown): boolean {
+  return /UnknownVizError|display surface not available/i.test(messageOf(error));
 }
 
 export { SNAPSHOT_ACTIONS };
