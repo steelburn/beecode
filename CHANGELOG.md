@@ -10,6 +10,8 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-29
+
 ### Fixed
 
 - **A parked browser page now waits for a frame instead of a fixed 90 ms before an action runs.**
