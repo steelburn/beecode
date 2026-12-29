@@ -10,6 +10,8 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-29
+
 ### Added
 
 - **beeCode can start at login, so schedules run after a reboot.** The switch is in the tray menu on

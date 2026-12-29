@@ -174,7 +174,10 @@ test('the shipped CHANGELOG.md keeps the documented shape', () => {
 
   for (const r of releases) {
     assert.deepEqual(r.subsections, [...new Set(r.subsections)], `${r.heading} repeats a subsection`);
-    assert.ok(r.subsections.length > 0, `${r.heading} has no Added/Changed/Fixed subsection`);
+    // A fresh cut leaves [Unreleased] empty until the next entry lands; a released
+    // version always has at least one subsection.
+    const sectionOk = r.heading === '[Unreleased]' || r.subsections.length > 0;
+    assert.ok(sectionOk, `${r.heading} has no Added/Changed/Fixed subsection`);
     const ranks = r.subsections.map((name) => ['Added', 'Changed', 'Fixed'].indexOf(name));
     assert.ok(ranks.every((n) => n >= 0), `${r.heading} has a subsection that is not Added/Changed/Fixed`);
     assert.deepEqual(ranks, [...ranks].sort((a, b) => a - b), `${r.heading} lists its subsections out of order`);
