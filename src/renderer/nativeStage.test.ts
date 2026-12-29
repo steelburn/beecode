@@ -10,7 +10,10 @@ import {
   stageBoundsOf,
   stageCovered,
   stageFreeBox,
+  registerStage,
+  stageBand,
   stageOnScreen,
+  stageRects,
   watchStage,
 } from './nativeStage';
 
@@ -158,6 +161,54 @@ test('a move without a resize is reported, and a cover takes the page off the wi
     box.top = 500;
     dom.tick();
     assert.equal(seen.length, sent);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('the band a popup may use ends at the page in its way', () => {
+  // The window of the model picker screenshot: a 660x520 window, the trigger in the top bar and
+  // the browser page starting just below it. The page is painted above the document, so the
+  // band below the trigger ends at the page's top edge — not at the viewport.
+  const page = { left: 0, top: 192, width: 660, height: 437 };
+  const off = registerStage(() => page);
+  try {
+    const band = stageBand({ top: 66, bottom: 88 }, 520, 4, 8);
+    assert.deepEqual(band, { down: 100, up: 54 });
+    // Nothing on screen: the band runs to the top and bottom of the window.
+    off();
+    assert.deepEqual(stageBand({ top: 66, bottom: 88 }, 520, 4, 8), { down: 420, up: 54 });
+  } finally {
+    off();
+  }
+});
+
+test('a started watcher lends its box to the popups that must stay clear of it', () => {
+  const dom = frameLoop();
+  try {
+    const own = element();
+    const box = { left: 10, top: 190, width: 600, height: 400 };
+    let gone = false;
+    const watcher = watchStage({
+      rect: () => box,
+      own: () => own,
+      hidden: () => gone,
+      report: () => {},
+    });
+    dom.show(own);
+    assert.deepEqual(stageRects(), []);
+    watcher.start();
+    dom.tick();
+    assert.deepEqual(stageRects(), [box]);
+    // A hidden page covers nothing, so a popup has nothing to avoid.
+    gone = true;
+    dom.tick();
+    assert.deepEqual(stageRects(), []);
+    gone = false;
+    dom.tick();
+    assert.deepEqual(stageRects(), [box]);
+    watcher.stop();
+    assert.deepEqual(stageRects(), []);
   } finally {
     dom.restore();
   }

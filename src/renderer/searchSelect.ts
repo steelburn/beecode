@@ -8,6 +8,7 @@
  * the window losing focus, or an ancestor scrolling.
  */
 import { clear, h, releaseScroll } from './dom';
+import { stageBand } from './nativeStage';
 import { countOptions, filterOptionGroups, matchRanges, type SearchGroup, type SearchOption } from './optionSearch';
 
 /** Rows painted at once. One more keystroke is cheaper than a five-thousand-row list. */
@@ -16,6 +17,11 @@ const POPUP_MIN_WIDTH = 240;
 const POPUP_MAX_WIDTH = 460;
 const POPUP_GAP = 4;
 const VIEWPORT_INSET = 8;
+/** The shortest a clamped panel may get: the filter box and a row or two, never a sliver. */
+const PANEL_MIN_HEIGHT = 96;
+/** A centred palette is wider than a dropdown, and it grows to this before the list scrolls. */
+const PALETTE_WIDTH = 520;
+const PALETTE_MAX_HEIGHT = 520;
 
 export interface SearchSelectConfig {
   /** The element the trigger is mounted into; its box is what the panel hangs from. */
@@ -25,6 +31,13 @@ export interface SearchSelectConfig {
   /** The value the trigger shows and the list pre-selects. */
   value(): string | undefined;
   onPick(value: string): void;
+  /**
+   * How the panel opens. `dropdown` (the default) hangs it under the trigger. `palette` centres
+   * it over a scrim instead: the scrim covers the middle of the stage, so a native
+   * `WebContentsView` behind it detaches for as long as the palette is open — the only way a
+   * long list stays readable over a browser page, since no z-index lifts DOM above that view.
+   */
+  variant?: 'dropdown' | 'palette';
   /** Trigger text when nothing is picked yet; a getter when the text depends on the list. */
   placeholder?: string | (() => string);
   /**
@@ -94,6 +107,8 @@ export function searchSelect(config: SearchSelectConfig): SearchSelectHandle {
   let box: HTMLInputElement | undefined;
   let list: HTMLElement | undefined;
   let note: HTMLElement | undefined;
+  /** The dimmed backdrop of a centred palette; removed with the panel. */
+  let scrim: HTMLElement | undefined;
   /** The rows on screen, and the options they stand for — parallel arrays. */
   let rows: HTMLButtonElement[] = [];
   let painted: SearchOption[] = [];
@@ -273,19 +288,41 @@ export function searchSelect(config: SearchSelectConfig): SearchSelectHandle {
 
   const onBlur = (): void => close();
 
+  /** A palette ignores the trigger: it is centred in the window, sized to what the viewport allows. */
+  const placePalette = (): void => {
+    if (!popup) return;
+    const width = Math.min(PALETTE_WIDTH, Math.max(POPUP_MIN_WIDTH, window.innerWidth - 2 * VIEWPORT_INSET));
+    const room = Math.max(PANEL_MIN_HEIGHT, Math.min(PALETTE_MAX_HEIGHT, window.innerHeight - 2 * VIEWPORT_INSET));
+    popup.style.width = `${width}px`;
+    popup.style.maxHeight = `${room}px`;
+    // Measured after the clamp, so a long list fits the room it was given and scrolls inside it.
+    const height = popup.offsetHeight;
+    popup.style.left = `${Math.max(VIEWPORT_INSET, Math.round((window.innerWidth - width) / 2))}px`;
+    popup.style.top = `${Math.max(VIEWPORT_INSET, Math.round((window.innerHeight - height) / 2))}px`;
+  };
+
   /** Hang the panel under the trigger, flipping above it when there is no room below. */
   const place = (): void => {
     if (!popup) return;
+    if (config.variant === 'palette') {
+      placePalette();
+      return;
+    }
     const anchor = trigger.getBoundingClientRect();
     const width = Math.min(POPUP_MAX_WIDTH, Math.max(POPUP_MIN_WIDTH, anchor.width));
     popup.style.width = `${width}px`;
     const room = Math.max(VIEWPORT_INSET, window.innerWidth - width - VIEWPORT_INSET);
-    popup.style.left = `${Math.min(Math.max(VIEWPORT_INSET, anchor.left), room)}px`;
+    // A native page paints above this document, so a panel that reaches into one is covered
+    // rather than clipped. The band the panel may use stops at the first page in the way, so the
+    // panel is clamped into what is left and the list scrolls inside the room it was given.
+    popup.style.maxHeight = '';
     const height = popup.offsetHeight;
-    const below = window.innerHeight - anchor.bottom - POPUP_GAP - VIEWPORT_INSET;
-    const above = anchor.top - POPUP_GAP - VIEWPORT_INSET;
-    const top = height <= below || below >= above ? anchor.bottom + POPUP_GAP : anchor.top - height - POPUP_GAP;
-    popup.style.top = `${Math.max(VIEWPORT_INSET, top)}px`;
+    const band = stageBand(anchor, window.innerHeight, POPUP_GAP, VIEWPORT_INSET);
+    const down = height <= band.down || band.down >= band.up;
+    const fittedRoom = Math.max(PANEL_MIN_HEIGHT, down ? band.down : band.up);
+    popup.style.maxHeight = fittedRoom < height ? `${fittedRoom}px` : '';
+    const fitted = popup.offsetHeight;
+    popup.style.top = `${Math.max(VIEWPORT_INSET, down ? anchor.bottom + POPUP_GAP : anchor.top - fitted - POPUP_GAP)}px`;
   };
 
   const close = (restoreFocus = false): void => {
@@ -295,6 +332,8 @@ export function searchSelect(config: SearchSelectConfig): SearchSelectHandle {
     window.removeEventListener('resize', place);
     window.removeEventListener('blur', onBlur);
     popup.remove();
+    scrim?.remove();
+    scrim = undefined;
     popup = undefined;
     box = undefined;
     list = undefined;
@@ -328,8 +367,16 @@ export function searchSelect(config: SearchSelectConfig): SearchSelectHandle {
     }) as HTMLInputElement;
     const listEl = h('div', { class: 'search-select-list', role: 'listbox' }) as HTMLElement;
     const noteEl = h('div', { class: 'search-select-note' });
-    const el = h('div', { class: 'search-select-popup' }) as HTMLElement;
+    const palette = config.variant === 'palette';
+    const el = h('div', {
+      class: palette ? 'search-select-popup search-select-palette' : 'search-select-popup',
+      ...(palette ? { role: 'dialog', 'aria-modal': 'true' } : {}),
+    }) as HTMLElement;
     el.append(boxEl, listEl, noteEl);
+    if (palette) {
+      scrim = h('div', { class: 'search-select-scrim' }) as HTMLElement;
+      document.body.append(scrim);
+    }
     document.body.append(el);
     popup = el;
     box = boxEl;

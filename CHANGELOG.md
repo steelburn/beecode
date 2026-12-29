@@ -19,6 +19,16 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
   the box the `<select>` had, the panel filters as you type and is driven from the keyboard,
   and the asynchronously scanned list still repaints the trigger when it lands.
 
+### Fixed
+
+- **The model picker opens as a centred palette, so it is readable over an internal browser
+  page.** A `WebContentsView` paints above the entire renderer DOM, so the picker's dropdown
+  panel sat half hidden behind an open browser tab and no `z-index` could lift it. The trigger
+  keeps its place in the top bar; the list now opens in the middle of the window over a dimmed
+  scrim, which the dock's overlay test reads as the page being covered, so the view detaches
+  for the popup's lifetime and returns on close. A dropdown that has to stay a dropdown is
+  clamped against the page's own rectangle instead (`stageBand`).
+
 ## [0.4.5] - 2026-12-29
 
 ### Fixed

@@ -350,7 +350,67 @@ function translateX(transform: string): number {
   }
 }
 
+/**
+ * The reserved boxes of the native pages on screen.
+ *
+ * A page is composited above the document, so a panel that reaches into one is *covered*, not
+ * clipped. A popup that does not step the page aside (see `STAGE_STRIP_ATTRIBUTE`) has to stay
+ * inside the band that is left, and this is what tells it where that band ends.
+ */
+const liveStages = new Set<() => StageBox | null>();
+
+/**
+ * Lend a native page's box to the popups that have to stay clear of it, for a page that keeps
+ * its own sampling loop (the internal browser) instead of a `watchStage` watcher.
+ *
+ * Returns the call that takes it back: a destroyed dock must not keep lending a rectangle.
+ */
+export function registerStage(read: () => StageBox | null): () => void {
+  liveStages.add(read);
+  return () => {
+    liveStages.delete(read);
+  };
+}
+
+/** Every native page currently on screen, as the box it covers. */
+export function stageRects(): StageBox[] {
+  const out: StageBox[] = [];
+  for (const read of liveStages) {
+    const box = read();
+    if (box && box.width >= 1 && box.height >= 1) out.push(box);
+  }
+  return out;
+}
+
+/**
+ * The vertical room a popup has below and above its trigger.
+ *
+ * With no page in the way the band runs to the edge of the viewport. A page is painted above the
+ * document, so the band stops at the first page in the way instead: a panel that reaches into one
+ * is covered, never clipped, and a scrollbar over the hidden part is a lie. The horizontal span of
+ * the panel is not considered — the pages a popup collides with (the browser dock, a slate live
+ * tile, the document preview) all sit below the chrome a popup hangs from.
+ */
+export function stageBand(
+  anchor: { top: number; bottom: number },
+  viewportHeight: number,
+  gap: number,
+  inset: number,
+): { down: number; up: number } {
+  let below = viewportHeight - inset;
+  let above = inset;
+  for (const box of stageRects()) {
+    const top = box.top;
+    const bottom = box.top + box.height;
+    if (top >= anchor.bottom + gap - 1 && top < below) below = top;
+    if (bottom <= anchor.top - gap + 1 && bottom > above) above = bottom;
+  }
+  return { down: below - anchor.bottom - gap, up: anchor.top - gap - above };
+}
+
 export function watchStage(opts: StageOptions): StageWatcher {
+  /** What this page covers right now: nothing while it is hidden or unmounted. */
+  const own = (): StageBox | null => (opts.hidden?.() === true ? null : (opts.rect() ?? null));
   let frame = 0;
   /** The last rectangle handed to main, keyed so a frame that changes nothing costs nothing. */
   let sent = '';
@@ -372,6 +432,7 @@ export function watchStage(opts: StageOptions): StageWatcher {
   };
   return {
     start(): void {
+      liveStages.add(own);
       // Forget the last report: after a render the body has just moved under a page that does
       // not reflow with the document, and the host has to hear about it even if the numbers
       // round to the same key as before.
@@ -379,6 +440,7 @@ export function watchStage(opts: StageOptions): StageWatcher {
       if (!frame) frame = requestAnimationFrame(sample);
     },
     stop(): void {
+      liveStages.delete(own);
       if (frame) cancelAnimationFrame(frame);
       frame = 0;
     },

@@ -178,3 +178,26 @@
 .search-select-empty {
   text-align: center;
 }
+
+/* ------------------------------------------------------------ palette */
+/* A centred palette instead of a dropdown. The scrim is what makes it readable over a browser
+   page: it covers the stage, the dock's overlay test sees the page covered, and the native
+   WebContentsView detaches for as long as the palette is open — no z-index can lift DOM above
+   that view. The component sets the panel's position and size inline. */
+.search-select-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  background: rgba(6, 8, 12, 0.62);
+}
+
+.search-select-palette {
+  /* Height is capped inline; the list takes whatever room that leaves. */
+  overflow: hidden;
+}
+
+.search-select-palette .search-select-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+}

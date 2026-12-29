@@ -14,6 +14,7 @@ import { floatingSheet, stageBoundsOf, stageCovered, stageFreeBox,
   chromeFreeBox,
   popupStrips,
   popupFreeBox,
+  registerStage,
   type StageBox,
 } from './nativeStage';
 
@@ -294,6 +295,18 @@ export function mountBrowserDock(
       stageFreeBox(chromeFreeBox(surfaceRect, chromeStrips()), floatingSheet()),
       popupStrips(),
     );
+
+  /**
+   * Lend the page's own rectangle to the popups that must stay clear of it. This page is a
+   * `WebContentsView` sampled by the loop below rather than a `watchStage` watcher, so it has to
+   * register itself: without it a menu opening in the top bar would be painted under the page.
+   */
+  const unregisterStage = registerStage(() =>
+    // A hidden dock keeps its last rectangle, and a page that is not on screen covers nothing.
+    !shown || reported.width < 1 || reported.height < 1
+      ? null
+      : { left: reported.x, top: reported.y, width: reported.width, height: reported.height },
+  );
 
   /** Report the reserved rectangle to main; only meaningful while the dock is on screen. */
   const sendBounds = (): void => {
@@ -894,6 +907,7 @@ export function mountBrowserDock(
     setMode: applyMode,
     currentMode: () => mode,
     destroy(): void {
+      unregisterStage();
       stopWatching();
       observer.disconnect();
       window.removeEventListener('resize', onWindowResize);

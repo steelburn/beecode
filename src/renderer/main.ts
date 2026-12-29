@@ -1256,7 +1256,10 @@ function bindUi(): void {
 
   // Reading a provider's real model list costs one probe each, so it happens when the picker
   // opens (and again after the TTL) rather than on every render. A provider can advertise
-  // hundreds of models, which no native dropdown can show — hence the filter box.
+  // hundreds of models, which no native dropdown can show — hence the filter box. The topbar
+  // sits above the internal browser page, whose WebContentsView paints over the DOM, so this
+  // picker opens as a centred palette: the scrim covers the page, the dock detaches it for the
+  // life of the palette, and the list stays readable.
   modelSelect = searchSelect({
     mount: els.modelSelect,
     list: modelPickerGroups,
@@ -1264,6 +1267,7 @@ function bindUi(): void {
     label: modelFallbackLabel,
     title: modelPickerTitle,
     placeholder: 'No model — run setup',
+    variant: 'palette',
     onOpen: () => void loadModelCatalog(),
     onPick: (value) => void pickModel(value),
   });
