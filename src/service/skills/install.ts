@@ -4,15 +4,23 @@ import type { SkillInstallInput } from '../../shared/protocol';
 import { parseSkillInstallCommand } from '../../shared/skillCommand';
 import { beeCodeHome } from '../../shared/tools';
 import { skillMarkdownUrls } from '../gallery';
-import { downloadSkill } from './download';
-import { missingFilesWarning, missingSkillFiles, writeSkillProvenance } from './package';
+import { downloadSkill, downloadSkillFile } from './download';
+import {
+  missingFilesWarning,
+  missingSkillFiles,
+  skillReferences,
+  writeSkillProvenance,
+} from './package';
 import { slug } from './store';
 import { readZip } from './zip';
 
 /** Cap on a dropped file, in bytes: the same spirit as `skills.maxBytes`, but generous. */
 const MAX_INSTALL_BYTES = 5 * 1024 * 1024;
+/** How many sibling files one install may fetch, and how large any single one may be. */
+const MAX_SIBLINGS = 16;
+const MAX_SIBLING_BYTES = 1024 * 1024;
 
-interface InstallFile {
+export interface InstallFile {
   /** Path relative to the skill folder. */
   path: string;
   data: Buffer | string;
@@ -86,6 +94,61 @@ function cleanName(name: string): string | undefined {
 }
 
 /**
+ * The files a skill's markdown points at — `assets/ocean.mjs`, `references/ocean.md`, a
+ * `requirements.txt` — live beside the `SKILL.md` in its repository. A markdown-only install
+ * leaves them behind, and the model then follows instructions for a file that is not there, so
+ * they are read from the same directory the markdown came from.
+ *
+ * A sibling that does not answer is not a failed install: whatever arrives is written beside the
+ * markdown and `missingSkillFiles` still reports the rest.
+ */
+export async function fetchSkillSiblings(
+  skillUrl: string,
+  markdown: string,
+  load: (url: string) => Promise<Buffer> = (url) => downloadSkillFile(url, { maxBytes: MAX_SIBLING_BYTES }),
+): Promise<InstallFile[]> {
+  const base = skillBaseUrl(skillUrl);
+  if (!base) return [];
+  const files: InstallFile[] = [];
+  for (const rel of skillReferences(markdown).slice(0, MAX_SIBLINGS)) {
+    let url: URL;
+    try {
+      url = new URL(rel, base);
+    } catch {
+      continue;
+    }
+    if (url.origin !== base.origin) continue;
+    try {
+      files.push({ path: rel, data: await load(url.toString()) });
+    } catch {
+      // Reported by `missingSkillFiles` once the folder is written.
+    }
+  }
+  return files;
+}
+
+/**
+ * The directory a skill's markdown lives in, as the URL its relative references resolve against.
+ *
+ * A `blob/` page on github.com is not the file — the raw host is — so the page URL is rewritten
+ * rather than fetched; a URL that names no file at all is skipped entirely.
+ */
+function skillBaseUrl(skillUrl: string): URL | undefined {
+  let url: URL;
+  try {
+    url = new URL(skillUrl);
+  } catch {
+    return undefined;
+  }
+  if (url.hostname === 'github.com') {
+    const parts = url.pathname.split('/').filter(Boolean);
+    if (parts[2] !== 'blob' || parts.length < 5) return undefined;
+    return new URL(`https://raw.githubusercontent.com/${parts[0]}/${parts[1]}/${parts.slice(3).join('/')}`);
+  }
+  return url;
+}
+
+/**
  * Install skills from a dropped file.
  *
  * A `SKILL.md` installs as `~/.beecode/skills/<name>/SKILL.md`; a ZIP installs every
@@ -93,7 +156,11 @@ function cleanName(name: string): string | undefined {
  * Reads are read-only elsewhere, so this is the only write path into the skills roots and
  * it stays inside the user-level folder the loader already scans.
  */
-export async function installSkills(input: SkillInstallInput, source?: string): Promise<SkillInstallOutcome> {
+export async function installSkills(
+  input: SkillInstallInput,
+  source?: string,
+  siblings: InstallFile[] = [],
+): Promise<SkillInstallOutcome> {
   const root = join(beeCodeHome(), 'skills');
   const installed: string[] = [];
   const warnings: string[] = [];
@@ -125,19 +192,32 @@ export async function installSkills(input: SkillInstallInput, source?: string): 
   // A URL install is downloaded first and then handed to the same code a dropped file
   // takes, so naming, validation and the /skills/<slug>/ layout cannot drift apart.
   if (typeof input.url === 'string' && input.url.trim() && !input.text && !input.base64) {
-    const artifact = await downloadSkill(input.url.trim());
+    const url = input.url.trim();
+    const artifact = await downloadSkill(url);
+    const text = artifact.data.toString('utf8');
+    // A ZIP carries its own assets; a bare `SKILL.md` does not, so the files its instructions
+    // point at are fetched from the same directory before anything is written.
+    const extra = artifact.zip ? [] : await fetchSkillSiblings(url, text);
     return installSkills(
       artifact.zip
         ? { fileName: artifact.fileName, base64: artifact.data.toString('base64') }
-        : { fileName: artifact.fileName, text: artifact.data.toString('utf8') },
-      input.url.trim(),
+        : { fileName: artifact.fileName, text },
+      url,
+      extra,
     );
   }
 
   if (typeof input.text === 'string' && input.text.trim()) {
     if (Buffer.byteLength(input.text) > MAX_INSTALL_BYTES) throw new Error('that skill file is too large');
     const name = skillNameFromMarkdown(input.text, input.fileName ?? '');
-    record(await writeSkill(root, name, [{ path: 'SKILL.md', data: input.text }], source ?? input.fileName));
+    record(
+      await writeSkill(
+        root,
+        name,
+        [{ path: 'SKILL.md', data: input.text }, ...siblings],
+        source ?? input.fileName,
+      ),
+    );
     return { installed, warnings };
   }
 

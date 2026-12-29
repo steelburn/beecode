@@ -500,16 +500,21 @@ export class SkillResolver {
     const pinned = /\bnpx\s+skills\s+add\s+([^\s"'`]+)/.exec(command)?.[1];
     const name = pinned ? splitRepoTarget(pinned)?.name : undefined;
     const plugin = /\/plugin\s+install\s+([A-Za-z0-9_.-]+)@/.exec(command)?.[1];
-    // The URL that answered last time goes first: rediscovering it must not be the only way back
-    // to a path that is already known to work.
+    // The URL a detail sheet already resolved goes first: it is the freshest answer, and a row
+    // that carries one is resolved without a single guess. The URL that answered last time
+    // follows it — rediscovering a path that is known to work must not be the only way back to
+    // it. Either may repeat a linked file, so the list is deduped before it is walked.
     const remembered = this.resolved.get(detail.item.id);
     const candidates = [
-      ...(remembered ? [remembered] : []),
-      ...files,
-      ...skillMarkdownUrls(repo, detail.item.slug, {
-        ...(detail.skillPath ? { path: detail.skillPath } : {}),
-        ...(name ? { name } : {}),
-      }),
+      ...new Set([
+        ...(detail.skillUrl ? [detail.skillUrl] : []),
+        ...(remembered ? [remembered] : []),
+        ...files,
+        ...skillMarkdownUrls(repo, detail.item.slug, {
+          ...(detail.skillPath ? { path: detail.skillPath } : {}),
+          ...(name ? { name } : {}),
+        }),
+      ]),
     ];
     const tried: string[] = [];
     for (const url of candidates) {

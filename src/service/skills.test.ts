@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { zipArchive } from '../shared/zip';
-import { installSkills } from './skills/install';
+import { fetchSkillSiblings, installSkills } from './skills/install';
 import { SkillStore } from './skills/store';
 import { skillTools } from './tools/skills';
 
@@ -697,4 +697,140 @@ test('skill_install insists on exactly one of url or command', async () => {
   );
   assert.equal(both.failed, true);
   assert.match(both.content, /not both/);
+});
+
+/* --------------------------------------------- siblings beside the skill's markdown */
+
+/** A `fetch` that answers only the URLs it is given, recording every request it sees. */
+function fakeFetch(routes: Record<string, { body: string | Buffer; contentType?: string }>) {
+  const calls: string[] = [];
+  const impl = (async (input: unknown) => {
+    const url = String(input);
+    calls.push(url);
+    const route = routes[url];
+    if (!route) return new Response(null, { status: 404 });
+    const payload = typeof route.body === 'string' ? route.body : new Uint8Array(route.body);
+    return new Response(payload, {
+      status: 200,
+      headers: { 'content-type': route.contentType ?? 'text/plain; charset=utf-8' },
+    });
+  }) as unknown as typeof fetch;
+  return { impl, calls };
+}
+
+const WATER_BASE = 'https://raw.githubusercontent.com/mengto/skills/HEAD/agent-skills/3d/water';
+
+const WATER_MARKDOWN = [
+  '---',
+  'name: water',
+  'description: Build a realistic ocean.',
+  '---',
+  '',
+  '# Water',
+  '',
+  'Copy `assets/ocean.mjs` next to the scene, then read `references/ocean.md` for the parameters.',
+].join('\n');
+
+test('installing from a URL also writes the files its instructions point at', async () => {
+  const { impl, calls } = fakeFetch({
+    [`${WATER_BASE}/SKILL.md`]: { body: WATER_MARKDOWN },
+    [`${WATER_BASE}/assets/ocean.mjs`]: { body: 'export const ocean = 1;\n' },
+    [`${WATER_BASE}/references/ocean.md`]: { body: '# Parameters\n' },
+  });
+  const original = globalThis.fetch;
+  globalThis.fetch = impl;
+  try {
+    await withHome(async (home) => {
+      const outcome = await installSkills({ url: `${WATER_BASE}/SKILL.md` });
+
+      assert.deepEqual(outcome.installed, ['water']);
+      // The package arrived whole, so there is nothing to warn about.
+      assert.deepEqual(outcome.warnings, []);
+      assert.match(
+        await readFile(join(home, 'skills', 'water', 'assets', 'ocean.mjs'), 'utf8'),
+        /export const ocean = 1/,
+      );
+      assert.match(
+        await readFile(join(home, 'skills', 'water', 'references', 'ocean.md'), 'utf8'),
+        /# Parameters/,
+      );
+      // Both siblings were read from the directory the markdown came from.
+      assert.deepEqual(
+        calls.filter((url) => !url.endsWith('/SKILL.md')).sort(),
+        [`${WATER_BASE}/assets/ocean.mjs`, `${WATER_BASE}/references/ocean.md`],
+      );
+    });
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('a sibling that does not answer is warned about, and the install still lands', async () => {
+  const { impl } = fakeFetch({
+    [`${WATER_BASE}/SKILL.md`]: { body: WATER_MARKDOWN },
+    [`${WATER_BASE}/references/ocean.md`]: { body: '# Parameters\n' },
+  });
+  const original = globalThis.fetch;
+  globalThis.fetch = impl;
+  try {
+    await withHome(async (home) => {
+      const outcome = await installSkills({ url: `${WATER_BASE}/SKILL.md` });
+
+      assert.deepEqual(outcome.installed, ['water']);
+      assert.equal(outcome.warnings.length, 1);
+      assert.match(outcome.warnings[0] ?? '', /assets\/ocean\.mjs/);
+      // What did arrive is still written.
+      assert.match(
+        await readFile(join(home, 'skills', 'water', 'references', 'ocean.md'), 'utf8'),
+        /# Parameters/,
+      );
+    });
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('a zip install pulls nothing beside its own contents', async () => {
+  const archive = zipArchive([
+    { name: 'water/SKILL.md', data: Buffer.from(WATER_MARKDOWN, 'utf8') },
+    { name: 'water/assets/ocean.mjs', data: Buffer.from('export const ocean = 1;\n', 'utf8') },
+    { name: 'water/references/ocean.md', data: Buffer.from('# Parameters\n', 'utf8') },
+  ]);
+  const { impl, calls } = fakeFetch({
+    [`${WATER_BASE}/water.zip`]: { body: archive.buffer, contentType: 'application/zip' },
+  });
+  const original = globalThis.fetch;
+  globalThis.fetch = impl;
+  try {
+    await withHome(async () => {
+      const outcome = await installSkills({ url: `${WATER_BASE}/water.zip` });
+
+      assert.deepEqual(outcome.installed, ['water']);
+      assert.deepEqual(outcome.warnings, []);
+      assert.deepEqual(calls, [`${WATER_BASE}/water.zip`]);
+    });
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('a sibling reference resolves against the raw host behind a github blob page', async () => {
+  const seen: string[] = [];
+  const files = await fetchSkillSiblings(
+    'https://github.com/mengto/skills/blob/HEAD/agent-skills/3d/water/SKILL.md',
+    WATER_MARKDOWN,
+    async (url) => {
+      seen.push(url);
+      return Buffer.from('x');
+    },
+  );
+
+  assert.deepEqual(
+    files.map((file) => file.path),
+    ['assets/ocean.mjs', 'references/ocean.md'],
+  );
+  assert.deepEqual(seen, [
+    `${WATER_BASE}/assets/ocean.mjs`,
+    `${WATER_BASE}/references/ocean.md`,
+  ]);
 });

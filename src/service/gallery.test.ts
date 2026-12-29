@@ -403,3 +403,19 @@ test('parseSkillPathSuggestions reads JSON, fenced JSON and prose', () => {
   ]);
   assert.deepEqual(parseSkillPathSuggestions('no idea'), []);
 });
+
+test('the URL a detail sheet resolved is the first candidate and asks no listing', async () => {
+  // A row that already carries a URL needs no guessing: walking the git tree is what burned the
+  // quota in the first place, so the known-good path is tried before anything is derived.
+  const known = 'https://raw.githubusercontent.com/mengto/skills/HEAD/agent-skills/3d/water/SKILL.md';
+  const { impl, calls } = githubFetch({ 'agent-skills/3d/water/SKILL.md': { body: '# Water\n' } });
+  const resolver = new SkillResolver(silent, { fetch: impl, now: () => 0 });
+
+  const result = await resolver.resolveSkill(
+    detail({ repo: 'mengto/skills', item: item({ slug: 'water' }), skillUrl: known }),
+  );
+
+  assert.deepEqual(result.urls, [known]);
+  // One probe, no listing: the candidate list is deduped and the first answer wins.
+  assert.deepEqual(calls, [known]);
+});

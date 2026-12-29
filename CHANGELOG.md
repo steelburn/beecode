@@ -65,6 +65,12 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
   name the file. When `gallery.install` answers `manual`, the skill wizard's footer swaps
   *Install* for **Fix with AI**, prefilling the composer with the skill, repository, source
   page, site recipe and the failure reason — the prompt is not sent until you press Enter.
+- **An install from a link now writes the files a skill's instructions point at.** A bare
+  `SKILL.md` arrived on its own while the `assets/` and `references/` files it names stayed in
+  the repository, so the model followed instructions for a file that was not there. Those
+  siblings are read from the directory the markdown came from and written beside it; a `.zip`
+  already carries its own and fetches nothing extra, and a sibling that does not answer is still
+  reported as missing rather than failing the install.
 
 ### Changed
 
@@ -103,6 +109,10 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
   forward first.** Plain text sent as keys was lost or acted on the wrong window.
 - **A window handle left over from another desktop driver now says what to do.** The message asks
   for a fresh window list, so the run can recover after the driver is switched.
+- **A `SKILL.md` URL the detail sheet already resolved is tried before any path is guessed.**
+  The install re-walked the recipe candidates and a repository listing for an answer it had
+  been handed, spending a rate-limited request on it. The candidate list is now deduped and
+  opens with that URL.
 
 ## [0.4.3] - 2026-12-28
 

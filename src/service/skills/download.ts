@@ -21,19 +21,24 @@ export interface DownloadedSkill {
   zip: boolean;
 }
 
+/** What the transport gives back, before the payload is judged. */
+interface FetchedResource {
+  data: Buffer;
+  /** The URL the redirect chain ended on — a sibling reference resolves against it. */
+  url: URL;
+  contentType: string;
+}
+
 /**
- * Fetch a skill artifact.
+ * The transport half of every download: one URL, redirect-bounded, size-capped, timed out.
  *
- * `https://` only, plus `http://` on a loopback host so a skill kept in a local checkout can
- * be tried without TLS. Redirects are followed by hand so every hop is re-checked against
- * that same rule (a redirect must not downgrade or leave the network), the body is read with
- * a hard byte cap (a missing or lying `content-length` does not help), and a payload that is
- * neither a ZIP nor text is rejected before it reaches the installer.
+ * Both a skill artifact and a file that sits beside it go through here, so the rules about
+ * which URLs may be fetched cannot drift between the markdown and its assets.
  */
-export async function downloadSkill(
+async function fetchResource(
   rawUrl: string,
-  options: { timeoutMs?: number; maxBytes?: number } = {},
-): Promise<DownloadedSkill> {
+  options: { timeoutMs?: number; maxBytes?: number; accept: string },
+): Promise<FetchedResource> {
   const maxBytes = options.maxBytes ?? MAX_BYTES;
   const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
   const controller = new AbortController();
@@ -44,7 +49,7 @@ export async function downloadSkill(
       const response = await fetch(url, {
         redirect: 'manual',
         signal: controller.signal,
-        headers: { accept: 'application/zip, text/markdown, text/plain, application/octet-stream' },
+        headers: { accept: options.accept },
       });
       if (REDIRECT_CODES.has(response.status)) {
         const location = response.headers.get('location');
@@ -65,9 +70,7 @@ export async function downloadSkill(
       }
       const data = await readCapped(response, maxBytes);
       if (!data.length) throw new Error('the URL returned an empty body');
-      const zip = isZip(data);
-      if (!zip && !looksLikeText(data)) throw new Error('that URL did not return a SKILL.md or a .zip');
-      return { fileName: fileNameOf(url), data, zip };
+      return { data, url, contentType: response.headers.get('content-type') ?? '' };
     }
   } catch (error) {
     if (controller.signal.aborted) {
@@ -77,6 +80,47 @@ export async function downloadSkill(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Fetch a skill artifact.
+ *
+ * `https://` only, plus `http://` on a loopback host so a skill kept in a local checkout can
+ * be tried without TLS. Redirects are followed by hand so every hop is re-checked against
+ * that same rule (a redirect must not downgrade or leave the network), the body is read with
+ * a hard byte cap (a missing or lying `content-length` does not help), and a payload that is
+ * neither a ZIP nor text is rejected before it reaches the installer.
+ */
+export async function downloadSkill(
+  rawUrl: string,
+  options: { timeoutMs?: number; maxBytes?: number } = {},
+): Promise<DownloadedSkill> {
+  const resource = await fetchResource(rawUrl, {
+    ...options,
+    accept: 'application/zip, text/markdown, text/plain, application/octet-stream',
+  });
+  const zip = isZip(resource.data);
+  if (!zip && !looksLikeText(resource.data)) {
+    throw new Error('that URL did not return a SKILL.md or a .zip');
+  }
+  return { fileName: fileNameOf(resource.url), data: resource.data, zip };
+}
+
+/**
+ * Fetch a file that sits beside a skill's markdown: an `assets/` script, a `references/` note, a
+ * `requirements.txt`. The same transport rules as a skill artifact, but a binary payload is fine
+ * here and an HTML page is not — a link to a file's *page* answers 200 with markup, and writing
+ * that into the skill folder would look like the asset and be useless.
+ */
+export async function downloadSkillFile(
+  rawUrl: string,
+  options: { timeoutMs?: number; maxBytes?: number } = {},
+): Promise<Buffer> {
+  const resource = await fetchResource(rawUrl, { ...options, accept: '*/*' });
+  if (/^text\/html\b/i.test(resource.contentType)) {
+    throw new Error('that URL returned an HTML page, not a file');
+  }
+  return resource.data;
 }
 
 function tooLarge(maxBytes: number): Error {
