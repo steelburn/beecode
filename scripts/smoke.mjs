@@ -330,9 +330,13 @@ const permissionsOk =
   // The add-app form is a picker, not three empty text boxes: an installed-app list, a
   // browse escape hatch for advanced users, and the raw fields behind a disclosure.
   permissions.addApp?.select === true &&
+  // The list filters as you type — a Start Menu scan is long enough that a native popup
+  // could only be scrolled.
+  permissions.addApp?.searchable === true &&
   // The Start Menu scan reaches the picker asynchronously: `settled` means the probe
-  // waited for it, and `apps` counts real entries (the "Choose an app…" row excluded).
-  // Without both, a snapshot of the loading placeholder would pass as a working picker.
+  // waited for it, and `apps` counts the entries it found. Without both, a snapshot of the
+  // loading trigger would pass as a working picker. The trigger reads "Choose an app…"
+  // until something is picked, which the probe checks separately.
   permissions.addApp?.settled === true &&
   permissions.addApp?.apps > 0 &&
   permissions.addApp?.firstOption === 'Choose an app…' &&

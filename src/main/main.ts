@@ -1514,11 +1514,11 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
           };
           // Fold the dialog away again so the probes after it see the side panel as the
           // user would; the next probe opens it on its own section.
-          // The installed-app scan is asynchronous: poll until the select is populated (or
+          // The installed-app scan is asynchronous: poll until the picker has its options (or
           // give up) so the capture reports the real list rather than the loading state.
           for (let attempt = 0; attempt < 40; attempt += 1) {
-            const select = Array.from(body.querySelectorAll('.app-rule select')).pop();
-            if (select && select.querySelectorAll('option').length > 1) break;
+            const picker = Array.from(body.querySelectorAll('.app-rule .search-select')).pop();
+            if ((picker?.searchSelect?.snapshot().options ?? 0) > 0) break;
             await new Promise((resolve) => setTimeout(resolve, 200));
           }
           document.getElementById('close-settings')?.click();
@@ -1820,30 +1820,31 @@ async function runSmokeCheck(serviceReady: boolean): Promise<void> {
             cards: body.querySelectorAll('.card').length,
             appRules: body.querySelectorAll('.app-rule').length,
             // The add-app form must offer the installed-app list and a browse escape hatch,
-            // never three empty text boxes.
+            // never three empty text boxes. The list is a searchable select — the native
+            // <select> could not be filtered, and the scan lists every Start Menu program —
+            // so its handle is read back the way the model picker's is.
             // The Start Menu scan reaches the picker asynchronously (up to ~3 s on a cold
-            // cache). Wait for the "Reading the apps…" placeholder to be replaced, otherwise
-            // this probe reports the loading state and can never fail.
+            // cache). Wait for its options to land, otherwise this probe reports the loading
+            // state and can never fail.
             addApp: await (async () => {
+              const handleOf = () =>
+                Array.from(body.querySelectorAll(".app-rule .search-select")).pop()?.searchSelect;
               let settled = false;
               for (let i = 0; i < 60 && !settled; i += 1) {
-                const probe = body.querySelector(".app-rule select");
-                settled = Boolean(
-                  probe && !/^Reading the apps/.test((probe.querySelector("option")?.textContent ?? "").trim()),
-                );
+                settled = (handleOf()?.snapshot().options ?? 0) > 0;
                 if (!settled) await new Promise((resolve) => setTimeout(resolve, 150));
               }
               const forms = Array.from(body.querySelectorAll('.app-rule'));
               const form = forms[forms.length - 1];
-              const select = form?.querySelector('select');
+              const handle = handleOf();
+              const snap = handle?.snapshot();
               return {
-                select: Boolean(select),
-                options: select?.querySelectorAll('option').length ?? 0,
+                select: Boolean(handle),
+                searchable: Boolean(form?.querySelector('.search-select-trigger')),
+                options: snap?.options ?? 0,
                 settled,
-                apps: Array.from(select?.querySelectorAll('option') ?? []).filter(
-                  (option) => option.value,
-                ).length,
-                firstOption: (select?.querySelectorAll('option')[0]?.textContent ?? '').trim(),
+                apps: snap?.options ?? 0,
+                firstOption: (form?.querySelector('.search-select-label')?.textContent ?? '').trim(),
                 status: (form?.querySelector('p.sub:last-of-type')?.textContent ?? '').trim(),
                 browse: Array.from(form?.querySelectorAll('button') ?? []).some((button) =>
                   /Browse for the program file/.test(button.textContent ?? ''),

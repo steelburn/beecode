@@ -10,6 +10,15 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ## [Unreleased]
 
+### Changed
+
+- **The permission screen's app picker is now a searchable list.** Settings → Permissions →
+  "Add an app" opened a native `<select>` over every Start Menu program, which on a normal
+  Windows install is a scroll-only popup of a hundred-plus rows. It now uses the same
+  searchable select as the model pickers (`src/renderer/searchSelect.ts`): the trigger keeps
+  the box the `<select>` had, the panel filters as you type and is driven from the keyboard,
+  and the asynchronously scanned list still repaints the trigger when it lands.
+
 ## [0.4.5] - 2026-12-29
 
 ### Fixed

@@ -298,6 +298,11 @@ The add-app form is a picker, in this order:
    a missing row, not an empty picker. Until the list lands the field reads "Reading the
    apps on this computer…"; the smoke check waits for that text to disappear and asserts a
    non-zero app count, because a snapshot taken mid-scan made a broken picker look green.
+   The list is a searchable select (`src/renderer/searchSelect.ts`), not a native
+   `<select>`: a Start Menu scan routinely runs past a hundred entries, and a popup that
+   can only be scrolled is as useless here as for a provider's model list. The trigger
+   keeps the box of the field it replaced, the panel that opens holds a filter box and the
+   matching rows, and the scan landing later repaints the trigger.
 2. **Browse.** `bridge.pickExecutable()` opens a native dialog filtered to `.exe`, for a
    program that has no Start Menu entry. This is the advanced route, not the default.
 3. **Advanced disclosure.** The raw `id` / display name / program-file fields, for several

@@ -1320,11 +1320,12 @@ function renderAddApp(
   Object.assign(name.style, inputStyle);
   Object.assign(exe.style, inputStyle);
 
-  const list = h('select', { title: 'Apps with a Start Menu entry on this computer' });
-  Object.assign(list.style, inputStyle);
-  const loading = h('option', { text: 'Reading the apps on this computer…' });
-  loading.value = '';
-  list.append(loading);
+  /** The apps the Start Menu scan found — the picker reads it on every open. */
+  let apps: InstalledApp[] = [];
+  /** True once the scan answered, so the trigger can say it is still reading. */
+  let scanned = false;
+  /** The program file of the app picked from the list; '' until one is chosen. */
+  let chosenPath = '';
 
   const chosen = h('p', { class: 'sub', text: 'Nothing chosen yet.' });
   const note = h('p', { class: 'sub', text: '' });
@@ -1357,8 +1358,42 @@ function renderAddApp(
     note.textContent = '';
   };
 
+  // A Start Menu scan lists well over a hundred programs, which is as unscannable in a
+  // native popup as a provider's model list — so the picker filters as you type.
+  const picker = h('span', { style: 'display:flex;width:100%;margin-top:6px' });
+  const pickerHandle = searchSelect({
+    mount: picker,
+    // The scan lands after this is built, so the options are read fresh on every open.
+    list: () => [
+      {
+        label: '',
+        options: apps.map((app) => ({
+          value: app.path ?? app.exe,
+          label: app.name,
+          hint: app.path ?? app.exe,
+        })),
+      },
+    ],
+    value: () => chosenPath,
+    triggerClass: 'settings-input',
+    title: 'Apps with a Start Menu entry on this computer',
+    placeholder: () => {
+      if (!scanned) return 'Reading the apps on this computer…';
+      return apps.length ? 'Choose an app…' : 'No app list here — use Browse below';
+    },
+    disabled: () => apps.length === 0,
+    searchLabel: 'Filter apps',
+    searchPlaceholder: 'Filter apps…',
+    emptyText: 'No app matches',
+    onPick: (value) => {
+      const app = apps.find((entry) => (entry.path ?? entry.exe) === value);
+      chosenPath = value;
+      pickerHandle.refresh();
+      remember(app?.name ?? value, value);
+    },
+  });
+
   void (async () => {
-    let apps: InstalledApp[] = [];
     try {
       apps = (await cb.listInstalledApps?.()) ?? [];
     } catch (error) {
@@ -1367,25 +1402,9 @@ function renderAddApp(
       apps = [];
       note.textContent = `Could not read the list of apps (${(error as Error).message}) — use Browse below.`;
     }
-    list.replaceChildren();
-    const head = h('option', {
-      text: apps.length ? 'Choose an app…' : 'No app list here — use Browse below',
-    });
-    head.value = '';
-    list.append(head);
-    for (const app of apps) {
-      const option = h('option', { text: app.name });
-      option.value = app.path ?? app.exe;
-      option.title = app.path ?? app.exe;
-      list.append(option);
-    }
+    scanned = true;
+    pickerHandle.refresh();
   })();
-
-  list.addEventListener('change', () => {
-    const option = list.selectedOptions[0];
-    if (!option || !option.value) return;
-    remember(option.text, option.value);
-  });
 
   const browse = h('button', {
     class: 'btn small ghost',
@@ -1398,6 +1417,9 @@ function renderAddApp(
         if (!picked) return;
         const file = picked.split(/[\\/]/).pop() ?? picked;
         remember(file.replace(/\.exe$/i, ''), picked);
+        // The program came from Browse, so the picker must not still name a list entry.
+        chosenPath = '';
+        pickerHandle.refresh();
       },
     },
   });
@@ -1451,7 +1473,8 @@ function renderAddApp(
         id.value = '';
         name.value = '';
         exe.value = '';
-        list.value = '';
+        chosenPath = '';
+        pickerHandle.refresh();
         chosen.textContent = 'Added — tick what it may do in the list above.';
       },
     },
@@ -1465,7 +1488,7 @@ function renderAddApp(
       class: 'sub',
       text: 'Pick the app from the list of programs installed on this computer. A new app starts read-only: beeCode may open it, bring it to the front, look at it and take a screenshot — tick more in the list once it is added.',
     }),
-    list,
+    picker,
     chosen,
     h('div', { class: 'actions-grid', style: 'margin-top:8px' }, browse),
     h(
