@@ -27,6 +27,12 @@ export interface SkillWizardDeps {
   read(name: string): Promise<SkillReadResult>;
   /** The skill list changed on disk; the host re-scans and repaints. */
   changed?(): void | Promise<void>;
+  /**
+   * Hand the failure to the agent. The prompt lands in the composer rather than being sent
+   * outright, so the user reads what will be asked — and one model call happens only when
+   * they press the button.
+   */
+  askAgent?: (prompt: string) => void;
 }
 
 interface WizardState {
@@ -37,6 +43,8 @@ interface WizardState {
   /** A collection about to be written: nothing has landed yet. */
   gate?: { count: number; files: string[]; declared: number };
   installed?: SkillInfo[];
+  /** The install gave up: no `SKILL.md` could be resolved, so nothing is left to write. */
+  manual?: Extract<GalleryInstallResult, { kind: 'manual' }>;
   /** Installed names the skill scanner did not report back. */
   missing?: string[];
   preview?: string;
@@ -130,6 +138,7 @@ export function openSkillInstallWizard(deps: SkillWizardDeps, item: GalleryItem)
       (detail) => {
         state.loading = false;
         state.detail = detail;
+        state.manual = undefined;
         paint();
       },
       (error: unknown) => {
@@ -296,6 +305,7 @@ export function openSkillInstallWizard(deps: SkillWizardDeps, item: GalleryItem)
   const runInstall = async (confirmed: boolean): Promise<void> => {
     state.busy = confirmed ? 'Writing the collection…' : 'Copying the skill…';
     state.error = undefined;
+    state.manual = undefined;
     state.gate = undefined;
     paint();
     try {
@@ -307,6 +317,7 @@ export function openSkillInstallWizard(deps: SkillWizardDeps, item: GalleryItem)
         return;
       }
       if (result.kind === 'manual') {
+        state.manual = result;
         state.error = `${result.reason} — install it from ${result.url}`;
         paint();
         return;
@@ -331,6 +342,15 @@ export function openSkillInstallWizard(deps: SkillWizardDeps, item: GalleryItem)
     }
   };
 
+  /** Hand the entry the resolver could not place to the agent, then get out of its way. */
+  const askAi = (): void => {
+    const manual = state.manual;
+    if (!manual || !deps.askAgent) return;
+    const prompt = skillAiPrompt(item, state.detail, manual);
+    close();
+    deps.askAgent(prompt);
+  };
+
   const paint = (): void => {
     paintSteps();
     if (state.loading) {
@@ -345,6 +365,21 @@ export function openSkillInstallWizard(deps: SkillWizardDeps, item: GalleryItem)
       children.push(...reviewNodes(state.detail));
       if (state.gate) {
         children.push(...gateNodes(state.gate));
+      } else if (state.manual && deps.askAgent) {
+        // Pressing Install again would run the same guess that just failed. The one fact it
+        // cannot supply — where the file sits — is a question for the agent instead.
+        children.push(
+          h('p', {
+            class: 'wizard-hint',
+            text: 'A model can look up where the SKILL.md lives and install it with the skill_install tool. The prompt is put in the message box first — nothing runs until you send it.',
+          }),
+          h(
+            'div',
+            { class: 'wizard-foot' },
+            action('Fix with AI', true, askAi),
+            action('Close', false, close),
+          ),
+        );
       } else {
         if (state.busy) children.push(h('p', { class: 'note', text: state.busy }));
         children.push(
@@ -385,3 +420,31 @@ export function openSkillInstallWizard(deps: SkillWizardDeps, item: GalleryItem)
   paint();
   load();
 }
+
+/**
+ * What "Fix with AI" asks for.
+ *
+ * The resolver failed on the one fact a guess cannot supply: where the `SKILL.md` sits inside
+ * the repository. A model with the `skill_install` tool can look that up and hand over the raw
+ * URL; the installer still writes the file, so the provenance is the same as the wizard's.
+ */
+export function skillAiPrompt(
+  item: GalleryItem,
+  detail: GalleryDetail | undefined,
+  manual: Extract<GalleryInstallResult, { kind: 'manual' }>,
+): string {
+  const lines: Array<string | undefined> = [
+    `Install the skill "${item.name}" — the gallery could not find its SKILL.md on its own.`,
+    '',
+    detail?.repo ? `Repository: ${detail.repo}` : undefined,
+    `Source page: ${manual.url}`,
+    detail?.installCommand ? `Site recipe: \`${detail.installCommand}\`` : undefined,
+    '',
+    `Why it failed: ${manual.reason}`,
+    '',
+    'Find where the SKILL.md actually lives in that repository, install it with skill_install',
+    '(pass the raw file URL), then read it back with the skill tool so we both know it landed.',
+  ];
+  return lines.filter((line): line is string => line !== undefined).join('\n');
+}
+

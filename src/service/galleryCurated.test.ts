@@ -33,6 +33,9 @@ function snapshot(options: { items?: GalleryItem[]; fail?: Error } = {}) {
       if (!item) throw new Error(`no such item ${id}`);
       return { item, name: item.name, summary: item.summary ?? '', description: '' };
     },
+    async resolveSkill() {
+      return { urls: [], failure: 'no-repository' };
+    },
     async resolveSkillUrls() {
       return [];
     },

@@ -12,6 +12,8 @@ import {
   SkillResolver,
   filterItems,
   type SkillFileResolver,
+  type SkillResolveOptions,
+  type SkillResolveResult,
   pageOf,
   type GalleryListInput,
   type GalleryLog,
@@ -116,6 +118,7 @@ export interface SnapshotItem extends GalleryItem {
 export interface GalleryCatalog {
   list(input?: GalleryListInput): Promise<GalleryListResult>;
   detail(id: string): Promise<GalleryDetail>;
+  resolveSkill(detail: GalleryDetail, options?: SkillResolveOptions): Promise<SkillResolveResult>;
   resolveSkillUrls(detail: GalleryDetail): Promise<string[]>;
   resolveSkillUrl(detail: GalleryDetail): Promise<string | undefined>;
 }
@@ -240,6 +243,13 @@ export class SnapshotGalleryCatalog implements GalleryCatalog {
    * GitHub, cached per repository — and offers only the URLs that answer. The sites the
    * snapshot was built from are never read.
    */
+  async resolveSkill(
+    detail: GalleryDetail,
+    options?: SkillResolveOptions,
+  ): Promise<SkillResolveResult> {
+    return await this.resolver.resolveSkill(detail, options);
+  }
+
   async resolveSkillUrls(detail: GalleryDetail): Promise<string[]> {
     return await this.resolver.resolveSkillUrls(detail);
   }

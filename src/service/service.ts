@@ -92,7 +92,14 @@ import { promoteFences } from './slatePromote';
 import { diffSlateText } from '../shared/slateDiff';
 import { installSkills } from './skills/install';
 import { rememberSignedInAccount } from '../shared/documentAuthor';
-import { SkillResolver, collectionGate, parseMcpSnippet, skillFileLabel } from './gallery';
+import {
+  SkillResolver,
+  collectionGate,
+  parseMcpSnippet,
+  parseSkillPathSuggestions,
+  skillFileLabel,
+} from './gallery';
+import type { SkillPathRequest, SkillResolveFailure } from './gallery';
 import { CuratedGalleryCatalog } from './galleryCurated';
 import {
   SnapshotGalleryCatalog,
@@ -427,7 +434,12 @@ export class BeeCodeService {
         // The card paints a bar from these; nothing else listens.
         onProgress: (progress) => this.emit({ type: 'gallery.progress', payload: progress }),
         // An install reads the entry's `SKILL.md` from GitHub: no other site is contacted.
-        resolver: new SkillResolver(galleryLog),
+        // The URL that answered is remembered on disk, and a model may name candidate paths when
+        // neither the recipe nor the repository listing places the file.
+        resolver: new SkillResolver(galleryLog, {
+          resolvedPath: paths().galleryResolved,
+          suggestPaths: (request) => this.suggestSkillPaths(request),
+        }),
       }),
       galleryLog,
     );
@@ -492,6 +504,7 @@ export class BeeCodeService {
       promoteSkill: (name, cwd, overwrite) =>
         this.skills.promote(name, this.skillScanOptions(cwd), { overwrite }),
       createSkill: (input, cwd) => this.skills.create(input, this.skillScanOptions(cwd)),
+      installSkill: (input) => installSkills(input),
       // The chat's way in: the same add/verify/parse paths the gallery wizard drives over RPC.
       mcpAdd: {
         parse: async (snippet) => this.mcpFromSnippet(snippet, undefined, []),
@@ -815,6 +828,46 @@ export class BeeCodeService {
         maxNotes: { ...base.memory.maxNotes, ...(loaded.memory?.maxNotes ?? {}) },
       },
     };
+  }
+
+  /**
+   * Asks the configured model where a skill's `SKILL.md` could sit inside its repository — the
+   * last resort for an install that neither the page's recipe nor the repository listing could
+   * place. The answer is a hint and nothing more: the resolver probes every path it names before
+   * one is used, so a wrong answer costs a request and no more.
+   */
+  private async suggestSkillPaths(request: SkillPathRequest): Promise<string[]> {
+    if (!this.config.models.length) return [];
+    const signal = AbortSignal.timeout(SKILL_PATH_TIMEOUT_MS);
+    try {
+      const answer = await this.pluginLlmBridge().complete(
+        {
+          system: SKILL_PATH_PROMPT,
+          prompt: [
+            `Repository: ${request.repo}`,
+            `Skill slug: ${request.slug}`,
+            ...(request.name ? [`Skill name: ${request.name}`] : []),
+            ...(request.pageUrl ? [`Gallery page: ${request.pageUrl}`] : []),
+            ...(request.installCommand ? [`Install recipe: ${request.installCommand}`] : []),
+            ...(request.tried.length
+              ? ['Paths already tried and rejected:', ...request.tried]
+              : []),
+            '',
+            'Answer with JSON only: {"paths": ["<repo-relative path to SKILL.md>", ...]}',
+          ].join('\n'),
+          maxTokens: 400,
+          temperature: 0,
+        },
+        { sessionId: '', signal } as unknown as Parameters<PluginLlmBridge['complete']>[1],
+      );
+      return parseSkillPathSuggestions(answer.text);
+    } catch (error) {
+      this.log.warn('skill path suggestion failed', {
+        repo: request.repo,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return [];
+    }
   }
 
   /**
@@ -1694,13 +1747,15 @@ export class BeeCodeService {
           // an `npx`-installed skill is not always laid out as `<slug>/SKILL.md`.
           // A single skill resolves to one file; a collection entry ("installs as a plugin")
           // resolves to every member the page lists, exactly what its own recipe copies.
-          const urls = await this.gallery.resolveSkillUrls(detail);
+          const resolved = await this.gallery.resolveSkill(detail, { suggest: true });
+          const urls = resolved.urls;
           if (!urls.length) {
-            return manual(
-              detail.repo
-                ? `no SKILL.md found in ${detail.repo} — run the page's install command instead`
-                : 'the gallery page does not name an upstream SKILL.md',
-            );
+            this.log.warn('gallery skill install found no SKILL.md', {
+              id: detail.item.id,
+              repo: detail.repo,
+              failure: resolved.failure ?? 'unknown',
+            });
+            return manual(skillResolveReason(detail.repo, resolved.failure));
           }
           // A collection writes a whole pack at once, so one click is not an install: the
           // caller repeats the call with `confirm: true`, and until it does nothing is fetched
@@ -3585,4 +3640,34 @@ function asTextMap(value: unknown): Record<string, string> {
     if (typeof raw === 'string') out[key] = raw;
   }
   return out;
+}
+
+/** How long a model may take to name candidate paths: an install is waiting on it. */
+const SKILL_PATH_TIMEOUT_MS = 20_000;
+
+/** Asks for candidate paths only — the model never picks one, the resolver probes them. */
+const SKILL_PATH_PROMPT = [
+  'You are given a GitHub repository and the skill a user wants to install from it.',
+  "Reply with the repo-relative paths where that skill's SKILL.md most likely sits, best first.",
+  'The obvious locations are already ruled out, so think about how this repo nests its skills.',
+  'No URL and no explanation: JSON only, {"paths": ["<folder>/SKILL.md"]}, at most 5.',
+].join('\n');
+
+/**
+ * What an install says when no `SKILL.md` was read: the real reason, so a spent GitHub quota
+ * does not read as "the repository has no such file".
+ */
+function skillResolveReason(
+  repo: string | undefined,
+  failure: SkillResolveFailure | undefined,
+): string {
+  if (!repo) return 'the gallery page does not name an upstream SKILL.md';
+  switch (failure) {
+    case 'rate-limited':
+      return `GitHub rate-limited the listing of ${repo} and no candidate path answered — retry in a few minutes`;
+    case 'unreachable':
+      return `could not read ${repo} to find its SKILL.md — check the connection and retry`;
+    default:
+      return `no SKILL.md found in ${repo} — run the page's install command instead`;
+  }
 }

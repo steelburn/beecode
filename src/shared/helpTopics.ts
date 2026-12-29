@@ -228,7 +228,7 @@ Tools are how the agent acts. These ship with the app; MCP servers add more.
 | Slates | \`create_slate\`, \`update_slate\`, \`promote_slate\`, \`package_slate\`, \`refresh_slate\`, \`slate_submissions\` | Build and publish the documents beeCode writes |
 | Knowledge | \`memory_read\`, \`memory_write\`, \`memory_search\`, \`memory_list\`, \`memory_delete\`, \`memory_link\` | Keep and find what is worth remembering |
 | Progress | \`todo_read\`, \`todo_write\`, \`goal_read\`, \`goal_write\`, \`ask_user\` | Track the plan and ask you a direct question |
-| Skills | \`skill\`, \`skill_review\`, \`skill_create\`, \`skill_promote\` | Load, review, write and promote a playbook |
+| Skills | \`skill\`, \`skill_review\`, \`skill_install\`, \`skill_create\`, \`skill_promote\` | Load, review, install, write and promote a playbook |
 | Subagents | \`subagent_delegate\`, \`subagent_list\`, \`subagent_cancel\`, \`agents_list\` | Hand work to another agent CLI or to an internal subagent |
 | Scheduling | \`schedule\` | Plan work to run later |
 | MCP | \`mcp_add\` | Add an MCP server from a snippet |
@@ -622,6 +622,8 @@ directory in the workspace (the project's).
 
 - \`skill\` — load a skill by name and follow it.
 - \`skill_review\` — check a skill or a draft, and get the playbook text back.
+- \`skill_install\` — install one from a URL (a raw SKILL.md or a .zip) or an
+  \`npx skills add owner/repo --skill slug\` line.
 - \`skill_create\` — write a new one.
 - \`skill_promote\` — move a project skill into your own collection.
 

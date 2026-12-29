@@ -262,16 +262,26 @@ the other two only seed the composer, because the agent already has the tools:
 | --- | --- |
 | `mcp_add` | Takes a pasted `{"mcpServers": {...}}` block, a command line, or a `url`, saves exactly that definition through `mcp.add`, then connects and reports the tools the server answered with. A failure comes back with the advice to act on and the last stderr lines, never a bare "added". |
 | `skill_create` | Writes `~/.beecode/skills/<slug>/SKILL.md` with the front matter the scanner reads, then rescans, so the skill is loadable in the same turn and in every other workspace. |
+| `skill_install` | Installs a skill from a `url` (a raw `SKILL.md` or a `.zip`) or from an install `command` line (`npx skills add owner/repo --skill slug`) through the same `installSkills()` the wizard uses, so the download, the zip checks and the recorded provenance are identical. The model only has to name the URL — it never writes the file itself. The reply lists the folders written and the skill names the rescan found. |
 
-Both are `mutating`, so the usual approval prompt applies in `ask` / `plan`. Both refuse a
+All three are `mutating`, so the usual approval prompt applies in `ask` / `plan`. The two
+writers refuse a
 name that is already taken unless `overwrite` is passed — `mcp_add` on an explicit `name`,
 `skill_create` on an existing global skill. `mcp_add` derives the name from the package or
 the host when none is given, and picks a free one instead of colliding. Env values that are
 still placeholders are listed back (`unresolvedEnv`), because only the user can fill those.
 
-The two tools go through the same functions as the gallery wizard (`mcp.fromSnippet`,
-`mcp.add`, `mcp.verify`) — `addMcpServer()` / `verifyMcpServer()` in
+The tools go through the same functions as the gallery wizard (`mcp.fromSnippet`, `mcp.add`,
+`mcp.verify`, `installSkills`) — `addMcpServer()` / `verifyMcpServer()` in
 `src/service/service.ts` — so a chat install cannot drift from a form-driven one.
+
+The skill wizard has the same hand-off in the other direction: when `gallery.install` answers
+`kind: 'manual'` — no `SKILL.md` could be resolved, usually because the entry does not carry the
+folder and the GitHub listing was rate-limited — the footer swaps *Install* for **Fix with AI**.
+That button prefills the composer (`skillAiPrompt()` in `src/renderer/skillWizard.ts`) with the
+skill, the repository, the source page, the site recipe and the failure reason, and asks for the
+file to be found and installed with `skill_install`. Nothing is sent: the user still presses
+Enter, so the model call only happens when they ask for it.
 
 The same two lists are reachable without opening Settings: the **Gallery** tab in the main area
 mounts the skills & MCP catalog card, and its **Installed** pane shows what the catalog has

@@ -624,3 +624,77 @@ test('a skill installed with its scripts carries no warning', async () => {
     }
   });
 });
+
+test('skill_install is left out when no installer is wired', () => {
+  const store = new SkillStore();
+  const names = skillTools({ store, scan: () => Promise.resolve([]) }).map((tool) => tool.name);
+  assert.ok(!names.includes('skill_install'));
+});
+
+test('skill_install passes the URL on and names the skill it actually wrote', async () => {
+  await withHome(async (home) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'beecode-skills-cwd-'));
+    try {
+      const store = new SkillStore();
+      const seen: unknown[] = [];
+      const tool = skillTools({
+        store,
+        scan: (dir) => store.ensure({ cwd: dir }),
+        install: async (input) => {
+          seen.push(input);
+          // What the real installer does for a SKILL.md URL: one folder, one file.
+          await mkdir(join(home, 'skills', 'release'), { recursive: true });
+          await writeFile(join(home, 'skills', 'release', 'SKILL.md'), FRONT_MATTER_SKILL);
+          return { installed: ['release'], warnings: [] };
+        },
+      }).find((entry) => entry.name === 'skill_install');
+      const ctx = {
+        sessionId: 'session-1',
+        cwd,
+        mode: 'ask' as const,
+        workspaceRoots: [cwd],
+        signal: new AbortController().signal,
+        depth: 0,
+      };
+
+      const url = 'https://raw.githubusercontent.com/mengto/skills/HEAD/agent-skills/3d/ocean/SKILL.md';
+      const result = await tool!.handler({ url }, ctx);
+      assert.equal(result.failed, undefined);
+      assert.deepEqual(seen, [{ url }]);
+      const payload = JSON.parse(result.content) as { installed: string[]; skills?: string[] };
+      assert.deepEqual(payload.installed, ['release']);
+      // Named by the scanner, not by the folder: the folder slug and the skill name may differ.
+      assert.deepEqual(payload.skills, ['release-notes']);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+test('skill_install insists on exactly one of url or command', async () => {
+  const store = new SkillStore();
+  const tool = skillTools({
+    store,
+    scan: () => Promise.resolve([]),
+    install: () => Promise.resolve({ installed: [], warnings: [] }),
+  }).find((entry) => entry.name === 'skill_install');
+  const ctx = {
+    sessionId: 'session-1',
+    cwd: process.cwd(),
+    mode: 'ask' as const,
+    workspaceRoots: [process.cwd()],
+    signal: new AbortController().signal,
+    depth: 0,
+  };
+
+  const empty = await tool!.handler({}, ctx);
+  assert.equal(empty.failed, true);
+  assert.match(empty.content, /url/);
+
+  const both = await tool!.handler(
+    { url: 'https://example.test/SKILL.md', command: 'npx skills add owner/repo --skill slug' },
+    ctx,
+  );
+  assert.equal(both.failed, true);
+  assert.match(both.content, /not both/);
+});

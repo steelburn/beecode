@@ -1,3 +1,5 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { parseMcpConfigText } from '../shared/mcpSetup';
 import type {
   GalleryDetail,
@@ -54,6 +56,58 @@ export interface GalleryOptions {
   timeoutMs?: number;
   /** JSON file the catalog is persisted to, so a restart does not refetch ~20k entries. */
   cachePath?: string;
+  /** JSON file remembering the `SKILL.md` URL each install resolved, keyed by gallery item id. */
+  resolvedPath?: string;
+  /**
+   * Asks a model where a skill's `SKILL.md` could sit, used only when neither the recipe's
+   * candidates nor the repository listing placed it. The model only proposes: every path it
+   * names is probed before one is used, so a wrong answer costs one request.
+   */
+  suggestPaths?: (request: SkillPathRequest) => Promise<string[]>;
+}
+
+/** Why an install found no `SKILL.md`, so a spent quota is not reported as an empty repository. */
+export type SkillResolveFailure = 'no-repository' | 'no-document' | 'rate-limited' | 'unreachable';
+
+export interface SkillResolveResult {
+  urls: string[];
+  /** Set when `urls` is empty: looking failed, or nothing was there to find. */
+  failure?: SkillResolveFailure;
+}
+
+/** What a resolution may do beyond looking: only an install lets a model name paths. */
+export interface SkillResolveOptions {
+  /**
+   * Ask the configured model for candidate paths when nothing else placed the file. Off by
+   * default: a detail sheet opening on a skill is not worth a model call, an install is.
+   */
+  suggest?: boolean;
+}
+
+/** What the resolver tells a model when it asks where a skill's `SKILL.md` could be. */
+export interface SkillPathRequest {
+  /** `<owner>/<repo>`. */
+  repo: string;
+  slug: string;
+  /** The skill name the page's recipe pins, when it pins one. */
+  name?: string;
+  installCommand?: string;
+  pageUrl?: string;
+  /** URLs already probed and rejected, so the answer does not repeat them. */
+  tried: string[];
+}
+
+/** How many paths a model may propose: each one costs a request to check. */
+const SUGGESTED_PATHS_MAX = 5;
+
+/** A response the gallery could not read, carrying the status so a quota error can be named. */
+class GalleryHttpError extends Error {
+  constructor(
+    readonly status: number,
+    url: string,
+  ) {
+    super(`gallery responded ${status} for ${url}`);
+  }
 }
 
 export interface GalleryListInput {
@@ -314,6 +368,7 @@ export function filterItems(items: GalleryItem[], input: GalleryListInput): Gall
  * of its own.
  */
 export interface SkillFileResolver {
+  resolveSkill(detail: GalleryDetail, options?: SkillResolveOptions): Promise<SkillResolveResult>;
   resolveSkillUrls(detail: GalleryDetail): Promise<string[]>;
   resolveSkillUrl(detail: GalleryDetail): Promise<string | undefined>;
   attachSkillSource(detail: GalleryDetail): Promise<void>;
@@ -330,6 +385,10 @@ export interface SkillFileResolver {
 export class SkillResolver {
   /** Details resolved this run, and the trees and reachability answers they relied on. */
   private readonly trees = new Map<string, { at: number; paths: string[] }>();
+  /** Item id -> the `SKILL.md` URL that last answered, kept across runs in a JSON file. */
+  private readonly resolved = new Map<string, string>();
+  private readonly resolvedPath: string | undefined;
+  private readonly suggestPaths: ((request: SkillPathRequest) => Promise<string[]>) | undefined;
   private readonly verified = new Map<string, { at: number; ok: boolean }>();
   private readonly treeTtlMs: number;
 
@@ -346,7 +405,7 @@ export class SkillResolver {
       headers: { 'user-agent': USER_AGENT, accept: 'text/html,application/xml;q=0.9,*/*;q=0.8' },
       signal: AbortSignal.timeout(this.timeoutMs),
     });
-    if (!response.ok) throw new Error(`gallery responded ${response.status} for ${url}`);
+    if (!response.ok) throw new GalleryHttpError(response.status, url);
     return await response.text();
   }
 
@@ -377,10 +436,24 @@ export class SkillResolver {
   /** Read a probe URL; `undefined` on any failure, so a miss costs one request and no throw. */
 
   private async probe(url: string): Promise<string | undefined> {
+    const answer = await this.read(url);
+    return answer.ok ? answer.body : undefined;
+  }
+
+  /**
+   * A probe that keeps the status: a `403` from the tree API is its hourly quota, not an empty
+   * repository, and the two must not read the same in front of the user.
+   */
+
+  private async read(
+    url: string,
+  ): Promise<{ ok: true; body: string } | { ok: false; status?: number }> {
     try {
-      return await this.get(url);
-    } catch {
-      return undefined;
+      return { ok: true, body: await this.get(url) };
+    } catch (error) {
+      return error instanceof GalleryHttpError
+        ? { ok: false, status: error.status }
+        : { ok: false };
     }
   }
 
@@ -399,47 +472,134 @@ export class SkillResolver {
   }
 
   /**
-   * The raw `SKILL.md` an install can actually read.
+   * The raw `SKILL.md` an install can actually read, and — when nothing was found — why.
    *
-   * Resolved lazily, on install only: the ordered candidates come from the page's own recipe,
-   * and when none of them answers we ask GitHub for the repo tree and look for the folder that
-   * carries the skill — the layout a plain `<slug>/SKILL.md` guess gets wrong.
+   * Resolved lazily, on install only: the candidates come from the URL that answered last time
+   * and from the page's own recipe, then from the repository listing for the folders a plain
+   * `<slug>/SKILL.md` guess gets wrong, and — when the caller allows it — from a model that
+   * names candidate paths. A model answer is only a hint: every path it names is probed before it
+   * is used. A failure to look (a spent GitHub quota, no network) is reported as such rather
+   * than as an absent `SKILL.md`.
    */
 
-  async resolveSkillUrls(detail: GalleryDetail): Promise<string[]> {
+  async resolveSkill(
+    detail: GalleryDetail,
+    options: SkillResolveOptions = {},
+  ): Promise<SkillResolveResult> {
     const repo = detail.repo;
-    if (!repo) return [];
+    if (!repo) return { urls: [], failure: 'no-repository' };
     const files = detail.skillFiles ?? [];
     // A collection links every member file and its recipe adds them all, so no guessing is
     // needed — but each link is verified: a pack page keeps pointing at files its repo has since
     // moved, and the confirmation in front of this install must count what will really land.
     if (files.length > 1) {
       const answers = await Promise.all(files.map((url) => this.reachable(url)));
-      return files.filter((_, index) => answers[index]);
+      return { urls: files.filter((_, index) => answers[index]) };
     }
     const command = detail.installCommand ?? '';
     const pinned = /\bnpx\s+skills\s+add\s+([^\s"'`]+)/.exec(command)?.[1];
     const name = pinned ? splitRepoTarget(pinned)?.name : undefined;
     const plugin = /\/plugin\s+install\s+([A-Za-z0-9_.-]+)@/.exec(command)?.[1];
+    // The URL that answered last time goes first: rediscovering it must not be the only way back
+    // to a path that is already known to work.
+    const remembered = this.resolved.get(detail.item.id);
     const candidates = [
+      ...(remembered ? [remembered] : []),
       ...files,
       ...skillMarkdownUrls(repo, detail.item.slug, {
         ...(detail.skillPath ? { path: detail.skillPath } : {}),
         ...(name ? { name } : {}),
       }),
     ];
+    const tried: string[] = [];
     for (const url of candidates) {
-      if (await this.probe(url)) return [url];
+      tried.push(url);
+      if (await this.probe(url)) return this.found(detail.item.id, url);
     }
+    const tree = await this.repoTree(repo);
     if (plugin) {
-      const members = await this.skillMembers(repo, plugin);
-      if (members.length) return members;
+      const members = skillMembersOf(tree.paths, repo, plugin);
+      if (members.length) return { urls: members };
     }
-    for (const folder of await this.skillFolders(repo, detail.item.slug)) {
+    for (const folder of skillFoldersOf(tree.paths, detail.item.slug)) {
       const url = `https://raw.githubusercontent.com/${repo}/HEAD/${folder}/SKILL.md`;
-      if (await this.probe(url)) return [url];
+      tried.push(url);
+      if (await this.probe(url)) return this.found(detail.item.id, url);
     }
-    return [];
+    const guessed = options.suggest
+      ? await this.suggestedSkillUrls({
+          repo,
+          slug: detail.item.slug,
+          name,
+          installCommand: command,
+          pageUrl: detail.item.url,
+          tried,
+        })
+      : [];
+    for (const url of guessed) {
+      if (await this.probe(url)) return this.found(detail.item.id, url);
+    }
+    if (tree.paths.length) return { urls: [], failure: 'no-document' };
+    return { urls: [], failure: tree.failure ?? 'no-document' };
+  }
+
+  async resolveSkillUrls(detail: GalleryDetail): Promise<string[]> {
+    return (await this.resolveSkill(detail)).urls;
+  }
+
+  /** A URL that answered: remembered on disk, so no later quota can unlearn it. */
+  private found(id: string, url: string): SkillResolveResult {
+    this.remember(id, url);
+    return { urls: [url] };
+  }
+
+  /**
+   * Candidate URLs a model proposed, normalized, deduplicated against what was already probed
+   * and capped. A model failure is a miss, never an install failure: the deterministic
+   * candidates were already tried and lost.
+   */
+  private async suggestedSkillUrls(request: SkillPathRequest): Promise<string[]> {
+    if (!this.suggestPaths) return [];
+    let proposed: unknown;
+    try {
+      proposed = await this.suggestPaths(request);
+    } catch (error) {
+      this.log.warn?.('skill path suggestion failed', {
+        repo: request.repo,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return [];
+    }
+    const seen = new Set(request.tried);
+    return (Array.isArray(proposed) ? proposed : [])
+      .map((path) => repoRelative(String(path)))
+      .filter((path): path is string => Boolean(path))
+      .map((path) => `https://raw.githubusercontent.com/${request.repo}/HEAD/${path}`)
+      .filter((url) => !seen.has(url))
+      .slice(0, SUGGESTED_PATHS_MAX);
+  }
+
+  /**
+   * Keep a resolved URL in a small JSON file: an install that needed the listing (or a model) to
+   * place the file must not need it again, and a quota spent later in the day must not forget it.
+   */
+  private remember(id: string, url: string): void {
+    if (this.resolved.get(id) === url) return;
+    this.resolved.set(id, url);
+    if (!this.resolvedPath) return;
+    try {
+      mkdirSync(dirname(this.resolvedPath), { recursive: true });
+      writeFileSync(
+        this.resolvedPath,
+        `${JSON.stringify(Object.fromEntries(this.resolved), null, 2)}\n`,
+        'utf8',
+      );
+    } catch (error) {
+      this.log.warn?.('could not persist a resolved skill path', {
+        path: this.resolvedPath,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   /** The first document `resolveSkillUrls` finds, for callers that only need one. */
@@ -453,64 +613,25 @@ export class SkillResolver {
    * answer for a repo barely changes, and one install may need it twice.
    */
 
-  private async repoTree(repo: string): Promise<string[]> {
+  private async repoTree(
+    repo: string,
+  ): Promise<{ paths: string[]; failure?: SkillResolveFailure }> {
     const cached = this.trees.get(repo);
-    if (cached && this.now() - cached.at < this.treeTtlMs) return cached.paths;
-    const body = await this.probe(`https://api.github.com/repos/${repo}/git/trees/HEAD?recursive=1`);
-    if (!body) return [];
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(body);
-    } catch {
-      return [];
+    if (cached && this.now() - cached.at < this.treeTtlMs) return { paths: cached.paths };
+    let failure: SkillResolveFailure = 'unreachable';
+    // GitHub first, then ungh.cc: the mirror needs no token and carries no quota, so a spent
+    // GitHub limit costs one extra request instead of the install. The first real reason sticks.
+    for (const source of [githubTreeUrl(repo), unghTreeUrl(repo)]) {
+      const answer = await this.read(source);
+      const paths = answer.ok ? treePathsOf(answer.body) : undefined;
+      if (paths) {
+        if (paths.length) this.trees.set(repo, { at: this.now(), paths });
+        return paths.length ? { paths } : { paths, failure: 'no-document' };
+      }
+      const reason = answer.ok ? 'unreachable' : treeFailureOf(answer.status);
+      if (failure === 'unreachable') failure = reason;
     }
-    const entries = isRecord(parsed) && Array.isArray(parsed.tree) ? parsed.tree : [];
-    const paths = entries
-      .map((entry) => (isRecord(entry) && typeof entry.path === 'string' ? entry.path : ''))
-      .filter(Boolean);
-    this.trees.set(repo, { at: this.now(), paths });
-    return paths;
-  }
-
-  /** The repo's skill documents, minus the ones that are test fixtures. */
-
-  private async skillDocuments(repo: string): Promise<string[]> {
-    return (await this.repoTree(repo)).filter(
-      (path) => path.endsWith('/SKILL.md') && !/\/(tests?|fixtures|__fixtures__)\//.test(path),
-    );
-  }
-
-  /**
-   * Every `SKILL.md` of a plugin, for the collection entries the site ships as a pack: the
-   * page links them one by one, and one that does not is resolved from the repo tree instead.
-   */
-
-  private async skillMembers(repo: string, plugin: string): Promise<string[]> {
-    const documents = await this.skillDocuments(repo);
-    const wanted = plugin.toLowerCase();
-    const named = documents.filter((path) => path.toLowerCase().split('/').includes(wanted));
-    // `/plugin marketplace add <owner>/<repo>` over a repo that is one pack: the plugin name is
-    // no folder, so the repo's own skills are the pack.
-    const members = named.length ? named : documents.length > 1 ? documents : [];
-    return members.slice(0, 24).map((path) => `https://raw.githubusercontent.com/${repo}/HEAD/${path}`);
-  }
-
-  /** Folders in the repo that carry a `SKILL.md`, best match for `slug` first. */
-
-  private async skillFolders(repo: string, slug: string): Promise<string[]> {
-    const folders = (await this.skillDocuments(repo)).map((path) => path.slice(0, -'/SKILL.md'.length));
-    const want = slug.toLowerCase();
-    const rank = (folder: string): number => {
-      const base = folder.split('/').pop()?.toLowerCase() ?? '';
-      if (base === want) return 0;
-      if (base.includes(want) || want.includes(base)) return 1;
-      return folders.length === 1 ? 2 : 9;
-    };
-    return folders
-      .map((folder) => [folder, rank(folder)] as [string, number])
-      .filter(([, order]) => order < 9)
-      .sort((a, b) => a[1] - b[1] || a[0].length - b[0].length)
-      .map(([folder]) => folder);
+    return { paths: [], failure };
   }
 
   constructor(private readonly log: GalleryLog, options: GalleryOptions = {}) {
@@ -519,5 +640,138 @@ export class SkillResolver {
     this.detailTtlMs = options.detailTtlMs ?? DETAIL_TTL_MS;
     this.timeoutMs = options.timeoutMs ?? FETCH_TIMEOUT_MS;
     this.treeTtlMs = options.treeTtlMs ?? DETAIL_TTL_MS;
+    this.resolvedPath = options.resolvedPath;
+    this.suggestPaths = options.suggestPaths;
+    for (const [id, url] of Object.entries(loadResolved(options.resolvedPath))) {
+      this.resolved.set(id, url);
+    }
+  }
+}
+
+/* ------------------------------------------------------- repository listing */
+
+/** The GitHub tree API: one request per repository, 60 an hour anonymous. */
+function githubTreeUrl(repo: string): string {
+  return `https://api.github.com/repos/${repo}/git/trees/HEAD?recursive=1`;
+}
+
+/** ungh.cc's listing of the same repository: no token, no quota, so a spent limit is not fatal. */
+function unghTreeUrl(repo: string): string {
+  return `https://ungh.cc/repos/${repo}/files/HEAD`;
+}
+
+/** A listing that answered `403`/`429` means the hourly quota is spent, not an empty repo. */
+function treeFailureOf(status: number | undefined): SkillResolveFailure {
+  if (status === 403 || status === 429) return 'rate-limited';
+  if (status === 404 || status === 409) return 'no-document';
+  return 'unreachable';
+}
+
+/** Every path a listing names, in either API's shape (`tree[].path` and `files[].path`). */
+export function treePathsOf(body: string): string[] | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(parsed)) return undefined;
+  const entries = Array.isArray(parsed.tree)
+    ? parsed.tree
+    : Array.isArray(parsed.files)
+      ? parsed.files
+      : undefined;
+  if (!entries) return undefined;
+  return entries
+    .map((entry) => (isRecord(entry) && typeof entry.path === 'string' ? entry.path : ''))
+    .filter(Boolean);
+}
+
+/* ------------------------------------------------------------- skill files */
+
+/** The repository's `SKILL.md` files, minus the ones a test or fixture folder carries. */
+export function skillDocumentsOf(paths: string[]): string[] {
+  return paths.filter(
+    (path) =>
+      (path === 'SKILL.md' || path.endsWith('/SKILL.md')) &&
+      !/\/(tests?|fixtures|__fixtures__)\//.test(path),
+  );
+}
+
+/**
+ * Every `SKILL.md` of a plugin, for the collection entries the site ships as a pack: the page
+ * links them one by one, and one that does not is resolved from the repository listing instead.
+ */
+export function skillMembersOf(paths: string[], repo: string, plugin: string): string[] {
+  const documents = skillDocumentsOf(paths);
+  const wanted = plugin.toLowerCase();
+  const named = documents.filter((path) => path.toLowerCase().split('/').includes(wanted));
+  // `/plugin marketplace add <owner>/<repo>` over a repo that is one pack: the plugin name is
+  // no folder, so the repo's own skills are the pack.
+  const members = named.length ? named : documents.length > 1 ? documents : [];
+  return members
+    .slice(0, 24)
+    .map((path) => `https://raw.githubusercontent.com/${repo}/HEAD/${path}`);
+}
+
+/** Folders in the repository that carry a `SKILL.md`, best match for `slug` first. */
+export function skillFoldersOf(paths: string[], slug: string): string[] {
+  const folders = skillDocumentsOf(paths)
+    .filter((path) => path !== 'SKILL.md')
+    .map((path) => path.slice(0, -'/SKILL.md'.length));
+  const want = slug.toLowerCase();
+  const rank = (folder: string): number => {
+    const base = folder.split('/').pop()?.toLowerCase() ?? '';
+    if (base === want) return 0;
+    if (base.includes(want) || want.includes(base)) return 1;
+    return folders.length === 1 ? 2 : 9;
+  };
+  return folders
+    .map((folder) => [folder, rank(folder)] as [string, number])
+    .filter(([, order]) => order < 9)
+    .sort((a, b) => a[1] - b[1] || a[0].length - b[0].length)
+    .map(([folder]) => folder);
+}
+
+/* -------------------------------------------------------- resolved URL cache */
+
+/** The paths a model named, from JSON or from prose. Only ever a hint: the resolver probes them. */
+export function parseSkillPathSuggestions(text: string): string[] {
+  const trimmed = text.trim();
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(trimmed)?.[1] ?? trimmed;
+  try {
+    const parsed: unknown = JSON.parse(fenced);
+    const list = isRecord(parsed)
+      ? Array.isArray(parsed.paths)
+        ? parsed.paths
+        : Array.isArray(parsed.files)
+          ? parsed.files
+          : []
+      : Array.isArray(parsed)
+        ? parsed
+        : [];
+    const paths = list.filter(
+      (entry): entry is string => typeof entry === 'string' && entry.length > 0,
+    );
+    if (paths.length) return paths.slice(0, SUGGESTED_PATHS_MAX);
+  } catch {
+    // A model that answered in prose still names paths; keep the ones that end in `SKILL.md`.
+  }
+  return (trimmed.match(/[A-Za-z0-9_./-]*SKILL\.md/g) ?? []).slice(0, SUGGESTED_PATHS_MAX);
+}
+
+/** The remembered `SKILL.md` URLs; a missing or unreadable file is an empty cache, no error. */
+function loadResolved(path: string | undefined): Record<string, string> {
+  if (!path) return {};
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    if (!isRecord(parsed)) return {};
+    const entries = Object.entries(parsed).filter(
+      (pair): pair is [string, string] =>
+        typeof pair[1] === 'string' && /^https:\/\//.test(pair[1]),
+    );
+    return Object.fromEntries(entries);
+  } catch {
+    return {};
   }
 }

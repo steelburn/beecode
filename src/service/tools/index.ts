@@ -1,9 +1,15 @@
-import { SUBAGENT_CAPABILITIES, type SkillInfo, type SubagentCapability } from '../../shared/protocol';
+import {
+  SUBAGENT_CAPABILITIES,
+  type SkillInfo,
+  type SkillInstallInput,
+  type SubagentCapability,
+} from '../../shared/protocol';
 import type { ToolDefinition } from '../../shared/tools';
 import type { AuditLog } from '../audit';
 import type { DesktopController } from '../desktop/controller';
 import type { McpManager } from '../mcp/manager';
 import type { PolicyEngine } from '../policy';
+import type { SkillInstallOutcome } from '../skills/install';
 import type { SkillCreateInput, SkillStore } from '../skills/store';
 import type { NoteStore } from '../notestore/store';
 import type { NoteOptions } from '../notestore/store';
@@ -58,6 +64,8 @@ export interface ToolDeps {
     cwd: string,
     overwrite?: boolean,
   ) => Promise<{ name: string; path: string; skills: SkillInfo[] }>;
+  /** Install a skill from a URL or an install line (`skill_install`); absent = tool off. */
+  installSkill?: (input: SkillInstallInput) => Promise<SkillInstallOutcome>;
   /** Author a skill into the user root (`skill_create`); absent = tool off. */
   createSkill?: (
     input: SkillCreateInput,
@@ -147,6 +155,7 @@ export function buildToolRegistry(
       scan: deps.scanSkills,
       promote: deps.promoteSkill,
       create: deps.createSkill,
+      install: deps.installSkill,
       knownTools: () => registry.names(),
     }),
     ...(deps.mcpAdd ? [mcpAddTool(deps.mcpAdd)] : []),

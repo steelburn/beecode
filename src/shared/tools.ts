@@ -93,6 +93,8 @@ export function paths() {
     plugins: join(home, 'plugins'),
     /** The MCP & Skills catalog, kept so the gallery paints without a fetch. */
     galleryCatalog: join(home, 'gallery-catalog.json'),
+    /** The `SKILL.md` URL each gallery install resolved, so a rate limit cannot unlearn it. */
+    galleryResolved: join(home, 'gallery-resolved.json'),
     /** Where `desktop_screenshot` and `browser_screenshot` keep their PNGs. */
     screenshots: join(home, 'screenshots'),
     /** Where the media tools keep generated audio, images and video. */

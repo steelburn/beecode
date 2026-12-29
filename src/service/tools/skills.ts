@@ -1,6 +1,7 @@
-import type { SkillInfo } from '../../shared/protocol';
+import type { SkillInfo, SkillInstallInput } from '../../shared/protocol';
 import type { ToolDefinition } from '../../shared/tools';
 import { parseNote, readScalar } from '../notestore/parse';
+import type { SkillInstallOutcome } from '../skills/install';
 import { reviewSkill } from '../skills/review';
 import type { SkillCreateInput, SkillStore } from '../skills/store';
 import { errorResult, jsonResult, str } from './registry';
@@ -20,6 +21,8 @@ interface SkillToolDeps {
     input: SkillCreateInput,
     cwd: string,
   ) => Promise<{ name: string; path: string; overwritten: boolean; skills: SkillInfo[] }>;
+  /** Downloads and writes a skill from a URL; absent leaves `skill_install` out. */
+  install?: (input: SkillInstallInput) => Promise<SkillInstallOutcome>;
   /** Names the live catalogue offers; absent skips the playbook's tool-reference check. */
   knownTools?: () => string[];
 }
@@ -224,6 +227,69 @@ export function skillTools(deps: SkillToolDeps): ToolDefinition[] {
             path: result.path,
             skills: result.skills.map((entry) => `${entry.name} (${entry.source})`),
           });
+        } catch (error) {
+          return errorResult(error instanceof Error ? error.message : String(error));
+        }
+      },
+    });
+  }
+
+  // Installing from chat is the wizard's install reached by a URL the agent found: the model
+  // names the file, the installer still decides whether that URL serves a skill at all (the
+  // same download, zip checks and provenance the panel uses). Never a raw HTTP fetch in-chat.
+  if (deps.install) {
+    const install = deps.install;
+    tools.push({
+      name: 'skill_install',
+      description:
+        'Install a skill from a URL — a raw SKILL.md or a .zip package — or from an install line ' +
+        'such as `npx skills add owner/repo --skill slug`. Writes it into the user skills folder ' +
+        'and answers with the folder it wrote; read it back with the skill tool to confirm.',
+      mutating: true,
+      group: 'skills',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          url: {
+            type: 'string',
+            description: 'A raw SKILL.md URL (or a .zip package) to download and install.',
+          },
+          command: {
+            type: 'string',
+            description:
+              'An install line naming a repo and skill instead of a file: `npx skills add owner/repo --skill slug`.',
+          },
+        },
+        additionalProperties: false,
+      },
+      handler: async (args, ctx) => {
+        const url = str(args, 'url');
+        const command = str(args, 'command');
+        if (url && command) {
+          return errorResult('pass either a `url` or an install `command` line, not both');
+        }
+        if (!url && !command) {
+          return errorResult('pass the `url` of a SKILL.md (or .zip), or an install `command` line');
+        }
+        try {
+          const outcome = await install({
+            ...(url ? { url } : {}),
+            ...(command ? { command } : {}),
+          });
+          const scanned = await deps.scan(ctx.cwd);
+          const names = scanned
+            .filter((skill) =>
+              outcome.installed.some((folder) => skill.path.split(/[\\/]/).includes(folder)),
+            )
+            .map((skill) => skill.name);
+          return jsonResult(
+            {
+              installed: outcome.installed,
+              ...(names.length ? { skills: names } : {}),
+              ...(outcome.warnings.length ? { warnings: outcome.warnings } : {}),
+            },
+            { installed: outcome.installed },
+          );
         } catch (error) {
           return errorResult(error instanceof Error ? error.message : String(error));
         }

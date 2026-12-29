@@ -4106,6 +4106,7 @@ const galleryCallbacks: GalleryCardCallbacks = {
           state.skills = skills.skills;
           renderPanels();
         },
+        askAgent: (prompt: string) => prefillComposer(prompt),
       },
       item,
     );

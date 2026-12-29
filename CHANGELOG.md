@@ -53,6 +53,18 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
   cookies or page storage do not carry over. See `docs/browser-external-signin.md`.
 - **A design proposal for filling browser logins from the Safe Wallet is in
   `docs/wallet-autofill.md`.** It is a proposal only; none of it is implemented.
+- **A gallery skill nobody could place is now placed by the model, and the answer is verified.**
+  When neither the page's recipe nor the repository listing names the folder a `SKILL.md` sits
+  in — some repositories nest skills two levels deep — the install asks the configured model for
+  up to five candidate paths. It only proposes: each path is probed, and the first one that
+  answers is the one that is read. With no model configured the install is exactly as it was.
+- **A failed skill install can now be handed to the agent, and the agent can install from a
+  link.** `skill_install` takes a `url` (a raw `SKILL.md` or a `.zip`) or an install line
+  (`npx skills add owner/repo --skill slug`) and runs the wizard's own installer, so the
+  download, the zip checks and the recorded provenance are identical and the model only has to
+  name the file. When `gallery.install` answers `manual`, the skill wizard's footer swaps
+  *Install* for **Fix with AI**, prefilling the composer with the skill, repository, source
+  page, site recipe and the failure reason — the prompt is not sent until you press Enter.
 
 ### Changed
 
@@ -64,6 +76,12 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ### Fixed
 
+- **A gallery skill install no longer calls a spent GitHub quota a missing `SKILL.md`.** The
+  listing came from the anonymous GitHub tree API (60 requests an hour), and a `403` there looked
+  exactly like a repository with no such file, so an install that could not look said "no SKILL.md
+  found". The listing now falls back to ungh.cc, which needs no token and carries no quota, every
+  path that answered is remembered in `gallery-resolved.json`, and when nothing works the install
+  names the real reason instead.
 - **A `ui` fence that failed to compile now says so on its bar.** The block it falls back to looked
   exactly like any other fence, and the reason underneath read as the model's ordinary prose
   because `.ui-error` had no stylesheet rule. The bar now reads `UI · not rendered` and the reason

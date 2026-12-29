@@ -11,7 +11,13 @@
  * a desktop-looking server, so both of these arrive with a notice and no auto-approval.
  */
 import type { GalleryDetail, GalleryItem, GalleryListResult } from '../shared/protocol';
-import { filterItems, type GalleryListInput, type GalleryLog } from './gallery';
+import {
+  filterItems,
+  type GalleryListInput,
+  type GalleryLog,
+  type SkillResolveOptions,
+  type SkillResolveResult,
+} from './gallery';
 import type { GalleryCatalog } from './gallerySnapshot';
 
 /** The bucket name the renderer sends when no chip is selected. */
@@ -162,6 +168,15 @@ export class CuratedGalleryCatalog implements GalleryCatalog {
   async detail(id: string): Promise<GalleryDetail> {
     const entry = this.entries.get(id);
     return entry ? detailOf(entry) : this.inner.detail(id);
+  }
+
+  async resolveSkill(
+    detail: GalleryDetail,
+    options?: SkillResolveOptions,
+  ): Promise<SkillResolveResult> {
+    return this.entries.has(detail.item.id)
+      ? { urls: [], failure: 'no-repository' }
+      : this.inner.resolveSkill(detail, options);
   }
 
   async resolveSkillUrls(detail: GalleryDetail): Promise<string[]> {

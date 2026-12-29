@@ -313,6 +313,10 @@ test('the files a row names travel to the resolver untouched', async () => {
       },
     },
     resolver: {
+      resolveSkill: async (detail) => {
+        handed.push(detail.skillFiles ?? []);
+        return { urls: ['skills/canvas/SKILL.md'] };
+      },
       resolveSkillUrls: async (detail) => {
         handed.push(detail.skillFiles ?? []);
         return ['skills/canvas/SKILL.md'];
