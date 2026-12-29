@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { GalleryDetail, GalleryInstallResult, GalleryItem } from '../shared/protocol';
-import { skillAiPrompt } from './skillWizard';
+import type { GalleryDetail, GalleryInstallResult, GalleryItem, SkillInfo } from '../shared/protocol';
+import { freshlyInstalled, skillAiPrompt } from './skillWizard';
 
 const item: GalleryItem = {
   id: 'skill:3d-ultra-realistic-water',
@@ -41,4 +41,40 @@ test('the prompt leaves out what the entry never had instead of printing holes',
   assert.doesNotMatch(prompt, /Site recipe:/);
   assert.doesNotMatch(prompt, /undefined/);
   assert.doesNotMatch(prompt, /\n\n\n/);
+});
+
+test('verify lists only the skill this install wrote, not the whole shelf', () => {
+  const shelf: SkillInfo[] = [
+    {
+      name: '3d-high-poly-models',
+      description: 'High poly models',
+      source: 'user',
+      path: 'C:\\Users\\khair\\.beecode\\skills\\3d-high-poly-models\\SKILL.md',
+    },
+    {
+      name: 'anti-ai-slop-writing',
+      description: 'Human sounding text',
+      source: 'user',
+      path: 'C:\\Users\\khair\\.beecode\\skills\\anti-ai-slop-writing\\SKILL.md',
+    },
+    {
+      // The front matter names it differently from the folder it landed in.
+      name: 'Beekeeper',
+      description: 'Bees',
+      source: 'user',
+      path: '/home/dev/.beecode/skills/bee-keeper/SKILL.md',
+    },
+  ];
+
+  assert.deepEqual(
+    freshlyInstalled(shelf, ['3d-high-poly-models']).map((skill) => skill.name),
+    ['3d-high-poly-models'],
+  );
+  // A folder whose skill names itself something else still matches.
+  assert.deepEqual(
+    freshlyInstalled(shelf, ['bee-keeper']).map((skill) => skill.name),
+    ['Beekeeper'],
+  );
+  assert.deepEqual(freshlyInstalled(shelf, []), []);
+  assert.deepEqual(freshlyInstalled(shelf, ['not-there']), []);
 });

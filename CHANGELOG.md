@@ -36,6 +36,12 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ### Fixed
 
+- **The skill wizard now verifies only the skill it just installed.** The verify step was fed
+  the service's whole re-scanned shelf, so installing one skill reported "Installed 21 skills"
+  and buried the new folder in every skill already on the machine. `gallery.install` answers
+  with both the full scan and the folders it wrote, and `freshlyInstalled()`
+  (`src/renderer/skillWizard.ts`) narrows the panel to the written ones by folder or name; an
+  install the scanner does not list yet now fails loudly instead of passing as a shelf dump.
 - **The model picker opens as a centred palette, so it is readable over an internal browser
   page.** A `WebContentsView` paints above the entire renderer DOM, so the picker's dropdown
   panel sat half hidden behind an open browser tab and no `z-index` could lift it. The trigger

@@ -67,6 +67,23 @@ export function skillTargetLabel(): string {
   return 'your skills folder (~/.beecode/skills), or the project’s .beecode/skills';
 }
 
+/**
+ * The skills an install actually wrote, out of the full re-scanned shelf the service answers
+ * with. Matching on the folder as well as the name picks up a skill whose front-matter `name:`
+ * differs from the folder it landed in.
+ */
+export function freshlyInstalled(skills: SkillInfo[], written: string[]): SkillInfo[] {
+  const wanted = new Set(written.map((name) => name.toLowerCase()));
+  if (!wanted.size) return [];
+  const folderOf = (skill: SkillInfo): string => {
+    const parts = skill.path.split(/[\\/]/).filter(Boolean);
+    return (parts[parts.length - 2] ?? '').toLowerCase();
+  };
+  return skills.filter(
+    (skill) => wanted.has(folderOf(skill)) || wanted.has(skill.name.toLowerCase()),
+  );
+}
+
 export function openSkillInstallWizard(deps: SkillWizardDeps, item: GalleryItem): void {
   const state: WizardState = { loading: true };
 
@@ -327,14 +344,22 @@ export function openSkillInstallWizard(deps: SkillWizardDeps, item: GalleryItem)
         paint();
         return;
       }
-      state.installed = result.skills;
+      // `result.skills` is the whole re-scanned shelf, not what this install wrote: verifying
+      // the full list buries the new skill in every skill the user already owns.
+      const landed = freshlyInstalled(result.skills, result.installed);
+      if (!landed.length) {
+        state.error = `The install wrote ${result.installed.join(', ') || 'nothing'} but the skill scanner does not list it yet — reload skills and check ${skillTargetLabel()}.`;
+        paint();
+        return;
+      }
+      state.installed = landed;
       paint();
       try {
         await deps.changed?.();
       } catch {
         // A stale panel is not a failed install.
       }
-      await confirmLanded(result.skills);
+      await confirmLanded(landed);
     } catch (error) {
       state.busy = undefined;
       state.error = error instanceof Error ? error.message : String(error);
