@@ -124,3 +124,65 @@ test('the shipped CHANGELOG.md parses into the releases it names', () => {
   assert.ok(entries.every((entry) => entry.body.length > 0), 'every section has a body');
   assert.ok(entries.some((entry) => entry.version === '0.1.6'));
 });
+
+/** The shape CHANGELOG.md describes in its own preamble, so the file cannot drift from it. */
+test('the shipped CHANGELOG.md keeps the documented shape', () => {
+  if (!existsSync('CHANGELOG.md')) return;
+  const lines = readFileSync('CHANGELOG.md', 'utf8').split(/\r?\n/);
+
+  interface Release {
+    heading: string;
+    subsections: string[];
+    entries: string[];
+  }
+  const releases: Release[] = [];
+  let release: Release | null = null;
+  let open = false;
+  for (const line of lines) {
+    assert.ok(line.length <= 100, `line is wider than 100 columns: ${line.slice(0, 60)}`);
+    if (line.startsWith('## ')) {
+      release = { heading: line.slice(3), subsections: [], entries: [] };
+      releases.push(release);
+      open = false;
+    } else if (line.startsWith('### ')) {
+      assert.ok(release, `a subsection sits outside a release: ${line}`);
+      release.subsections.push(line.slice(4));
+      open = true;
+    } else if (line.startsWith('- ')) {
+      assert.ok(open, `an entry sits outside Added/Changed/Fixed: ${line.slice(0, 60)}`);
+      release!.entries.push(line.slice(2));
+    } else if (/^ {2}\S/.test(line)) {
+      const entries = release?.entries;
+      assert.ok(entries?.length, `a wrapped line has no entry above it: ${line.slice(0, 60)}`);
+      entries[entries.length - 1] += ' ' + line.trim();
+    }
+  }
+
+  assert.equal(releases.filter((r) => r.heading === '[Unreleased]').length, 1, 'one [Unreleased] block');
+  assert.equal(releases[0].heading, '[Unreleased]', '[Unreleased] comes first');
+  const versions = releases.slice(1).map((r) => r.heading);
+  for (const heading of versions) {
+    assert.match(heading, /^\[[0-9]+\.[0-9]+\.[0-9]+\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$/, `release heading "${heading}"`);
+  }
+  const order = versions.map((heading) => heading.match(/\[([0-9.]+)\]/)![1].split('.').map(Number));
+  for (let i = 1; i < order.length; i++) {
+    const [major, minor, patch] = order[i - 1];
+    const [nextMajor, nextMinor, nextPatch] = order[i];
+    const newer = major !== nextMajor ? major > nextMajor : minor !== nextMinor ? minor > nextMinor : patch > nextPatch;
+    assert.ok(newer, `releases are newest first: ${versions[i - 1]} then ${versions[i]}`);
+  }
+
+  for (const r of releases) {
+    assert.deepEqual(r.subsections, [...new Set(r.subsections)], `${r.heading} repeats a subsection`);
+    assert.ok(r.subsections.length > 0, `${r.heading} has no Added/Changed/Fixed subsection`);
+    const ranks = r.subsections.map((name) => ['Added', 'Changed', 'Fixed'].indexOf(name));
+    assert.ok(ranks.every((n) => n >= 0), `${r.heading} has a subsection that is not Added/Changed/Fixed`);
+    assert.deepEqual(ranks, [...ranks].sort((a, b) => a - b), `${r.heading} lists its subsections out of order`);
+    for (const entry of r.entries) {
+      assert.ok(entry.startsWith('**'), `${r.heading} has an entry that does not open bold: ${entry.slice(0, 60)}`);
+      const close = entry.indexOf('**', 2);
+      assert.ok(close > 2, `${r.heading} has a bold sentence that never closes: ${entry.slice(0, 60)}`);
+      assert.match(entry.slice(0, close), /[.!?]$/, `${r.heading} has a bold sentence with no full stop: ${entry.slice(0, 60)}`);
+    }
+  }
+});

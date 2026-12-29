@@ -33,6 +33,14 @@
   letter-spacing: .06em; text-transform: uppercase; color: var(--text-faint);
 }
 
+/* A qualifier on the label: why a fence is standing in for what it could not render.
+   Sentence case on purpose — the label is uppercased, the reason is a phrase. */
+.copy-kind-note {
+  margin-left: var(--space-6); letter-spacing: 0; text-transform: none; color: var(--text-dim);
+}
+
+.copy-kind-note::before { content: '· '; }
+
 /* One square in every state: the glyph is what the reader sees, so the control keeps its
    width while it reports a result (the `position` is the clip box for the spoken label). */
 .copy-bar .copy-btn, .msg-copy-row .copy-btn, .copy-inline-chip .copy-btn {

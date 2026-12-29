@@ -23,13 +23,14 @@ test('renderMarkdown paints a closed ui fence and leaves no code block behind', 
 test('a ui fence still streaming stays the code block it already was', () => {
   const html = renderMarkdown(['```ui', 'root = Stack([', '  Callout("half written")'].join('\n'));
   assert.match(html, /<pre class="md-pre" data-lang="ui"><code>/);
+  assert.ok(!html.includes('data-ui-failed'), 'a fence still being written has not failed');
   assert.ok(!html.includes('ui-block'));
   assert.ok(!html.includes('ui-error'));
 });
 
 test('a ui fence that does not compile keeps its source and shows the reason', () => {
   const html = renderMarkdown(['```ui', 'root = Sparkle("x")', '```'].join('\n'));
-  assert.match(html, /<pre class="md-pre" data-lang="ui"><code>root = Sparkle\(&quot;x&quot;\)<\/code><\/pre>/);
+  assert.match(html, /<pre class="md-pre" data-lang="ui" data-ui-failed="1"><code>root = Sparkle\(&quot;x&quot;\)<\/code><\/pre>/);
   assert.match(html, /<p class="ui-error">line 1: unknown component &quot;Sparkle&quot;/);
   assert.ok(!html.includes('ui-block'));
 });

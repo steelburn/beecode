@@ -75,6 +75,7 @@ _…digest cut at 600 characters._
 - Run tests before committing
 - `docs/README.md` indexes the subsystem pages — read the page for what you are about to change, and treat that page as part of the change
 - `CONTRIBUTING.md` is the human-facing version of this file: test tiers, the CRLF rule, the changelog rule and what a pull request carries
+- `CHANGELOG.md` is one `## [Unreleased]` block followed by one `## [x.y.z] - YYYY-MM-DD` per release; entries sit under Added, Changed or Fixed in that order and open with a bold sentence — `src/shared/changelog.test.ts` enforces the shape
 - Every text file in this repo is CRLF; a multi-line edit written with bare LF shows the whole file up in `git diff`
 
 ## What NOT to Do

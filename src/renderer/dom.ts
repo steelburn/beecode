@@ -257,13 +257,15 @@ export function renderMarkdown(text: string): string {
       } else {
         // Generative UI: a closed ```ui fence compiles to a widget. While the model is still
         // writing it — or when it does not compile — the fence keeps the code block it would
-        // have shown as any other fence, and a failed widget adds the reason underneath.
+        // have shown as any other fence — marked `data-ui-failed` when the widget did not compile,
+        // so the bar can say so — and a failed widget adds the reason underneath.
         const widget = lang === 'ui' && closed ? renderUiFence(source) : undefined;
         if (widget?.ok) {
           out.push(widget.html);
         } else {
           const label = lang ? ' data-lang="' + escapeHtml(lang) + '"' : '';
-          out.push('<pre class="md-pre"' + label + '><code>' + escapeHtml(source) + '</code></pre>');
+          const failed = widget ? ' data-ui-failed="1"' : '';
+          out.push('<pre class="md-pre"' + label + failed + '><code>' + escapeHtml(source) + '</code></pre>');
           if (widget) out.push('<p class="ui-error">' + escapeHtml(widget.error) + '</p>');
         }
       }

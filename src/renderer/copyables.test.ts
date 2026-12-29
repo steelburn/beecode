@@ -58,6 +58,25 @@ test('a fence with no language is labelled output rather than left blank', () =>
   assert.equal(body.querySelector('.copy-kind')?.textContent, 'output');
 });
 
+test('a ui fence that did not render says so on its bar', () => {
+  const { root, body } = messageWith(
+    el('pre', { class: 'md-pre', dataset: { lang: 'ui', uiFailed: '1' }, text: 'root = True' }),
+  );
+
+  decorateCopyables(root as unknown as HTMLElement);
+
+  const kind = body.querySelector('.copy-kind');
+  assert.equal(kind?.querySelector('.copy-kind-note')?.textContent, 'not rendered');
+  assert.ok(kind?.textContent?.startsWith('ui'), 'the bar still names the fence');
+
+  // A fence that is merely still streaming is not a failure and carries no note.
+  const streaming = messageWith(
+    el('pre', { class: 'md-pre', dataset: { lang: 'ui' }, text: 'root = True' }),
+  );
+  decorateCopyables(streaming.root as unknown as HTMLElement);
+  assert.equal(streaming.body.querySelector('.copy-kind-note'), null);
+});
+
 test('an empty block gets no control — there is nothing to copy', () => {
   const { root, body } = messageWith(el('pre', { class: 'md-pre', text: '   ' }));
 

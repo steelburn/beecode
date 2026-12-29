@@ -50,6 +50,13 @@
 
 .msg .body .md-table tbody tr:nth-child(even) td { background: var(--bg-stripe); }
 
+/* The reason a ```ui fence fell back to its source (dom.ts). Pulled up tight under the block it
+   belongs to, so it reads as a caption on that block and not as the model's prose. */
+.msg .body .ui-error {
+  margin: calc(-1 * var(--space-6)) 0 var(--space-10);
+  font-size: var(--font-size-12); color: var(--danger-text);
+}
+
 .msg .body a { color: var(--blue); text-decoration: none; }
 
 .msg .body a:hover { text-decoration: underline; }

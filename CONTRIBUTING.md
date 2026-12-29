@@ -40,8 +40,12 @@ packaged app.
   `.local/logs/`, `.local/release-local/`. The paths are defined once in `scripts/paths.mjs`.
 * **A behaviour change updates its documentation.** A page under `docs/` that no longer
   describes the code is a bug in the change.
-* **A changelog entry states the reason.** Under `## [Unreleased]`, in **Added**,
-  **Changed** or **Fixed**: a bold sentence naming what changed, then why.
+* **The changelog has one shape.** One `## [Unreleased]` block at the top, then one
+  `## [x.y.z] - YYYY-MM-DD` heading per release, newest first. A release carries up to
+  three subsections — **Added**, then **Changed**, then **Fixed** — and leaves out the
+  ones it does not use. An entry is a bullet that opens with a bold sentence naming what
+  changed and then says why, wrapped at 100 columns. `src/shared/changelog.test.ts` fails
+  when the file drifts from that shape.
 
 ## Pull requests
 

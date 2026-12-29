@@ -231,12 +231,13 @@ async function rasterOf(node: Element): Promise<string | null> {
 
 // ------------------------------------------------------------------ blocks
 
-/** The bar that sits above a copyable block: what it is on the left, the actions on the right. */
-function bar(label: string, ...flashes: Flash[]): HTMLElement {
+/** The bar that sits above a copyable block: what it is on the left, the actions on the right.
+ *  A `note` qualifies the label — why the block shows its source instead of rendering. */
+function bar(label: string, flashes: Flash[], note?: string): HTMLElement {
   return h(
     'div',
     { class: 'copy-bar' },
-    h('span', { class: 'copy-kind', text: label }),
+    h('span', { class: 'copy-kind' }, label, note ? h('span', { class: 'copy-kind-note', text: note }) : null),
     ...flashes.map((flash) => flash.button),
   );
 }
@@ -257,7 +258,9 @@ function dressCodeBlock(pre: HTMLElement, notice?: CopyablesOptions['notice']): 
     return copyText(text);
   }, notice);
   flash.button.title = `Copy ${lineCount(text)} ${lineCount(text) === 1 ? 'line' : 'lines'} to the clipboard`;
-  wrapBlock(pre, bar(lang || 'output', flash));
+  // A ```ui fence whose widget did not compile stands in for the widget: say so on the bar.
+  const note = pre.dataset.uiFailed ? 'not rendered' : undefined;
+  wrapBlock(pre, bar(lang || 'output', [flash], note));
 }
 
 function dressTable(table: HTMLTableElement, notice?: CopyablesOptions['notice']): void {
@@ -266,7 +269,7 @@ function dressTable(table: HTMLTableElement, notice?: CopyablesOptions['notice']
   const rows = tsv.split('\n').length;
   const flash = copyButton('Copy table', async () => copyText(tsv), notice);
   flash.button.title = `Copy ${rows} ${rows === 1 ? 'row' : 'rows'} as tab-separated text`;
-  wrapBlock(table, bar('table', flash));
+  wrapBlock(table, bar('table', [flash]));
 }
 
 /** A picture in a figure — a raster fence, an ```svg fence or a media frame. */
@@ -286,7 +289,7 @@ function dressFigure(figure: HTMLElement, notice?: CopyablesOptions['notice']): 
     return png ? copyImage(png) : false;
   }, notice);
   flash.button.title = caption ? `Copy “${caption}” as a PNG` : 'Copy as a PNG';
-  const head = bar(kind, flash);
+  const head = bar(kind, [flash]);
   // Inside the figure rather than around it: a figure is already the block, and its own
   // margins and border must stay where the stylesheet put them.
   figure.classList.add('copy-figure');
