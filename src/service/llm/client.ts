@@ -1,11 +1,10 @@
 import type { LlmChunk, LlmMessage, LlmRequest, LlmToolSchema } from './types';
 import { repairToolHistory } from './history';
+import { clientIdentifier } from './identity';
 import { LlmError, normalizeBaseUrl, refreshLoginCredential, resolveApiKey } from './types';
 
 /** Sent with every Anthropic request that authenticates with a subscription token. */
 const CLAUDE_CODE_PREAMBLE = "You are Claude Code, Anthropic's official CLI for Claude.";
-/** Copilot's endpoint wants the caller to name itself. */
-const COPILOT_EDITOR_VERSION = 'beeCode/1.0';
 
 /**
  * Streaming chat client for both wire formats beeCode supports:
@@ -69,7 +68,7 @@ async function* streamOpenAi(req: LlmRequest): AsyncGenerator<LlmChunk> {
         ...(req.preset.provider === 'azure-openai' && key ? { 'api-key': key } : {}),
         // Copilot's endpoint refuses a token from a caller that does not say which editor it is.
         ...(req.preset.login === 'github-copilot'
-          ? { 'Copilot-Integration-Id': 'vscode-chat', 'Editor-Version': COPILOT_EDITOR_VERSION }
+          ? { 'Copilot-Integration-Id': 'vscode-chat', 'Editor-Version': clientIdentifier() }
           : {}),
       },
     );
@@ -415,7 +414,13 @@ async function post(
   let lastError: Error | undefined;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      const res = await fetch(url, { method: 'POST', headers, body: payload, signal });
+      const res = await fetch(url, {
+        method: 'POST',
+        // Every model request says who is calling: `beecode/<version>`.
+        headers: { 'user-agent': clientIdentifier(), ...headers },
+        body: payload,
+        signal,
+      });
       if (res.ok) return res;
       const text = errorBody(await res.text().catch(() => ''));
       if (res.status === 429 || res.status >= 500) {

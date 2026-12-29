@@ -39,6 +39,7 @@ test('models.list: reads an OpenAI-style model list, deduped and sorted', async 
     assert.equal(result.warning, undefined);
     const seen = (target.server as Server & { seen: IncomingMessage[] }).seen;
     assert.equal(seen[0]?.headers.authorization, 'Bearer sk-draft', 'the unsaved draft key is used');
+    assert.match(String(seen[0]?.headers['user-agent']), /^beecode\/\d+\.\d+\.\d+/, 'the probe names beeCode and its version');
   } finally {
     await close(target);
   }

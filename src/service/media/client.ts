@@ -6,6 +6,7 @@ import type {
 } from '../../shared/protocol';
 import { isLocalMediaPreset } from '../../shared/mediaToolchain';
 import type { LocalMedia, LocalVoices } from './local';
+import { clientIdentifier } from '../llm/identity';
 import { normalizeBaseUrl, resolveApiKey } from '../llm/types';
 
 /**
@@ -555,6 +556,8 @@ export class MediaClient {
   ): Promise<Response> {
     const url = `${target.baseUrl}${path}`;
     const headers = new Headers(init.headers);
+    // Media rides the same presets as chat, so it names the client the same way.
+    if (!headers.has('user-agent')) headers.set('user-agent', clientIdentifier());
     if (target.apiKey) headers.set('Authorization', `Bearer ${target.apiKey}`);
     const response = await this.fetchImpl(url, { ...init, headers, signal: signal ?? init.signal });
     if (!response.ok) {

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { streamChat } from './client';
+import { clientIdentifier } from './identity';
 import { setSecretResolver, type LlmRequest } from './types';
 
 setSecretResolver(() => 'test-key');
@@ -54,6 +55,22 @@ test('streamChat retries a stream that drops before any output', async () => {
 test('streamChat does not retry once output has arrived', async () => {
   const result = await run([() => dropped(delta)]);
   assert.deepEqual(result, { calls: 1, text: 'hello', error: 'terminated' });
+});
+
+test('streamChat identifies the client as beecode with its version', async () => {
+  const original = globalThis.fetch;
+  let agent: string | null = null;
+  globalThis.fetch = async (_url, init) => {
+    agent = new Headers(init?.headers).get('user-agent');
+    return new Response(delta + 'data: [DONE]\n\n');
+  };
+  try {
+    for await (const chunk of streamChat(request)) void chunk;
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.equal(agent, clientIdentifier());
+  assert.match(agent ?? '', /^beecode\/\d+\.\d+\.\d+/);
 });
 
 test('streamChat gives up after three dropped streams', async () => {

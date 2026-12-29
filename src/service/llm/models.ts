@@ -1,5 +1,6 @@
 import { LOGIN_PROVIDER_IDS } from '../../shared/protocol';
 import type { LoginProviderId, ModelPreset, ProviderId } from '../../shared/protocol';
+import { clientIdentifier } from './identity';
 import { normalizeBaseUrl, refreshLoginCredential, resolveApiKey } from './types';
 import { readModelModalities, type ModelModalities } from '../media/capabilities';
 import type { MediaModality } from '../../shared/modelCapability';
@@ -57,7 +58,7 @@ export async function listModels(input: ModelListInput): Promise<ModelListResult
     }
   }
   const key = input.apiKey?.trim() || probeKey(preset);
-  const headers: Record<string, string> = { accept: 'application/json' };
+  const headers: Record<string, string> = { accept: 'application/json', 'user-agent': clientIdentifier() };
   if (key) {
     if (preset.provider === 'anthropic') {
       // A subscription token is a bearer and needs the beta header; an API key is x-api-key.
@@ -74,7 +75,7 @@ export async function listModels(input: ModelListInput): Promise<ModelListResult
       headers.authorization = `Bearer ${key}`;
       if (preset.login === 'github-copilot') {
         headers['Copilot-Integration-Id'] = 'vscode-chat';
-        headers['Editor-Version'] = 'beeCode/1.0';
+        headers['Editor-Version'] = clientIdentifier();
       }
     }
   }

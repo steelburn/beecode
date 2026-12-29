@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { streamChat } from './client';
+import { clientIdentifier } from './identity';
 import { setSecretResolver, type LlmChunk, type LlmRequest } from './types';
 
 setSecretResolver(() => 'test-key');
@@ -28,18 +29,28 @@ function sse(json: string, stop: string): Response {
 async function run(replies: Array<() => Response>) {
   const original = globalThis.fetch;
   const bodies: any[] = [];
+  const headers: Array<Record<string, string>> = [];
   globalThis.fetch = (async (_url: unknown, init: any) => {
     bodies.push(JSON.parse(init.body));
+    headers.push(Object.fromEntries(new Headers(init.headers)));
     return replies[bodies.length - 1]();
   }) as typeof fetch;
   try {
     const chunks: LlmChunk[] = [];
     for await (const chunk of streamChat(request)) chunks.push(chunk);
-    return { bodies, chunks };
+    return { bodies, headers, chunks };
   } finally {
     globalThis.fetch = original;
   }
 }
+
+test('names the client as beecode beside its own headers', async () => {
+  const { headers } = await run([() => sse('{}', 'end_turn')]);
+  assert.equal(headers[0]['user-agent'], clientIdentifier());
+  assert.match(headers[0]['user-agent'], /^beecode\/\d+\.\d+\.\d+/);
+  assert.equal(headers[0]['x-api-key'], 'test-key');
+  assert.equal(headers[0]['anthropic-version'], '2023-06-01');
+});
 
 test('asks for eager input streaming, caching and a large reply', async () => {
   const { bodies, chunks } = await run([() => sse('{"a":1}', 'tool_use')]);

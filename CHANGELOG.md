@@ -12,6 +12,11 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ### Changed
 
+- **Every model request now names beeCode and its version.** Requests carried only the Node
+  runtime's own `User-Agent`, so a provider's logs and rate limits could not tell which client
+  called. Chat, model-listing and media traffic now send `beecode/<version>` as `User-Agent`
+  (`src/service/llm/identity.ts`), and the Copilot `Editor-Version` header reports the real
+  version instead of the hardcoded `beeCode/1.0`.
 - **The permission screen's app picker is now a searchable list.** Settings → Permissions →
   "Add an app" opened a native `<select>` over every Start Menu program, which on a normal
   Windows install is a scroll-only popup of a hundred-plus rows. It now uses the same

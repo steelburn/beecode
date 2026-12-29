@@ -235,6 +235,7 @@ test('media client: the image download carries no Authorization header', async (
     assert.equal(calls.length, 2);
     assert.equal(calls[0].headers.get('Authorization'), 'Bearer sk-test-key');
     assert.equal(calls[1].headers.get('Authorization'), null, 'a pre-signed CDN url must not see the key');
+    assert.match(calls[0].headers.get('user-agent') ?? '', /^beecode\/\d+\.\d+\.\d+/, 'the provider call names beeCode and its version');
   } finally {
     restore();
   }
