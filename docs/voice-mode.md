@@ -79,6 +79,21 @@ utterance, and in conversation mode from the next time the microphone is armed.
 - The room floor inside `createSilenceDetector()` still sits above both: a fan lifts the bar
   past the setting instead of being taken for a voice.
 
+**Test microphone** in the same card is the only way to hear the result. It calls
+`recordMicTest(seconds, signal)` in `src/renderer/voice.ts`, which opens the microphone with the
+very same `audioConstraints(readNoiseCancellation())` a real recording uses, records
+`MIC_TEST_SECONDS` (4) seconds, always stops the stream, and hands back the WebM/Opus clip.
+`micSettings.ts` plays it through an `HTMLAudioElement` on an object URL it revokes once the clip
+ends — no service call, no transcription, nothing leaves the window.
+
+The button is the way out of all three phases: **Record 4 seconds** starts a capture, **Stop
+recording** ends it early and plays what was picked up so far (the `AbortSignal` cuts the capture
+window short), and **Stop playback** silences the clip and drops its blob. Leaving Settings →
+Voice or closing the dialog calls `stopMicTest()` from `main.ts`, so the clip cannot go on playing
+behind another section. A repaint of the page — the panel redraws on every state change — leaves
+the card alone while a test is on it, because rebuilding it would take the microphone away
+mid-capture.
+
 ## Choosing the voice
 
 `media.tts.voice` in Settings is the default. The composer picker overrides it for spoken

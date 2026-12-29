@@ -10,6 +10,16 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ## [Unreleased]
 
+### Added
+
+- **Settings → Voice can test the microphone and play back what it heard.** The card offered only
+  the two input switches, so a muted microphone or a headset that filters on its own looked
+  exactly like a working one. **Test microphone** records four seconds through `recordMicTest()`
+  (`src/renderer/voice.ts`) — the same `audioConstraints(...)` a real recording uses, with the
+  capture always released — and plays the clip straight back in the window. The button stops a
+  capture early and plays what was picked up so far, then stops the playback; leaving Settings →
+  Voice silences it.
+
 ### Changed
 
 - **Every model request now names beeCode and its version.** Requests carried only the Node

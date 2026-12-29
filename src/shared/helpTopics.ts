@@ -497,6 +497,11 @@ stop, and every spoken sentence is its own provider call, which is what makes bo
 billable — unless the capability is set to *Local (this machine)*, which spends nothing but
 time.
 
+**Test microphone** in that card records four seconds with the settings shown and plays them
+straight back, which is how you hear what a recording would send before you rely on it. The same
+button ends the recording early or stops the playback, and leaving **Settings → Voice** stops the
+clip too.
+
 *Related: Settings, models and endpoints · The built-in tools.*
 `,
   },

@@ -182,6 +182,67 @@ export function audioConstraints(noiseCancellation: boolean): MediaTrackConstrai
   };
 }
 
+/** How long Settings → Voice records before it plays the clip back. */
+export const MIC_TEST_SECONDS = 4;
+
+/**
+ * How long a capture runs: `seconds`, or less when `signal` aborts — the Stop button ends a test
+ * early and the audio picked up so far is still the thing the user wants to hear.
+ */
+function captureWindow(seconds: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const finish = (): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, seconds * 1000);
+    signal?.addEventListener('abort', finish, { once: true });
+  });
+}
+
+/**
+ * Record a short clip with exactly the settings a real recording would use — the same
+ * `audioConstraints` off the noise-cancellation switch as it stands right now — and hand the clip
+ * back, so Settings → Voice can play the user what the app actually hears. The stream is stopped
+ * whatever happens: a microphone test must never leave the capture open behind it.
+ */
+export async function recordMicTest(
+  seconds: number = MIC_TEST_SECONDS,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const devices = (navigator as Navigator).mediaDevices;
+  if (!devices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    throw new Error('This window cannot reach a microphone.');
+  }
+  const stream = await devices.getUserMedia({ audio: audioConstraints(readNoiseCancellation()) });
+  try {
+    const mime = RECORDING_MIMES.find((type) => MediaRecorder.isTypeSupported(type));
+    const recorder = mime
+      ? new MediaRecorder(stream, { mimeType: mime })
+      : new MediaRecorder(stream);
+    const chunks: Blob[] = [];
+    recorder.addEventListener('dataavailable', (event) => {
+      if (event.data.size) chunks.push(event.data);
+    });
+    const stopped = new Promise<void>((resolve) => {
+      recorder.addEventListener('stop', () => resolve(), { once: true });
+    });
+    recorder.start();
+    await captureWindow(seconds, signal);
+    if (recorder.state !== 'inactive') recorder.stop();
+    await stopped;
+    if (!chunks.length) throw new Error('Nothing was recorded — is the microphone muted?');
+    return new Blob(chunks, { type: recorder.mimeType || mime || 'audio/webm' });
+  } finally {
+    for (const track of stream.getTracks()) track.stop();
+  }
+}
+
 /** The level a microphone frame has to reach to count as speech, for the chosen sensitivity. */
 export function speechRmsFor(sensitivity: MicSensitivity): number {
   return VAD_SPEECH_RMS * MIC_SENSITIVITY_FACTOR[sensitivity];

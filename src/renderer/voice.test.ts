@@ -19,6 +19,7 @@ import {
   audioConstraints,
   readConverseMode,
   readMicSensitivity,
+  recordMicTest,
   readNoiseCancellation,
   readSpeakReplies,
   readVoiceName,
@@ -615,5 +616,151 @@ test('hearing a voice: the audition says the sample in that voice and leaves the
     await reply;
   } finally {
     scope.Audio = previous;
+  }
+});
+
+/** A stand-in for the browser's MediaRecorder: one chunk on stop, and nothing before it. */
+class FakeRecorder extends EventTarget {
+  static isTypeSupported(): boolean {
+    return true;
+  }
+  /** Set by the test that wants a recorder handing back no audio at all. */
+  static silent = false;
+  state: 'inactive' | 'recording' = 'inactive';
+  mimeType = 'audio/webm;codecs=opus';
+  constructor(
+    readonly stream: unknown,
+    readonly options?: unknown,
+  ) {
+    super();
+  }
+  start(): void {
+    this.state = 'recording';
+  }
+  stop(): void {
+    this.state = 'inactive';
+    if (!FakeRecorder.silent) {
+      this.dispatchEvent(Object.assign(new Event('dataavailable'), { data: new Blob(['clip']) }));
+    }
+    this.dispatchEvent(new Event('stop'));
+  }
+}
+
+/**
+ * Run one microphone test against a stubbed capture, and put the window back afterwards.
+ * `navigator` is a getter-only global in Node, so the stubs go in with `defineProperty` and come
+ * back out from the descriptor each one had before.
+ */
+async function withFakeMicrophone(
+  microphone: { mediaDevices?: unknown; localStorage?: unknown } | undefined,
+  run: (asked: MediaStreamConstraints[], released: string[]) => Promise<void>,
+): Promise<void> {
+  const install: Record<string, unknown> = { MediaRecorder: FakeRecorder };
+  if (microphone) {
+    install.navigator = { mediaDevices: microphone.mediaDevices };
+    if (microphone.localStorage !== undefined) install.localStorage = microphone.localStorage;
+  }
+  const saved = Object.keys(install).map(
+    (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
+  );
+  for (const [key, value] of Object.entries(install)) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  const asked: MediaStreamConstraints[] = [];
+  const released: string[] = [];
+  try {
+    await run(asked, released);
+  } finally {
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+}
+
+/** A microphone that records the constraints it was opened with and reports every stop. */
+function fakeMicrophone(asked: MediaStreamConstraints[], released: string[]): unknown {
+  return {
+    getUserMedia: async (constraints: MediaStreamConstraints) => {
+      asked.push(constraints);
+      return {
+        getTracks: () => [
+          { stop: () => released.push('track-1') },
+          { stop: () => released.push('track-2') },
+        ],
+      };
+    },
+  };
+}
+
+test('recordMicTest: records with the stored settings and always closes the capture', async () => {
+  const asked: MediaStreamConstraints[] = [];
+  const released: string[] = [];
+  await withFakeMicrophone({ mediaDevices: fakeMicrophone(asked, released) }, async () => {
+    const clip = await recordMicTest(0.001);
+    assert.deepEqual(asked, [{ audio: audioConstraints(true) }], 'the switch decides the capture');
+    assert.deepEqual(
+      released,
+      ['track-1', 'track-2'],
+      'every track is stopped, not just the first',
+    );
+    assert.equal(clip.size, 4, 'the clip is the audio the recorder handed back');
+    assert.equal(clip.type, 'audio/webm;codecs=opus', 'and carries the type it recorded in');
+    return;
+  });
+});
+
+test('recordMicTest: noise cancellation off asks for the raw microphone', async () => {
+  const asked: MediaStreamConstraints[] = [];
+  const released: string[] = [];
+  const ls = { getItem: () => '0', setItem: () => undefined, removeItem: () => undefined };
+  await withFakeMicrophone(
+    { mediaDevices: fakeMicrophone(asked, released), localStorage: ls },
+    async () => {
+      await recordMicTest(0.001);
+      assert.deepEqual(asked, [{ audio: audioConstraints(false) }]);
+      return;
+    },
+  );
+});
+
+test('recordMicTest: Stop ends the capture early and still hands back the clip', async () => {
+  const asked: MediaStreamConstraints[] = [];
+  const released: string[] = [];
+  await withFakeMicrophone({ mediaDevices: fakeMicrophone(asked, released) }, async () => {
+    const controller = new AbortController();
+    const started = Date.now();
+    const pending = recordMicTest(30, controller.signal);
+    controller.abort();
+    const clip = await pending;
+    assert.ok(
+      Date.now() - started < 2000,
+      'the thirty-second window is cut short instead of being waited out',
+    );
+    assert.equal(clip.size, 4, 'what was picked up so far is still the clip');
+    assert.deepEqual(released, ['track-1', 'track-2'], 'and the capture is closed');
+    return;
+  });
+});
+
+test('recordMicTest: a window without a microphone says so', async () => {
+  await withFakeMicrophone(undefined, async () => {
+    await assert.rejects(recordMicTest(0.001), /cannot reach a microphone/);
+    return;
+  });
+});
+
+test('recordMicTest: an empty clip fails loudly and still closes the capture', async () => {
+  const asked: MediaStreamConstraints[] = [];
+  const released: string[] = [];
+  FakeRecorder.silent = true;
+  try {
+    await withFakeMicrophone({ mediaDevices: fakeMicrophone(asked, released) }, async () => {
+      await assert.rejects(recordMicTest(0.001), /Nothing was recorded/);
+      assert.deepEqual(released, ['track-1', 'track-2'], 'a failed test is no open microphone');
+      return;
+    });
+  } finally {
+    FakeRecorder.silent = false;
   }
 });

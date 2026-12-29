@@ -113,6 +113,8 @@
 
 .card .tool-switch.tool-switch-picker select { grid-column: 2; justify-self: start; width: auto; }
 
+.card .tool-switch.tool-switch-picker button { grid-column: 2; justify-self: start; width: auto; }
+
 /* Settings → Tools: one collapsible card per group. The <summary> is the group's own header
    row — chevron, label and the on/total pill on one line — so a closed group reads as a
    compact heading instead of a hundred checkboxes. The card's padding moves to the summary

@@ -206,7 +206,7 @@ import {
 } from './panels';
 import { renderPlan, renderWorkspaceGate, type WorkspaceActions } from './plan';
 import { openOnboardingWizard } from './onboardingWizard';
-import { renderMicSettings } from './micSettings';
+import { renderMicSettings, stopMicTest } from './micSettings';
 import { SETTINGS_SECTION_LABELS, type SettingsEntry, type SettingsSectionId } from './settingsSearch';
 import { revealSetting, settingsSearchBox, type SettingsSearchBox } from './settingsSearchBox';
 import { renderAppearance, type ThemeControl } from './themeChoice';
@@ -4695,6 +4695,9 @@ function renderPanels(): void {
    */
   const renderSettingsSection = (): void => {
     const section = state.settings.section;
+    // A microphone test is audio, not state: it has to stop when its card is no longer the page
+    // on screen, or the clip goes on playing behind Settings → Appearance.
+    if (section !== 'voice') stopMicTest();
     if (section === 'appearance') {
       renderAppearance(host, themeControl, chatVerbosityControl, fontScaleControl);
       return;
@@ -4987,6 +4990,7 @@ function setSettingsOpen(open: boolean, section?: SettingsSection): void {
     clearSettingsDraft();
     clearAgentsDraft();
     settingsSearch?.clear();
+    stopMicTest();
   }
   // Repaint whichever surface is on screen: opening paints the dialog, closing paints the tab
   // strip again, because an edit made in the dialog can change what a tab shows.
