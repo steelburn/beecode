@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { provenanceWarnings, stampDocumentsSince } from '../../shared/documentProvenance';
 import { childEnvironment } from '../python';
+import { killProcessTree } from '../procTree';
 import type { ToolDefinition } from '../../shared/tools';
 import type { AuditLog } from '../audit';
 import type { PolicyEngine } from '../policy';
@@ -13,6 +14,13 @@ interface ShellToolDeps {
 }
 
 const MAX_OUTPUT = 32 * 1024;
+
+/**
+ * How long to keep waiting for the output pipes after the shell itself has exited. 'close'
+ * only fires once every process holding them is gone, and a grandchild that survived the
+ * shell keeps them open indefinitely — so the result cannot be allowed to hinge on it.
+ */
+const EXIT_DRAIN_MS = 500;
 
 export function shellTools(deps: ShellToolDeps): ToolDefinition[] {
   const { policy, audit } = deps;
@@ -84,13 +92,34 @@ export function shellTools(deps: ShellToolDeps): ToolDefinition[] {
               windowsHide: true,
               env: childEnvironment(),
               windowsVerbatimArguments: isWin,
+              // POSIX only, and it is what makes the tree kill reach the grandchildren: the
+              // shell leads a process group of its own, so `kill(-pid)` takes the group (see
+              // killProcessTree). Windows does not want it — `taskkill /T` walks the tree by
+              // parent pid there, and detached would only cut the shell off from a console
+              // we intentionally hid anyway.
+              detached: !isWin,
             });
             let stdout = '';
             let stderr = '';
             let timedOut = false;
-            const timer = setTimeout(() => {
+            let settled = false;
+            let timer: NodeJS.Timeout | undefined;
+            let drain: NodeJS.Timeout | undefined;
+
+            // One way out of this promise, whichever event gets there first, and the timers
+            // go with it.
+            const settle = (code: number | null) => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              clearTimeout(drain);
+              ctx.signal.removeEventListener('abort', onAbort);
+              resolvePromise({ code, stdout, stderr, timedOut });
+            };
+
+            timer = setTimeout(() => {
               timedOut = true;
-              child.kill();
+              void killProcessTree(child);
             }, timeoutMs);
 
             child.stdout.on('data', (d: Buffer) => {
@@ -99,16 +128,25 @@ export function shellTools(deps: ShellToolDeps): ToolDefinition[] {
             child.stderr.on('data', (d: Buffer) => {
               if (stderr.length < MAX_OUTPUT) stderr += d.toString('utf8');
             });
-            const onAbort = () => child.kill();
+            const onAbort = () => {
+              void killProcessTree(child);
+            };
             ctx.signal.addEventListener('abort', onAbort, { once: true });
             child.on('error', (err) => {
-              clearTimeout(timer);
-              resolvePromise({ code: -1, stdout, stderr: `${stderr}${err.message}`, timedOut });
+              stderr = `${stderr}${err.message}`;
+              settle(-1);
             });
-            child.on('close', (code) => {
-              clearTimeout(timer);
-              ctx.signal.removeEventListener('abort', onAbort);
-              resolvePromise({ code, stdout, stderr, timedOut });
+            child.on('close', (code) => settle(code));
+            child.on('exit', (code) => {
+              // The shell is gone. A grandchild may still be holding the pipes, and then
+              // 'close' never arrives — so give the pipes a moment to drain and settle from
+              // the shell's own exit code rather than hang on a pipe that will not close.
+              drain = setTimeout(() => {
+                void killProcessTree(child);
+                // Never a success: a process the shell started is still running, so the
+                // command did not finish what it was asked to do.
+                settle(code === 0 ? null : code);
+              }, EXIT_DRAIN_MS);
             });
           },
         );
