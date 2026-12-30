@@ -138,7 +138,7 @@ The gate, in `executeTool`, is the security-critical part:
 | --- | --- |
 | unknown tool | `{ error, available }` — the model gets the catalogue back |
 | `mode === 'plan'` and tool mutating | refused before any approval prompt |
-| `preview()` says approval needed, not auto-approved, and `mode === 'autonomous'` | refused to the model — no card, audited as `autonomous-refusal` |
+| `preview()` says approval needed, not auto-approved, `mode === 'autonomous'`, and no window to ask | refused to the model — no card, audited as `autonomous-refusal` |
 | `preview()` says approval needed and not auto-approved | `approval.request` → wait for the user |
 | user denies | `{ error, denied: true }` |
 | otherwise | execute; thrown errors become `{ error }` |
@@ -147,8 +147,13 @@ Auto-approval comes from two places only: "allow for session" (per tool, per ses
 `agent.autoApproveTools` in config. The policy is a third, narrower one expressed by the
 tool's own `preview()`: the desktop `autoApprove` flag on an app rule, the `shell.autoRun`
 tier, and `media.autoRunLocal` for a media capability on its local preset. A mode is not one of
-them: the gate decides the same in every mode, and `autonomous` differs only in that nobody
-can answer a card, so a call that would raise one is refused instead of running.
+them: the gate decides the same in every mode, and the mode is what the model is told between
+steps, not what it may do. `autonomous` (hands-off) is neither a bypass nor a dead end: in the
+desktop app a call the policy gates raises the same card as `act` and the run waits for the
+answer, recorded as an `approval` audit entry, so a run that was let through stays
+distinguishable from one that never asked. Only where no window exists — the headless
+transport, `transport === 'http'` — is the call refused outright (`autonomous-refusal`),
+because nobody is there to answer.
 
 A tool may return `meta.images` (screenshots) — the loop turns those into an image message
 so vision models can read the screen, and `meta.awaitingUser` to end the turn (`ask_user`).

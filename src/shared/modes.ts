@@ -29,7 +29,7 @@ export const MODE_LABELS: Record<AgentMode, ModeLabel> = {
   },
   autonomous: {
     label: 'Hands off',
-    hint: 'BeeCode finishes the task without stopping to ask. Only for work you trust.',
+    hint: 'BeeCode works straight through and stops only for a permission card. For work you trust.',
   },
 };
 
