@@ -455,9 +455,11 @@ export class DesktopController {
     // told — the alternative is observing every running app for a window list.
     const windows = await this.driver.listWindows({ exe: rule.exe });
     const matches = windows.filter((w) => this.matchesRule(w, rule));
-    const titled = rule.windowTitlePattern
-      ? matches.filter((w) => new RegExp(rule.windowTitlePattern!, 'i').test(w.title))
-      : matches;
+    // The policy engine's compiled pattern, not a `RegExp` built here: an invalid pattern
+    // must not throw while a window is being picked, and a rule whose pattern never
+    // compiled matches no window at all.
+    const titlePattern = this.policy.titlePatternFor(rule);
+    const titled = rule.windowTitlePattern ? matches.filter((w) => titlePattern?.test(w.title) === true) : matches;
     if (!titled.length) {
       // Nothing matched: read the whole list so the error can name what IS running.
       const seen = windows.length ? windows : await this.driver.listWindows().catch(() => []);

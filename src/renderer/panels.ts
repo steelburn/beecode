@@ -1025,6 +1025,30 @@ const DESKTOP_ACTION_LABELS: Record<DesktopAction, string> = {
 };
 
 /**
+ * The reason a policy draft cannot be saved, or `''` when it can.
+ *
+ * `windowTitlePattern` is the one policy field that is a regular expression, and a pattern
+ * that does not compile is a rule that can never match anything — so the save is refused
+ * here, with the rule and the pattern named, instead of being stored and failing later
+ * inside the permission gate. The field itself is edited in `policy.json`; what reaches this
+ * panel is the document that was loaded.
+ */
+export function policyTitlePatternRefusal(draft: PolicyDocument): string {
+  for (const rule of draft.allowedApps ?? []) {
+    if (!rule.windowTitlePattern) continue;
+    try {
+      new RegExp(rule.windowTitlePattern, 'i');
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      return `${rule.id} cannot be saved: its window title pattern ${JSON.stringify(
+        rule.windowTitlePattern,
+      )} is not a valid regular expression (${why}). Fix it in policy.json.`;
+    }
+  }
+  return '';
+}
+
+/**
  * Permission editor. Every change is written straight through to the service policy,
  * which is the same document the PolicyEngine enforces — there is no second source of
  * truth, and nothing here can grant an action the tool layer does not re-check.
@@ -1046,9 +1070,21 @@ export function renderPermissions(
   // used to race, the second overwriting the first and the box the user just ticked flipping
   // back on its own.
   let pendingPolicy = policy;
+
+  // A `windowTitlePattern` that does not compile is a rule that can never match, so a save
+  // carrying one is refused — with the reason on screen — instead of being stored and failing
+  // later inside the permission gate.
+  const patternRefusal = h('p', { class: 'sub warn' });
+
   const update = (mutate: (draft: PolicyDocument) => void) => {
     const draft: PolicyDocument = JSON.parse(JSON.stringify(pendingPolicy)) as PolicyDocument;
     mutate(draft);
+    const refused = policyTitlePatternRefusal(draft);
+    if (refused) {
+      patternRefusal.textContent = refused;
+      return;
+    }
+    patternRefusal.textContent = '';
     pendingPolicy = draft;
     void cb.savePolicy(draft);
   };
@@ -1154,6 +1190,7 @@ export function renderPermissions(
       }),
       textArea(policy.shell.needsApproval.join('\n'), (value) => setTier('needsApproval', value)),
       tierRefusal,
+      patternRefusal,
       h('p', { class: 'sub', text: 'Words that must never appear in a command, one per line. This is a safety net on top of the two lists above, not the rule itself: a command containing one of these is refused even when a list would allow it.' }),
       textArea(policy.shell.blocked.join('\n'), (value) =>
         update((draft) => {

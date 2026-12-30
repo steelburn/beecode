@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { AgentInfo, MediaCapabilityConfig } from '../shared/protocol';
+import type { AgentInfo, AppRule, DesktopAction, MediaCapabilityConfig, PolicyDocument } from '../shared/protocol';
 import type { ModelModalities } from '../shared/modelCapability';
 import { defaultConfig } from '../shared/defaults';
 import { LOCAL_KOKORO_MEDIA_PRESET, LOCAL_MEDIA_PRESET } from '../shared/mediaToolchain';
@@ -21,6 +21,7 @@ import {
   settingsDraftMoved,
   settingsNoteIsDirty,
   usableAgents,
+  policyTitlePatternRefusal,
 } from './panels';
 
 /**
@@ -750,4 +751,23 @@ test('the Media card reports which local engine a tts row speaks with', () => {
   });
   assert.equal(remote.find((row) => row.id === 'tts')?.localEngine, undefined);
   assert.equal(remote.find((row) => row.id === 'asr')?.localEngine, undefined);
+});
+
+test('a policy draft whose window title pattern does not compile is refused before it is saved', () => {
+  const rule = (windowTitlePattern?: string): AppRule => ({
+    id: 'mytool',
+    name: 'My tool',
+    exe: ['mytool.exe'],
+    actions: ['read'] as DesktopAction[],
+    ...(windowTitlePattern === undefined ? {} : { windowTitlePattern }),
+  });
+  const draft = (allowedApps: AppRule[]): PolicyDocument => ({ allowedApps }) as PolicyDocument;
+
+  assert.equal(policyTitlePatternRefusal(draft([rule()])), '', 'a rule with no pattern is fine');
+  assert.equal(policyTitlePatternRefusal(draft([rule('^My tool — .*$')])), '', 'a valid pattern is fine');
+
+  const reason = policyTitlePatternRefusal(draft([rule('(')]));
+  assert.match(reason, /mytool/, 'the message names the rule');
+  assert.ok(reason.includes('"("'), 'the message names the pattern that does not compile');
+  assert.match(reason, /Fix it in policy\.json/);
 });

@@ -15,6 +15,13 @@ import {
 } from '../shared/shellPolicy';
 import { writeJsonFile } from './logger';
 
+/**
+ * How many window-title patterns have been compiled, counted for the tests: the point of
+ * compiling at load and at set is that the gate can be asked a thousand times about an
+ * unchanged policy without this number moving.
+ */
+export const titlePatternCompiles = { count: 0 };
+
 export interface PolicyDecision {
   allowed: boolean;
   /** Machine-readable reason, surfaced on the approval card and in the audit log. */
@@ -149,6 +156,12 @@ export class PolicyEngine {
   private knowledgeRoots: string[];
   /** Where a policy that had to change under the user is announced. */
   private readonly warn?: (line: string) => void;
+  /**
+   * The compiled `windowTitlePattern`s, and the policy object they were compiled from. Keyed
+   * by the rule object, so a lookup is a map hit; `null` marks a pattern that did not
+   * compile, which is a rule that matches nothing — never one that matches everything.
+   */
+  private titlePatterns?: { policy: PolicyDocument; byRule: Map<AppRule, RegExp | null> };
 
   constructor(
     policy: PolicyDocument,
@@ -160,6 +173,9 @@ export class PolicyEngine {
     this.warn = warn;
     this.workspaceRoots = workspaceRoots.map((p) => resolve(p));
     this.knowledgeRoots = knowledgeRoots.map((p) => resolve(p));
+    // Compile now, not on the first gate call: a broken pattern in the file on disk is worth
+    // a line in the log at startup, whether or not a desktop action follows.
+    this.compileTitlePatterns();
   }
 
   async load(file: string): Promise<void> {
@@ -184,6 +200,9 @@ export class PolicyEngine {
       this.policy = defaultPolicy();
       await this.save(file);
     }
+    // Recompile for whatever the file turned out to hold: this is the policy the gate will
+    // decide with, and a pattern in it that does not compile must be found here, not in the gate.
+    this.compileTitlePatterns();
   }
 
   async save(file: string): Promise<void> {
@@ -196,7 +215,11 @@ export class PolicyEngine {
   }
 
   set(policy: PolicyDocument): PolicyDocument {
+    // A pattern that does not compile is refused here, with the rule named, while the user can
+    // still see it — not later, deep inside a permission decision.
+    this.assertTitlePatterns(policy);
     this.policy = { ...policy, defaultDecision: 'deny', updatedAt: new Date().toISOString() };
+    this.compileTitlePatterns();
     return this.policy;
   }
 
@@ -228,6 +251,67 @@ export class PolicyEngine {
     return this.policy.allowedApps.find((a) => a.exe.some((e) => e.toLowerCase() === exe));
   }
 
+  /**
+   * Compile every rule's `windowTitlePattern` for the policy as it stands now.
+   *
+   * This is the only place a pattern becomes a `RegExp`: the gate itself only looks one up,
+   * so an invalid pattern cannot throw in there. A pattern that does not compile is kept as
+   * `null` and warned about once — the rule it belongs to then matches no window and denies
+   * any action, which is the conservative reading of "a rule whose pattern is broken".
+   */
+  private compileTitlePatterns(): Map<AppRule, RegExp | null> {
+    const cached = this.titlePatterns;
+    if (cached && cached.policy === this.policy) return cached.byRule;
+    const byRule = new Map<AppRule, RegExp | null>();
+    for (const rule of this.policy.allowedApps) {
+      if (!rule.windowTitlePattern) continue;
+      try {
+        titlePatternCompiles.count += 1;
+        byRule.set(rule, new RegExp(rule.windowTitlePattern, 'i'));
+      } catch {
+        byRule.set(rule, null);
+        this.warn?.(
+          `policy.json: allowedApps "${rule.id}" has an invalid windowTitlePattern ${JSON.stringify(
+            rule.windowTitlePattern,
+          )} — that app rule cannot match a window and denies every action until it is fixed`,
+        );
+      }
+    }
+    this.titlePatterns = { policy: this.policy, byRule };
+    return byRule;
+  }
+
+  /**
+   * The compiled `windowTitlePattern` of one rule, or `null` when the rule has none or its
+   * pattern does not compile. For the callers outside the gate that need a title pattern —
+   * the desktop controller picks a window by title — so they never build a `RegExp` of
+   * their own and cannot throw on a pattern the user typed.
+   */
+  titlePatternFor(rule: AppRule): RegExp | null {
+    return this.compileTitlePatterns().get(rule) ?? null;
+  }
+
+  /**
+   * Refuse a policy whose rule carries a pattern that does not compile, naming the rule.
+   *
+   * Used on the way in from Settings, where the user can still fix it. A file already on disk
+   * is *not* refused — `load` warns and keeps the rule inert instead, because rejecting the
+   * whole document would take every other rule away with it.
+   */
+  private assertTitlePatterns(policy: PolicyDocument): void {
+    for (const rule of policy.allowedApps ?? []) {
+      if (!rule.windowTitlePattern) continue;
+      try {
+        new RegExp(rule.windowTitlePattern, 'i');
+      } catch (error) {
+        const why = error instanceof Error ? error.message : String(error);
+        throw new Error(
+          `app rule "${rule.id}": windowTitlePattern ${JSON.stringify(rule.windowTitlePattern)} is not a valid regular expression (${why})`,
+        );
+      }
+    }
+  }
+
   isDeniedExe(exeName: string): boolean {
     const exe = basename(exeName).toLowerCase();
     return this.policy.deniedExe.some((d) => d.toLowerCase() === exe);
@@ -237,17 +321,21 @@ export class PolicyEngine {
    * Evaluate a desktop action against a target app. `exe` is the resolved process
    * image name when known (window-based actions), `appId` the rule id used by the
    * model when launching by catalog name.
+   *
+   * No `RegExp` is built in here: the window-title patterns were compiled when the policy last
+   * changed (see compileTitlePatterns), so a pattern the user edited cannot throw inside the
+   * gate and take a permission decision down with it.
    */
   evaluateDesktop(action: DesktopAction, target: { appId?: string; exe?: string; title?: string }): PolicyDecision {
     if (!this.policy.allowedApps.length) return DENY('policy contains no allowed applications');
+    const patterns = this.compileTitlePatterns();
 
     let rule: AppRule | undefined;
     if (target.appId) rule = this.findApp(target.appId);
     if (!rule && target.exe) rule = this.findAppByExe(target.exe);
     if (!rule && target.title) {
-      rule = this.policy.allowedApps.find(
-        (a) => a.windowTitlePattern && new RegExp(a.windowTitlePattern, 'i').test(target.title ?? ''),
-      );
+      const title = target.title;
+      rule = this.policy.allowedApps.find((a) => patterns.get(a)?.test(title) === true);
     }
 
     if (target.exe && this.isDeniedExe(target.exe)) {
@@ -260,7 +348,16 @@ export class PolicyEngine {
     if (target.exe && !rule.exe.some((e) => e.toLowerCase() === basename(target.exe!).toLowerCase())) {
       return DENY(`process image ${target.exe} does not match app rule "${rule.id}"`);
     }
-    if (target.title && rule.windowTitlePattern && !new RegExp(rule.windowTitlePattern, 'i').test(target.title)) {
+    // A rule whose pattern never compiled cannot decide anything: deny it and name the
+    // pattern, rather than let the failure hide inside a title comparison.
+    if (rule.windowTitlePattern && !patterns.get(rule)) {
+      return DENY(
+        `app rule "${rule.id}" cannot be used: windowTitlePattern ${JSON.stringify(
+          rule.windowTitlePattern,
+        )} is not a valid regular expression — fix it in policy.json`,
+      );
+    }
+    if (target.title && patterns.get(rule)?.test(target.title) === false) {
       return DENY(`window title "${target.title}" does not match app rule "${rule.id}" pattern`);
     }
     if (!rule.actions.includes(action)) {
