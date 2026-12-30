@@ -36,7 +36,7 @@ instance enforces them immediately). `~/.beecode/policy.json` is created from
     "enabled": true,
     "autoRun": ["git status", "git diff", "dir"],        // run without a card
     "needsApproval": ["npm install", "git push"],        // always raise one
-    "trustedAutoRun": ["node --version"],                // the deliberate exception, hand-written
+    "trustedAutoRun": ["npx prettier"],                  // the deliberate exception, hand-written
     "blocked": ["rm -rf", "format ", "shutdown"]         // refused outright
   },
   "media": {
@@ -195,16 +195,35 @@ action to be allowed for that app, exactly like `click` and `invoke`.
 
 `shell_run` is a two-tier gate. A prefix in `autoRun` runs without a card, one in
 `needsApproval` always raises one, and a command matching neither is refused. Blocked
-substrings outrank both tiers (`git status && rm -rf /` fails on the substring). Interpreters
-(`node`, `python`, `cmd`, `bash`, …) and programs that reach outside the agent (`curl`, `gh`,
-`ssh`, …) are moved out of `autoRun` when the policy loads, so editing `policy.json` cannot
-widen the tier into a shell.
+substrings outrank both tiers (`git status && rm -rf /` fails on the substring). Programs that
+reach outside the agent (`curl`, `gh`, `ssh`, …) are moved out of `autoRun` when the policy
+loads, so editing `policy.json` cannot widen the tier into a network client.
+
+An interpreter (`node`, `npm`, `python`, `cmd`, `bash`, …) is read by what the line asks it to
+run, not by its program name: `interpreterInvocation` asks whether the prefix **pins the code to
+a file**. One that does — `node scripts/build.mjs`, `npm run build`, `npm test`,
+`python tools/report.py`, or a version probe such as `node --version` — joins `autoRun` without
+being listed, which is what lets an unattended run build and check its own work. Everything
+else stays in `needsApproval`: code carried on the command line (`-c`, `-e`, `-m`, a bare
+`-`), a bare interpreter, a package-manager verb that installs (`npm install`, `npm ci`) or
+writes outside the workspace (`npm publish`, `npm link`, `npm config`), and a runner that
+fetches what it runs (`npx`, `pipx`, `deno`, `wsl`). To stop one pinned form, put it on
+`blocked`: the lists decide the tiers, and the rule only says which of an interpreter's forms
+name a file.
+
+A fresh install's `autoRun` is the read-only tool set — `git status`/`diff`/`log`/`branch`/
+`show`/`rev-parse`/`ls-files`/`blame`/`describe`/`shortlog`, `git stash list`, `dir`, `ls`,
+`tree`, `cat`, `type`, `head`, `tail`, `findstr`, `wc`, `where`, `which`, `pwd`, `echo`,
+`printf` — plus the project's own scripts and checks: `npm run`, `npm test`, `pnpm run`,
+`yarn run`, `pytest`, `tsc --noEmit`. `copy` is deliberately absent and must not be added: it
+writes a file the filesystem gate never sees. **Settings → Permissions → Terminal commands** has
+a **Restore the default commands** action that adds any missing default back.
 
 The one way to say otherwise is `shell.trustedAutoRun`: a hand-written list of prefixes that
-are exempt from that guarantee, so an unattended run can build and check its work. It is the
-deliberate exception and the only one — the model cannot reach `policy.json`, an entry trusts
-exactly the prefix it names (`node --version` does not trust `node -e …`), and a prefix that
-chains commands is refused when the policy is saved.
+are exempt from the guarantee above, so an unattended run can do that one thing anyway. It is
+the deliberate exception and the only one — the model cannot reach `policy.json`, an entry
+trusts exactly the prefix it names (`npx prettier` trusts nothing else that starts with `npx`),
+and a prefix that chains commands is refused when the policy is saved.
 
 One command per call: a line that chains or redirects (`&`, `|`, `<`, `>`, `;`, a backtick, a
 newline or `$( )`) is classified before its first token is matched, so it is never auto-run.
@@ -423,8 +442,9 @@ permission rules run in every mode, and the mode only says whether anyone is the
 card. A call that would need approval is refused in `autonomous` — no `approval.request` is
 raised, the model gets the refusal and its reason, and the audit trail records
 `autonomous-refusal`. What still runs unattended is what needs no approval at all: an
-`autoRun` shell prefix, an action allowed by a rule with `autoApprove: true`, a tool in
-`agent.autoApproveTools`, or one granted "allow for session".
+`autoRun` shell prefix — which includes any interpreter prefix that pins its script
+(`npm run build`, `node scripts/build.mjs`) — an action allowed by a rule with
+`autoApprove: true`, a tool in `agent.autoApproveTools`, or one granted "allow for session".
 
 The topbar selector is the field called **how much it decides**. Its options are rendered
 from this module at boot rather than written into `index.html`, so the labels above are the

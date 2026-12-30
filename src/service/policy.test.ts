@@ -534,6 +534,40 @@ test('a trusted prefix that chains commands is refused when the policy is saved'
   assert.throws(() => engine.set(doc), /trustedAutoRun.*chains commands/);
 });
 
+test("the shell gate auto-runs the project's own scripts and asks about inline code", () => {
+  const engine = new PolicyEngine(defaultPolicy(), [process.cwd()]);
+  // Pinned: the line names the script on disk, so it joins the auto-run tier unlisted.
+  for (const command of [
+    'npm run build',
+    'npm test',
+    'node scripts/build.mjs',
+    'python tools/report.py',
+    'node --version',
+    'tsc --noEmit',
+    'pytest -q',
+    'git show HEAD',
+    'ls -la',
+  ]) {
+    const verdict = engine.evaluateShell(command);
+    assert.equal(verdict.allowed, true, command);
+    assert.equal(verdict.requiresApproval, false, command);
+  }
+  // Inline code, an install, a fetching runner and a bare interpreter still need a person.
+  for (const command of [
+    'node -e process.exit(0)',
+    'python -c print(1)',
+    'python -m venv .venv',
+    'npm install left-pad',
+    'npm ci',
+    'npx tsc',
+    'node',
+  ]) {
+    const verdict = engine.evaluateShell(command);
+    assert.equal(verdict.allowed, true, command);
+    assert.equal(verdict.requiresApproval, true, command);
+  }
+});
+
 test('a policy.json that puts an interpreter in autoRun is locked back on load', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'bee-policy-lock-'));
   const file = join(dir, 'policy.json');

@@ -41,13 +41,33 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
   hand-written list of prefixes exempt from the tier guarantee, so a workflow that is
   `npm run test` end to end no longer costs a card on every call and an unattended run can build
   and check its work. It is the deliberate exception and nothing else writes it: the model cannot
-  reach `policy.json`, an entry trusts exactly the prefix it names (`node --version` does not
-  trust `node -e …`), a prefix that chains is refused when the policy is saved, and the Settings
+  reach `policy.json`, an entry trusts exactly the prefix it names (`npx prettier` trusts
+  nothing else that starts with `npx`), a prefix that chains is refused when the policy is saved,
+  and the Settings
   panel carries the list with a line saying plainly that an entry really does start with nobody
   watching.
 
 ### Changed
 
+- **An interpreter prefix that pins its script runs without a card, and the default auto-run tier
+  is much wider.** `shell_run` gated `node`, `npm`, `python` and the rest by their program name
+  alone, so `npm run build` and `python tools/report.py` each cost a card and an unattended run
+  stopped at the first thing it needed to check, which is what made hands-off mode mostly
+  unusable. `interpreterInvocation` now reads the invocation instead: a prefix that pins the code
+  to a file — a script path, one of the project's own scripts, a version probe — belongs to
+  `autoRun` without being listed, while the code carried on the command line (`-c`, `-e`,
+  `-m`, a bare `-`), a bare interpreter, a package-manager verb that installs (`npm install`,
+  `npm ci`) or writes outside the workspace and a runner that fetches what it runs (`npx`,
+  `pipx`, `deno`, `wsl`) stay in `needsApproval`. The default `autoRun` list grows from seven
+  read-only prefixes to the read-only set — git `show`/`rev-parse`/`ls-files`/`blame`/
+  `describe`/`shortlog`, `git stash list`, `ls`, `tree`, `cat`, `head`, `tail`, `findstr`,
+  `wc`, `where`, `which`, `pwd`, `printf` — plus the project's own scripts and checks
+  (`npm run`, `npm test`, `pnpm run`, `yarn run`, `pytest`, `tsc --noEmit`); `npm run` leaves
+  the asking tier, and `npx` raises a card instead of being refused outright. `tierForPrefix`, the
+  migration and the Settings panel read the same rule, so a stored `policy.json` is re-tiered
+  when it loads, and **Restore the default commands** puts the widened set back. Hands-off mode
+  still refuses what no tier allows — a chained line, or inline code — and the refusal now names
+  the way out: write the code to a file and run that.
 - **A chained command is an approval card instead of a dead end.** `evaluateShell` answered a
   line that chains or redirects with a denial the user could not authorize, so `git status &&
   git diff` — two prefixes already in the auto-run list — was refused outright, and the reason

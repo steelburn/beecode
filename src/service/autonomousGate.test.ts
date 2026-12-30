@@ -157,7 +157,7 @@ test('autonomous mode refuses a call that needs approval instead of approving it
     req.on('data', (data) => (body += data));
     req.on('end', () => {
       requests += 1;
-      answer(res, requests === 1 ? callChunk('node --version') : textChunks);
+      answer(res, requests === 1 ? callChunk('node -e process.exit(0)') : textChunks);
     });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -202,7 +202,7 @@ test('autonomous mode refuses a call that needs approval instead of approving it
 });
 
 test('a hand-written schedule grant runs the interpreter it names and nothing else', async () => {
-  const commands = ['node --version', 'python --version'];
+  const commands = ['node -e console.log(process.version)', 'python -c print(1)'];
   let requests = 0;
   const server = createServer((req, res) => {
     let body = '';
