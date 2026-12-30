@@ -133,6 +133,13 @@ fourth, narrower one expressed by the tool's own `preview()`.
 A tool may return `meta.images` (screenshots) — the loop turns those into an image message
 so vision models can read the screen, and `meta.awaitingUser` to end the turn (`ask_user`).
 
+Every model request names the caller. `clientIdentifier()` (`src/service/llm/identity.ts`) is
+`beecode/<version>`, sent as the `User-Agent` from the `post()` choke point, the model-listing
+probe and the media client — and as Copilot's `Editor-Version`, which wants the same shape.
+Without it a provider sees only the Node runtime the fetch ran on and cannot tell beeCode, or
+which build of it, apart in its logs and rate-limit reports. Anthropic's own headers survive the
+merge.
+
 ### Transcripts strict endpoints accept
 
 Strict OpenAI-compatible gateways (DeepSeek behind litellm, Azure OpenAI) validate the whole
@@ -331,6 +338,12 @@ composer      always visible
   (`BrowserHost.waitForFrame()`), so a capture cannot race the reparent. A capture viz still
   refuses for want of a frame (`UnknownVizError`) is repeated after the next frame
   (`BrowserHost.capturePage()`).
+* A popup over a native page cannot win on `z-index`: a `WebContentsView` paints above the
+  whole document. `searchSelect.ts` therefore takes a `variant: 'palette'` — a centred panel over
+  a scrim, which covers the middle of the stage so the page behind it detaches for as long as the
+  palette is open (the model picker). A picker that has to stay a dropdown is clamped instead:
+  `stageBand()` (`nativeStage.ts`) returns the part of the window the page leaves free, and the
+  panel opens into it.
 
 ## MCP servers and skills
 

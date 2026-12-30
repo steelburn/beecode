@@ -251,6 +251,30 @@ empty playbook or one over the size cap is refused with nothing written, and a f
 playbook the scan only found through its `README.md` gains a `SKILL.md` beside it rather than
 having the README rewritten. The rescan on save means the next turn already loads the new text.
 
+### The install wizard
+
+Picking an entry opens a three-step wizard in `src/renderer/skillWizard.ts`: **1 Review**, **2
+Install**, **3 Verify**.
+
+Verify reports the skills the install *wrote*, not the shelf. `gallery.install` answers with the
+re-scan and with the folders it wrote (`installed`), and `freshlyInstalled()` folds the first down
+to the second — matching a skill by its folder (`dirname(SKILL.md)`) or by front-matter `name`, so
+an entry whose `name:` differs from its folder still counts. A folder the scan has not listed yet
+is named ("Written but not scanned yet: …") instead of passing as a shelf dump. When an entry drags
+a collection along, the headline splits the count — `1 chosen + 2 bundled` — and every bundled row
+carries "Bundled — came with the entry you picked."; a plugin whose members *are* the install
+reports them all as bundled.
+
+**Install another** opens a picker of its own, headed *Install another skill*, so the panel never
+reads as the entry just verified; `pick()` renames the header back to *Install <entry>*. The
+picker offers skills only and never the installed entry, and keeps the search that found the entry
+— when that search matches nothing else it asks the gallery again with `query: ''` and says
+"Nothing else matched the search — showing the rest of the gallery."
+
+`src/renderer/skillWizard.flow.test.ts` mounts the wizard against a stubbed DOM and drives install
+→ Verify → Install another, so the header, the widener and the two `gallery.list` calls stay
+covered.
+
 ### Installing from the chat
 
 Nothing here needs a settings form. The composer's wrench button (`#composer-ext`, tooltip
@@ -323,6 +347,7 @@ renderer errors), alongside the markdown/chart check.
 | `src/shared/bridge.ts` | `RENDERER_METHODS` — the renderer may call the RPC methods above |
 | `src/renderer/panels.ts` | `renderIntegrations` — the MCP & skills section, the server editor and the inline skill editor |
 | `src/renderer/main.ts` | passes the config into the panel and re-reads `mcp.list` after a save |
+| `src/renderer/skillWizard.ts` | the install wizard: the three steps, `freshlyInstalled()` / `splitInstalled()` narrowing and the picker behind *Install another* |
 
 | `src/service/skills/store.ts` | discovery roots, the root fingerprint and the rescan on change; `create()` writes an authored skill, `author()` rewrites an installed one where it lives |
 | `src/service/tools/mcpAdd.ts` | the `mcp_add` tool: paste → save → connect → report |

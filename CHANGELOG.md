@@ -10,6 +10,8 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-12-30
+
 ### Added
 
 - **Settings → Voice can test the microphone and play back what it heard.** The card offered only
