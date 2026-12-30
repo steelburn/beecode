@@ -484,6 +484,13 @@ export interface PolicyDocument {
      * can ever match, and a knowledge folder stays read-only whatever the list says.
      */
     autoRun: string[];
+    /**
+     * Every write the file policy allows runs without an approval card — the blanket form of
+     * `autoRun`, for a user whose hands-off run writes all over the workspace. Off by default.
+     * It removes the card, not the boundary: the workspace confinement, `writable` and the
+     * read-only knowledge folders refuse a write exactly as before.
+     */
+    autoRunWorkspace?: boolean;
   };
   browser: BrowserPolicy;
   media: MediaPolicy;

@@ -94,6 +94,13 @@ const autoRunDecision = (abs: string, glob: string): PolicyDecision => ({
   requiresApproval: false,
 });
 
+/** A write the `filesystem.autoRunWorkspace` switch lets through: allowed, no card, and named. */
+const autoRunWorkspaceDecision = (abs: string): PolicyDecision => ({
+  allowed: true,
+  reason: `${abs} is inside the workspace and filesystem.autoRunWorkspace is on, so the write needs no approval card`,
+  requiresApproval: false,
+});
+
 /** A glob as an anchored regular expression: `**` crosses folders, `*` and `?` do not. */
 function globRegExp(glob: string): RegExp {
   let source = '';
@@ -799,6 +806,7 @@ export class PolicyEngine {
       }
       const glob = write ? this.autoRunGlobForWrite(abs, sessionRoots) : undefined;
       if (glob) return autoRunDecision(abs, glob);
+      if (write && cfg.autoRunWorkspace === true) return autoRunWorkspaceDecision(abs);
       return {
         allowed: true,
         reason: write
@@ -813,6 +821,7 @@ export class PolicyEngine {
     }
     const glob = write ? this.autoRunGlobForWrite(abs, sessionRoots) : undefined;
     if (glob) return autoRunDecision(abs, glob);
+    if (write && cfg.autoRunWorkspace === true) return autoRunWorkspaceDecision(abs);
     return {
       allowed: true,
       reason: write

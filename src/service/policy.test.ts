@@ -719,6 +719,62 @@ test('a workspace write outside filesystem.autoRun keeps its card and names the 
   assert.match(decision.reason, /matches no filesystem\.autoRun glob/);
 });
 
+test('filesystem.autoRunWorkspace drops the card for every workspace write', async () => {
+  const policy = new PolicyEngine(
+    {
+      ...defaultPolicy(),
+      filesystem: { ...defaultPolicy().filesystem, autoRunWorkspace: true },
+    },
+    [WORKSPACE],
+  );
+  for (const target of [
+    join(WORKSPACE, 'src', 'app.ts'),
+    join(WORKSPACE, 'package.json'),
+    join(WORKSPACE, 'README.md'),
+  ]) {
+    const decision = policy.evaluateFile(target, true);
+    assert.equal(decision.allowed, true, target);
+    assert.equal(decision.requiresApproval, false, target);
+    assert.match(decision.reason, /filesystem\.autoRunWorkspace/, target);
+  }
+  // A read stays a read: it never carried a card, and the switch is not named for it.
+  const read = policy.evaluateFile(join(WORKSPACE, 'src', 'app.ts'), false);
+  assert.equal(read.allowed, true);
+  assert.equal(read.requiresApproval, false);
+  assert.doesNotMatch(read.reason, /autoRunWorkspace/);
+});
+
+test('filesystem.autoRunWorkspace removes the card, not the boundary', async () => {
+  const knowledge = join(WORKSPACE, 'docs');
+  const policy = new PolicyEngine(
+    {
+      ...defaultPolicy(),
+      filesystem: { ...defaultPolicy().filesystem, autoRunWorkspace: true },
+    },
+    [WORKSPACE],
+    [knowledge],
+  );
+  // Confinement: a target outside the workspace is refused, card or no card.
+  const outside = policy.evaluateFile(join(tmpdir(), 'bee-not-here', 'x.txt'), true);
+  assert.equal(outside.allowed, false);
+  assert.match(outside.reason, /outside the workspace/);
+  // A knowledge folder stays read-only.
+  const note = policy.evaluateFile(join(knowledge, 'note.md'), true);
+  assert.equal(note.allowed, false);
+  assert.match(note.reason, /knowledge folder/);
+  // And `writable: false` still wins over the switch.
+  const readOnly = new PolicyEngine(
+    {
+      ...defaultPolicy(),
+      filesystem: { ...defaultPolicy().filesystem, autoRunWorkspace: true, writable: false },
+    },
+    [WORKSPACE],
+  );
+  const blocked = readOnly.evaluateFile(join(WORKSPACE, 'src', 'app.ts'), true);
+  assert.equal(blocked.allowed, false);
+  assert.match(blocked.reason, /writes are disabled/);
+});
+
 test('a glob that would match everything is not trusted at evaluation either', async () => {
   const policy = new PolicyEngine(
     {

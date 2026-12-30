@@ -44,7 +44,13 @@ instance enforces them immediately). `~/.beecode/policy.json` is created from
   "media": {
     "autoRunLocal": ["asr", "tts"]                       // capabilities whose LOCAL preset runs without a card
   },
-  "filesystem": { "workspaceOnly": true, "allowedRoots": [], "writable": true }
+  "filesystem": {
+    "workspaceOnly": true,
+    "allowedRoots": [],
+    "writable": true,
+    "autoRun": [".beecode/tmp/**", ".beecode/slates/**", "docs/**"],
+    "autoRunWorkspace": false                            // true = every allowed write needs no card (warned)
+  }
 }
 ```
 
@@ -269,6 +275,13 @@ folders** edits the list and carries one-click buttons for `docs/**`, `src/**`, 
 `.local/**`, so a user whose unattended run has to save a source file does not have to know glob
 syntax.
 
+`filesystem.autoRunWorkspace: true` is the blanket form of the same tier: every write the file
+policy already allows skips the approval card, wherever it lands in the workspace, and the glob
+list becomes redundant. It removes the card, not the boundary — `workspaceOnly` confinement,
+`writable: false` and the read-only knowledge folders refuse exactly as before, and every write
+is still audited. Off by default, and **Settings → Permissions → Files and folders** shows a
+warning beside the toggle for as long as it is on.
+
 The mutating file tools are `fs_write`, `fs_edit`, `fs_mkdir`, `fs_delete`, `fs_move` and
 `fs_redact_image`. A move is
 evaluated twice — both the source and the destination must pass as writes — and neither end
@@ -394,6 +407,7 @@ touch the editor (`src/renderer/panels.ts`):
 | `shell.*` | *Terminal commands*, explained as "the text window where commands are typed" |
 | `filesystem.workspaceOnly` | *Only work inside this project folder*, marked as the recommended setting |
 | `filesystem.writable` | *Allow beeCode to change files* — "Off means look but do not touch" |
+| `filesystem.autoRunWorkspace` | *Write anywhere in the workspace without asking* — the warned blanket grant, with the narrower glob list still offered above it |
 | `desktop.allowInput` | *Let beeCode move the mouse and type* |
 | `desktop.pointerGlide` | *Glide the pointer to what it clicks* — on by default, so the pointer is seen to travel to a target before the click lands |
 | `subagents.enabled` | *Let beeCode hand work to helper agents* |

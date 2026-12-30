@@ -348,6 +348,7 @@ export function defaultPolicy(): PolicyDocument {
       autoRunLocal: ['asr', 'tts'],
     },
     filesystem: {
+      autoRunWorkspace: false,
       workspaceOnly: true,
       allowedRoots: [],
       writable: true,

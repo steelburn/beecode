@@ -436,6 +436,30 @@ export function renderPermissions(
         class: 'sub',
         text: `Default: ${DEFAULT_FILESYSTEM_AUTORUN.join(', ')}`,
       }),
+      // The blanket switch, and the reason it is a switch with a warning instead of a glob: it
+      // drops the card for every write the policy already allows, so the panel says so while it
+      // is on. The boundary is untouched — confinement, `writable` and the knowledge folders
+      // still refuse, and every write still lands in the audit trail.
+      toggle(
+        'Write anywhere in the workspace without asking',
+        policy.filesystem.autoRunWorkspace === true,
+        (checked) =>
+          update((draft) => {
+            draft.filesystem.autoRunWorkspace = checked;
+          }),
+      ),
+      h('p', {
+        class: 'sub',
+        text: 'Instead of naming patterns: every write the file policy allows runs without an approval card — anywhere in the project folder and in the other folders beeCode is allowed to use. The pattern list above becomes redundant while this is on. A read-only knowledge folder, a write outside the workspace and "Allow beeCode to change files" switched off are refused exactly as before.',
+      }),
+      ...(policy.filesystem.autoRunWorkspace === true
+        ? [
+            h('p', {
+              class: 'sub warn',
+              text: 'Warning: an unattended run can now create, change or delete any file it can reach without you seeing a card first — source files, tests, configuration, everything under the workspace. Every write is still recorded in the audit trail. Leave this off and use the pattern list when you only want the narrower grant.',
+            }),
+          ]
+        : []),
       ...(policy.filesystem.workspaceOnly
         ? []
         : [

@@ -12,6 +12,14 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ### Added
 
+- **One switch grants every workspace write without a card.** `filesystem.autoRunWorkspace`
+  (off by default) is the blanket form of `filesystem.autoRun`: while it is on, any write the
+  file policy already allows — a source file, a test, a configuration file — runs without an
+  approval card instead of being refused as an autonomous refusal, so a hands-off run does not
+  have to be handed a glob per folder. It removes the card, not the boundary: `workspaceOnly`
+  confinement, `writable: false` and the read-only knowledge folders still refuse, and every
+  write stays in the audit trail. Settings → Permissions → Files and folders renders it as
+  *Write anywhere in the workspace without asking* with a warning beside it while it is on.
 - **The interpreter rule has a switch beside its two trusted lists.** `shell.autoRunInterpreter`
   (Settings → Permissions → Terminal commands, "Run interpreter commands without asking") is a boolean that
   removes the rule for every form it gates: with it on, code on the command line (`-c`, `-e`,
