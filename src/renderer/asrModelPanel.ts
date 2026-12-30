@@ -44,8 +44,11 @@ export interface AsrModelFieldOptions {
 
 /** The row: the detected line, the model picker, the accuracy toggle and the pinned language. */
 export function asrModelField(options: AsrModelFieldOptions): HTMLElement {
-  const host = h('div', { class: 'settings-row asr-model' });
+  const host = h('div', { class: 'settings-field asr-model' });
   const line = h('div', { class: 'sub', text: 'Reading this machine…' });
+  // In from the start, so a probe that is missing or throws still says so instead of leaving
+  // an empty row behind.
+  host.append(line);
 
   const probe: (() => Promise<AsrCapabilityReport>) | undefined =
     options.probe ??
@@ -70,7 +73,15 @@ export function asrModelField(options: AsrModelFieldOptions): HTMLElement {
 
     line.textContent = report.note ? `${report.detected} — ${report.note}` : report.detected;
 
-    const picker = h('select', { class: 'select' });
+    // The detected line on top, the controls in a wrapping row beneath it and the
+    // pinned-language note last. They used to be siblings inside one .settings-row, which
+    // drew the note, the picker, the checkbox and the language select over each other.
+    const controls = h('div', { class: 'asr-model-controls' });
+    const caption = (text: string): HTMLElement =>
+      h('span', { class: 'asr-model-caption', text });
+    host.append(line, controls);
+
+    const picker = h('select', { class: 'settings-input' });
     const auto = document.createElement('option');
     auto.value = '';
     auto.textContent = `recommended — ${report.selectedModel} ${report.selectedQuant} (~${report.peakRamGB} GB)`;
@@ -88,15 +99,7 @@ export function asrModelField(options: AsrModelFieldOptions): HTMLElement {
       options.onChange();
     });
 
-    host.append(
-      line,
-      h(
-        'label',
-        { class: 'settings-label' },
-        'Whisper model',
-        picker,
-      ),
-    );
+    controls.append(h('label', { class: 'settings-label' }, caption('Whisper model'), picker));
 
     if (report.accuracyAvailable) {
       const toggle = h('input', { type: 'checkbox', class: 'checkbox' });
@@ -106,17 +109,17 @@ export function asrModelField(options: AsrModelFieldOptions): HTMLElement {
         else delete options.capability.whisperAccuracy;
         options.onChange();
       });
-      host.append(
+      controls.append(
         h(
           'label',
-          { class: 'settings-label' },
+          { class: 'settings-label asr-model-toggle' },
+          caption('Accuracy over speed (large-v3 — about twice the memory)'),
           toggle,
-          'Accuracy over speed (large-v3 — about twice the memory)',
         ),
       );
     }
 
-    const language = h('select', { class: 'select' });
+    const language = h('select', { class: 'settings-input' });
     for (const entry of PINNED_LANGUAGES) {
       const option = document.createElement('option');
       option.value = entry.value;
@@ -129,13 +132,10 @@ export function asrModelField(options: AsrModelFieldOptions): HTMLElement {
       else delete options.capability.language;
       options.onChange();
     });
+    controls.append(
+      h('label', { class: 'settings-label' }, caption('Spoken language'), language),
+    );
     host.append(
-      h(
-        'label',
-        { class: 'settings-label' },
-        'Spoken language',
-        language,
-      ),
       h('p', {
         class: 'sub',
         text:

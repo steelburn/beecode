@@ -1098,6 +1098,83 @@ async function runSmokeBody(serviceReady: boolean, ctx: SmokeContext, run: Smoke
           document.getElementById('close-settings')?.click();
           return out;
         })().catch((error) => ({ error: String(error) })),
+        // Settings → Media: the local transcription row (docs/asr-tiering.md). Its detected
+        // line, whisper picker, accuracy toggle, language select and pinned-language note all
+        // used to be siblings in one horizontal .settings-row and painted over each other —
+        // assert the boxes stay apart instead.
+        mediaTranscription: await (async () => {
+          document.getElementById('open-settings')?.click();
+          const opened = await waitFor(
+            () => !document.getElementById('settings-modal')?.classList.contains('hidden'),
+          );
+          if (!opened) return { dialog: false };
+          const nav = document.querySelector(
+            '#settings-nav .modal-nav-item[data-settings="media"]',
+          );
+          if (!nav) return { dialog: true, nav: false };
+          nav.click();
+          await waitFor(() => !!document.querySelector('#settings-body .card'));
+          // The transcription row only draws while speech is on the local preset, so pick it
+          // first — the select repaints the body on its change event.
+          const presetField = Array.from(
+            document.querySelectorAll('#settings-body .settings-field'),
+          ).find(
+            (node) => (node.querySelector('span')?.textContent ?? '') === 'Speech to text preset',
+          );
+          const presetSelect = presetField?.querySelector('select');
+          const localOption = Array.from(presetSelect?.options ?? []).find(
+            (option) => option.value === 'local',
+          );
+          const offered = !!localOption;
+          if (presetSelect && localOption && presetSelect.value !== localOption.value) {
+            presetSelect.value = localOption.value;
+            presetSelect.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          const ready = await waitFor(() => {
+            const controls = document.querySelector('.asr-model .asr-model-controls');
+            return !!controls && controls.children.length >= 2;
+          }, 20000);
+          const row = document.querySelector('.asr-model');
+          const controls = row?.querySelector('.asr-model-controls');
+          const line = row?.querySelector(':scope > div.sub');
+          const out = {
+            dialog: true,
+            nav: true,
+            offered,
+            row: ready,
+            controls: controls ? controls.children.length : 0,
+            detected: line ? line.textContent.slice(0, 160) : null,
+          };
+          if (!ready || !row || !controls) {
+            document.getElementById('close-settings')?.click();
+            return out;
+          }
+          const box = (el) => {
+            const r = el.getBoundingClientRect();
+            return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height };
+          };
+          const apart = (a, b) =>
+            !(a.l < b.r - 1 && b.l < a.r - 1 && a.t < b.b - 1 && b.t < a.b - 1);
+          const partsApart = (boxes) =>
+            boxes.every((a, i) => boxes.every((b, j) => j <= i || apart(a, b)));
+          const note = row.querySelector(':scope > p.sub');
+          const rowBox = box(controls);
+          out.lineClear = !!line && apart(box(line), rowBox);
+          out.noteClear = !!note && apart(box(note), rowBox);
+          out.controlsApart = partsApart(Array.from(controls.children).map(box));
+          out.controlsSized = Array.from(controls.children).every((label) => {
+            const b = box(label);
+            return b.w > 40 && b.h > 20;
+          });
+          // Each control labels itself: its caption sits above its own control, never through
+          // it — the same check, one level down.
+          out.captionsClear = Array.from(controls.children).every((label) =>
+            partsApart(Array.from(label.children).map(box)),
+          );
+          // Closing the dialog must not save the preset just picked.
+          document.getElementById('close-settings')?.click();
+          return out;
+        })().catch((error) => ({ error: String(error) })),
         configRoundTrip: await (async () => {
           const before = await window.beeCode.getConfig();
           const saved = await window.beeCode.saveConfig(before);

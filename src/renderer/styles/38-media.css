@@ -198,3 +198,36 @@
 .media-toolchain-row p {
   margin: var(--space-4) 0 0;
 }
+
+/* --------------------------------------------------- settings transcription row */
+
+/* docs/asr-tiering.md: the detected-machine line on top, the model picker, the accuracy
+   toggle and the pinned language on one wrapping row beneath it, the pinned-language note
+   last. The controls used to be siblings of the detected line in a single .settings-row, so
+   the note, the picker, the checkbox and the language select all drew over each other; and
+   each control labels itself, exactly like a .settings-field in the same card. */
+.asr-model { gap: var(--space-6); }
+
+.asr-model > .sub { margin: 0; line-height: 1.45; }
+
+.asr-model-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-10);
+}
+
+.asr-model-controls > .settings-label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  flex: 0 1 200px;
+  min-width: 0;
+}
+
+/* The checkbox belongs under its caption, not stretched across the column. */
+.asr-model-controls > .asr-model-toggle { flex: 0 1 240px; }
+
+.asr-model-toggle > input { align-self: flex-start; }
+
+.asr-model-caption { line-height: 1.35; }

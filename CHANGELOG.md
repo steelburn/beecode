@@ -21,6 +21,17 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
   refused and audited as `autonomous-refusal`. Before this, autonomous mode refused every
   media and delegation call outright, local or not.
 
+### Fixed
+
+- **The local transcription row in Settings → Media no longer draws its parts over each
+  other.** The detected-machine line, the whisper picker, the accuracy toggle, the
+  spoken-language select and the pinned-language note were children of one `.settings-row` —
+  a horizontal flex row — so the note ran through the picker and the checkbox sat inside the
+  language select. The row is now a column field: the detected line on top, the three
+  controls in a wrapping row of their own beneath it, the note last. Both selects carry
+  `.settings-input` like the rest of the card instead of the unstyled `select` class, and a
+  probe that is missing or throws says so instead of leaving an empty row.
+
 ## [0.4.7] - 2026-12-30
 
 ### Added

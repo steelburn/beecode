@@ -1062,6 +1062,21 @@ const splitColumnOk =
   colStress.transcriptScrolls?.scroll === true &&
   colStress.cardsSqueezed === 0;
 
+// Settings → Media: the transcription row stacks its detected line, its controls and the
+// pinned-language note instead of painting them over each other in one .settings-row.
+const mediaTranscription = report.dom?.mediaTranscription ?? {};
+const mediaTranscriptionOk =
+  mediaTranscription.dialog === true &&
+  mediaTranscription.nav === true &&
+  mediaTranscription.offered === true &&
+  mediaTranscription.row === true &&
+  (mediaTranscription.controls ?? 0) >= 2 &&
+  mediaTranscription.lineClear === true &&
+  mediaTranscription.noteClear === true &&
+  mediaTranscription.controlsApart === true &&
+  mediaTranscription.controlsSized === true &&
+  mediaTranscription.captionsClear === true;
+
 const ok =
   report.serviceReady === true &&
   report.dom?.bridge === true &&
@@ -1089,6 +1104,7 @@ const ok =
   guideOk &&
   permissionsOk &&
   integrationsOk &&
+  mediaTranscriptionOk &&
   walletGateOk &&
   mcpPasteOk &&
   pluginsOk &&
@@ -1169,6 +1185,9 @@ if (!mcpPasteProbe)
   console.error('[smoke] MCP paste probe did not run: report.dom.mcpPaste is missing');
 else if (!mcpPasteOk)
   console.error(`[smoke] MCP paste check failed: ${JSON.stringify(mcpPaste)}`);
+if (!mediaTranscriptionOk)
+  console.error(`[smoke] settings transcription row check failed: ${JSON.stringify(mediaTranscription)}`);
+
 if (!pluginsOk) console.error(`[smoke] plugins card check failed: ${JSON.stringify(integrations)}`);
 if (!silentOk) console.error(`[smoke] silent browser drive check failed: ${JSON.stringify(silent)}`);
 if (!isolationOk)
