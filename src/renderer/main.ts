@@ -194,7 +194,6 @@ import {
   renderActivity,
   renderIntegrations,
   renderPermissions,
-  renderScheduler,
   renderSettings,
   renderSlates,
   renderMemory,
@@ -203,6 +202,7 @@ import {
   renderWallet,
   type ConfigTab,
 } from './panels';
+import { renderScheduler } from './schedulePanel';
 import { renderPlan, renderWorkspaceGate, type WorkspaceActions } from './plan';
 import { openOnboardingWizard } from './onboardingWizard';
 import { renderMicSettings, stopMicTest } from './micSettings';
