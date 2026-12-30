@@ -15,6 +15,7 @@ import type {
 import { DESKTOP_ACTIONS } from '../shared/protocol';
 import { DEFAULT_FILESYSTEM_AUTORUN, DEFAULT_SHELL_AUTORUN } from '../shared/defaults';
 import { autoRunRefusal } from '../shared/fileAutoRun';
+import { INTERPRETER_GRANT_LABEL, WORKSPACE_WRITE_GRANT_LABEL } from '../shared/permissionGrants';
 import {
   CHAIN_CHARACTERS,
   EXPANSION_CHARACTERS,
@@ -322,7 +323,7 @@ export function renderPermissions(
       // The blanket switch, and the reason it is a switch with a warning instead of a list: it
       // removes the interpreter rule for every form at once, so the panel says so while it is on.
       toggle(
-        'Run interpreter commands without asking',
+        INTERPRETER_GRANT_LABEL,
         policy.shell.autoRunInterpreter === true,
         (checked) =>
           update((draft) => {
@@ -441,7 +442,7 @@ export function renderPermissions(
       // is on. The boundary is untouched — confinement, `writable` and the knowledge folders
       // still refuse, and every write still lands in the audit trail.
       toggle(
-        'Write anywhere in the workspace without asking',
+        WORKSPACE_WRITE_GRANT_LABEL,
         policy.filesystem.autoRunWorkspace === true,
         (checked) =>
           update((draft) => {

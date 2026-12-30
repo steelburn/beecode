@@ -208,6 +208,14 @@ close), which shell commands and which paths outside the workspace are allowed a
 
 The **Activity** panel lists what was allowed or refused, so "what did it do to my
 machine?" has an answer you can read.
+
+## Handing out the blanket grants
+
+Two switches in **Settings → Permissions** drop the approval card for a whole class of
+action at once, and the permissions page of first-run setup offers both of them too:
+*Write anywhere in the workspace without asking* (\`filesystem.autoRunWorkspace\`) and *Run
+interpreter commands without asking* (\`shell.autoRunInterpreter\`). Both start off. The folder
+rule, the blocked words and the audit trail still apply while they are on.
 `,
   },
   {

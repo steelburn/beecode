@@ -242,6 +242,9 @@ which is the one case that needs a script file — and a `blocked` word still re
 A fresh install ships both lists empty; a stored policy that named the prefix in `autoRun` keeps
 it there.
 
+The first-run setup wizard offers the same switch on its *permissions* page, as
+**Run interpreter commands without asking** — same policy field, same default off.
+
 `shell.autoRunInterpreter` is the switch instead of the two lists. With it `true`, the
 interpreter rule above stops deciding anything: an `inline` invocation, a bare interpreter, an
 install from the network and `npx`/`dlx` all run without a card, whether or not the prefix is
@@ -274,6 +277,9 @@ time, and nothing outside the workspace can ever match. **Settings → Permissio
 folders** edits the list and carries one-click buttons for `docs/**`, `src/**`, `tests/**` and
 `.local/**`, so a user whose unattended run has to save a source file does not have to know glob
 syntax.
+
+The first-run setup wizard offers the same switch on its *permissions* page, as
+**Write anywhere in the workspace without asking** — same policy field, same default off.
 
 `filesystem.autoRunWorkspace: true` is the blanket form of the same tier: every write the file
 policy already allows skips the approval card, wherever it lands in the workspace, and the glob

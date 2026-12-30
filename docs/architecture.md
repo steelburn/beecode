@@ -402,6 +402,17 @@ Nothing else in the document is taken from the file — the next save writes thi
   wizard slider, the Settings → Agents slider and the system prompt cannot drift apart. The
   choice reaches the model as a single `ANSWER STYLE:` line in `buildSystemPrompt` — without
   that line the slider would be a setting that changes nothing.
+* **Blanket permission grants** — the wizard's *permissions* page offers the same two switches
+  Settings → Permissions paints: `filesystem.autoRunWorkspace` (every write the file policy
+  already allows runs without an approval card) and `shell.autoRunInterpreter` (the interpreter
+  rule is dropped for every form at once). Both ship off. The page reads them live off the
+  policy through `deps.autoRun()` and commits them through `deps.saveAutoRun()`, which the app
+  answers with the same `savePolicy` call the panel uses — so a grant made during setup is
+  recorded in the audit trail and the undo row exactly as if it had been flipped in Settings.
+  Both surfaces paint the wording from `src/shared/permissionGrants.ts`, so a switch cannot be
+  renamed in one place and left stale in the other; `src/renderer/onboardingPermissions.test.ts`
+  pins each surface to those constants and to its own policy field. The wizard's last page
+  repeats both answers back.
 * **Developer mode** — `features.developerMode` (default off). The main window keeps
   `devTools` enabled and `beecode:devtools-open` (`src/main/ipc.ts`) toggles detached
   DevTools on the focused window, because a sandboxed renderer with no way to open the

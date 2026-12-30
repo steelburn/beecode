@@ -19,15 +19,18 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
   have to be handed a glob per folder. It removes the card, not the boundary: `workspaceOnly`
   confinement, `writable: false` and the read-only knowledge folders still refuse, and every
   write stays in the audit trail. Settings → Permissions → Files and folders renders it as
-  *Write anywhere in the workspace without asking* with a warning beside it while it is on.
+  *Write anywhere in the workspace without asking* with a warning beside it while it is on,
+  and the permissions page of first-run setup offers the same switch, so a grant can be made
+  while the app is being set up.
 - **The interpreter rule has a switch beside its two trusted lists.** `shell.autoRunInterpreter`
-  (Settings → Permissions → Terminal commands, "Run interpreter commands without asking") is a boolean that
-  removes the rule for every form it gates: with it on, code on the command line (`-c`, `-e`,
-  `-m`, a bare `-`), a bare interpreter, `npm install` and `npx`/`dlx` run without an approval
+  (Settings → Permissions → Terminal commands, "Run interpreter commands without asking") is a
+  boolean that removes the rule for every form it gates: with it on, code on the command line (`-c`,
+  `-e`, `-m`, a bare `-`), a bare interpreter, `npm install` and `npx`/`dlx` run without an approval
   card whichever tier the prefix sits in, so a prefix left in `needsApproval` is not asked about
   either. Two things still hold — a `blocked` word refuses the line, and a chain or a redirect is
-  carded before the rule is read. It ships `false`, and the panel shows a warning for as long as
-  it is on, because it removes a boundary rather than widening one.
+  carded before the rule is read. It ships `false`, and the panel shows a warning for as long as it
+  is on, because it removes a boundary rather than widening one. First-run setup's permissions page
+  offers the same switch next to the mode choice.
 - **An unattended session can write its own scratch and slates.** `policy.json` (now version 9)
   gains `filesystem.autoRun`: workspace-relative globs whose writes run without an approval card
   and are still audited. The default, `[".beecode/tmp/**", ".beecode/slates/**", "docs/**"]`, is
