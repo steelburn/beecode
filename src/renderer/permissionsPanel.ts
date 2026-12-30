@@ -13,7 +13,8 @@ import type {
   PolicyDocument,
 } from '../shared/protocol';
 import { DESKTOP_ACTIONS } from '../shared/protocol';
-import { tierForPrefix } from '../shared/shellPolicy';
+import { DEFAULT_SHELL_AUTORUN } from '../shared/defaults';
+import { tierForPrefix, withDefaultAutoRun } from '../shared/shellPolicy';
 import type { InstalledApp } from '../shared/bridge';
 import { clear, h } from './dom';
 import { searchSelect } from './searchSelect';
@@ -210,6 +211,21 @@ export function renderPermissions(
         text: 'Commands beeCode may run without asking, one per line — for example git status or dir. A line that chains a second command (a && b, a | b) or redirects output (> file) never matches one of these: it always asks first.',
       }),
       textArea(policy.shell.autoRun.join('\n'), (value) => setTier('autoRun', value)),
+      // One explicit click, never automatic: a user whose autoRun was emptied — by an older
+      // build's migration or by hand — gets the read-only set back without typing it out.
+      // It unions, so entries already in the list stay, and needsApproval is not touched.
+      h('button', {
+        class: 'btn small ghost',
+        type: 'button',
+        text: 'Restore the default read-only commands',
+        title: DEFAULT_SHELL_AUTORUN.join(', '),
+        on: {
+          click: () =>
+            update((draft) => {
+              draft.shell.autoRun = withDefaultAutoRun(draft.shell.autoRun, DEFAULT_SHELL_AUTORUN);
+            }),
+        },
+      }),
       h('p', {
         class: 'sub',
         text: 'Commands that always ask you first, one per line — for example node or npm run. A program that can run other code (node, python, powershell, cmd, …) can never be allowed to start on its own.',

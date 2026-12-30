@@ -160,7 +160,43 @@ export function splitTiers(prefixes: readonly string[], keep: readonly string[] 
     needsApproval.push(prefix);
     if (!kept.has(key)) moved.push(prefix);
   }
+  // That loop is a partition: every distinct prefix is appended to exactly one of the two
+  // arrays, and `seen` is the identity of the inputs. This sweep is the assertion of the
+  // invariant — a prefix that somehow reached neither array is pulled back into
+  // `needsApproval` here instead of vanishing from the policy. Nothing is ever dropped,
+  // and no prefix is ever in both tiers.
+  const placed = new Set([...autoRun, ...needsApproval].map((entry) => entry.toLowerCase()));
+  if (placed.size !== seen.size) {
+    for (const raw of [...prefixes, ...keep]) {
+      const prefix = raw.trim();
+      const key = prefix.toLowerCase();
+      if (!prefix || !seen.has(key) || placed.has(key)) continue;
+      placed.add(key);
+      needsApproval.push(prefix);
+      if (!kept.has(key)) moved.push(prefix);
+    }
+  }
   return { autoRun, needsApproval, moved };
+}
+
+/**
+ * A prefix list with the default read-only entries added back where they are missing.
+ *
+ * Shared by `migratePolicy` (a policy written by an older build gets the seeded entries
+ * again) and by the **Restore the default read-only commands** action in Settings →
+ * Permissions, so both put back exactly the same list. Entries the user added are kept,
+ * nothing is removed, and the asking tier is not touched. `defaults` is a parameter so
+ * that this module stays free of imports.
+ */
+export function withDefaultAutoRun(
+  commands: readonly string[],
+  defaults: readonly string[],
+): string[] {
+  const present = new Set(
+    commands.map((entry) => entry.trim().toLowerCase()).filter(Boolean),
+  );
+  const added = defaults.filter((entry) => !present.has(entry.toLowerCase()));
+  return added.length ? [...commands, ...added] : [...commands];
 }
 
 /**

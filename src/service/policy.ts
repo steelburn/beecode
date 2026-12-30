@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
 import { BROWSER_ACTIONS, type BrowserAction } from '../shared/browser';
-import { DEFAULT_SHELL_RUNTIMES, defaultPolicy } from '../shared/defaults';
+import { DEFAULT_SHELL_AUTORUN, DEFAULT_SHELL_RUNTIMES, defaultPolicy } from '../shared/defaults';
 import type {
   AppRule,
   BrowserPolicy,
@@ -17,6 +17,7 @@ import {
   programOf,
   SHELL_INTERPRETERS,
   splitTiers,
+  withDefaultAutoRun,
   type TierSplit,
 } from '../shared/shellPolicy';
 import { writeJsonFile } from './logger';
@@ -143,13 +144,72 @@ export function migratePolicy(
   const media = { ...defaultPolicy().media, ...(parsed.media ?? {}) };
   // POLICY_DOCUMENT_VERSION 6: one prefix list became two tiers.
   const shell = parsed.shell
-    ? withTiers(
-        parsed.shell,
-        splitTiers(legacyCommands(parsed.shell), withDefaultRuntimes(parsed.shell.needsApproval ?? [])),
-        warn,
-      )
+    ? withTiers(parsed.shell, migrateShellTiers(parsed.shell, warn), warn)
     : parsed.shell;
   return { ...parsed, version: POLICY_DOCUMENT_VERSION, allowedApps, browser, media, shell };
+}
+
+/**
+ * The shell half of a migration: total, and forward only.
+ *
+ * Two shapes arrive here.
+ *
+ *   - A policy from before version 6 carries one `allowedCommands` list and no tiers. It
+ *     is classified by `splitTiers`, which puts every entry in exactly one tier — an
+ *     interpreter or a program outside reach goes to `needsApproval`, everything else to
+ *     `autoRun` — and drops none of them.
+ *   - A tiered policy from version 6 or 7 already has both lists. They are kept as the user
+ *     left them: `splitTiers` is handed nothing to classify, so nothing is re-tiered and
+ *     nothing is lost by being read back in.
+ *
+ * Both then get the seeded read-only entries added back where they are missing, which is
+ * safe only because `migratePolicy` returns early for a policy already at the current
+ * version: a user who emptied `autoRun` on purpose keeps it empty on the next start. This
+ * is also the repair path for the 0.4.8 migration, which classified an empty legacy list
+ * and so kept the stored `autoRun` out of the rebuilt shell block entirely.
+ */
+function migrateShellTiers(shell: PolicyDocument['shell'], warn?: (line: string) => void): TierSplit {
+  const legacy = legacyCommands(shell);
+  const storedAutoRun = shell.autoRun ?? [];
+  const storedNeedsApproval = shell.needsApproval ?? [];
+  const split = legacy.length
+    ? splitTiers(legacy, [])
+    : { autoRun: [...storedAutoRun], needsApproval: [...storedNeedsApproval], moved: [] };
+  // A legacy policy has no asking tier to preserve; a tiered one keeps exactly the entries
+  // the user left there, with the default runtimes unioned in as they always were.
+  const needsApproval = withDefaultRuntimes(
+    legacy.length ? split.needsApproval : [...storedNeedsApproval],
+  );
+  // A read-only default the user has deliberately put behind a card stays behind it: seeding
+  // it into autoRun as well would leave one prefix in both tiers.
+  const askFirst = new Set(needsApproval.map((entry) => entry.trim().toLowerCase()));
+  const seedable = DEFAULT_SHELL_AUTORUN.filter((entry) => !askFirst.has(entry.toLowerCase()));
+  const autoRun = withDefaultAutoRun(split.autoRun, seedable);
+  const runnable = new Set(autoRun.map((entry) => entry.trim().toLowerCase()));
+  // How many of the read-only defaults the migration leaves in the tier — 7 of 7 when the
+  // tier was empty, 0 added when the legacy list already classified all of them there.
+  const seeded = DEFAULT_SHELL_AUTORUN.filter((entry) => runnable.has(entry.toLowerCase()));
+  const arrived = new Set(
+    [...legacy, ...storedAutoRun, ...storedNeedsApproval]
+      .map((entry) => entry.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const placed = new Set(
+    [...autoRun, ...needsApproval].map((entry) => entry.trim().toLowerCase()),
+  );
+  const leftOut = [...arrived].filter((entry) => !placed.has(entry));
+  // One line per run, on the logger that was already there: the counts are the whole point,
+  // because the migration this replaces lost eight prefixes without saying so.
+  warn?.(
+    `shell policy: migrated ${arrived.size} prefixes — ${autoRun.length} run without asking, ` +
+      `${needsApproval.length} need approval` +
+      (split.moved.length
+        ? ` (moved to the approval tier: ${split.moved.map((prefix) => `"${prefix}"`).join(', ')})`
+        : '') +
+      `, ${seeded.length} seeded from the read-only defaults, ${leftOut.length} left out` +
+      `${leftOut.length ? `: ${leftOut.join(', ')}` : ''}`,
+  );
+  return { autoRun, needsApproval, moved: [] };
 }
 
 /**

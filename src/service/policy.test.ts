@@ -31,6 +31,136 @@ test('migratePolicy gives a version 6 document the media starter set', () => {
   assert.deepEqual(migrated.media.autoRunLocal, defaultPolicy().media.autoRunLocal);
 });
 
+/** The 19 prefixes a 0.4.4 `policy.json` carried in its single `shell.allowedCommands`. */
+const LEGACY_SHELL = [
+  'git status',
+  'git diff',
+  'git log',
+  'git branch',
+  'dir',
+  'echo',
+  'node --version',
+  'npm run',
+  'npm install',
+  'python',
+  'python3',
+  'py',
+  'pip',
+  'pip3',
+  'node',
+  'ffmpeg',
+  'copy',
+  'type',
+  'gh',
+];
+
+test('migratePolicy classifies all 19 legacy shell prefixes and drops none', () => {
+  const lines: string[] = [];
+  // Version 5: one prefix list, no tiers, and `copy` / `type` the read-only defaults do not seed.
+  const legacy = {
+    ...defaultPolicy(),
+    version: 5,
+    shell: { enabled: true, allowedCommands: [...LEGACY_SHELL], blocked: [] },
+  };
+  const migrated = migratePolicy(legacy as never, (line) => lines.push(line));
+  assert.equal(migrated.version, POLICY_DOCUMENT_VERSION);
+  assert.equal(
+    (migrated.shell as { allowedCommands?: unknown }).allowedCommands,
+    undefined,
+    'the legacy single list is gone, not carried along',
+  );
+  assert.deepEqual(migrated.shell.autoRun, [
+    'git status',
+    'git diff',
+    'git log',
+    'git branch',
+    'dir',
+    'echo',
+    'copy',
+    'type',
+  ]);
+  assert.deepEqual(migrated.shell.needsApproval, [
+    'node --version',
+    'npm run',
+    'npm install',
+    'python',
+    'python3',
+    'py',
+    'pip',
+    'pip3',
+    'node',
+    'ffmpeg',
+    'gh',
+  ]);
+  const placed = [...migrated.shell.autoRun, ...migrated.shell.needsApproval];
+  assert.equal(placed.length, LEGACY_SHELL.length, '19 in, 19 out');
+  for (const prefix of LEGACY_SHELL) {
+    assert.equal(placed.filter((entry) => entry === prefix).length, 1, `${prefix} is in one tier`);
+  }
+  // One line, with the counts the operator needs to see that nothing went missing.
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /migrated 19 prefixes/);
+  assert.match(lines[0], /8 run without asking/);
+  assert.match(lines[0], /11 need approval/);
+  assert.match(lines[0], /7 seeded from the read-only defaults/);
+  assert.match(lines[0], /0 left out/);
+});
+
+test('migratePolicy puts the seeded read-only entries back into an emptied autoRun', () => {
+  // The shape 0.4.8 left behind: version 7, the asking tier intact, autoRun wiped by the
+  // migration that classified an empty legacy list and kept the stored tier out of the
+  // rebuilt shell block.
+  const shipped = {
+    ...defaultPolicy(),
+    version: 7,
+    shell: {
+      enabled: true,
+      autoRun: [],
+      needsApproval: ['node', 'gh', 'ffmpeg'],
+      blocked: [],
+    },
+  };
+  const migrated = migratePolicy(shipped as never);
+  assert.deepEqual(migrated.shell.autoRun, defaultPolicy().shell.autoRun);
+  // The asking tier is carried over as it was, with the default runtimes unioned in exactly
+  // as they always were — a migration only ever adds there.
+  assert.deepEqual(migrated.shell.needsApproval, [
+    'node',
+    'gh',
+    'ffmpeg',
+    ...DEFAULT_SHELL_RUNTIMES,
+  ]);
+});
+
+test('an autoRun the user emptied at the current version is left empty', () => {
+  const current = defaultPolicy();
+  const emptied = {
+    ...current,
+    shell: { ...current.shell, autoRun: [] },
+  };
+  assert.deepEqual(migratePolicy(emptied).shell.autoRun, []);
+});
+
+test('a tiered policy keeps its own tiers: nothing is re-tiered or moved', () => {
+  const base = defaultPolicy();
+  // A user who deliberately put a plain program behind a card keeps it there, and one who
+  // added their own auto-run entry keeps that too.
+  const tuned = {
+    ...base,
+    version: POLICY_DOCUMENT_VERSION - 1,
+    shell: {
+      enabled: true,
+      autoRun: ['git status', 'my-tool'],
+      needsApproval: ['node', 'git diff'],
+      blocked: [],
+    },
+  };
+  const migrated = migratePolicy(tuned as never);
+  assert.ok(migrated.shell.autoRun.includes('my-tool'));
+  assert.ok(migrated.shell.needsApproval.includes('git diff'), 'a hand-placed card stays a card');
+  assert.ok(!migrated.shell.autoRun.includes('git diff'));
+});
+
 test('allowsLocalMedia answers from the policy document, nothing else', () => {
   const approving = new PolicyEngine(
     { ...defaultPolicy(), media: { autoRunLocal: ['asr'] } },
@@ -266,8 +396,12 @@ test('a policy.json written before version 4 gains the bundled runtimes on load'
     assert.equal(policy.evaluateShell('python --version').allowed, true);
     assert.equal(policy.evaluateShell('python -m venv .venv').allowed, true);
     assert.equal(policy.evaluateShell('pip install requests').allowed, true);
-    // Not a blanket re-seed: a prefix the user removed stays removed.
-    assert.equal(policy.evaluateShell('dir').allowed, false);
+    // A seeded read-only entry this user had removed comes back as part of the migration —
+    // that is the rule, and it is why Settings → Permissions needs the explicit
+    // "Restore the default read-only commands" action for the case it is not wanted back.
+    // What must not be re-seeded is a policy already at the current version: see "an autoRun
+    // the user emptied at the current version is left empty".
+    assert.equal(policy.evaluateShell('dir').allowed, true);
 
     // The migration is written back, so the file stops claiming to be the old version and is not
     // re-migrated on every start.
@@ -375,7 +509,9 @@ test('a flat allowedCommands list from 0.4.4 is split into the two tiers', async
     await engine.load(file);
 
     const shell = engine.get().shell;
-    assert.deepEqual(shell.autoRun, ['git status']);
+    // The seeded read-only set is unioned in, so a 0.4.4 list does not start out with an
+    // auto-run tier that cannot even run `git diff`.
+    assert.deepEqual(shell.autoRun, ['git status', 'git diff', 'git log', 'git branch', 'dir', 'type', 'echo']);
     assert.ok(shell.needsApproval.includes('node'));
     assert.ok(shell.needsApproval.includes('powershell'));
     assert.equal('allowedCommands' in shell, false, 'the flat list is not carried along');

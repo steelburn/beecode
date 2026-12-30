@@ -366,7 +366,7 @@ export const DESKTOP_ACTIONS: DesktopAction[] = [
 // v6: the shell allow-list split into the `autoRun` / `needsApproval` tiers.
 // v7: `media.autoRunLocal` joined the document, so a capability on its local preset can be
 //     approved for unattended runs instead of being refused outright.
-export const POLICY_DOCUMENT_VERSION = 7;
+export const POLICY_DOCUMENT_VERSION = 8;
 
 export interface AppRule {
   /** Stable id used by tools (`desktop_*` take an `app` id). */

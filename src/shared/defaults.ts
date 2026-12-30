@@ -155,6 +155,25 @@ export function defaultConfig(): BeeCodeConfig {
  */
 export const DEFAULT_SHELL_RUNTIMES: readonly string[] = ['python', 'python3', 'py', 'pip', 'pip3'];
 
+/**
+ * The read-only shell prefixes a fresh install may run without a card, and the set
+ * `migratePolicy` adds back to a policy written by an older build.
+ *
+ * `copy` is deliberately absent. It writes a file the file policy never sees, so seeding
+ * it into the auto-run tier would route around the write gate: an entry has to be safe to
+ * run with nobody watching, not merely easy to classify. That omission is the reason this
+ * list is a named constant and not an inline array.
+ */
+export const DEFAULT_SHELL_AUTORUN: readonly string[] = [
+  'git status',
+  'git diff',
+  'git log',
+  'git branch',
+  'dir',
+  'type',
+  'echo',
+];
+
 export function defaultPolicy(): PolicyDocument {
   return {
     version: POLICY_DOCUMENT_VERSION,
@@ -223,8 +242,9 @@ export function defaultPolicy(): PolicyDocument {
     shell: {
       enabled: true,
       // Read-only git, listing and echoing: none of them can change anything, so none of them
-      // needs a card. Everything else asks — see the comment on `needsApproval` below.
-      autoRun: ['git status', 'git diff', 'git log', 'git branch', 'dir', 'echo'],
+      // needs a card. Everything else asks — see the comment on `needsApproval` below. `copy`
+      // is not here and must not be added; see `DEFAULT_SHELL_AUTORUN` for why.
+      autoRun: [...DEFAULT_SHELL_AUTORUN],
       // Everything that can run code, reach the network or write outside the workspace is
       // permitted in principle but always raises an approval card. The bundled Python is in
       // here: the app ships the interpreter, so making the user whitelist the runtime it just

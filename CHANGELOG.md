@@ -10,6 +10,20 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ## [Unreleased]
 
+### Fixed
+
+- **A shell migration keeps every prefix, and a fresh install can run read-only commands.**
+  `splitTiers` was already a partition, but `migratePolicy` rebuilt the shell block from the
+  legacy `allowedCommands` list alone: the version 7 migration that shipped with 0.4.8
+  classified an empty list and dropped the stored `autoRun`, so eight prefixes (`git status`,
+  `git diff`, `git log`, `git branch`, `dir`, `echo`, `copy`, `type`) sat in neither tier and
+  were hard-denied. Both stored tiers are now kept, the seeded read-only set is unioned in
+  (`git status`, `git diff`, `git log`, `git branch`, `dir`, `type`, `echo` — never `copy`,
+  which writes a file the file policy never sees), and the run logs one line with the counts.
+  Re-seeding only happens below the current policy version, so an `autoRun` emptied on
+  purpose stays empty; **Settings → Permissions → Terminal commands** gains a "Restore the
+  default read-only commands" action for a list the migration emptied.
+
 ## [0.4.8] - 2026-12-30
 
 ### Changed

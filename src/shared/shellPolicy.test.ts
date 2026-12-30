@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { DEFAULT_SHELL_AUTORUN, defaultPolicy } from './defaults';
+import { splitTiers, tierForPrefix, withDefaultAutoRun } from './shellPolicy';
+
+/**
+ * The 19 prefixes a 0.4.4 `policy.json` carried in its single `shell.allowedCommands` list.
+ *
+ * The 0.4.8 migration had to give every one of them a tier, and the machine it was found on
+ * came back with 11 — the eight read-only ones had vanished from both lists.
+ */
+const LEGACY_0_4_4 = [
+  'git status',
+  'git diff',
+  'git log',
+  'git branch',
+  'dir',
+  'echo',
+  'node --version',
+  'npm run',
+  'npm install',
+  'python',
+  'python3',
+  'py',
+  'pip',
+  'pip3',
+  'node',
+  'ffmpeg',
+  'copy',
+  'type',
+  'gh',
+];
+
+test('splitTiers is a partition of the full 0.4.4 list', () => {
+  const split = splitTiers(LEGACY_0_4_4);
+  assert.deepEqual(split.autoRun, [
+    'git status',
+    'git diff',
+    'git log',
+    'git branch',
+    'dir',
+    'echo',
+    'copy',
+    'type',
+  ]);
+  assert.deepEqual(split.needsApproval, [
+    'node --version',
+    'npm run',
+    'npm install',
+    'python',
+    'python3',
+    'py',
+    'pip',
+    'pip3',
+    'node',
+    'ffmpeg',
+    'gh',
+  ]);
+  assert.equal(split.autoRun.length + split.needsApproval.length, LEGACY_0_4_4.length);
+  for (const prefix of LEGACY_0_4_4) {
+    const inAutoRun = split.autoRun.includes(prefix);
+    const inNeedsApproval = split.needsApproval.includes(prefix);
+    assert.ok(inAutoRun !== inNeedsApproval, `${prefix} is in exactly one tier`);
+  }
+});
+
+test('splitTiers classifies a program it has never seen instead of dropping it', () => {
+  const split = splitTiers(['bluebird --sing', 'python -m venv .venv', 'solo']);
+  assert.equal(tierForPrefix('bluebird --sing'), 'autoRun');
+  assert.equal(tierForPrefix('python -m venv .venv'), 'needsApproval');
+  assert.deepEqual(split.autoRun, ['bluebird --sing', 'solo']);
+  assert.deepEqual(split.needsApproval, ['python -m venv .venv']);
+  // A prefix with no program at all cannot be classified, so it asks rather than runs.
+  assert.deepEqual(splitTiers(['   ']), { autoRun: [], needsApproval: [], moved: [] });
+  assert.equal(tierForPrefix('   '), 'needsApproval');
+});
+
+test('splitTiers puts an un-classifiable entry in the asking tier and says so', () => {
+  const split = splitTiers(['git status', 'node']);
+  assert.deepEqual(split.moved, ['node']);
+  // A prefix handed in as `keep` stays put whatever the tier rule says, and is not reported.
+  const kept = splitTiers(['git status'], ['node']);
+  assert.deepEqual(kept.needsApproval, ['node']);
+  assert.deepEqual(kept.moved, []);
+});
+
+test('the default autoRun list is the read-only set, without copy', () => {
+  assert.deepEqual([...DEFAULT_SHELL_AUTORUN], [
+    'git status',
+    'git diff',
+    'git log',
+    'git branch',
+    'dir',
+    'type',
+    'echo',
+  ]);
+  assert.deepEqual(defaultPolicy().shell.autoRun, [...DEFAULT_SHELL_AUTORUN]);
+  // `copy` writes a file the file policy never sees, so auto-running it would route around
+  // the write gate.
+  assert.ok(!defaultPolicy().shell.autoRun.includes('copy'));
+});
+
+test('withDefaultAutoRun is the restore action: it unions and removes nothing', () => {
+  // What the Settings button does to a list the migration emptied.
+  assert.deepEqual(withDefaultAutoRun([], DEFAULT_SHELL_AUTORUN), [...DEFAULT_SHELL_AUTORUN]);
+  // A user's own entries survive, and the defaults already present are not added twice.
+  assert.deepEqual(
+    withDefaultAutoRun(['my-tool', 'dir'], DEFAULT_SHELL_AUTORUN),
+    ['my-tool', 'dir', 'git status', 'git diff', 'git log', 'git branch', 'type', 'echo'],
+  );
+  // Idempotent: the second click changes nothing.
+  const once = withDefaultAutoRun(['dir'], DEFAULT_SHELL_AUTORUN);
+  assert.deepEqual(withDefaultAutoRun(once, DEFAULT_SHELL_AUTORUN), once);
+  // It only touches autoRun — needsApproval is passed in and comes back as it was.
+  const policy = defaultPolicy();
+  assert.deepEqual(
+    withDefaultAutoRun(policy.shell.needsApproval, DEFAULT_SHELL_AUTORUN).slice(
+      0,
+      policy.shell.needsApproval.length,
+    ),
+    [...policy.shell.needsApproval],
+  );
+});
