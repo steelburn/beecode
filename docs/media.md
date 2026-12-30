@@ -160,7 +160,8 @@ left unclassified, not treated as text-only.
 
 Every tool is a `media` group member and `mutating` except `media_transcribe`, so the usual
 approval rules apply: the card says what will be sent and that the call is billed by the
-provider, and only `autonomous` mode skips it. A path the model chose is judged by the file
+provider. `autonomous` mode does not skip the card — nobody is there to answer it, so the
+loop refuses the call and audits it as `autonomous-refusal`. A path the model chose is judged by the file
 policy like any other write; the file beeCode names itself (in `<home>/media` or the
 configured `outputDir`) needs no permission, exactly like `screenshots/`.
 

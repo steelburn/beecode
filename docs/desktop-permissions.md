@@ -34,8 +34,9 @@ instance enforces them immediately). `~/.beecode/policy.json` is created from
   "deniedExe": ["cmd.exe", "powershell.exe", "regedit.exe"],
   "shell": {
     "enabled": true,
-    "allowedCommands": ["git status", "dir", "node --version"],
-    "blocked": ["rm -rf", "format ", "shutdown"]
+    "autoRun": ["git status", "git diff", "dir"],        // run without a card
+    "needsApproval": ["npm install", "git push"],        // always raise one
+    "blocked": ["rm -rf", "format ", "shutdown"]         // refused outright
   },
   "filesystem": { "workspaceOnly": true, "allowedRoots": [], "writable": true }
 }
@@ -75,6 +76,11 @@ read-only: it can be focused and screenshotted but never typed into or clicked.
 The denial text is returned to the model verbatim, e.g.
 `action "type" is not permitted for "explorer" (allowed: launch, focus, read, screenshot)`.
 The system prompt tells the model not to route around a denial and to use `ask_user`.
+
+Window-title patterns are compiled once per policy, when it loads, not per action: a
+`policy.json` whose pattern does not compile still loads, with one warning, and denies every
+action naming the pattern instead of throwing inside the gate. Settings refuses to save a rule
+whose pattern does not compile, leaving the stored policy alone.
 
 ## Double checks
 
@@ -178,9 +184,17 @@ action to be allowed for that app, exactly like `click` and `invoke`.
 
 ## Shell
 
-`shell_run` requires an allow-listed prefix **and** is checked against blocked substrings
-(`git status && rm -rf /` fails on the blocked substring) and is always confirmed outside
-`autonomous` mode. The working directory must itself pass the filesystem policy.
+`shell_run` is a two-tier gate. A prefix in `autoRun` runs without a card, one in
+`needsApproval` always raises one, and a command matching neither is refused. Blocked
+substrings outrank both tiers (`git status && rm -rf /` fails on the substring). Interpreters
+(`node`, `python`, `cmd`, `bash`, …) are locked out of `autoRun` when the policy loads, so
+editing `policy.json` cannot widen the tier into a shell.
+
+One command per call: a line that chains or redirects is classified before its first token is
+matched, so it is never auto-run — it needs an approving `needsApproval` prefix, or it is
+refused and the model is told to split it. The working directory must itself pass the
+filesystem policy. A per-run grant list (a schedule entry's own prefixes) widens `autoRun` for
+that run only.
 
 ## Filesystem
 
@@ -375,6 +389,14 @@ unchanged, so prompts, schedules and the protocol keep working:
 | `plan` | Plan only | Writes a step-by-step plan, changes nothing |
 | `act` | Work on it | Does the work, asks when the permission rules say so |
 | `autonomous` | Hands off | Finishes without stopping to ask — only for trusted work |
+
+The label is copy, the gate is the rule: `autonomous` decides nothing by itself. The
+permission rules run in every mode, and the mode only says whether anyone is there to answer a
+card. A call that would need approval is refused in `autonomous` — no `approval.request` is
+raised, the model gets the refusal and its reason, and the audit trail records
+`autonomous-refusal`. What still runs unattended is what needs no approval at all: an
+`autoRun` shell prefix, an action allowed by a rule with `autoApprove: true`, a tool in
+`agent.autoApproveTools`, or one granted "allow for session".
 
 The topbar selector is the field called **how much it decides**. Its options are rendered
 from this module at boot rather than written into `index.html`, so the labels above are the

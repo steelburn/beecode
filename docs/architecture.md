@@ -138,13 +138,16 @@ The gate, in `executeTool`, is the security-critical part:
 | --- | --- |
 | unknown tool | `{ error, available }` — the model gets the catalogue back |
 | `mode === 'plan'` and tool mutating | refused before any approval prompt |
+| `preview()` says approval needed, not auto-approved, and `mode === 'autonomous'` | refused to the model — no card, audited as `autonomous-refusal` |
 | `preview()` says approval needed and not auto-approved | `approval.request` → wait for the user |
 | user denies | `{ error, denied: true }` |
 | otherwise | execute; thrown errors become `{ error }` |
 
-Auto-approval comes from three places only: `mode === 'autonomous'`, "allow for session"
-(per tool, per session), or `agent.autoApproveTools` in config. Policy `autoApprove` is a
-fourth, narrower one expressed by the tool's own `preview()`.
+Auto-approval comes from two places only: "allow for session" (per tool, per session), or
+`agent.autoApproveTools` in config. Policy `autoApprove` is a third, narrower one expressed by
+the tool's own `preview()`. A mode is not one of them: the gate decides the same in every
+mode, and `autonomous` differs only in that nobody can answer a card, so a call that would
+raise one is refused instead of running.
 
 A tool may return `meta.images` (screenshots) — the loop turns those into an image message
 so vision models can read the screen, and `meta.awaitingUser` to end the turn (`ask_user`).

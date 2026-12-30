@@ -55,13 +55,13 @@ export function agentTools(deps: AgentToolDeps): ToolDefinition[] {
         required: ['agent'],
         additionalProperties: false,
       },
-      preview: (args, ctx) => {
+      preview: (args) => {
         const tasks = Array.isArray(args.tasks) ? (args.tasks as unknown[]) : [];
         const count = tasks.length || 1;
         const first = tasks[0] ? String(tasks[0]) : String(args.task ?? '');
         const grants = normalizeSubagentCapabilities(args.capabilities).capabilities;
         return {
-          requiresApproval: ctx.mode !== 'autonomous',
+          requiresApproval: true,
           summary: `Delegate ${count > 1 ? `${count} tasks` : 'a task'} to "${String(args.agent ?? '')}"${grants.length ? ` (grants: ${grants.join(', ')})` : ''}: ${first.slice(0, 100)}`,
           reason: 'subagents consume tokens and act on your behalf',
         };

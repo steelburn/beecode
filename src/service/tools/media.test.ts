@@ -284,3 +284,26 @@ test('media tools: a preset with no usable key answers with what to fix', async 
     await box.cleanup();
   }
 });
+
+test('media tools: autonomous mode does not skip the card, the loop refuses instead', async () => {
+  const box = await sandbox();
+  const restore = withEnv(box.home);
+  try {
+    const all = { enabled: true, presetId: 'media' };
+    const tools = mediaTools(
+      deps({ config: config({ asr: all, tts: all, image: all, video: all }) }),
+    );
+    assert.equal(tools.length, 4, 'all four capabilities are registered');
+    for (const tool of tools) {
+      const preview = await tool.preview?.(
+        { prompt: 'a red cube', text: 'hello there', path: 'note.mp3' },
+        context(box.dir, { mode: 'autonomous' }),
+      );
+      assert.equal(preview?.requiresApproval, true, `${tool.name} must still ask in autonomous mode`);
+      assert.doesNotMatch(preview?.reason ?? '', /autonomous/, 'the reason describes the cost, not the mode');
+    }
+  } finally {
+    restore();
+    await box.cleanup();
+  }
+});

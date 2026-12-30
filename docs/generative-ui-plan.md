@@ -34,7 +34,10 @@ In-tree and OpenUI-*inspired*, not vendored: the grammar and the component regis
   to submit, so a display-only page carries no script tag at all.
 - The `ui` fence is dispatched in `renderMarkdown` beside `renderChart`, and painted only
   when the fence has closed. While it is still streaming — and when it does not compile — the
-  transcript keeps its `<pre>` and adds the reason underneath, never a blank. A widget that collects
+  transcript keeps its `<pre>` and adds the reason underneath, never a blank. A fence that does
+  not compile is also handed back to the model in the same turn: the reply is kept, the entry is
+  annotated, and the compiler error returns as a user message — capped at `MAX_UI_RETRIES` (2)
+  per message, after which a stubborn model ships its source. A widget that collects
   input is refused there outright: the transcript can paint it but cannot post anything back,
   so `renderUiFence` says where it can run instead of painting a dead form.
 - A long `ui` fence promotes through `fenceToDocument`, which compiles it and keeps the

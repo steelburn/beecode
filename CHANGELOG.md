@@ -10,6 +10,8 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ## [Unreleased]
 
+## [0.4.7] - 2026-12-30
+
 ### Added
 
 - **Local transcription picks its whisper model from the detected hardware, and the decoder is
@@ -124,6 +126,12 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
   the compiler's own message back as a user message so the reply can be re-sent; the broken reply
   stays in the transcript under a note naming the widget. Budgeted at `MAX_UI_RETRIES` (2) turns
   per message, so a model that keeps the mistake ships its source rather than looping.
+
+- **Autonomous mode no longer auto-approves `media_*` or `subagent_delegate`.** Both
+  previews short-circuited `requiresApproval` on `mode === 'autonomous'`, so an unattended run
+  could spend media credit and delegate work with no card while a shell or desktop call of the
+  same shape was refused. Neither preview looks at the mode now: the loop refuses the call like
+  any other gated tool and records `autonomous-refusal`.
 
 ## [0.4.6] - 2026-12-30
 

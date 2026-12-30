@@ -179,11 +179,10 @@ function message(error: unknown): string {
 
 /**
  * A media tool spends credit at the provider — unless the capability is pointed at `local`,
- * which spends only time — so the approval card stands either way unless the session runs
- * unattended (autonomous mode), the same rule the desktop tools follow.
+ * which spends only time — so the approval card stands either way. Autonomous mode does not
+ * skip it: nobody is there to answer a card, so the loop refuses the call instead.
  */
 function mediaPreview(
-  ctx: ToolContext,
   summary: string,
   detail: string,
   local = false,
@@ -194,9 +193,9 @@ function mediaPreview(
 } {
   const tail = local ? 'runs on this machine, nothing is billed' : 'billed by the media provider';
   return {
-    requiresApproval: ctx.mode !== 'autonomous',
+    requiresApproval: true,
     summary,
-    reason: ctx.mode === 'autonomous' ? 'autonomous mode' : `${detail} — ${tail}`,
+    reason: `${detail} — ${tail}`,
   };
 }
 
@@ -224,9 +223,8 @@ function transcribeTool(client: MediaClient, deps: MediaToolDeps): ToolDefinitio
       required: ['path'],
     },
     summarize: (args) => `transcribe ${arg(args, 'path')}`,
-    preview: (args, ctx) =>
+    preview: (args) =>
       mediaPreview(
-        ctx,
         `Transcribe ${arg(args, 'path')}`,
         isLocalMediaPreset(deps.config.asr.presetId)
           ? 'whisper.cpp transcribes the file on this machine'
@@ -297,9 +295,8 @@ function speakTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
       required: ['text'],
     },
     summarize: (args) => `speak ${arg(args, 'text').slice(0, 60)}`,
-    preview: (args, ctx) =>
+    preview: (args) =>
       mediaPreview(
-        ctx,
         `Speak ${arg(args, 'text').length} characters`,
         'one audio file is generated',
         isLocalMediaPreset(deps.config.tts.presetId),
@@ -351,8 +348,8 @@ function imageTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
       required: ['prompt'],
     },
     summarize: (args) => `image ${arg(args, 'prompt').slice(0, 60)}`,
-    preview: (args, ctx) =>
-      mediaPreview(ctx, `Generate image: ${arg(args, 'prompt').slice(0, 80)}`, 'one image file is generated'),
+    preview: (args) =>
+      mediaPreview(`Generate image: ${arg(args, 'prompt').slice(0, 80)}`, 'one image file is generated'),
     handler: async (args, ctx) => {
       const prompt = arg(args, 'prompt');
       if (!prompt) return errorResult('media_image needs a `prompt`');
@@ -414,9 +411,8 @@ function videoTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
       required: ['prompt'],
     },
     summarize: (args) => `video ${arg(args, 'prompt').slice(0, 60)}`,
-    preview: (args, ctx) =>
+    preview: (args) =>
       mediaPreview(
-        ctx,
         `Generate video: ${arg(args, 'prompt').slice(0, 80)}`,
         'one video file is generated after the render finishes',
       ),
