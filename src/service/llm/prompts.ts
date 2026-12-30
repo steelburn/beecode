@@ -52,7 +52,9 @@ const MODE_RULES: Record<AgentMode, string> = {
   autonomous: [
     'MODE: autonomous (unattended).',
     'Execute end-to-end without asking, staying strictly inside the permissible-application policy',
-    'and the tools you have. Stop and report if a task would need a denied capability.',
+    'and the tools you have. Nobody is at the keyboard, so a call that would need approval is',
+    'refused instead of shown to anyone: plan around it, and stop and report if the task cannot',
+    'be done without one.',
   ].join('\n'),
 };
 

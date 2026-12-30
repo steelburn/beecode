@@ -9,6 +9,12 @@ export interface ToolContext {
   /** Absolute directory that file tools may not escape when the policy is workspace-only. */
   workspaceRoots: string[];
   signal: AbortSignal;
+  /**
+   * Shell prefixes this run may use without an approval card, on top of the policy's `autoRun`
+   * tier. It comes from the schedule entry the user wrote by hand (`scheduler.json`), never
+   * from the transcript, so nothing the model says can widen it.
+   */
+  shellGrants?: string[];
   /** Set for nested (subagent) sessions — restricts the toolset. */
   parentSessionId?: string;
   /** Nesting depth, used to stop recursive delegation. */

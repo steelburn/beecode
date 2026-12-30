@@ -40,7 +40,7 @@ export function shellTools(deps: ShellToolDeps): ToolDefinition[] {
         // The policy answers first: its `requiresApproval` is the tier (`autoRun` false,
         // `needsApproval` true). A refused command comes back refused, not dressed up as a card
         // — the handler's denial is the message the model needs to adapt to.
-        const decision = policy.evaluateShell(command);
+        const decision = policy.evaluateShell(command, ctx.shellGrants ?? []);
         if (!decision.allowed) {
           return { requiresApproval: false, summary, reason: `policy: ${decision.reason}` };
         }
@@ -50,7 +50,7 @@ export function shellTools(deps: ShellToolDeps): ToolDefinition[] {
       },
       async handler(args, ctx) {
         const command = requireStr(args, 'command');
-        const decision = policy.evaluateShell(command);
+        const decision = policy.evaluateShell(command, ctx.shellGrants ?? []);
         if (!decision.allowed) {
           audit.record({
             sessionId: ctx.sessionId,

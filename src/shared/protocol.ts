@@ -458,7 +458,12 @@ export interface AuditEntry {
     | 'memory-write'
     | 'memory-delete'
     | 'memory-link'
-    | 'housekeeping';
+    | 'housekeeping'
+    /**
+     * An unattended run wanted something the policy puts behind a card. "Nobody to ask" is not
+     * a yes, so the call was refused and this is what the run wanted and did not get.
+     */
+    | 'autonomous-refusal';
   app?: string;
   target?: string;
   outcome: 'allowed' | 'denied' | 'approved' | 'denied-by-user' | 'cancelled' | 'failed';
@@ -2007,6 +2012,15 @@ export interface Schedule {
   mode: AgentMode;
   /** Working directory override; unset means the configured workspace. */
   cwd?: string;
+  /**
+   * Shell prefixes this job may run *without* an approval card, on top of the policy's
+   * `autoRun` tier — treated exactly like an `autoRun` entry, for this run only.
+   *
+   * Hand-written into `scheduler.json`: no tool and no panel writes it, so nothing the model
+   * emits can reach it. An unattended run that has to widen the policy is a decision the user
+   * makes on purpose, for one job.
+   */
+  grants?: string[];
   enabled: boolean;
   createdAt: string;
   updatedAt: string;
@@ -2032,6 +2046,8 @@ export interface ScheduleInput {
   when?: string;
   mode?: AgentMode;
   cwd?: string;
+  /** Only the file editor sets this — the model-facing schedule tool does not accept it. */
+  grants?: string[];
   enabled?: boolean;
 }
 

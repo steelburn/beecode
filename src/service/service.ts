@@ -554,6 +554,9 @@ export class BeeCodeService {
       emit: (event) => this.emit(event),
       promoteSlates: (session, text) => this.promoteSlateFences(session, text),
       log: this.log,
+      recordAudit: (entry) => {
+        this.audit.record(entry);
+      },
       // The prompt block comes from whichever store is active — notes or legacy JSON.
       memory: { describe: (cwd: string, active?: string[]) => this.describeMemory(cwd, active) },
       describePolicy: () => this.policy.describeAllowedApps(),
@@ -2543,6 +2546,9 @@ export class BeeCodeService {
       title: schedule.name,
       cwd: schedule.cwd ?? this.config.agent.workingDir,
       mode: schedule.mode,
+      // Hand-written into scheduler.json by the user: the only way an unattended job may run a
+      // command the policy otherwise puts behind an approval card.
+      shellGrants: schedule.grants,
     });
     this.sessions.prompt(session.id, `${schedule.prompt}\n\n${SIGN_IN_INSTRUCTION}`);
     return Promise.resolve(session.id);

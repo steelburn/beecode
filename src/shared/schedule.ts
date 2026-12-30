@@ -334,6 +334,11 @@ export function applyScheduleInput(
   }
   if (schedule.kind === 'daily' && !schedule.time) schedule.time = '09:00';
 
+  if (input.grants !== undefined) {
+    const grants = input.grants.map((entry) => entry.trim()).filter(Boolean);
+    if (grants.length) schedule.grants = grants;
+    else delete schedule.grants;
+  }
   schedule.updatedAt = stamp;
   const next = schedule.enabled ? computeNextRun(schedule, now) : undefined;
   if (schedule.enabled && !next) {
