@@ -159,9 +159,15 @@ video-in, video-out model can do video-to-video. A model that exports no modalit
 left unclassified, not treated as text-only.
 
 Every tool is a `media` group member and `mutating` except `media_transcribe`, so the usual
-approval rules apply: the card says what will be sent and that the call is billed by the
-provider. `autonomous` mode does not skip the card — nobody is there to answer it, so the
-loop refuses the call and audits it as `autonomous-refusal`. A path the model chose is judged by the file
+approval rules apply: a hosted preset always asks, and the card says what will be sent and
+that the call is billed by the provider. `autonomous` mode does not skip that card — nobody is
+there to answer it, so the loop refuses the call and audits it as `autonomous-refusal`.
+
+A **local** preset is the exception, and the *policy* makes it, not the mode: with the
+capability listed in `media.autoRunLocal` (Settings → Permissions → Media; the default is
+`["asr", "tts"]`) a whisper.cpp transcribe or a local-engine speak runs without a card and is
+not refused in an unattended session either. Image and video are hosted only, so they always
+ask. A path the model chose is judged by the file
 policy like any other write; the file beeCode names itself (in `<home>/media` or the
 configured `outputDir`) needs no permission, exactly like `screenshots/`.
 

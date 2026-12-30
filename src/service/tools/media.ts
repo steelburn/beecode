@@ -178,11 +178,17 @@ function message(error: unknown): string {
 }
 
 /**
- * A media tool spends credit at the provider — unless the capability is pointed at `local`,
- * which spends only time — so the approval card stands either way. Autonomous mode does not
- * skip it: nobody is there to answer a card, so the loop refuses the call instead.
+ * Does this call need a human?
+ *
+ * A hosted preset bills a provider, so it always asks — and autonomous mode refuses it instead
+ * of approving it, because nobody is there to answer a card. A capability pointed at `local`
+ * spends only time, and that is the one thing `policy.media.autoRunLocal` may approve: listed
+ * there, the call runs without a card (and unattended, the loop no longer refuses it); not
+ * listed, it asks like anything else. The file policy still judges every path either way.
  */
 function mediaPreview(
+  deps: MediaToolDeps,
+  capability: MediaCapability,
   summary: string,
   detail: string,
   local = false,
@@ -192,10 +198,11 @@ function mediaPreview(
   reason: string;
 } {
   const tail = local ? 'runs on this machine, nothing is billed' : 'billed by the media provider';
+  const approved = local && (deps.policy?.allowsLocalMedia(capability) ?? false);
   return {
-    requiresApproval: true,
+    requiresApproval: !approved,
     summary,
-    reason: `${detail} — ${tail}`,
+    reason: `${detail} — ${tail}${approved ? '; policy approves local runs of this capability' : ''}`,
   };
 }
 
@@ -225,6 +232,8 @@ function transcribeTool(client: MediaClient, deps: MediaToolDeps): ToolDefinitio
     summarize: (args) => `transcribe ${arg(args, 'path')}`,
     preview: (args) =>
       mediaPreview(
+        deps,
+        'asr',
         `Transcribe ${arg(args, 'path')}`,
         isLocalMediaPreset(deps.config.asr.presetId)
           ? 'whisper.cpp transcribes the file on this machine'
@@ -297,6 +306,8 @@ function speakTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
     summarize: (args) => `speak ${arg(args, 'text').slice(0, 60)}`,
     preview: (args) =>
       mediaPreview(
+        deps,
+        'tts',
         `Speak ${arg(args, 'text').length} characters`,
         'one audio file is generated',
         isLocalMediaPreset(deps.config.tts.presetId),
@@ -349,7 +360,12 @@ function imageTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
     },
     summarize: (args) => `image ${arg(args, 'prompt').slice(0, 60)}`,
     preview: (args) =>
-      mediaPreview(`Generate image: ${arg(args, 'prompt').slice(0, 80)}`, 'one image file is generated'),
+      mediaPreview(
+        deps,
+        'image',
+        `Generate image: ${arg(args, 'prompt').slice(0, 80)}`,
+        'one image file is generated',
+      ),
     handler: async (args, ctx) => {
       const prompt = arg(args, 'prompt');
       if (!prompt) return errorResult('media_image needs a `prompt`');
@@ -413,6 +429,8 @@ function videoTool(client: MediaClient, deps: MediaToolDeps): ToolDefinition {
     summarize: (args) => `video ${arg(args, 'prompt').slice(0, 60)}`,
     preview: (args) =>
       mediaPreview(
+        deps,
+        'video',
         `Generate video: ${arg(args, 'prompt').slice(0, 80)}`,
         'one video file is generated after the render finishes',
       ),

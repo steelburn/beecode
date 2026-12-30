@@ -23,6 +23,26 @@ async function engine(): Promise<PolicyEngine> {
   return policy;
 }
 
+test('migratePolicy gives a version 6 document the media starter set', () => {
+  const stale = { ...defaultPolicy(), version: 6 } as Partial<typeof defaultPolicy> & object;
+  delete (stale as { media?: unknown }).media;
+  const migrated = migratePolicy(stale as never);
+  assert.equal(migrated.version, POLICY_DOCUMENT_VERSION);
+  assert.deepEqual(migrated.media.autoRunLocal, defaultPolicy().media.autoRunLocal);
+});
+
+test('allowsLocalMedia answers from the policy document, nothing else', () => {
+  const approving = new PolicyEngine(
+    { ...defaultPolicy(), media: { autoRunLocal: ['asr'] } },
+    [WORKSPACE],
+  );
+  assert.equal(approving.allowsLocalMedia('asr'), true);
+  assert.equal(approving.allowsLocalMedia('tts'), false, 'not listed, so it asks');
+  const fresh = new PolicyEngine(defaultPolicy(), [WORKSPACE]);
+  assert.equal(fresh.allowsLocalMedia('asr'), true, 'the starter set approves the local presets');
+  assert.equal(fresh.allowsLocalMedia('tts'), true);
+});
+
 test('migratePolicy widens a curated rule with the actions added since it was written', () => {
   const stale = defaultPolicy();
   const calc = stale.allowedApps.find((r) => r.id === 'calculator');

@@ -10,6 +10,17 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ## [Unreleased]
 
+### Changed
+
+- **A local media preset is approved by the policy, not refused by the mode.** `media_transcribe`
+  and `media_speak` on whisper.cpp / Piper / Kokoro bill nothing, so `policy.json` (now
+  version 7) gains `media.autoRunLocal` — the media twin of `shell.autoRun`, defaulting to
+  `["asr", "tts"]` and editable in **Settings → Permissions → Media**. A capability listed
+  there runs without an approval card and is no longer refused in `autonomous` mode; a
+  capability pointed at a hosted provider still asks, and an unattended attempt at one is still
+  refused and audited as `autonomous-refusal`. Before this, autonomous mode refused every
+  media and delegation call outright, local or not.
+
 ## [0.4.7] - 2026-12-30
 
 ### Added

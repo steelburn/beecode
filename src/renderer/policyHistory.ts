@@ -39,7 +39,7 @@ export function revertPolicy(policy: PolicyDocument, ids: readonly number[]): Po
 }
 
 /** Lists where an added item grants more. */
-const ALLOW = ['allowedApps', 'actions', 'autoRun', 'needsApproval', 'allowedHosts', 'allowedPaths', 'allowedRoots', 'exe', 'autoApproveTools'];
+const ALLOW = ['allowedApps', 'actions', 'autoRun', 'needsApproval', 'allowedHosts', 'allowedPaths', 'allowedRoots', 'exe', 'autoApproveTools', 'autoRunLocal'];
 /** Lists where a removed item grants more. */
 const DENY = ['deniedExe', 'blocked', 'deniedHosts'];
 /** Allow lists that restrict nothing once empty. */

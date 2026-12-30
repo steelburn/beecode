@@ -256,6 +256,12 @@ export function defaultPolicy(): PolicyDocument {
         'cipher /w',
       ],
     },
+    media: {
+      // A starter set in the spirit of `shell.autoRun`: the local presets bill nothing and
+      // only read and write paths the file policy gates on its own, so an unattended run may
+      // transcribe and speak. Image and video are hosted presets — they always raise a card.
+      autoRunLocal: ['asr', 'tts'],
+    },
     filesystem: { workspaceOnly: true, allowedRoots: [], writable: true },
     // The internal browser is sandboxed (no OS reach), so it starts permissive but
     // audited: any http(s) host, no denies, and every interaction is logged.

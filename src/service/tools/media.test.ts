@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { defaultConfig, defaultPolicy } from '../../shared/defaults';
+import { LOCAL_MEDIA_PRESET } from '../../shared/mediaToolchain';
 import type { MediaConfig, ModelPreset } from '../../shared/protocol';
 import type { ToolContext } from '../../shared/tools';
 import { PolicyEngine } from '../policy';
@@ -279,6 +280,83 @@ test('media tools: a preset with no usable key answers with what to fix', async 
     const result = await tools[0].handler({ text: 'hello' }, context(box.dir));
     assert.equal(result.failed, true);
     assert.match(result.content, /no usable key for preset/);
+  } finally {
+    restore();
+    await box.cleanup();
+  }
+});
+
+test('media tools: a local preset the policy approves runs without a card', async () => {
+  const box = await sandbox();
+  const restore = withEnv(box.home);
+  try {
+    const local = { enabled: true, presetId: LOCAL_MEDIA_PRESET };
+    const policy = new PolicyEngine(
+      { ...defaultPolicy(), media: { autoRunLocal: ['asr', 'tts'] } },
+      [box.dir],
+    );
+    const tools = mediaTools(deps({ config: config({ asr: local, tts: local }), policy }));
+    const args: Record<string, Record<string, unknown>> = {
+      media_transcribe: { path: 'clip.mp3' },
+      media_speak: { text: 'hello' },
+    };
+    for (const tool of tools) {
+      const preview = await tool.preview?.(args[tool.name], context(box.dir, { mode: 'autonomous' }));
+      assert.equal(
+        preview?.requiresApproval,
+        false,
+        `${tool.name} runs unattended: the preset is local and the policy approves it`,
+      );
+      assert.match(preview?.reason ?? '', /nothing is billed/, 'the reason still states the cost');
+      assert.match(preview?.reason ?? '', /policy approves/, 'and says why no card is raised');
+    }
+  } finally {
+    restore();
+    await box.cleanup();
+  }
+});
+
+test('media tools: a local preset the policy did not approve still asks', async () => {
+  const box = await sandbox();
+  const restore = withEnv(box.home);
+  try {
+    const local = { enabled: true, presetId: LOCAL_MEDIA_PRESET };
+    const policy = new PolicyEngine({ ...defaultPolicy(), media: { autoRunLocal: [] } }, [box.dir]);
+    const tools = mediaTools(deps({ config: config({ asr: local, tts: local }), policy }));
+    for (const tool of tools) {
+      const preview = await tool.preview?.(
+        tool.name === 'media_transcribe' ? { path: 'clip.mp3' } : { text: 'hello' },
+        context(box.dir, { mode: 'autonomous' }),
+      );
+      assert.equal(preview?.requiresApproval, true, `${tool.name} asks: the capability is not listed`);
+      assert.doesNotMatch(preview?.reason ?? '', /policy approves/);
+    }
+  } finally {
+    restore();
+    await box.cleanup();
+  }
+});
+
+test('media tools: a hosted preset asks even when the capability is listed', async () => {
+  const box = await sandbox();
+  const restore = withEnv(box.home);
+  try {
+    const hosted = { enabled: true, presetId: 'media' };
+    const policy = new PolicyEngine(
+      { ...defaultPolicy(), media: { autoRunLocal: ['asr', 'tts', 'image', 'video'] } },
+      [box.dir],
+    );
+    const tools = mediaTools(
+      deps({ config: config({ asr: hosted, tts: hosted, image: hosted, video: hosted }), policy }),
+    );
+    for (const tool of tools) {
+      const preview = await tool.preview?.(
+        { path: 'clip.mp3', text: 'hello', prompt: 'a cat' },
+        context(box.dir, { mode: 'autonomous' }),
+      );
+      assert.equal(preview?.requiresApproval, true, `${tool.name} bills a provider, so it asks`);
+      assert.match(preview?.reason ?? '', /billed by the media provider/);
+    }
   } finally {
     restore();
     await box.cleanup();

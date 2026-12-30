@@ -5,7 +5,13 @@
 // Lifted whole out of panels.ts along the banner that already separated it. It needs
 // the callback contract and the three form widgets; the widgets moved to
 // formControls.ts in the same change, so this file imports nothing from panels.ts.
-import type { AppRule, BeeCodeConfig, DesktopAction, PolicyDocument } from '../shared/protocol';
+import type {
+  AppRule,
+  BeeCodeConfig,
+  DesktopAction,
+  MediaCapability,
+  PolicyDocument,
+} from '../shared/protocol';
 import { DESKTOP_ACTIONS } from '../shared/protocol';
 import { tierForPrefix } from '../shared/shellPolicy';
 import type { InstalledApp } from '../shared/bridge';
@@ -58,6 +64,15 @@ export function policyTitlePatternRefusal(draft: PolicyDocument): string {
   }
   return '';
 }
+
+/**
+ * The capabilities that have a local, unbilled preset — the only ones `media.autoRunLocal`
+ * can approve. Image and video are hosted only, so they are not offered here.
+ */
+const LOCAL_MEDIA_LABELS: [MediaCapability, string][] = [
+  ['asr', 'Transcription (whisper.cpp)'],
+  ['tts', 'Speech (Piper / Kokoro)'],
+];
 
 /**
  * Permission editor. Every change is written straight through to the service policy,
@@ -210,6 +225,26 @@ export function renderPermissions(
             .map((s) => s.trim())
             .filter(Boolean);
         }),
+      ),
+    ),
+  );
+
+  host.append(
+    h(
+      'div',
+      { class: 'card' },
+      h('h4', { text: 'Media' }),
+      h('p', {
+        class: 'sub',
+        text: 'Transcribing with whisper.cpp and speaking with a local engine run on this computer and bill nothing. Approved here, they run without a card — in an unattended session too. A capability pointed at a hosted provider always asks, whatever is set here.',
+      }),
+      ...LOCAL_MEDIA_LABELS.map(([capability, label]) =>
+        toggle(`Run local ${label} without asking`, policy.media.autoRunLocal.includes(capability), (checked) =>
+          update((draft) => {
+            const rest = draft.media.autoRunLocal.filter((entry) => entry !== capability);
+            draft.media.autoRunLocal = checked ? [...rest, capability] : rest;
+          }),
+        ),
       ),
     ),
   );

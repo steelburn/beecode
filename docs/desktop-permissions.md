@@ -38,9 +38,17 @@ instance enforces them immediately). `~/.beecode/policy.json` is created from
     "needsApproval": ["npm install", "git push"],        // always raise one
     "blocked": ["rm -rf", "format ", "shutdown"]         // refused outright
   },
+  "media": {
+    "autoRunLocal": ["asr", "tts"]                       // capabilities whose LOCAL preset runs without a card
+  },
   "filesystem": { "workspaceOnly": true, "allowedRoots": [], "writable": true }
 }
 ```
+
+`media.autoRunLocal` is the media twin of `shell.autoRun`: a capability listed there may run
+unattended while its preset is `local` (whisper.cpp, Piper/Kokoro), because a local run bills
+nothing. A capability pointed at a hosted provider still asks, whatever the list says. Editable
+in **Settings → Permissions → Media**.
 
 ## Actions
 

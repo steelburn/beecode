@@ -2,7 +2,13 @@ import { readFile } from 'node:fs/promises';
 import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
 import { BROWSER_ACTIONS, type BrowserAction } from '../shared/browser';
 import { DEFAULT_SHELL_RUNTIMES, defaultPolicy } from '../shared/defaults';
-import type { AppRule, BrowserPolicy, DesktopAction, PolicyDocument } from '../shared/protocol';
+import type {
+  AppRule,
+  BrowserPolicy,
+  DesktopAction,
+  MediaCapability,
+  PolicyDocument,
+} from '../shared/protocol';
 import { POLICY_DOCUMENT_VERSION } from '../shared/protocol';
 import {
   blockedMatches,
@@ -132,6 +138,9 @@ export function migratePolicy(
   // A policy written before the internal browser existed has no `browser` block: fill
   // it from the defaults rather than leaving every `browser_*` call to crash on undefined.
   const browser = { ...defaultPolicy().browser, ...(parsed.browser ?? {}) };
+  // Same for the media tier added in version 7: a document written before it gets the starter
+  // set, so the local presets behave on an old `policy.json` the way they do on a fresh one.
+  const media = { ...defaultPolicy().media, ...(parsed.media ?? {}) };
   // POLICY_DOCUMENT_VERSION 6: one prefix list became two tiers.
   const shell = parsed.shell
     ? withTiers(
@@ -140,7 +149,7 @@ export function migratePolicy(
         warn,
       )
     : parsed.shell;
-  return { ...parsed, version: POLICY_DOCUMENT_VERSION, allowedApps, browser, shell };
+  return { ...parsed, version: POLICY_DOCUMENT_VERSION, allowedApps, browser, media, shell };
 }
 
 /**
@@ -507,6 +516,18 @@ export class PolicyEngine {
       return DENY(`${abs} is outside the configured allowed roots`);
     }
     return { allowed: true, reason: 'path is allowed by policy', requiresApproval: write };
+  }
+
+  /**
+   * May this media capability run without an approval card?
+   *
+   * Only a *local* preset can be approved — the tool's preview asks here only when the
+   * capability is pointed at `local`, because a call that bills a provider is not something a
+   * policy entry may wave through. Same two-tier shape as `evaluateShell`: the policy decides,
+   * the mode does not.
+   */
+  allowsLocalMedia(capability: MediaCapability): boolean {
+    return (this.policy.media?.autoRunLocal ?? []).includes(capability);
   }
 
   /**

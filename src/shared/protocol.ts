@@ -363,7 +363,10 @@ export const DESKTOP_ACTIONS: DesktopAction[] = [
  */
 // v4: the bundled runtimes joined the default shell allow-list (see DEFAULT_SHELL_RUNTIMES).
 // v5: the pointer gained a drag gesture, so an app that may be clicked may also be dragged.
-export const POLICY_DOCUMENT_VERSION = 6;
+// v6: the shell allow-list split into the `autoRun` / `needsApproval` tiers.
+// v7: `media.autoRunLocal` joined the document, so a capability on its local preset can be
+//     approved for unattended runs instead of being refused outright.
+export const POLICY_DOCUMENT_VERSION = 7;
 
 export interface AppRule {
   /** Stable id used by tools (`desktop_*` take an `app` id). */
@@ -380,6 +383,19 @@ export interface AppRule {
   allowedPaths?: string[];
   /** When true these actions skip the interactive approval prompt (still audited). */
   autoApprove?: boolean;
+}
+
+/**
+ * Media capabilities the policy approves for unattended runs.
+ *
+ * A capability on its `local` preset spends only time — whisper.cpp and Kokoro run on this
+ * machine and bill nothing — so the policy, not the mode, decides whether it may run without
+ * a human. A capability pointed at a hosted preset still asks, whatever this list says:
+ * nothing that bills a provider is approved by policy.
+ */
+export interface MediaPolicy {
+  /** Capabilities whose `local` preset runs without an approval card. */
+  autoRunLocal: MediaCapability[];
 }
 
 /**
@@ -434,6 +450,7 @@ export interface PolicyDocument {
     writable: boolean;
   };
   browser: BrowserPolicy;
+  media: MediaPolicy;
   updatedAt?: string;
 }
 
