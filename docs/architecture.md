@@ -138,7 +138,6 @@ The gate, in `executeTool`, is the security-critical part:
 | --- | --- |
 | unknown tool | `{ error, available }` — the model gets the catalogue back |
 | `mode === 'plan'` and tool mutating | refused before any approval prompt |
-| `preview()` says approval needed, not auto-approved, and `mode === 'autonomous'` | refused to the model — no card, audited as `autonomous-refusal` |
 | `preview()` says approval needed and not auto-approved | `approval.request` → wait for the user |
 | user denies | `{ error, denied: true }` |
 | otherwise | execute; thrown errors become `{ error }` |

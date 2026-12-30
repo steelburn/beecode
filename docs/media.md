@@ -160,13 +160,12 @@ left unclassified, not treated as text-only.
 
 Every tool is a `media` group member and `mutating` except `media_transcribe`, so the usual
 approval rules apply: a hosted preset always asks, and the card says what will be sent and
-that the call is billed by the provider. `autonomous` mode does not skip that card — nobody is
-there to answer it, so the loop refuses the call and audits it as `autonomous-refusal`.
+that the call is billed by the provider. `autonomous` mode is the exception: nobody is there to
+answer a card, so the loop approves what asks and a billed call runs unattended.
 
 A **local** preset is the exception, and the *policy* makes it, not the mode: with the
 capability listed in `media.autoRunLocal` (Settings → Permissions → Media; the default is
-`["asr", "tts"]`) a whisper.cpp transcribe or a local-engine speak runs without a card and is
-not refused in an unattended session either. Image and video are hosted only, so they always
+`["asr", "tts"]`) a whisper.cpp transcribe or a local-engine speak runs without a card, before the mode is even consulted. Image and video are hosted only, so they always
 ask. A path the model chose is judged by the file
 policy like any other write; the file beeCode names itself (in `<home>/media` or the
 configured `outputDir`) needs no permission, exactly like `screenshots/`.

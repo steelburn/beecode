@@ -486,10 +486,10 @@ if a later decision explicitly opts them in.
 ### Approval behaviour — one card per slate, none for edits
 
 Approval is decided by the tool's own `preview` / `mutating` flag, **not** by the policy
-engine: `AgentLoop` sets `requiresApproval: tool.mutating` by default
-(`src/service/session/AgentLoop.ts:335`) and raises the card at `:346`; plan mode refuses any
-`mutating` tool before a prompt is shown (`:311`); `autoApproveTools` and a per-session grant
-bypass the card, and autonomous mode refuses it instead — nobody is there to answer.
+engine: `AgentLoop` sets `requiresApproval: tool.mutating` by default in `executeTool` and
+raises the card there; plan mode refuses any `mutating` tool before a prompt is shown;
+`autoApproveTools`, a per-session grant and autonomous mode bypass the card — autonomous
+because nobody is there to answer it, which is the user's own blanket approval.
 
 | Tool | `mutating` | `preview().requiresApproval` | Result |
 | --- | --- | --- | --- |
