@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { defaultPolicy } from '../../shared/defaults';
+import type { PolicyDocument } from '../../shared/protocol';
 import type { ToolContext, ToolDefinition, ToolResult } from '../../shared/tools';
 import { PolicyEngine } from '../policy';
 import { SlateStore } from '../slates';
@@ -19,9 +20,10 @@ async function workspace(): Promise<string> {
   return mkdtemp(join(tmpdir(), 'beecode-slate-tool-'));
 }
 
-function harness(cwd: string, writable = true) {
+function harness(cwd: string, writable = true, tune?: (policy: PolicyDocument) => void) {
   const policy = defaultPolicy();
   policy.filesystem.writable = writable;
+  tune?.(policy);
   const tools = slateTools({
     store: new SlateStore(),
     policy: new PolicyEngine(policy, [cwd]),
@@ -140,7 +142,7 @@ test('updating a slate that does not exist fails in-band with its id', async () 
   }
 });
 
-test('one approval card per slate: create asks, update does not, both stay mutating', async () => {
+test('a slate needs no card while .beecode/slates is in filesystem.autoRun, and one without it', async () => {
   const cwd = await workspace();
   try {
     const { tool } = harness(cwd);
@@ -164,9 +166,20 @@ test('one approval card per slate: create asks, update does not, both stay mutat
       ctx,
     );
     const updatePreview = await update.preview?.({ id: 'sales-q3', content: 'y\n' }, ctx);
-    assert.equal(createPreview?.requiresApproval, true);
     assert.equal(updatePreview?.requiresApproval, false);
     assert.match(createPreview?.summary ?? '', /Sales Q3/);
+    // The shipped `filesystem.autoRun` covers `.beecode/slates/**`, so an unattended session
+    // can deliver a document: create no longer raises a card on its own.
+    assert.equal(createPreview?.requiresApproval, false);
+
+    // Take the glob out and the card is back. The tier is the policy's call, not the tool's.
+    const strict = harness(cwd, true, (policy) => {
+      policy.filesystem.autoRun = [];
+    });
+    const strictPreview = await strict
+      .tool('create_slate')
+      .preview?.({ title: 'Sales Q3', kind: 'markdown', content: 'x\n' }, ctx);
+    assert.equal(strictPreview?.requiresApproval, true);
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

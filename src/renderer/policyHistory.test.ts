@@ -10,7 +10,7 @@ const policy: PolicyDocument = {
   deniedExe: ['cmd.exe'],
   shell: { enabled: false, autoRun: [], needsApproval: [], blocked: [] },
   media: { autoRunLocal: [] },
-  filesystem: { workspaceOnly: true, allowedRoots: [], writable: false },
+  filesystem: { workspaceOnly: true, allowedRoots: [], writable: false, autoRun: ['.beecode/tmp/**'] },
   browser: {
     enabled: false,
     allowAnyHost: false,

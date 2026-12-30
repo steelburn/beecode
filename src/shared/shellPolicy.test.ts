@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DEFAULT_SHELL_AUTORUN, defaultPolicy } from './defaults';
-import { splitTiers, tierForPrefix, withDefaultAutoRun } from './shellPolicy';
+import {
+  CHAIN_CHARACTERS,
+  isChainedCommand,
+  splitTiers,
+  tierForPrefix,
+  withDefaultAutoRun,
+} from './shellPolicy';
 
 /**
  * The 19 prefixes a 0.4.4 `policy.json` carried in its single `shell.allowedCommands` list.
@@ -120,4 +126,17 @@ test('withDefaultAutoRun is the restore action: it unions and removes nothing', 
     ),
     [...policy.shell.needsApproval],
   );
+});
+
+test('the characters the panel names are exactly the ones the chain rule refuses', () => {
+  for (const char of CHAIN_CHARACTERS) {
+    assert.equal(isChainedCommand(`dir ${char} x`), true, char);
+  }
+  assert.equal(isChainedCommand('dir\nx'), true);
+  assert.equal(isChainedCommand('dir x'), false);
+  // What a path may legitimately carry is not in the list, so naming these does not turn
+  // every path into a refusal.
+  for (const char of ['-', '_', '.', ':', '\\', '/', '"', "'"]) {
+    assert.equal(CHAIN_CHARACTERS.includes(char), false, char);
+  }
 });

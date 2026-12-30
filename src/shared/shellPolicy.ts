@@ -93,7 +93,13 @@ export const SHELL_OUTSIDE_REACH: readonly string[] = [
  * tempting "fix" — parse the quoting and reason about it — is exactly what turns a boundary
  * into a filter, because a parser that is 99% right is a bypass. Do not soften this.
  */
-const CHAIN_CHARS = /[&|<>^%!()$`;\r\n]/;
+// The same characters, spelled out for the settings panel so the line a user reads under the
+// auto-run list is generated from the rule instead of being a copy that can drift away from it.
+export const CHAIN_CHARACTERS: readonly string[] = [
+  '&', '|', '<', '>', '^', '%', '!', '(', ')', '$', '`', ';',
+];
+
+const CHAIN_CHARS = new RegExp(`[${CHAIN_CHARACTERS.join('')}\\r\\n]`);
 
 /** True when the command line is not a single command, so it may never be auto-run. */
 export function isChainedCommand(command: string): boolean {

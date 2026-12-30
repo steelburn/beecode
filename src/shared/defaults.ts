@@ -174,6 +174,18 @@ export const DEFAULT_SHELL_AUTORUN: readonly string[] = [
   'echo',
 ];
 
+/**
+ * Workspace-relative globs a fresh install may write without a card, and the set
+ * `migratePolicy` adds back to a policy written by an older build.
+ *
+ * They are the two folders the app's own instructions tell the agent to use: the system
+ * prompt sends disposable output to `.beecode/tmp` and `create_slate` / `update_slate`
+ * write under `.beecode/slates`. Without them an unattended session can neither keep a
+ * scratch file nor deliver a document — the same gap `media.autoRunLocal` closed one layer
+ * up.
+ */
+export const DEFAULT_FILESYSTEM_AUTORUN: readonly string[] = ['.beecode/tmp/**', '.beecode/slates/**'];
+
 export function defaultPolicy(): PolicyDocument {
   return {
     version: POLICY_DOCUMENT_VERSION,
@@ -282,7 +294,13 @@ export function defaultPolicy(): PolicyDocument {
       // transcribe and speak. Image and video are hosted presets — they always raise a card.
       autoRunLocal: ['asr', 'tts'],
     },
-    filesystem: { workspaceOnly: true, allowedRoots: [], writable: true },
+    filesystem: {
+      workspaceOnly: true,
+      allowedRoots: [],
+      writable: true,
+      // Writes here skip the approval card and are audited like any other write.
+      autoRun: [...DEFAULT_FILESYSTEM_AUTORUN],
+    },
     // The internal browser is sandboxed (no OS reach), so it starts permissive but
     // audited: any http(s) host, no denies, and every interaction is logged.
     browser: {

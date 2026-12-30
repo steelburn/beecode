@@ -366,7 +366,11 @@ export const DESKTOP_ACTIONS: DesktopAction[] = [
 // v6: the shell allow-list split into the `autoRun` / `needsApproval` tiers.
 // v7: `media.autoRunLocal` joined the document, so a capability on its local preset can be
 //     approved for unattended runs instead of being refused outright.
-export const POLICY_DOCUMENT_VERSION = 8;
+// v8: `shell.autoRun` ships seeded with the read-only prefixes, and the migration unions the
+//     seeded set into a stored list instead of leaving the tier empty.
+// v9: `filesystem.autoRun` joined the document, so an unattended session can write under
+//     `.beecode/tmp` and `.beecode/slates` without widening the workspace.
+export const POLICY_DOCUMENT_VERSION = 9;
 
 export interface AppRule {
   /** Stable id used by tools (`desktop_*` take an `app` id). */
@@ -448,6 +452,13 @@ export interface PolicyDocument {
     workspaceOnly: boolean;
     allowedRoots: string[];
     writable: boolean;
+    /**
+     * Workspace-relative globs whose writes run without an approval card — the file twin of
+     * `shell.autoRun`, so an unattended session can keep a scratch file and write a slate.
+     * Matched against the resolved, realpath'd path; nothing outside the session workspace
+     * can ever match, and a knowledge folder stays read-only whatever the list says.
+     */
+    autoRun: string[];
   };
   browser: BrowserPolicy;
   media: MediaPolicy;

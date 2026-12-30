@@ -10,8 +10,38 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ## [Unreleased]
 
+### Added
+
+- **An unattended session can write its own scratch and slates.** `policy.json` (now version 9)
+  gains `filesystem.autoRun`: workspace-relative globs whose writes run without an approval card
+  and are still audited. The default, `[".beecode/tmp/**", ".beecode/slates/**"]`, is where the
+  system prompt sends disposable output and where `create_slate` / `update_slate` keep their
+  documents, so `fs_write`, `create_slate` and `update_slate` work in `autonomous` mode without
+  moving the workspace boundary: every other write keeps its card and is still refused
+  unattended. Matching resolves the target through `realpath` and compares the workspace-relative
+  path, so a symlink or junction pointing out of the workspace never matches; an absolute glob,
+  one carrying `..`, or one that would match every path (`**`) is refused when the policy is
+  saved and again on every match, and a knowledge folder stays read-only whatever the list says.
+  A policy stored by an earlier version gets the two globs unioned in; a policy already at the
+  current version keeps an emptied list empty. **Settings → Permissions → Files** shows the globs
+  editable, with the default spelled out and one line saying these writes skip the card.
+- **The auto-run list names the characters that keep a command from being auto-run.** A line
+  containing `&`, `|`, `<`, `>`, `^`, `%`, `!`, `(`, `)`, a dollar sign, a backtick, `;` or a line
+  break is never auto-run, so a command that mentions "C:\Program Files (x86)" always asks
+  first. Nothing in the UI said so; the line under the list is generated from
+  `CHAIN_CHARACTERS`, the same list `isChainedCommand` builds its rule from, so the explanation
+  cannot drift away from the refusal.
+
 ### Fixed
 
+- **A refusal no longer suggests finding another way around the gate.** The unattended-mode
+  refusal ended with "find another way to do it", which is an instruction to look for an
+  unguarded path — the one thing an approval gate exists to prevent. It now names the path, the
+  rule that held it (no `filesystem.autoRun` glob, or a read-only knowledge folder) and that the
+  action can be proposed to the user. The shell denial for an interpreter said "raise it as an
+  approval request", which has no mechanism behind it — the tool call is the request — and now
+  says the program is an interpreter, that running it needs a person to approve the call, and
+  that an unattended session will refuse it.
 - **A shell migration keeps every prefix, and a fresh install can run read-only commands.**
   `splitTiers` was already a partition, but `migratePolicy` rebuilt the shell block from the
   legacy `allowedCommands` list alone: the version 7 migration that shipped with 0.4.8

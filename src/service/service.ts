@@ -123,6 +123,7 @@ import { listModels } from './llm/models';
 import type { ModelModalities } from './media/capabilities';
 import { watchWorkspace, type WorkspaceWatch } from './fsWatch';
 import { watchConfigFile } from './configWatch';
+import { autoRunRefusal } from '../shared/fileAutoRun';
 import { SIGN_IN_INSTRUCTION } from '../shared/schedule';
 import type { MemoryListing, ModelCatalog, ModelCatalogProvider } from '../shared/protocol';
 import type {
@@ -1984,6 +1985,11 @@ export class BeeCodeService {
       case 'policy.set': {
         const next = args.policy as PolicyDocument;
         if (!next || !Array.isArray(next.allowedApps)) throw new Error('policy.allowedApps must be an array');
+        // A glob that reaches outside the workspace would turn the card-free write tier into a
+        // hole in the file gate, so it is refused here as well as in the panel and again when a
+        // pattern is matched.
+        const globRefusal = autoRunRefusal(next.filesystem?.autoRun ?? []);
+        if (globRefusal) throw new Error(`policy.filesystem.autoRun: ${globRefusal}`);
         this.policy.set(next);
         await this.policy.save(paths().policy);
         this.log.info('policy updated', { apps: next.allowedApps.length });

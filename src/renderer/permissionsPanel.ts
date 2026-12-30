@@ -13,8 +13,9 @@ import type {
   PolicyDocument,
 } from '../shared/protocol';
 import { DESKTOP_ACTIONS } from '../shared/protocol';
-import { DEFAULT_SHELL_AUTORUN } from '../shared/defaults';
-import { tierForPrefix, withDefaultAutoRun } from '../shared/shellPolicy';
+import { DEFAULT_FILESYSTEM_AUTORUN, DEFAULT_SHELL_AUTORUN } from '../shared/defaults';
+import { autoRunRefusal } from '../shared/fileAutoRun';
+import { CHAIN_CHARACTERS, tierForPrefix, withDefaultAutoRun } from '../shared/shellPolicy';
 import type { InstalledApp } from '../shared/bridge';
 import { clear, h } from './dom';
 import { searchSelect } from './searchSelect';
@@ -102,6 +103,9 @@ export function renderPermissions(
   // carrying one is refused — with the reason on screen — instead of being stored and failing
   // later inside the permission gate.
   const patternRefusal = h('p', { class: 'sub warn' });
+  // A refused `filesystem.autoRun` glob belongs next to the globs, not up in the app rules
+  // card where a window-title pattern is refused, so it gets its own line.
+  const globRefusal = h('p', { class: 'sub warn' });
 
   const update = (mutate: (draft: PolicyDocument) => void) => {
     const draft: PolicyDocument = JSON.parse(JSON.stringify(pendingPolicy)) as PolicyDocument;
@@ -112,6 +116,14 @@ export function renderPermissions(
       return;
     }
     patternRefusal.textContent = '';
+    // A glob that is absolute, climbs out with `..` or matches everything is refused here in
+    // the same words the service refuses it in, before it can be stored.
+    const globRuled = autoRunRefusal(draft.filesystem.autoRun ?? []);
+    if (globRuled) {
+      globRefusal.textContent = globRuled;
+      return;
+    }
+    globRefusal.textContent = '';
     pendingPolicy = draft;
     void cb.savePolicy(draft);
   };
@@ -228,6 +240,14 @@ export function renderPermissions(
       }),
       h('p', {
         class: 'sub',
+        text:
+          `A line containing any of ${CHAIN_CHARACTERS.join(' ')} or a line break never runs ` +
+          'without asking: those characters can start a second command, redirect output or ' +
+          'expand a variable before the line runs, so a command that mentions them — a path ' +
+          'like "C:\\Program Files (x86)" — always needs your approval.',
+      }),
+      h('p', {
+        class: 'sub',
         text: 'Commands that always ask you first, one per line — for example node or npm run. A program that can run other code (node, python, powershell, cmd, …) can never be allowed to start on its own.',
       }),
       textArea(policy.shell.needsApproval.join('\n'), (value) => setTier('needsApproval', value)),
@@ -287,6 +307,23 @@ export function renderPermissions(
       h('p', {
         class: 'sub',
         text: 'Off means look but do not touch: beeCode can read files but cannot save, move, rename or delete them.',
+      }),
+      h('p', {
+        class: 'sub',
+        text: 'Folders beeCode may write without asking first, one pattern per line, relative to the project folder: a write that matches one of these skips the approval card and is still recorded in the audit trail. ** is everything below that folder. Without them an unattended run can keep no scratch file and write no slate.',
+      }),
+      textArea((policy.filesystem.autoRun ?? []).join('\n'), (value) =>
+        update((draft) => {
+          draft.filesystem.autoRun = value
+            .split(/\r?\n/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+        }),
+      ),
+      globRefusal,
+      h('p', {
+        class: 'sub',
+        text: `Default: ${DEFAULT_FILESYSTEM_AUTORUN.join(', ')}`,
       }),
       ...(policy.filesystem.workspaceOnly
         ? []

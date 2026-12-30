@@ -1,7 +1,13 @@
+import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { BROWSER_ACTIONS, type BrowserAction } from '../shared/browser';
-import { DEFAULT_SHELL_AUTORUN, DEFAULT_SHELL_RUNTIMES, defaultPolicy } from '../shared/defaults';
+import {
+  DEFAULT_FILESYSTEM_AUTORUN,
+  DEFAULT_SHELL_AUTORUN,
+  DEFAULT_SHELL_RUNTIMES,
+  defaultPolicy,
+} from '../shared/defaults';
 import type {
   AppRule,
   BrowserPolicy,
@@ -9,6 +15,7 @@ import type {
   MediaCapability,
   PolicyDocument,
 } from '../shared/protocol';
+import { autoRunPatternRefusal, autoRunRefusal } from '../shared/fileAutoRun';
 import { POLICY_DOCUMENT_VERSION } from '../shared/protocol';
 import {
   blockedMatches,
@@ -59,13 +66,121 @@ function shellDenial(command: string, cfg: PolicyDocument['shell']): string {
   if (program === 'cd' || program === 'chdir') {
     return `"${program}" is not a shell prefix here: shell_run has a cwd argument, so run the command itself and pass cwd instead. ${permitted}`;
   }
+  // Only reached when the user removed the program from both tiers: an interpreter listed in
+  // `needsApproval` is allowed above with `requiresApproval: true` (one card), and one listed in
+  // `autoRun` is filtered out by `tierForPrefix`, so no listed program lands here. Reaching it
+  // means no list names the interpreter — hence no "raise it as an approval request": the call
+  // is the request, and a person has to approve it, which an unattended run cannot get.
   if (SHELL_INTERPRETERS.includes(program)) {
-    return `"${program}" is not permitted in this session: raise it as an approval request. ${permitted}`;
+    return `"${program}" is an interpreter, so running it needs a person to approve the call: ` +
+      `this call is that request, and a session running unattended will refuse it. ` +
+      `The lists below do not name "${program}" — add it in Settings → Permissions → ` +
+      `Terminal commands. ${permitted}`;
   }
   return `command does not start with an allowed prefix. ${permitted}`;
 }
 
 const DENY = (reason: string): PolicyDecision => ({ allowed: false, reason, requiresApproval: false });
+
+/** A write the `filesystem.autoRun` tier lets through: allowed, no card, and named. */
+const autoRunDecision = (abs: string, glob: string): PolicyDecision => ({
+  allowed: true,
+  reason: `${abs} matches filesystem.autoRun ("${glob}"), so the write needs no approval card`,
+  requiresApproval: false,
+});
+
+/** A glob as an anchored regular expression: `**` crosses folders, `*` and `?` do not. */
+function globRegExp(glob: string): RegExp {
+  let source = '';
+  for (let index = 0; index < glob.length; index += 1) {
+    const char = glob[index];
+    if (char === '*') {
+      if (glob[index + 1] === '*') {
+        index += 1;
+        source += '.*';
+      } else {
+        source += '[^/]*';
+      }
+      continue;
+    }
+    if (char === '?') {
+      source += '[^/]';
+      continue;
+    }
+    source += char.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  // `path.relative` compares case-insensitively on Windows, so the glob has to as well.
+  return new RegExp(`^${source}$`, process.platform === 'win32' ? 'i' : '');
+}
+
+/**
+ * Does a workspace-relative path match a `filesystem.autoRun` glob?
+ *
+ * `a/**` names the folder `a` as well as everything under it, so creating `.beecode/slates`
+ * is the same grant as writing a file inside it.
+ */
+function globMatches(pattern: string, relPath: string): boolean {
+  const glob = pattern.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  const path = relPath.replace(/\\/g, '/');
+  if (glob.endsWith('/**') && globMatches(glob.slice(0, -3), path)) return true;
+  return globRegExp(glob).test(path);
+}
+
+/**
+ * The realpath of a target, or of its nearest existing ancestor with the missing tail put
+ * back — so a file that does not exist yet still resolves through the links above it.
+ */
+function realPathOf(target: string): string {
+  const tail: string[] = [];
+  let current = resolve(target);
+  for (;;) {
+    try {
+      return join(realpathSync(current), ...tail);
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return resolve(target);
+      tail.unshift(basename(current));
+      current = parent;
+    }
+  }
+}
+
+/**
+ * The workspace-relative path a write resolves to, or undefined when it resolves outside the
+ * root.
+ *
+ * Both sides go through realpath: a symlink or junction inside `.beecode/tmp` that points out
+ * of the workspace resolves to where it really leads, so the pattern match never sees the
+ * name the link was called by.
+ */
+function workspaceRelativeTo(root: string, target: string): string | undefined {
+  const rel = relative(realPathOf(root), realPathOf(target));
+  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return undefined;
+  return rel.split(sep).join('/');
+}
+
+/**
+ * The `filesystem.autoRun` glob a write target matches, or undefined.
+ *
+ * This is the resolved-path match the whole tier rests on: resolve against the root, follow
+ * symlinks, make the path relative to the root, and only then match a pattern. A pattern
+ * `autoRunPatternRefusal` rejects is skipped rather than trusted.
+ */
+function autoRunGlobFor(
+  patterns: readonly string[],
+  roots: readonly string[],
+  target: string,
+): string | undefined {
+  const usable = patterns.filter((pattern) => !autoRunPatternRefusal(pattern));
+  if (!usable.length) return undefined;
+  for (const root of roots) {
+    const rel = workspaceRelativeTo(root, target);
+    if (!rel) continue;
+    const hit = usable.find((pattern) => globMatches(pattern, rel));
+    if (hit) return hit.trim();
+  }
+  return undefined;
+}
 
 /**
  * Widens a stored policy to the actions the current build grants by default.
@@ -120,6 +235,24 @@ function withTiers(
   };
 }
 
+/**
+ * The filesystem half of a migration: the default `autoRun` globs, added where missing.
+ *
+ * The same shape as `withDefaultRuntimes` for the shell list. A policy already at the
+ * current version never reaches this, so a user who emptied the list keeps it empty.
+ */
+function withDefaultFileAutoRun(
+  filesystem: PolicyDocument['filesystem'] | undefined,
+): PolicyDocument['filesystem'] {
+  // Merged over the defaults the way the browser and media blocks are: a document written
+  // before the block existed gets `writable` / `workspaceOnly` too, not just the glob list.
+  const base = { ...defaultPolicy().filesystem, ...(filesystem ?? {}) };
+  const stored = Array.isArray(base.autoRun) ? base.autoRun : [];
+  const present = new Set(stored.map((pattern) => pattern.trim().toLowerCase()));
+  const added = DEFAULT_FILESYSTEM_AUTORUN.filter((pattern) => !present.has(pattern.toLowerCase()));
+  return { ...base, autoRun: [...stored, ...added] };
+}
+
 export function migratePolicy(
   parsed: PolicyDocument,
   warn?: (line: string) => void,
@@ -146,7 +279,16 @@ export function migratePolicy(
   const shell = parsed.shell
     ? withTiers(parsed.shell, migrateShellTiers(parsed.shell, warn), warn)
     : parsed.shell;
-  return { ...parsed, version: POLICY_DOCUMENT_VERSION, allowedApps, browser, media, shell };
+  const filesystem = withDefaultFileAutoRun(parsed.filesystem);
+  return {
+    ...parsed,
+    version: POLICY_DOCUMENT_VERSION,
+    allowedApps,
+    browser,
+    media,
+    shell,
+    filesystem,
+  };
 }
 
 /**
@@ -287,6 +429,11 @@ export class PolicyEngine {
     // A pattern that does not compile is refused here, with the rule named, while the user can
     // still see it — not later, deep inside a permission decision.
     this.assertTitlePatterns(policy);
+    // Same reason for `filesystem.autoRun`: a glob that is absolute, carries `..` or matches
+    // every path reaches outside the workspace, so it never becomes policy at all. Checked
+    // again in `autoRunGlobFor` on every match, because policy.json is a file a hand can edit.
+    const globRefusal = autoRunRefusal(policy.filesystem?.autoRun ?? []);
+    if (globRefusal) throw new Error(`filesystem.autoRun: ${globRefusal}`);
     this.policy = { ...policy, defaultDecision: 'deny', updatedAt: new Date().toISOString() };
     this.compileTitlePatterns();
     return this.policy;
@@ -569,13 +716,49 @@ export class PolicyEngine {
       if (!roots.some((root) => isInside(root, abs))) {
         return DENY(`${abs} is outside the workspace (workspace-only file policy)`);
       }
-      return { allowed: true, reason: 'path is inside the workspace', requiresApproval: write };
+      const glob = write ? this.autoRunGlobForWrite(abs, sessionRoots) : undefined;
+      if (glob) return autoRunDecision(abs, glob);
+      return {
+        allowed: true,
+        reason: write
+          ? `${abs} is inside the workspace but matches no filesystem.autoRun glob`
+          : 'path is inside the workspace',
+        requiresApproval: write,
+      };
     }
     const roots = [...sessionRoots, ...cfg.allowedRoots.map((r) => resolve(r))];
     if (roots.length && !roots.some((root) => isInside(root, abs))) {
       return DENY(`${abs} is outside the configured allowed roots`);
     }
-    return { allowed: true, reason: 'path is allowed by policy', requiresApproval: write };
+    const glob = write ? this.autoRunGlobForWrite(abs, sessionRoots) : undefined;
+    if (glob) return autoRunDecision(abs, glob);
+    return {
+      allowed: true,
+      reason: write
+        ? `${abs} is allowed by policy but matches no filesystem.autoRun glob`
+        : 'path is allowed by policy',
+      requiresApproval: write,
+    };
+  }
+
+  /**
+   * The `filesystem.autoRun` glob a write to `target` matches, or undefined when it matches
+   * none and the write needs a card.
+   *
+   * Only the session's own workspace roots count: `filesystem.allowedRoots` widens what may
+   * be written, never what runs without a card. A knowledge folder is read-only whatever the
+   * patterns say, and that is checked on the resolved path as well as the given one, so a
+   * link into a knowledge folder is still a link into a knowledge folder.
+   */
+  autoRunGlobForWrite(target: string, sessionRoots: string[] = []): string | undefined {
+    const abs = resolve(target);
+    const candidates = [abs, realPathOf(abs)];
+    const readOnly = candidates.some((candidate) =>
+      this.knowledgeRoots.some((root) => isInside(root, candidate)),
+    );
+    if (readOnly) return undefined;
+    const roots = [...this.workspaceRoots, ...sessionRoots.map((root) => resolve(root))];
+    return autoRunGlobFor(this.policy.filesystem?.autoRun ?? [], roots, abs);
   }
 
   /**

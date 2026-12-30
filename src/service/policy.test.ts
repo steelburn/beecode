@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { DEFAULT_SHELL_RUNTIMES, defaultPolicy } from '../shared/defaults';
+import { DEFAULT_FILESYSTEM_AUTORUN, DEFAULT_SHELL_RUNTIMES, defaultPolicy } from '../shared/defaults';
 import { POLICY_DOCUMENT_VERSION } from '../shared/protocol';
 import type { DesktopAction } from '../shared/protocol';
 import { migratePolicy, PolicyEngine } from './policy';
@@ -519,4 +519,104 @@ test('a flat allowedCommands list from 0.4.4 is split into the two tiers', async
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------------------------------------
+// filesystem.autoRun — the tier that lets an unattended session write its own scratch and slates.
+// ---------------------------------------------------------------------------------------------
+
+test('a fresh policy ships the two scratch globs, and they need no card', async () => {
+  assert.deepEqual(defaultPolicy().filesystem.autoRun, [...DEFAULT_FILESYSTEM_AUTORUN]);
+  const policy = await engine();
+  for (const target of [
+    join(WORKSPACE, '.beecode', 'tmp', 'x.py'),
+    join(WORKSPACE, '.beecode', 'slates', 'plan.md'),
+    join(WORKSPACE, '.beecode', 'slates', 'nested', 'plan.md'),
+  ]) {
+    const decision = policy.evaluateFile(target, true);
+    assert.equal(decision.allowed, true, target);
+    assert.equal(decision.requiresApproval, false, target);
+    assert.match(decision.reason, /filesystem\.autoRun/, target);
+  }
+});
+
+test('a workspace write outside filesystem.autoRun keeps its card and names the rule', async () => {
+  const policy = await engine();
+  const decision = policy.evaluateFile(join(WORKSPACE, 'src', 'app.ts'), true);
+  assert.equal(decision.allowed, true);
+  assert.equal(decision.requiresApproval, true);
+  assert.match(decision.reason, /matches no filesystem\.autoRun glob/);
+});
+
+test('a glob that would match everything is not trusted at evaluation either', async () => {
+  const policy = new PolicyEngine(
+    {
+      ...defaultPolicy(),
+      filesystem: { ...defaultPolicy().filesystem, autoRun: ['**', '../escape/**'] },
+    },
+    [WORKSPACE],
+  );
+  const decision = policy.evaluateFile(join(WORKSPACE, '.beecode', 'tmp', 'x.py'), true);
+  assert.equal(decision.requiresApproval, true);
+});
+
+test('policy.set refuses a filesystem.autoRun glob that could leave the workspace', async () => {
+  const policy = await engine();
+  for (const bad of [['../escape/**'], ['/etc/**'], ['C:\\work\\**'], ['**']]) {
+    const next = {
+      ...defaultPolicy(),
+      filesystem: { ...defaultPolicy().filesystem, autoRun: bad },
+    };
+    assert.throws(() => policy.set(next), /filesystem\.autoRun/, bad.join(', '));
+  }
+});
+
+test('a symlink under the scratch folder cannot carry an auto-run write outside the workspace', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'bee-autorun-root-'));
+  const outside = await mkdtemp(join(tmpdir(), 'bee-autorun-outside-'));
+  try {
+    const scratch = join(root, '.beecode', 'tmp');
+    await mkdir(scratch, { recursive: true });
+    await symlink(outside, join(scratch, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
+    const policy = new PolicyEngine(defaultPolicy(), [root]);
+    // The folder itself is granted: a plain file next to the link still runs without a card.
+    assert.equal(policy.evaluateFile(join(scratch, 'x.py'), true).requiresApproval, false);
+    // The link is not: resolved, the target is outside the workspace, so the write keeps its card.
+    const escaped = policy.evaluateFile(join(scratch, 'link', 'x.py'), true);
+    assert.equal(escaped.requiresApproval, true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
+  }
+});
+
+test('a knowledge folder inside the workspace stays read-only, glob or no glob', async () => {
+  const knowledge = join(WORKSPACE, 'docs');
+  const policy = new PolicyEngine(defaultPolicy(), [WORKSPACE], [knowledge]);
+  policy.set({
+    ...defaultPolicy(),
+    filesystem: { ...defaultPolicy().filesystem, autoRun: ['docs/**'] },
+  });
+  const decision = policy.evaluateFile(join(knowledge, 'note.md'), true);
+  assert.equal(decision.allowed, false);
+  assert.match(decision.reason, /knowledge folder/);
+});
+
+test('migratePolicy unions the default filesystem.autoRun globs into an older policy', () => {
+  const stale = { ...defaultPolicy(), version: 8 };
+  stale.filesystem = { ...stale.filesystem, autoRun: ['docs/**'] };
+  const migrated = migratePolicy(stale);
+  assert.equal(migrated.version, POLICY_DOCUMENT_VERSION);
+  assert.deepEqual(migrated.filesystem.autoRun, [
+    'docs/**',
+    '.beecode/tmp/**',
+    '.beecode/slates/**',
+  ]);
+});
+
+test('a current-version policy keeps an emptied filesystem.autoRun empty', () => {
+  const emptied = { ...defaultPolicy(), version: POLICY_DOCUMENT_VERSION };
+  emptied.filesystem = { ...emptied.filesystem, autoRun: [] };
+  const migrated = migratePolicy(emptied);
+  assert.deepEqual(migrated.filesystem.autoRun, []);
 });
