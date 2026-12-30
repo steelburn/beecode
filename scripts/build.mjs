@@ -31,6 +31,9 @@ const common = {
 /** @type {import('esbuild').BuildOptions[]} */
 const targets = [
   { ...common, entryPoints: [resolve(root, 'src/main/main.ts')], outfile: resolve(out, 'main.js'), platform: 'node', format: 'cjs' },
+  // The smoke gate is its own bundle: main.js requires it by path only under --smoke, so
+  // the harness (probe strings, fixtures, assertions) is not part of the app's main bundle.
+  { ...common, entryPoints: [resolve(root, 'src/main/smoke.ts')], outfile: resolve(out, 'smoke.js'), platform: 'node', format: 'cjs' },
   { ...common, entryPoints: [resolve(root, 'src/preload/preload.ts')], outfile: resolve(out, 'preload.js'), platform: 'node', format: 'cjs' },
   { ...common, entryPoints: [resolve(root, 'src/service/index.ts')], outfile: resolve(out, 'service.js'), platform: 'node', format: 'cjs' },
   {

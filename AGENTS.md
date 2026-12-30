@@ -62,6 +62,12 @@ _…digest cut at 600 characters._
   `BEECODE_HOME` at a scratch folder (`smoke.mjs` uses `.local/dist-test/smoke-home`). With the
   variable unset the app writes sessions, `policy.json`, `audit.jsonl`, skills, themes and
   knowledge shelves into the developer's real `~/.beecode`.
+- The `--smoke` harness is its own bundle: `src/main/smoke.ts` → `dist/smoke.js`, required
+  by path from `main.ts` only when the flag is on the command line, so no probe string ships
+  in `dist/main.js`. A run isolates itself — `openSmokeRun()` (`src/main/smokeRun.ts`) points
+  `BEECODE_HOME` / `BEECODE_WORKSPACE` at a temp root unless the launcher already set them,
+  and the run fails if any real `slates` store changed — so a plain `electron . --smoke` is
+  safe as well.
 - `dist/` (build) and `release/` (packaged installers) are the only generated directories kept
   in place: electron-builder, `package.json`'s `main` and the docs all assume those names.
 - Scripts the npm scripts run sit at the top of `scripts/`. One-off harnesses are grouped:
