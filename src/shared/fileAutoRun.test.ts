@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import { DEFAULT_FILESYSTEM_AUTORUN } from './defaults';
 import { autoRunPatternRefusal, autoRunRefusal } from './fileAutoRun';
 
-test('the shipped filesystem.autoRun globs are accepted, both of them', () => {
-  assert.deepEqual(DEFAULT_FILESYSTEM_AUTORUN, ['.beecode/tmp/**', '.beecode/slates/**']);
+test('the shipped filesystem.autoRun globs are accepted, all of them', () => {
+  assert.deepEqual(DEFAULT_FILESYSTEM_AUTORUN, ['.beecode/tmp/**', '.beecode/slates/**', 'docs/**']);
   for (const pattern of DEFAULT_FILESYSTEM_AUTORUN) {
     assert.equal(autoRunPatternRefusal(pattern), undefined, pattern);
   }
