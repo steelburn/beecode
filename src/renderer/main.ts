@@ -195,7 +195,6 @@ import {
   renderActivity,
   renderIntegrations,
   renderSettings,
-  renderSlates,
   renderMemory,
   renderSubagents,
   renderTools,
@@ -204,6 +203,7 @@ import {
 } from './panels';
 import { renderPermissions } from './permissionsPanel';
 import { renderScheduler } from './schedulePanel';
+import { renderSlates } from './slatesPanel';
 import { renderPlan, renderWorkspaceGate, type WorkspaceActions } from './plan';
 import { openOnboardingWizard } from './onboardingWizard';
 import { renderMicSettings, stopMicTest } from './micSettings';
