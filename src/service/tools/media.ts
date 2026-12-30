@@ -180,10 +180,10 @@ function message(error: unknown): string {
 /**
  * Does this call need a human?
  *
- * A hosted preset bills a provider, so it always asks, in every mode: hands-off puts the card
- * to the user and waits, and only where no window can ask (the headless transport) is the call
- * refused. A capability pointed at `local` spends only time, and that is the one thing
- * `policy.media.autoRunLocal` may approve: listed there, the call runs without a card; not
+ * A hosted preset bills a provider, so it always asks — and autonomous mode refuses it instead
+ * of approving it, because nobody is there to answer a card. A capability pointed at `local`
+ * spends only time, and that is the one thing `policy.media.autoRunLocal` may approve: listed
+ * there, the call runs without a card (and unattended, the loop no longer refuses it); not
  * listed, it asks like anything else. The file policy still judges every path either way.
  */
 function mediaPreview(

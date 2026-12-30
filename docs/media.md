@@ -160,9 +160,8 @@ left unclassified, not treated as text-only.
 
 Every tool is a `media` group member and `mutating` except `media_transcribe`, so the usual
 approval rules apply: a hosted preset always asks, and the card says what will be sent and
-that the call is billed by the provider. `autonomous` mode does not skip that card: the
-desktop app puts it to the user like any other mode and waits, and the headless service — no
-window to ask in — refuses the call.
+that the call is billed by the provider. `autonomous` mode does not skip that card — nobody is
+there to answer it, so the loop refuses the call and audits it as `autonomous-refusal`.
 
 A **local** preset is the exception, and the *policy* makes it, not the mode: with the
 capability listed in `media.autoRunLocal` (Settings → Permissions → Media; the default is

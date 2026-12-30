@@ -48,14 +48,6 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ### Changed
 
-- **Hands-off mode asks for permission instead of refusing it.** A call the policy puts behind a
-  card came back to the model as a refusal on the theory that nobody is at the keyboard, which
-  left the mode unable to do anything the auto-run tiers do not already cover — the run had no
-  way to reach the one person who could say yes. The desktop app now raises the same card `act`
-  does and waits for the answer (the sidebar, the desktop presence line and the OS notification
-  all say the run is waiting), and writes the answer to the audit trail as an `approval` entry.
-  Where no window exists — the headless `http` transport — the call is still refused and audited
-  as `autonomous-refusal`, because there is nobody to ask.
 - **A chained command is an approval card instead of a dead end.** `evaluateShell` answered a
   line that chains or redirects with a denial the user could not authorize, so `git status &&
   git diff` — two prefixes already in the auto-run list — was refused outright, and the reason

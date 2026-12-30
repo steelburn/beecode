@@ -5,22 +5,18 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { ApprovalRequest, ServiceEvent, SessionSnapshot } from '../shared/protocol';
+import type { ServiceEvent, SessionSnapshot } from '../shared/protocol';
 
 /**
- * H2: an unattended run may not exceed the policy, and a rule that wants a human still reaches
- * one.
+ * H2: an unattended run may not exceed the policy, only stop asking.
  *
- * Every case boots the real service against a fake openai-compatible endpoint and drives it over
- * the loopback transport. The model is scripted to ask for a command the default policy puts
- * behind an approval card:
+ * Both suite cases boot the real service against a fake openai-compatible endpoint and drive it
+ * over the loopback transport. The model is scripted to ask for a command the default policy
+ * puts behind an approval card:
  *
- *  - in the desktop app (`transport: 'stdio'`) hands-off mode puts that card to the user and
- *    waits: the answer is what decides, an allowed command runs, a denied one comes back to the
- *    model as a denial it can plan around, and the trail records the answer as `approval`;
- *  - the headless service has no window to ask in, so there the same call has to come back as a
- *    refusal the model can plan around — no `approval.request` event, an `autonomous-refusal`
- *    audit entry, and no card left waiting for an answer that cannot arrive;
+ *  - nothing answers a card in autonomous mode, so the call has to come back as a denial the
+ *    model can plan around, with no `approval.request` event and an `autonomous-refusal` audit
+ *    entry (a card nobody answers is not a yes);
  *  - the one sanctioned way to widen an unattended run is a `grants` array hand-written into
  *    `scheduler.json`, and it covers the prefixes it names and nothing else.
  */
@@ -59,11 +55,7 @@ interface Booted {
   close: () => Promise<void>;
 }
 
-async function boot(
-  port: number,
-  home: string,
-  channel: 'stdio' | 'http' = 'http',
-): Promise<Booted> {
+async function boot(port: number, home: string): Promise<Booted> {
   const workspace = join(home, 'workspace');
   await mkdir(workspace, { recursive: true });
   await writeFile(
@@ -93,7 +85,7 @@ async function boot(
 
   const { BeeCodeService } = await import('./service');
   const { startHttpTransport } = await import('./transports/http');
-  const service = await BeeCodeService.create({ transport: channel, version: 'test', workspace });
+  const service = await BeeCodeService.create({ transport: 'http', version: 'test', workspace });
   const events: ServiceEvent[] = [];
   service.onEvent((event: ServiceEvent) => events.push(event));
   const transport = await startHttpTransport(service, { port: 0, token: 'test-token' });
@@ -118,17 +110,6 @@ async function boot(
       await service.shutdown();
     },
   };
-}
-
-/** Waits for the approval card a hands-off desktop run puts up, and returns it. */
-async function awaitCard(rpc: Booted['rpc'], sessionId: string): Promise<ApprovalRequest> {
-  const deadline = Date.now() + 20_000;
-  for (;;) {
-    const snapshot = (await rpc('session.get', { sessionId })) as unknown as SessionSnapshot;
-    if (snapshot.pendingApproval) return snapshot.pendingApproval;
-    if (Date.now() > deadline) throw new Error(`no approval card was raised for ${sessionId}`);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
 }
 
 async function untilIdle(rpc: Booted['rpc'], sessionId: string): Promise<SessionSnapshot> {
@@ -169,7 +150,7 @@ async function auditFor(home: string, sessionId: string): Promise<AuditLine[]> {
   }
 }
 
-test('the headless service refuses a hands-off call that needs approval, with no card', async () => {
+test('autonomous mode refuses a call that needs approval instead of approving it', async () => {
   let requests = 0;
   const server = createServer((req, res) => {
     let body = '';
@@ -281,107 +262,6 @@ test('a hand-written schedule grant runs the interpreter it names and nothing el
     const audit = await auditFor(home, sessionId);
     const refusals = audit.filter((entry) => entry.action === 'autonomous-refusal');
     assert.equal(refusals.length, 1, 'only the ungranted call is refused');
-  } finally {
-    await booted.close();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await rm(home, { recursive: true, force: true });
-  }
-});
-
-test('desktop hands-off asks the user, and runs the command they allow', async () => {
-  let requests = 0;
-  const server = createServer((req, res) => {
-    let body = '';
-    req.on('data', (data) => (body += data));
-    req.on('end', () => {
-      requests += 1;
-      answer(res, requests === 1 ? callChunk('node --version') : textChunks);
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const port = (server.address() as { port: number }).port;
-
-  const home = await mkdtemp(join(tmpdir(), 'beecode-hands-off-ask-'));
-  const booted = await boot(port, home, 'stdio');
-  try {
-    const session = (await booted.rpc('session.create', { title: 'hands-off' })) as unknown as {
-      id: string;
-    };
-    await booted.rpc('session.prompt', { sessionId: session.id, text: 'check the node version' });
-
-    const card = await awaitCard(booted.rpc, session.id);
-    assert.equal(card.toolName, 'shell_run', 'the card names the call it is asking about');
-    await booted.rpc('approval.respond', {
-      sessionId: session.id,
-      approvalId: card.id,
-      decision: 'allow',
-    });
-
-    const snapshot = await untilIdle(booted.rpc, session.id);
-    const toolEntries = snapshot.entries.filter((entry) => entry.role === 'tool');
-    assert.equal(toolEntries.length, 1, 'the allowed call reaches the transcript');
-    assert.match(toolEntries[0].text, /v\d+\./, 'the allowed command actually ran');
-    assert.ok(
-      booted.events.some(
-        (event) =>
-          event.type === 'approval.request' && event.payload.sessionId === session.id,
-      ),
-      'the card went out as a real approval request',
-    );
-
-    const audit = await auditFor(home, session.id);
-    const approvals = audit.filter((entry) => entry.action === 'approval');
-    assert.equal(approvals.length, 1, 'the escalation is on the audit trail');
-    assert.equal(approvals[0].outcome, 'allowed');
-    assert.ok(
-      !audit.some((entry) => entry.action === 'autonomous-refusal'),
-      'nothing was refused behind the user',
-    );
-  } finally {
-    await booted.close();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await rm(home, { recursive: true, force: true });
-  }
-});
-
-test('desktop hands-off hands the refusal to the user instead of the loop', async () => {
-  let requests = 0;
-  const server = createServer((req, res) => {
-    let body = '';
-    req.on('data', (data) => (body += data));
-    req.on('end', () => {
-      requests += 1;
-      answer(res, requests === 1 ? callChunk('node --version') : textChunks);
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const port = (server.address() as { port: number }).port;
-
-  const home = await mkdtemp(join(tmpdir(), 'beecode-hands-off-deny-'));
-  const booted = await boot(port, home, 'stdio');
-  try {
-    const session = (await booted.rpc('session.create', { title: 'hands-off' })) as unknown as {
-      id: string;
-    };
-    await booted.rpc('session.prompt', { sessionId: session.id, text: 'check the node version' });
-
-    const card = await awaitCard(booted.rpc, session.id);
-    await booted.rpc('approval.respond', {
-      sessionId: session.id,
-      approvalId: card.id,
-      decision: 'deny',
-    });
-
-    const snapshot = await untilIdle(booted.rpc, session.id);
-    const toolEntries = snapshot.entries.filter((entry) => entry.role === 'tool');
-    assert.equal(toolEntries.length, 1, 'the denied call still reaches the transcript');
-    assert.match(toolEntries[0].text, /denied/, 'the model is told what happened');
-    assert.ok(!/v\d+\./.test(toolEntries[0].text), 'the denied command did not run');
-
-    const audit = await auditFor(home, session.id);
-    const approvals = audit.filter((entry) => entry.action === 'approval');
-    assert.equal(approvals.length, 1, 'the answered card is on the audit trail');
-    assert.equal(approvals[0].outcome, 'denied');
   } finally {
     await booted.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));

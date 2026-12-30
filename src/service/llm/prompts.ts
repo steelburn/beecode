@@ -50,12 +50,11 @@ const MODE_RULES: Record<AgentMode, string> = {
     'may be shown to the user for approval; if a call is denied, adapt instead of repeating it.',
   ].join('\n'),
   autonomous: [
-    'MODE: autonomous (hands-off).',
-    'Execute end-to-end without checking in, staying strictly inside the permissible-application',
-    'policy and the tools you have. A call the permission policy gates is put to the user as an',
-    'approval card and the run waits for their answer; where no one can be asked, the same call',
-    'is refused. Never look for a way around the gate, and if a call is denied, adapt instead of',
-    'repeating it.',
+    'MODE: autonomous (unattended).',
+    'Execute end-to-end without asking, staying strictly inside the permissible-application policy',
+    'and the tools you have. Nobody is at the keyboard, so a call that would need approval is',
+    'refused instead of shown to anyone: plan around it, and stop and report if the task cannot',
+    'be done without one.',
   ].join('\n'),
 };
 

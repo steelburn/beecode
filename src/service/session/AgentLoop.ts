@@ -142,14 +142,8 @@ export interface AgentLoopDeps {
    */
   promoteSlates: (session: SessionState, text: string) => Promise<{ refs: SlateRef[]; text: string }>;
   log: Logger;
-  /** Audit trail: an unattended run's refusal (headless), and every card hands-off mode stops at. */
+  /** Audit trail, so a refusal an unattended run could not get past is on the record too. */
   recordAudit?: (entry: Omit<AuditEntry, 'id' | 'at'>) => void;
-  /**
-   * Whether a human can answer an approval card on this run. The desktop app always can; the
-   * headless HTTP service has no window, so an unattended run there is refused instead of being
-   * left waiting at a card nobody will see.
-   */
-  canAskUser: () => boolean;
   /** Whatever store is active — legacy JSON or NoteStore — rendered as prompt text. */
     memory: { describe(cwd: string, active?: string[]): Promise<string> };
   /** Permission policy rendered for the system prompt. */
@@ -769,20 +763,12 @@ this.emitFenceDelta(session, entry);
       (session.autoApprovedTools.has(call.name) ||
         config.agent.autoApproveTools.includes(call.name));
 
-    // Unattended is not the same as approved — and unattended is not the same as answered. When
-    // nobody can answer a card, which is the headless service, a call the policy puts behind one
-    // is refused here instead of being waved through: the model gets a reason it can plan around,
-    // the transcript keeps what it wanted, and the audit trail records the refusal next to what
-    // actually ran. Where a human can answer — the desktop app — the card goes up and the run
-    // waits for it, because a refusal there is the one answer nobody gave. A tool listed in
-    // `agent.autoApproveTools` still runs either way: that is the user's own standing decision,
-    // not the mode widening the policy.
-    if (
-      preview.requiresApproval &&
-      !autoApproved &&
-      session.mode === 'autonomous' &&
-      !this.deps.canAskUser()
-    ) {
+    // Unattended is not the same as approved. In autonomous mode nobody can answer a card, so a
+    // call the policy puts behind one is refused here instead of being waved through: the model
+    // gets a reason it can plan around, the transcript keeps what it wanted, and the audit trail
+    // records the refusal next to what actually ran. `agent.autoApproveTools` is the user's own
+    // standing decision, not the mode widening the policy, so a tool listed there still runs.
+    if (preview.requiresApproval && !autoApproved && session.mode === 'autonomous') {
       this.deps.recordAudit?.({
         sessionId: session.id,
         tool: call.name,
@@ -815,19 +801,6 @@ this.emitFenceDelta(session, entry);
         options: pinned ? ['allow', 'deny'] : ['allow', 'allow-session', 'deny'],
       });
       session.pendingApproval = undefined;
-      // In hands-off mode the card is the escalation: the trail records that an unattended run
-      // stopped to ask and what came back, so a run that was let through stays distinguishable
-      // from one that never asked.
-      if (session.mode === 'autonomous') {
-        this.deps.recordAudit?.({
-          sessionId: session.id,
-          tool: call.name,
-          action: 'approval',
-          target: preview.summary,
-          outcome: decision === 'deny' ? 'denied' : 'allowed',
-          detail: `asked in autonomous (hands-off) mode: ${preview.reason}`,
-        });
-      }
       if (decision === 'deny') {
         this.setStatus(session, 'running-tool');
         return this.finishTool(session, call, {

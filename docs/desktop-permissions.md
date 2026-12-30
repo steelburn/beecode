@@ -416,18 +416,15 @@ unchanged, so prompts, schedules and the protocol keep working:
 | `ask` | Ask first | Reads and explains, stops to ask before changing anything |
 | `plan` | Plan only | Writes a step-by-step plan, changes nothing |
 | `act` | Work on it | Does the work, asks when the permission rules say so |
-| `autonomous` | Hands off | Works straight through, stops only for a permission card |
+| `autonomous` | Hands off | Finishes without stopping to ask — only for trusted work |
 
 The label is copy, the gate is the rule: `autonomous` decides nothing by itself. The
-permission rules run in every mode. A call that needs approval raises an `approval.request` in
-`autonomous` exactly as it does in `act` — the run waits at the card, the sidebar and the
-desktop presence line say so, and the answer is written to the audit trail as an `approval`
-entry. Refusing such a call instead — what earlier builds did, and what the headless service
-(no window to ask in) still does, audited as `autonomous-refusal` — left the mode with no way
-to reach the one person who could widen what is allowed. What runs
-without any card is what needs no approval: an `autoRun` shell prefix, an action allowed by a
-rule with `autoApprove: true`, a tool in `agent.autoApproveTools`, or one granted "allow for
-session".
+permission rules run in every mode, and the mode only says whether anyone is there to answer a
+card. A call that would need approval is refused in `autonomous` — no `approval.request` is
+raised, the model gets the refusal and its reason, and the audit trail records
+`autonomous-refusal`. What still runs unattended is what needs no approval at all: an
+`autoRun` shell prefix, an action allowed by a rule with `autoApprove: true`, a tool in
+`agent.autoApproveTools`, or one granted "allow for session".
 
 The topbar selector is the field called **how much it decides**. Its options are rendered
 from this module at boot rather than written into `index.html`, so the labels above are the

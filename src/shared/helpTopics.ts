@@ -166,14 +166,13 @@ The selector in the topbar sets the mode for the session. The names are delibera
 | **Ask first** | beeCode reads and explains, and stops to ask before it changes anything. |
 | **Plan only** | beeCode writes a step-by-step plan and changes nothing at all. |
 | **Work on it** | beeCode does the work and asks whenever the permission rules say it must. |
-| **Hands off** | beeCode works straight through and stops only for a permission card. For work you trust. |
+| **Hands off** | beeCode finishes the task without stopping to ask. Only for work you trust. |
 
 ## The mode is not the last word
 
-Hands off does not switch the rules off: it removes the check-ins between steps, not the
-gate. When a rule does demand consent the run puts the card up and waits for your answer,
-and desktop control, shell commands and paths outside the workspace are still governed by
-\`~/.beecode/policy.json\`.
+Even in *Hands off*, an action the policy denies stays denied: the mode relaxes the
+"should I ask?" question, never the policy itself. Desktop control, shell commands and
+paths outside the workspace are still governed by \`~/.beecode/policy.json\`.
 `,
   },
   {

@@ -564,8 +564,6 @@ export class BeeCodeService {
       recordAudit: (entry) => {
         this.audit.record(entry);
       },
-      // The desktop app is the window a card can appear in; the headless transport has none.
-      canAskUser: () => this.options.transport !== 'http',
       // The prompt block comes from whichever store is active — notes or legacy JSON.
       memory: { describe: (cwd: string, active?: string[]) => this.describeMemory(cwd, active) },
       describePolicy: () => this.policy.describeAllowedApps(),

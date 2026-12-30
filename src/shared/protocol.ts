@@ -495,13 +495,9 @@ export interface AuditEntry {
     | 'memory-delete'
     | 'memory-link'
     | 'housekeeping'
-    /** A card answered in autonomous (hands-off) mode: the run stopped and asked a human. */
-    | 'approval'
     /**
-     * An unattended run wanted something the policy puts behind a card and no window existed to
-     * ask in — the headless service. "Nobody to ask" is not a yes, so the call was refused.
-     * In the desktop app the same call raises a card instead and the answer is recorded as
-     * `approval`.
+     * An unattended run wanted something the policy puts behind a card. "Nobody to ask" is not
+     * a yes, so the call was refused and this is what the run wanted and did not get.
      */
     | 'autonomous-refusal';
   app?: string;

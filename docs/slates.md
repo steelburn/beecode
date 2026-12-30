@@ -489,8 +489,7 @@ Approval is decided by the tool's own `preview` / `mutating` flag, **not** by th
 engine: `AgentLoop` sets `requiresApproval: tool.mutating` by default
 (`src/service/session/AgentLoop.ts:335`) and raises the card at `:346`; plan mode refuses any
 `mutating` tool before a prompt is shown (`:311`); `autoApproveTools` and a per-session grant
-bypass the card. Autonomous (hands-off) mode raises the same card as `act` and waits for the
-answer; only the headless service, which has no window to ask in, refuses the call.
+bypass the card, and autonomous mode refuses it instead — nobody is there to answer.
 
 | Tool | `mutating` | `preview().requiresApproval` | Result |
 | --- | --- | --- | --- |
@@ -916,9 +915,9 @@ Definition of done per phase. Every line is checkable by hand or by the named sc
 * With a tab open at v2, a fresh `update_slate` retargets it to v3 with no stale pane, and
   the version file is never observed half-written (write → `meta.json` commit → emit).
 * `slate.remove` closes its tabs and its gallery tile.
-* **Approval:** exactly one card on `create_slate` in ask mode, none on `update_slate`, the
-  same card in autonomous mode (hands-off asks rather than refuses; the headless service still
-  refuses), none in plan mode (where both tools are refused instead).
+* **Approval:** exactly one card on `create_slate` in ask mode, none on `update_slate`, refused
+  in autonomous mode (the card nobody can answer), none in plan mode (where both tools are
+  refused instead).
 * **Policy:** with `filesystem.writable: false`, both write tools succeed and `promote_slate`
   is refused with the policy reason; a `../` or absolute slate id is refused by the guard.
 * **Plan mode:** a plan-mode session produces no slate files at all.
