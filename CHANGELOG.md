@@ -10,6 +10,18 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ## [Unreleased]
 
+### Fixed
+
+- **Pause and Delete in Settings → Scheduled runs work again, because the panel is
+  handed its callbacks.** `renderPanels()` built the scheduler entries (`saveSchedule`,
+  `removeSchedule`, `runSchedule`, `openSession`, `repaint`) inside the nested
+  `explorerCallbacks` literal, so the panel received an object without them: every click
+  called an undefined optional callback — no RPC, no error, no repaint, which read as a
+  hang. The entries now live in the top-level `callbacks` object. `scheduler.save` also
+  returned the store pair double-nested (`{ schedule: { schedule, schedules } }`), so
+  `result.schedule.enabled` read `undefined`; it is destructured now. Both are pinned by
+  `schedulePanelCallbacks.test.ts`.
+
 ## [0.4.9] - 2026-12-31
 
 ### Changed
