@@ -39,6 +39,18 @@ const LEGACY_0_4_4 = [
   'gh',
 ];
 
+test('shell.trustedInline only widens an inline invocation of the prefix it names', () => {
+  assert.equal(tierForPrefix('python -c print(1)', [], ['python -c']), 'autoRun');
+  // The flag is part of the prefix, so `-c` cannot cover `-m`, and another program is untouched.
+  assert.equal(tierForPrefix('python -m venv .venv', [], ['python -c']), 'needsApproval');
+  assert.equal(tierForPrefix('node -e process.exit()', [], ['python -c']), 'needsApproval');
+  // It is not a second way to trust a program that reaches the network either.
+  assert.equal(tierForPrefix('curl -s https://example.com', [], ['curl']), 'needsApproval');
+  const split = splitTiers(['python -c print(1)'], [], [], ['python -c']);
+  assert.deepEqual(split.autoRun, ['python -c print(1)']);
+  assert.deepEqual(split.moved, []);
+});
+
 test('splitTiers is a partition of the full 0.4.4 list', () => {
   const split = splitTiers(LEGACY_0_4_4);
   // `node --version` and `npm run` join the auto-run tier: the interpreter rule pins the first to

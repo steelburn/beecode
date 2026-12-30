@@ -146,13 +146,17 @@ export function renderPermissions(
     // The trusted list is the user's deliberate exception, so the check has to see it: a prefix
     // they have already opted in is accepted here exactly as the gate would accept it.
     const trusted = pendingPolicy.shell.trustedAutoRun ?? [];
+    const trustedInline = pendingPolicy.shell.trustedInline ?? [];
     const refused =
-      tier === 'autoRun' ? lines.filter((line) => tierForPrefix(line, trusted) !== 'autoRun') : [];
+      tier === 'autoRun'
+        ? lines.filter((line) => tierForPrefix(line, trusted, trustedInline) !== 'autoRun')
+        : [];
     if (refused.length) {
       tierRefusal.textContent =
         `${refused.join(', ')} either carries the code it would run or reaches the network, so ` +
-        'it is never started without asking — keep it in the asking list, or list it under the ' +
-        'trusted programs below and then add it here.';
+        'it is never started without asking — keep it in the asking list, list it under the ' +
+        'trusted programs below and then add it here, or name that exact form under the inline ' +
+        'opt-in below.';
       return;
     }
     tierRefusal.textContent = '';
@@ -290,6 +294,24 @@ export function renderPermissions(
         }
         update((draft) => {
           draft.shell.trustedAutoRun = entries;
+        });
+      }),
+      h('p', {
+        class: 'sub',
+        text: 'Inline code you trust, one prefix per line — for example python -c or node -e. The narrower opt-in: it lets that one form of that one program start with nobody watching, so python -c covers "python -c print(1)" and not python -m venv or an install. A line that still chains a second command, or that a word below refuses, is unaffected.',
+      }),
+      textArea((policy.shell.trustedInline ?? []).join('\n'), (value) => {
+        const entries = value
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const chained = entries.filter((entry) => isChainedCommand(entry));
+        if (chained.length) {
+          tierRefusal.textContent = `${chained.join(', ')} chains commands, so it cannot be a trusted prefix.`;
+          return;
+        }
+        update((draft) => {
+          draft.shell.trustedInline = entries;
         });
       }),
       h('p', { class: 'sub', text: 'Words that must never appear in a command, one per line. This is a safety net on top of the two lists above, not the rule itself: a command containing one of these is refused even when a list would allow it.' }),

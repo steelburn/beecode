@@ -450,6 +450,16 @@ export interface PolicyDocument {
      */
     trustedAutoRun?: string[];
     /**
+     * Interpreter prefixes whose code-on-the-line the user is willing to run unattended
+     * (`python -c`, `node -e`).
+     *
+     * The narrower opt-in next to `trustedAutoRun`, and the only thing that puts an `inline`
+     * invocation in the auto-run tier: it covers that form of the prefix it names and nothing
+     * else, so `python -c` does not widen `python -m venv`, an install, or a line carrying a
+     * second command. Hand-written in `policy.json` or the settings panel, never by the model.
+     */
+    trustedInline?: string[];
+    /**
      * Substrings that are always refused. Defence in depth, not the boundary: the tier check
      * above is the boundary, this list survives a prefix list that was widened by hand.
      */

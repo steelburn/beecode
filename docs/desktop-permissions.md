@@ -37,6 +37,7 @@ instance enforces them immediately). `~/.beecode/policy.json` is created from
     "autoRun": ["git status", "git diff", "dir"],        // run without a card
     "needsApproval": ["npm install", "git push"],        // always raise one
     "trustedAutoRun": ["npx prettier"],                  // the deliberate exception, hand-written
+    "trustedInline": ["python -c"],                      // code on the line the user trusts
     "blocked": ["rm -rf", "format ", "shutdown"]         // refused outright
   },
   "media": {
@@ -219,11 +220,20 @@ A fresh install's `autoRun` is the read-only tool set — `git status`/`diff`/`l
 writes a file the filesystem gate never sees. **Settings → Permissions → Terminal commands** has
 a **Restore the default commands** action that adds any missing default back.
 
-The one way to say otherwise is `shell.trustedAutoRun`: a hand-written list of prefixes that
-are exempt from the guarantee above, so an unattended run can do that one thing anyway. It is
-the deliberate exception and the only one — the model cannot reach `policy.json`, an entry
-trusts exactly the prefix it names (`npx prettier` trusts nothing else that starts with `npx`),
-and a prefix that chains commands is refused when the policy is saved.
+The deliberate exceptions are two hand-written lists, `shell.trustedAutoRun` and
+`shell.trustedInline`, and they are the only ones — the model cannot reach `policy.json`, an
+entry trusts exactly the prefix it names (`npx prettier` trusts nothing else that starts with
+`npx`), and a prefix that chains commands is refused when the policy is saved.
+
+`shell.trustedAutoRun` exempts a prefix from the guarantee above, so an unattended run can do
+that one thing anyway. `shell.trustedInline` is the narrower list beside it: the interpreter
+prefixes whose code-on-the-line the user is willing to run unattended. It is read only for an
+`inline` invocation, and the flag is part of the prefix, so `python -c` covers
+`python -c print(1)` and neither `python -m venv .venv` nor `node -e process.exit()`. A chain
+is still a card — including the `;` inside the code of `python -c "import sys; print(sys.version)"`,
+which is the one case that needs a script file — and a `blocked` word still refuses the line.
+A fresh install ships both lists empty; a stored policy that named the prefix in `autoRun` keeps
+it there.
 
 One command per call: a line that chains or redirects (`&`, `|`, `<`, `>`, `;`, a backtick, a
 newline or `$( )`) is classified before its first token is matched, so it is never auto-run.

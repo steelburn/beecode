@@ -527,11 +527,37 @@ test('shell.trustedAutoRun is the deliberate exception to the tier guarantee', a
   }
 });
 
+test('shell.trustedInline auto-runs the named inline form and nothing wider', () => {
+  const doc = defaultPolicy();
+  doc.shell.trustedInline = ['python -c'];
+  const engine = new PolicyEngine(doc, [WORKSPACE]);
+  // The opted-in form carries its code on the line and now runs with nobody watching.
+  const inline = engine.evaluateShell('python -c print(1)');
+  assert.equal(inline.allowed, true);
+  assert.equal(inline.requiresApproval, false);
+  assert.match(inline.reason, /python -c/);
+  // The flag is part of the prefix: another form of the same program is still a card.
+  assert.equal(engine.evaluateShell('python -m venv .venv').requiresApproval, true);
+  // Another program is untouched: the opt-in is a prefix, not a permission.
+  assert.equal(engine.evaluateShell('node -e process.exit()').requiresApproval, true);
+  // A chain is decided before the tiers, so no opt-in reaches one.
+  assert.equal(engine.evaluateShell('python -c print(1) && del /s /q *').requiresApproval, true);
+  // Including the `;` inside the code: that one is a script file, not a one-liner.
+  assert.equal(
+    engine.evaluateShell('python -c "import sys; print(sys.version)"').requiresApproval,
+    true,
+  );
+});
+
 test('a trusted prefix that chains commands is refused when the policy is saved', () => {
   const engine = new PolicyEngine(defaultPolicy(), [process.cwd()]);
   const doc = defaultPolicy();
   doc.shell.trustedAutoRun = ['git status && del /s /q *'];
   assert.throws(() => engine.set(doc), /trustedAutoRun.*chains commands/);
+  // Both trusted lists are prefixes, and neither may promise what the gate cannot grant.
+  const inline = defaultPolicy();
+  inline.shell.trustedInline = ['node -e process.exit(); process.exit(1)'];
+  assert.throws(() => engine.set(inline), /trustedInline.*chains commands/);
 });
 
 test("the shell gate auto-runs the project's own scripts and asks about inline code", () => {

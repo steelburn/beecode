@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { ServiceEvent, SessionSnapshot } from '../shared/protocol';
+import { defaultPolicy } from '../shared/defaults';
 
 /**
  * H2: an unattended run may not exceed the policy, only stop asking.
@@ -201,7 +202,54 @@ test('autonomous mode refuses a call that needs approval instead of approving it
   }
 });
 
-test('a hand-written schedule grant runs the interpreter it names and nothing else', async () => {
+test('shell.trustedInline hands an unattended run the one form the user named', async () => {
+  let requests = 0;
+  const server = createServer((req, res) => {
+    let body = '';
+    req.on('data', (data) => (body += data));
+    req.on('end', () => {
+      requests += 1;
+      answer(res, requests === 1 ? callChunk('node -e process.exit(0)') : textChunks);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as { port: number }).port;
+
+  const home = await mkdtemp(join(tmpdir(), 'beecode-trusted-inline-'));
+  // Hand-written by the user, in the one file the model cannot reach: the opt-in is the whole
+  // point of the case, so it has to be in `policy.json` before the service loads it.
+  const policy = defaultPolicy();
+  policy.shell.trustedInline = ['node -e'];
+  await writeFile(join(home, 'policy.json'), JSON.stringify(policy, null, 2));
+  const booted = await boot(port, home);
+  try {
+    const session = (await booted.rpc('session.create', { title: 'unattended' })) as unknown as {
+      id: string;
+    };
+    await booted.rpc('session.prompt', { sessionId: session.id, text: 'exit the interpreter' });
+    const snapshot = await untilIdle(booted.rpc, session.id);
+
+    const toolEntries = snapshot.entries.filter((entry) => entry.role === 'tool');
+    assert.equal(toolEntries.length, 1);
+    const answered = JSON.stringify(toolEntries[0]);
+    assert.ok(
+      !/needs a human's approval/.test(answered),
+      'the trusted form is not refused: hands-off gets to run it',
+    );
+
+    const audit = await auditFor(home, session.id);
+    assert.ok(
+      !audit.some((entry) => entry.action === 'autonomous-refusal'),
+      'nothing was refused on the way',
+    );
+  } finally {
+    await booted.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('autonomous mode runs the interpreter form the policy names and nothing else', async () => {
   const commands = ['node -e console.log(process.version)', 'python -c print(1)'];
   let requests = 0;
   const server = createServer((req, res) => {

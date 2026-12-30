@@ -401,7 +401,11 @@ export function applyChange(policy: PolicyDocument, change: HousekeepingChange):
     case 'allow-command': {
       // The tier comes from the classifier, not from the suggestion: however often the user
       // approved `node`, a prefix that can run code is never granted run-without-asking.
-      const tier = tierForPrefix(change.command);
+      const tier = tierForPrefix(
+        change.command,
+        policy.shell.trustedAutoRun ?? [],
+        policy.shell.trustedInline ?? [],
+      );
       const commands = policy.shell[tier];
       if (commands.some((entry) => sameText(entry, change.command))) return unchanged(policy, change);
       return {

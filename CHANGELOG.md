@@ -46,6 +46,17 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
   and the Settings
   panel carries the list with a line saying plainly that an entry really does start with nobody
   watching.
+- **Inline code can be trusted one prefix at a time.** `shell.trustedInline` is the second
+  hand-written opt-in beside `shell.trustedAutoRun`: the interpreter prefixes whose
+  code-on-the-line the user is willing to run unattended, so `python -c print(1)` no longer
+  stops a hands-off run that has to ask an interpreter something. It is read only for an
+  `inline` invocation and the flag is part of the prefix, so `python -c` covers
+  `python -c print(1)` and neither `python -m venv .venv`, an install, nor `node -e
+  process.exit(0)`; a chain is still a card — the `;` inside
+  `python -c "import sys; print(sys.version)"` included, which is what a script file is for —
+  and a `blocked` word still refuses the line. A fresh install ships the list empty,
+  **Settings → Permissions → Terminal commands** carries it, and the load keeps a prefix that an
+  older policy named in `autoRun` where the user put it.
 
 ### Changed
 
@@ -67,7 +78,8 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
   migration and the Settings panel read the same rule, so a stored `policy.json` is re-tiered
   when it loads, and **Restore the default commands** puts the widened set back. Hands-off mode
   still refuses what no tier allows — a chained line, or inline code — and the refusal now names
-  the way out: write the code to a file and run that.
+  the way out: write the code to a file and run that, or list the form under
+  `shell.trustedInline`.
 - **A chained command is an approval card instead of a dead end.** `evaluateShell` answered a
   line that chains or redirects with a denial the user could not authorize, so `git status &&
   git diff` — two prefixes already in the auto-run list — was refused outright, and the reason

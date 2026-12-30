@@ -8,6 +8,8 @@
  *   2. May this prefix run without a human present? -> `tierForPrefix`
  *   3. Does an interpreter prefix run code on disk, or code on the line?
  *                                                     -> `interpreterInvocation`
+ *   4. Did the user name this prefix as inline code they trust? -> `isTrustedPrefix` over
+ *                                                     `shell.trustedInline`
  *
  * Nothing in here touches the filesystem, the process or the policy document.
  */
@@ -260,15 +262,24 @@ export function interpreterInvocation(command: string): InterpreterInvocation | 
  *
  * `trusted` is the deliberate opt-in (`shell.trustedAutoRun`): a prefix it covers is exempt from
  * the guarantee, so a user who has decided that `npx some-tool` may run unattended gets that
- * exactly and nothing wider. The list is written by hand in `policy.json` or in the settings
- * panel, never by the model, so no session can talk it into existence.
+ * exactly and nothing wider. `trustedInline` (`shell.trustedInline`) is the narrower opt-in
+ * beside it — it exempts an `inline` invocation of the prefix it names and nothing else, so
+ * `python -c` covers `python -c print(1)` and not `python -m venv .venv`. Both lists are written
+ * by hand in `policy.json` or in the settings panel, never by the model, so no session can talk
+ * either into existence.
  */
-export function tierForPrefix(prefix: string, trusted: readonly string[] = []): ShellTier {
+export function tierForPrefix(
+  prefix: string,
+  trusted: readonly string[] = [],
+  trustedInline: readonly string[] = [],
+): ShellTier {
   const program = programOf(prefix);
   if (!program) return 'needsApproval';
   if (isTrustedPrefix(prefix, trusted)) return 'autoRun';
   const invocation = interpreterInvocation(prefix);
-  if (invocation) return invocation === 'pinned' ? 'autoRun' : 'needsApproval';
+  if (invocation === 'pinned') return 'autoRun';
+  if (invocation === 'inline' && isTrustedPrefix(prefix, trustedInline)) return 'autoRun';
+  if (invocation) return 'needsApproval';
   if (SHELL_OUTSIDE_REACH.includes(program)) return 'needsApproval';
   return 'autoRun';
 }
@@ -298,13 +309,15 @@ export interface TierSplit {
  * there whatever `tierForPrefix` says. Nothing is ever dropped: a prefix that cannot run
  * unattended moves to `needsApproval` and is reported in `moved`, so the load can say so.
  *
- * `trusted` is the user's deliberate opt-in (`shell.trustedAutoRun`): a prefix it covers is not
- * demoted and is not reported in `moved`. The guarantee is a default, not a cage.
+ * `trusted` is the user's deliberate opt-in (`shell.trustedAutoRun`) and `trustedInline` the one
+ * beside it (`shell.trustedInline`): a prefix either covers is not demoted and is not reported
+ * in `moved`. The guarantee is a default, not a cage.
  */
 export function splitTiers(
   prefixes: readonly string[],
   keep: readonly string[] = [],
   trusted: readonly string[] = [],
+  trustedInline: readonly string[] = [],
 ): TierSplit {
   const autoRun: string[] = [];
   const needsApproval: string[] = [];
@@ -316,7 +329,7 @@ export function splitTiers(
     const key = prefix.toLowerCase();
     if (!prefix || seen.has(key)) continue;
     seen.add(key);
-    if (tierForPrefix(prefix, trusted) === 'autoRun') {
+    if (tierForPrefix(prefix, trusted, trustedInline) === 'autoRun') {
       autoRun.push(prefix);
       continue;
     }

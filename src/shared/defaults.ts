@@ -320,6 +320,9 @@ export function defaultPolicy(): PolicyDocument {
       // Empty on purpose: this is the user's own exception to the tier guarantee, and a fresh
       // install has not decided to trust an interpreter with nobody watching yet.
       trustedAutoRun: [],
+      // The same for code on the command line: `python -c` / `node -e` stay in the asking tier
+      // until the user names the prefix here.
+      trustedInline: [],
       blocked: [
         'rm -rf',
         'rmdir /s',

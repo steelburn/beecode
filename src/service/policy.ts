@@ -71,12 +71,14 @@ function shellDenial(command: string, cfg: PolicyDocument['shell']): string {
   // with `requiresApproval: true` (one card), a pinned interpreter prefix is allowed by the
   // interpreter rule, and an entry in `autoRun` is filtered out by `tierForPrefix`. An
   // interpreter that lands here either carries its code on the line or is listed nowhere, so the
-  // answer names both ways out: run a script file instead, or allow the prefix.
+  // answer names the ways out: run a script file instead, allow the prefix, or — when the code
+  // has to stay on the command line — trust that form under `shell.trustedInline`.
   if (SHELL_INTERPRETERS.includes(program)) {
     return `"${program}" is an interpreter: running a script file through it needs no card, but ` +
       `this line either carries its code on the command line or names a form no list allows. ` +
       `Write the code to a file and run that, or add the prefix in Settings → Permissions → ` +
-      `Terminal commands. ${permitted}`;
+      `Terminal commands. If the code has to stay on the command line, list that prefix under ` +
+      `shell.trustedInline and that form runs unattended. ${permitted}`;
   }
   return `command does not start with an allowed prefix. ${permitted}`;
 }
@@ -234,6 +236,7 @@ function withTiers(
     autoRun: split.autoRun,
     needsApproval: split.needsApproval,
     trustedAutoRun: shell.trustedAutoRun ?? [],
+    trustedInline: shell.trustedInline ?? [],
     blocked: shell.blocked ?? [],
   };
 }
@@ -434,13 +437,15 @@ export class PolicyEngine {
     this.assertTitlePatterns(policy);
     // A trusted prefix is a prefix: one that chains commands could never match a single command
     // line, so storing it would only promise a permission the gate cannot grant.
-    const chainedTrust = (policy.shell?.trustedAutoRun ?? []).find((entry) =>
-      isChainedCommand(entry),
-    );
-    if (chainedTrust) {
-      throw new Error(
-        `shell.trustedAutoRun: "${chainedTrust}" chains commands, so it cannot be a prefix`,
-      );
+    const trustedLists: [string, string[]][] = [
+      ['shell.trustedAutoRun', policy.shell?.trustedAutoRun ?? []],
+      ['shell.trustedInline', policy.shell?.trustedInline ?? []],
+    ];
+    for (const [list, entries] of trustedLists) {
+      const chainedTrust = entries.find((entry) => isChainedCommand(entry));
+      if (chainedTrust) {
+        throw new Error(`${list}: "${chainedTrust}" chains commands, so it cannot be a prefix`);
+      }
     }
     // Same reason for `filesystem.autoRun`: a glob that is absolute, carries `..` or matches
     // every path reaches outside the workspace, so it never becomes policy at all. Checked
@@ -619,7 +624,12 @@ export class PolicyEngine {
   private lockedShell(shell: PolicyDocument['shell']): PolicyDocument['shell'] {
     return withTiers(
       shell,
-      splitTiers(shell.autoRun ?? [], shell.needsApproval ?? [], shell.trustedAutoRun ?? []),
+      splitTiers(
+        shell.autoRun ?? [],
+        shell.needsApproval ?? [],
+        shell.trustedAutoRun ?? [],
+        shell.trustedInline ?? [],
+      ),
       this.warn,
     );
   }
@@ -688,12 +698,29 @@ export class PolicyEngine {
     // pre-listing every script in the policy. Everything that carries the code on the line falls
     // through to the asking tier below. To stop one pinned form, put it on `blocked`: the lists
     // decide the tiers, and the rule only says which of an interpreter's forms name a file.
-    if (interpreterInvocation(command) === 'pinned') {
+    const invocation = interpreterInvocation(command);
+    if (invocation === 'pinned') {
       return {
         allowed: true,
         reason: `"${programOf(command)}" runs the script this line names, which needs no card`,
         requiresApproval: false,
       };
+    }
+    // The second deliberate opt-in, next to `shell.trustedAutoRun`: the user has named the prefix
+    // whose code-on-the-line they are willing to run unattended (`python -c`, `node -e`). Only
+    // an `inline` invocation reaches this branch, and the chain check above already ran, so
+    // trusting `python -c` widens nothing else — not `python -m venv`, not `npm install`, not a
+    // line that carries a second command. A `blocked` entry still wins, because it is decided
+    // before the tiers.
+    if (invocation === 'inline') {
+      const trusted = match(cfg.trustedInline ?? []);
+      if (trusted) {
+        return {
+          allowed: true,
+          reason: `command matches "${trusted}", which is on shell.trustedInline and runs without asking`,
+          requiresApproval: false,
+        };
+      }
     }
     const approved = match(cfg.needsApproval);
     if (approved) {
