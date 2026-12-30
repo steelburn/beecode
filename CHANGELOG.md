@@ -40,6 +40,22 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
   `Detected: 16 GB RAM, 6 cores, no GPU → recommended large-v3-turbo q5_0 (~1 GB)`, and carries
   a model dropdown that overrides the recommendation. See `docs/asr-tiering.md`.
 
+### Fixed
+
+- **A `ui` fence that assigns a single widget now draws it even when the statement is not named
+  `root`.** The parser demanded a statement literally called `root`, so a fence that wrote
+  `tbl = Table(…)` dropped back to its source under a `UI · not rendered` bar although the tree
+  was complete. `uiParse` (`src/shared/uiLang.ts`) now takes the only component a fence assigns
+  as the entry; a fence that assigns several components without `root` still fails, and the
+  error names them.
+- **A reply whose `ui` fence does not compile now goes back to the model instead of shipping as
+  source.** The `UI · not rendered` bar is renderer-only, so a broken widget used to end the turn
+  with the model believing it had drawn one. `uiFenceErrors` (`src/shared/slateFence.ts`) reports
+  the fences the compiler refused, and the agent loop (`src/service/session/AgentLoop.ts`) sends
+  the compiler's own message back as a user message so the reply can be re-sent; the broken reply
+  stays in the transcript under a note naming the widget. Budgeted at `MAX_UI_RETRIES` (2) turns
+  per message, so a model that keeps the mistake ships its source rather than looping.
+
 ## [0.4.6] - 2026-12-30
 
 ### Added

@@ -18,6 +18,9 @@ import { streamChat, StreamDropError } from '../llm/client';
 /** Dropped replies in a row the loop recovers from before it gives up. */
 const MAX_DROP_RECOVERIES = 3;
 
+/** Times a reply with a broken ```ui fence is handed back before it ships as raw source. */
+export const MAX_UI_RETRIES = 2;
+
 /** Sent to the model after its reply ran into the output token limit. */
 const LIMIT_NOTE =
   '[beeCode] Your previous reply was cut off at the output token limit. Tool calls that have no result were not run. ' +
@@ -27,7 +30,13 @@ const LIMIT_NOTE =
 const DROP_NOTE =
   '[beeCode] Your previous reply was cut off because the connection dropped. Tool calls that have no result were not run. ' +
   'Continue the task in smaller pieces: one tool call per reply, and keep each file under about 150 lines, splitting larger ones.';
-import { fenceTitle, openPromotableFence, promotableFences } from '../../shared/slateFence';
+import {
+  fenceTitle,
+  openPromotableFence,
+  promotableFences,
+  uiFenceErrors,
+  type UiFenceError,
+} from '../../shared/slateFence';
 import { buildSystemPrompt } from '../llm/prompts';
 import { pythonSummary } from '../python';
 import type { LlmChunk, LlmImage, LlmMessage, LlmToolSchema } from '../llm/types';
@@ -243,6 +252,29 @@ export function stepLimitNote(maxSteps: number): Omit<TranscriptEntry, 'id' | 'a
   };
 }
 
+/** The transcript note under a reply whose ```ui fence did not compile. */
+export function uiFenceRetryNote(errors: UiFenceError[], attempt: number, max: number): string {
+  const detail = errors.map((entry) => `widget ${entry.index}: ${entry.error}`).join('; ');
+  return `_A \`\`\`ui fence did not render (${detail}). Asking for a correction (${attempt}/${max})._`;
+}
+
+/**
+ * What the model is told after a ```ui fence of its reply failed to compile.
+ *
+ * The error is the compiler's own message, so the fix is mechanical: the same reply, with the
+ * named widget repaired. The transcript keeps the broken reply, so the retry is a new message
+ * rather than an edit.
+ */
+export function uiFenceRetryPrompt(errors: UiFenceError[]): string {
+  return [
+    '[beeCode] Your previous reply was not shown as written: a ```ui fence in it did not compile,',
+    'so it would have been painted as its own source. Compile errors:',
+    ...errors.map((entry) => `- widget ${entry.index}: ${entry.error}`),
+    'Emit the reply again with the widget fixed: one `root = …` assignment as the entry, only the',
+    'documented components with their documented arguments, and quoted string literals.',
+  ].join('\n');
+}
+
 /**
  * The prompt as the model sees it. Attachments are listed with their absolute path so a
  * file tool can read them; the transcript entry keeps the plain text plus the chip list,
@@ -312,6 +344,7 @@ export class AgentLoop {
     // refs name, so the set has to live across the steps of one turn.
     const touched = new Set<string>();
     let drops = 0;
+    let uiRetries = 0;
     let dropped = false;
     let cutNote = DROP_NOTE;
 
@@ -408,12 +441,31 @@ export class AgentLoop {
         }
 
         if (calls.length === 0) {
-          assistantEntry.text = textParts.join('').trim() || '(no response)';
+          const reply = textParts.join('').trim() || '(no response)';
+          // A fence that does not compile is painted as source and the model never learns it
+          // happened, so the error goes back to it instead: one more completion is cheaper
+          // than a reply that shipped its own markup. Budgeted, and skipped once cancelled.
+          const uiErrors =
+            uiRetries < MAX_UI_RETRIES && session.abort?.signal.aborted !== true
+              ? uiFenceErrors(reply)
+              : [];
+          assistantEntry.text = reply;
           session.messages.push({
             role: 'assistant',
-            content: assistantEntry.text,
+            content: reply,
             ...(assistantEntry.reasoning ? { reasoning: assistantEntry.reasoning } : {}),
           });
+          if (uiErrors.length > 0) {
+            uiRetries += 1;
+            assistantEntry.text = `${reply}\n\n${uiFenceRetryNote(uiErrors, uiRetries, MAX_UI_RETRIES)}`;
+            await this.promoteEntry(session, assistantEntry);
+            this.deps.emit({ type: 'session.entry', payload: { sessionId: session.id, entry: { ...assistantEntry } } });
+            session.messages.push({ role: 'user', content: uiFenceRetryPrompt(uiErrors) });
+            // Repairing a widget is not a step of work: the retry is budgeted by MAX_UI_RETRIES
+            // instead, so a one-step session still gets its correction.
+            step -= 1;
+            continue;
+          }
           await this.promoteEntry(session, assistantEntry);
           this.deps.emit({ type: 'session.entry', payload: { sessionId: session.id, entry: { ...assistantEntry } } });
           this.setStatus(session, 'idle');

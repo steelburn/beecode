@@ -393,15 +393,38 @@ function resolveNode(
   }
 }
 
+/**
+ * Names of the statements that resolve to a component. Only consulted when `root` is
+ * missing: a statement that fails to resolve is not a candidate, because the normal path
+ * reports its error with a line number.
+ */
+function componentEntries(statements: Map<string, Node>): string[] {
+  const names: string[] = [];
+  for (const [name, node] of statements) {
+    try {
+      if (isElement(resolveNode(node, statements, [name], 0))) names.push(name);
+    } catch {
+      // Not a candidate — parsing the real root (or the error below) reports it.
+    }
+  }
+  return names;
+}
+
 /** Parse a `ui` fence body. Never throws: a bad widget is a result, not a crash. */
 export function uiParse(source: string): UiParseResult {
   try {
     const statements = new Parser(lex(source)).parseProgram();
-    const root = statements.get('root');
-    if (!root) {
-      return { ok: false, error: 'no root: assign the widget to `root = …`' };
+    let entry = 'root';
+    if (!statements.has(entry)) {
+      const entries = componentEntries(statements);
+      if (entries.length !== 1) {
+        const found = entries.length > 1 ? ` (components: ${entries.join(', ')})` : '';
+        return { ok: false, error: `no root: assign the widget to \`root = …\`${found}` };
+      }
+      // One widget and no `root`: the entry is unambiguous, so name it instead of failing.
+      entry = entries[0] as string;
     }
-    const value = resolveNode(root, statements, ['root'], 0);
+    const value = resolveNode(statements.get(entry) as Node, statements, [entry], 0);
     if (!isElement(value)) {
       return { ok: false, error: 'root must be a component call, e.g. `root = Stack([...])`' };
     }

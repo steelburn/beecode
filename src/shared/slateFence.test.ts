@@ -5,6 +5,7 @@ import {
   fenceToDocument,
   openPromotableFence,
   promotableFences,
+  uiFenceErrors,
   scanFences,
   stripFences,
 } from './slateFence';
@@ -87,4 +88,21 @@ test('an svg fragment is wrapped in a page that centres it', () => {
   assert.ok(document.content.startsWith('<!doctype html>'));
   assert.ok(document.content.includes('<title>Logo &lt;beta&gt;</title>'));
   assert.ok(document.content.includes('<svg width="10" height="10"></svg>'));
+});
+
+test('uiFenceErrors ignores frames that compile and html fences', () => {
+  assert.deepEqual(uiFenceErrors('no fences here'), []);
+  assert.deepEqual(uiFenceErrors(fenced('<div>hi</div>')), []);
+  assert.deepEqual(uiFenceErrors(fenced('root = Callout("hi")', 'ui')), []);
+  assert.deepEqual(uiFenceErrors(fenced('a = Callout("one")\nb = Callout("two")', 'ui')), [
+    { index: 1, error: 'no root: assign the widget to `root = …` (components: a, b)' },
+  ]);
+});
+
+test('uiFenceErrors counts the ui fences and flags one that is never closed', () => {
+  const two = [fenced('root = Callout("ok")', 'ui'), fenced('a = Callout("one")\nb = Callout("two")', 'ui')];
+  assert.deepEqual(uiFenceErrors(two.join('\n\n')).map((entry) => entry.index), [2]);
+  assert.deepEqual(uiFenceErrors(fenced('root = Callout("hi")', 'ui', false)), [
+    { index: 1, error: 'the fence is never closed — the widget is cut off' },
+  ]);
 });

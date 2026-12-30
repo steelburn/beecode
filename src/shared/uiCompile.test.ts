@@ -31,6 +31,16 @@ test('uiCompile renders a table with header cells and every row', () => {
   assert.match(compiled, /<td>b\.ts<\/td><td>-3<\/td>/);
 });
 
+test('uiCompile draws a lone widget that was not assigned to root', () => {
+  const compiled = html(
+    ['tbl = Table(["Tier", "Model"], [["T0", "base-q5_0"], ["T2", "large-v3-turbo-q5_0"]], caption="Recommendation tiers")'].join(
+      '\n',
+    ),
+  );
+  assert.match(compiled, /<figcaption>Recommendation tiers<\/figcaption>/);
+  assert.match(compiled, /<td>T2<\/td><td>large-v3-turbo-q5_0<\/td>/);
+});
+
 test('uiCompile renders tabs as native disclosure panels with the first one open', () => {
   const compiled = html(
     'root = Tabs([{label: "Diff", content: List(["a"])}, {label: "Notes", content: Callout("later")}])',

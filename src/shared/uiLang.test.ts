@@ -68,8 +68,18 @@ test('uiParse escapes inside strings and rejects unterminated ones', () => {
   assert.match(error('root = Callout("open'), /line 1: unterminated string/);
 });
 
-test('uiParse reports the missing root', () => {
-  assert.equal(error('summary = Callout("only a child")'), 'no root: assign the widget to `root = …`');
+test('uiParse takes the only widget as the entry when root is missing', () => {
+  const parsed = root(['tbl = Table(["Engine", "Verdict"], [["faster-whisper", "speed only"]])', 'note = "plain text"'].join('\n'));
+  assert.equal(parsed.name, 'Table');
+  assert.equal(parsed.line, 1);
+});
+
+test('uiParse reports the missing root when the entry is ambiguous', () => {
+  assert.equal(
+    error(['first = Callout("a")', 'second = Callout("b")'].join('\n')),
+    'no root: assign the widget to `root = …` (components: first, second)',
+  );
+  assert.equal(error('count = 3'), 'no root: assign the widget to `root = …`');
 });
 
 test('uiParse reports an unknown reference with its line', () => {

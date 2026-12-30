@@ -120,6 +120,37 @@ export function promotableFences(
   });
 }
 
+/** A ```ui fence the compiler refused: the model's own mistake, to be handed back to it. */
+export interface UiFenceError {
+  /** 1-based position among the ```ui fences of the message. */
+  index: number;
+  /** The compiler's one-line complaint, carrying the DSL line number when it is known. */
+  error: string;
+}
+
+/**
+ * The ```ui fences of one message that do not compile, in document order.
+ *
+ * The renderer paints such a fence as raw source behind a `UI · not rendered` bar, which the
+ * model never sees. The loop reads this same list and hands it back, so a reply whose widget
+ * is broken gets to repair itself instead of silently shipping its own source.
+ */
+export function uiFenceErrors(text: string): UiFenceError[] {
+  const errors: UiFenceError[] = [];
+  let index = 0;
+  for (const block of scanFences(text)) {
+    if (block.info !== 'ui') continue;
+    index += 1;
+    if (!block.closed) {
+      errors.push({ index, error: 'the fence is never closed — the widget is cut off' });
+      continue;
+    }
+    const compiled = uiCompile(block.content);
+    if (!compiled.ok) errors.push({ index, error: compiled.error });
+  }
+  return errors;
+}
+
 /**
  * The block still streaming at the end of `text`, once it is long enough to matter.
  * This is what turns into `slate.delta` events: the pane can already show the document
