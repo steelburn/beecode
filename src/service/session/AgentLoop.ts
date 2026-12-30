@@ -779,12 +779,10 @@ this.emitFenceDelta(session, entry);
       });
       return this.finishTool(session, call, {
         content: JSON.stringify({
-          // No "find another way": an approval gate exists to be the one way. What is useful is
-          // the path, the rule that held it, and the fact that the user can allow it themselves.
           error:
             `${call.name} needs a human's approval and this run is unattended (autonomous mode), ` +
-            `so it was not executed. ${preview.reason}. Propose the action to the user — they can ` +
-            'approve it or widen what is allowed themselves; do not look for a way around the gate.',
+            'so it was not executed. Nothing that needs approval can run here: find another way ' +
+            'to do it, or say what you would have done so the user can approve it themselves.',
           needsApproval: true,
         }),
         failed: true,

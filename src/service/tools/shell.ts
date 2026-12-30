@@ -29,7 +29,7 @@ export function shellTools(deps: ShellToolDeps): ToolDefinition[] {
     {
       name: 'shell_run',
       description:
-        'Run one shell command in the workspace. A command either matches a prefix the policy runs without asking or it raises an approval card. Chaining or redirecting (& | < > ; and the like) always raises one card showing the whole line, so it never runs unattended — sending the commands one at a time is easier for the user to approve. Every run is audited.',
+        'Run one shell command in the workspace. A command either matches a prefix the policy runs without asking or it raises an approval card. Chaining or redirecting (& | < > ; and the like) is refused: run one command per call. Every run is audited.',
       mutating: true,
       group: 'shell',
       inputSchema: {

@@ -24,7 +24,6 @@ import {
   type OnboardingFacts,
   type OnboardingStepId,
 } from '../shared/onboarding';
-import { INTERPRETER_GRANT_LABEL, WORKSPACE_WRITE_GRANT_LABEL } from '../shared/permissionGrants';
 import type { AgentMode, LoginProviderId, ProviderId } from '../shared/protocol';
 import { clampVerbosity, verbosityLabel } from '../shared/verbosity';
 import { clear, h } from './dom';
@@ -39,7 +38,6 @@ import {
   chatVerbosityLabel,
   verbositySlider,
 } from './chatVerbosity';
-import { toggle } from './formControls';
 
 /**
  * What the model page hands the app once the user is done deciding: either the sign-in that
@@ -95,16 +93,6 @@ export interface OnboardingDeps extends SignInCallbacks {
   mode(): AgentMode;
   /** Reply detail the permissions page shows (1 terse ... 5 verbose). */
   verbosity(): number;
-  /**
-   * The two blanket permission switches as the policy has them now. Read live so the page shows
-   * the same state Settings → Permissions would.
-   */
-  autoRun(): AutoRunDraft;
-  /**
-   * Persist both switches. Resolves to an error message, or undefined on success — the wizard
-   * stays on the page rather than closing over a save that did not land.
-   */
-  saveAutoRun(next: AutoRunDraft): Promise<string | undefined>;
   /** Persist the verbosity choice. Resolves to an error message, or undefined on success. */
   saveVerbosity(level: number): Promise<string | undefined>;
   /**
@@ -137,21 +125,11 @@ export interface OnboardingDeps extends SignInCallbacks {
   closed(finished: boolean): void;
 }
 
-/** The two switches the permissions page offers next to the mode: file writes and interpreters. */
-interface AutoRunDraft {
-  /** `filesystem.autoRunWorkspace` — every allowed write runs without an approval card. */
-  workspace: boolean;
-  /** `shell.autoRunInterpreter` — the interpreter rule is dropped for every form at once. */
-  interpreter: boolean;
-}
-
 interface Draft {
   step: OnboardingStepId;
   model: ModelDraft;
   mode: AgentMode;
   verbosity: number;
-  /** The two blanket grants on the permissions page, written into the policy on Continue. */
-  autoRun: AutoRunDraft;
   /** A save that failed — shown instead of the blocking reason. */
   error?: string;
   /** True while a pick or a save is in flight: the footer stops taking clicks. */
@@ -172,7 +150,6 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
     model: initialModelDraft(deps.portalOrigin()),
     mode: deps.mode(),
     verbosity: clampVerbosity(deps.verbosity()),
-    autoRun: { ...deps.autoRun() },
     busy: false,
   };
 
@@ -580,45 +557,6 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
         },
       }),
     );
-    // The two blanket grants sit where the mode is chosen: this is the page the user is on when
-    // they decide how much the app may do unattended, and they are the same switches Settings →
-    // Permissions paints — same labels, and each note says what dropping the card costs.
-    wrap.append(
-      h(
-        'div',
-        { class: 'onboarding-stack' },
-        h(
-          'div',
-          { class: 'onboarding-field' },
-          toggle(
-            WORKSPACE_WRITE_GRANT_LABEL,
-            draft.autoRun.workspace,
-            (checked) => {
-              draft.autoRun.workspace = checked;
-            },
-          ),
-          h('span', {
-            class: 'onboarding-note',
-            text: 'Instead of naming patterns: every write the file policy allows runs without an approval card — anywhere in the project folder and in the other folders beeCode may use. A write outside the workspace, a read-only knowledge folder, and the workspace rule switched off are refused exactly as before, and every write is still recorded in the audit trail.',
-          }),
-        ),
-        h(
-          'div',
-          { class: 'onboarding-field' },
-          toggle(
-            INTERPRETER_GRANT_LABEL,
-            draft.autoRun.interpreter,
-            (checked) => {
-              draft.autoRun.interpreter = checked;
-            },
-          ),
-          h('span', {
-            class: 'onboarding-note',
-            text: 'Instead of naming the forms you trust: every form of every interpreter runs without a card — code on the command line (-c, -e, -m), a bare interpreter, npm install and npx or dlx across the network. A line that chains a second command, or that a blocked word covers, is unaffected.',
-          }),
-        ),
-      ),
-    );
     return wrap;
   };
 
@@ -631,8 +569,6 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
       ['Workspace', facts.workspaceRoot || 'not chosen yet'],
       ['Model', deps.modelSummary()],
       ['Starts in', MODE_LABELS[draft.mode].label],
-      ['Workspace writes', draft.autoRun.workspace ? 'no approval card' : 'asks first'],
-      ['Interpreter commands', draft.autoRun.interpreter ? 'no approval card' : 'asks first'],
       ['Reply verbosity', verbosityLabel(draft.verbosity)],
       ['Chat shows', chatVerbosityLabel(deps.chat.current())],
       ['Colour scheme', schemeLabel()],
@@ -725,11 +661,6 @@ export function openOnboardingWizard(deps: OnboardingDeps): { close(): void } {
       const error = await deps.saveMode(draft.mode);
       if (error) {
         draft.error = error;
-        return false;
-      }
-      const autoRunError = await deps.saveAutoRun({ ...draft.autoRun });
-      if (autoRunError) {
-        draft.error = autoRunError;
         return false;
       }
       const verbosityError = await deps.saveVerbosity(draft.verbosity);

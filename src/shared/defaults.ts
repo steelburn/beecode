@@ -155,81 +155,6 @@ export function defaultConfig(): BeeCodeConfig {
  */
 export const DEFAULT_SHELL_RUNTIMES: readonly string[] = ['python', 'python3', 'py', 'pip', 'pip3'];
 
-/**
- * The shell prefixes a fresh install may run without a card, and the set `migratePolicy` adds
- * back to a policy written by an older build.
- *
- * Two kinds of entry, and nothing else: tools that only read (`git status`, `ls`, `findstr`), and
- * the project's own scripts and checks (`npm run`, `pytest`). An entry has to be safe to run
- * with nobody watching, not merely easy to classify — that is what "the project's own" means:
- * the code the line runs is a file in the repository, not text the line carries.
- *
- * `copy` is deliberately absent. It writes a file the file policy never sees, so seeding
- * it into the auto-run tier would route around the write gate. That omission is the reason this
- * list is a named constant and not an inline array.
- *
- * Interpreter prefixes are covered by the rule in `shellPolicy.interpreterInvocation` rather
- * than by entries here: `node scripts/build.mjs` and `npm run build` run without being listed,
- * while `node -e <anything>`, `python -c <anything>`, a bare REPL and `npm install` never do.
- */
-export const DEFAULT_SHELL_AUTORUN: readonly string[] = [
-  // git, read-only
-  'git status',
-  'git diff',
-  'git log',
-  'git branch',
-  'git show',
-  'git rev-parse',
-  'git ls-files',
-  'git blame',
-  'git describe',
-  'git shortlog',
-  'git stash list',
-  // listing and reading a file
-  'dir',
-  'ls',
-  'tree',
-  'cat',
-  'type',
-  'head',
-  'tail',
-  'findstr',
-  'wc',
-  'where',
-  'which',
-  'pwd',
-  'echo',
-  'printf',
-  // the project's own scripts and checks
-  'npm run',
-  'npm test',
-  'pnpm run',
-  'yarn run',
-  'pytest',
-  'tsc --noEmit',
-];
-
-/**
- * Workspace-relative globs a fresh install may write without a card, and the set
- * `migratePolicy` adds back to a policy written by an older build.
- *
- * They are the folders the app's own instructions tell the agent to use: the system
- * prompt sends disposable output to `.beecode/tmp` and `create_slate` / `update_slate`
- * write under `.beecode/slates`. Without them an unattended session can neither keep a
- * scratch file nor deliver a document — the same gap `media.autoRunLocal` closed one layer
- * up.
- *
- * `docs/**` is the third: a document the agent was asked to write for a person lands there, and
- * a run that cannot save it has to stop and ask before it has produced anything. Nothing here
- * reaches a source tree, `policy.json` or the audit trail, and a write that matches one of
- * these globs is still recorded.
- */
-export const DEFAULT_FILESYSTEM_AUTORUN: readonly string[] = [
-  '.beecode/tmp/**',
-  '.beecode/slates/**',
-  'docs/**',
-];
-
 export function defaultPolicy(): PolicyDocument {
   return {
     version: POLICY_DOCUMENT_VERSION,
@@ -297,11 +222,9 @@ export function defaultPolicy(): PolicyDocument {
     ],
     shell: {
       enabled: true,
-      // Read-only tools and the project's own scripts: the code they run is already on disk, so
-      // none of them needs a card. Everything that carries its code on the command line, reaches
-      // the network or writes outside the workspace asks — see `needsApproval` below. `copy` is
-      // not here and must not be added; see `DEFAULT_SHELL_AUTORUN` for why.
-      autoRun: [...DEFAULT_SHELL_AUTORUN],
+      // Read-only git, listing and echoing: none of them can change anything, so none of them
+      // needs a card. Everything else asks — see the comment on `needsApproval` below.
+      autoRun: ['git status', 'git diff', 'git log', 'git branch', 'dir', 'echo'],
       // Everything that can run code, reach the network or write outside the workspace is
       // permitted in principle but always raises an approval card. The bundled Python is in
       // here: the app ships the interpreter, so making the user whitelist the runtime it just
@@ -310,21 +233,13 @@ export function defaultPolicy(): PolicyDocument {
       // The prefix covers `python -m venv` and `python -m pip` too, plus the pip shims.
       needsApproval: [
         'node',
+        'npm run',
         'npm install',
         'npm',
-        'npx',
         'gh',
         'ffmpeg',
         ...DEFAULT_SHELL_RUNTIMES,
       ],
-      // Empty on purpose: this is the user's own exception to the tier guarantee, and a fresh
-      // install has not decided to trust an interpreter with nobody watching yet.
-      trustedAutoRun: [],
-      // The same for code on the command line: `python -c` / `node -e` stay in the asking tier
-      // until the user names the prefix here.
-      trustedInline: [],
-      // Off by default: one tick here removes the interpreter rule for every form it gates.
-      autoRunInterpreter: false,
       blocked: [
         'rm -rf',
         'rmdir /s',
@@ -347,14 +262,7 @@ export function defaultPolicy(): PolicyDocument {
       // transcribe and speak. Image and video are hosted presets — they always raise a card.
       autoRunLocal: ['asr', 'tts'],
     },
-    filesystem: {
-      autoRunWorkspace: false,
-      workspaceOnly: true,
-      allowedRoots: [],
-      writable: true,
-      // Writes here skip the approval card and are audited like any other write.
-      autoRun: [...DEFAULT_FILESYSTEM_AUTORUN],
-    },
+    filesystem: { workspaceOnly: true, allowedRoots: [], writable: true },
     // The internal browser is sandboxed (no OS reach), so it starts permissive but
     // audited: any http(s) host, no denies, and every interaction is logged.
     browser: {

@@ -5233,27 +5233,6 @@ function openSetupWizard(): { close(): void } {
       }
       return undefined;
     },
-    // The two blanket grants the permissions page offers, read straight off the policy the
-    // Settings → Permissions panel edits — so the wizard never shows a state Settings disagrees
-    // with, and turning one on here is recorded exactly as turning it on there.
-    autoRun: () => ({
-      workspace: state.policy?.filesystem.autoRunWorkspace === true,
-      interpreter: state.policy?.shell.autoRunInterpreter === true,
-    }),
-    saveAutoRun: async (next) => {
-      const policy = state.policy;
-      if (!policy) return 'beeCode is still starting — try again in a moment.';
-      try {
-        await savePolicy({
-          ...policy,
-          filesystem: { ...policy.filesystem, autoRunWorkspace: next.workspace },
-          shell: { ...policy.shell, autoRunInterpreter: next.interpreter },
-        });
-      } catch (err) {
-        return `Could not save the permissions: ${(err as Error).message}`;
-      }
-      return undefined;
-    },
     closed: (finished) => void setupClosed(finished),
   });
 }

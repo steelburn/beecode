@@ -13,16 +13,7 @@ import type {
   PolicyDocument,
 } from '../shared/protocol';
 import { DESKTOP_ACTIONS } from '../shared/protocol';
-import { DEFAULT_FILESYSTEM_AUTORUN, DEFAULT_SHELL_AUTORUN } from '../shared/defaults';
-import { autoRunRefusal } from '../shared/fileAutoRun';
-import { INTERPRETER_GRANT_LABEL, WORKSPACE_WRITE_GRANT_LABEL } from '../shared/permissionGrants';
-import {
-  CHAIN_CHARACTERS,
-  EXPANSION_CHARACTERS,
-  isChainedCommand,
-  tierForPrefix,
-  withDefaultAutoRun,
-} from '../shared/shellPolicy';
+import { tierForPrefix } from '../shared/shellPolicy';
 import type { InstalledApp } from '../shared/bridge';
 import { clear, h } from './dom';
 import { searchSelect } from './searchSelect';
@@ -110,9 +101,6 @@ export function renderPermissions(
   // carrying one is refused — with the reason on screen — instead of being stored and failing
   // later inside the permission gate.
   const patternRefusal = h('p', { class: 'sub warn' });
-  // A refused `filesystem.autoRun` glob belongs next to the globs, not up in the app rules
-  // card where a window-title pattern is refused, so it gets its own line.
-  const globRefusal = h('p', { class: 'sub warn' });
 
   const update = (mutate: (draft: PolicyDocument) => void) => {
     const draft: PolicyDocument = JSON.parse(JSON.stringify(pendingPolicy)) as PolicyDocument;
@@ -123,46 +111,21 @@ export function renderPermissions(
       return;
     }
     patternRefusal.textContent = '';
-    // A glob that is absolute, climbs out with `..` or matches everything is refused here in
-    // the same words the service refuses it in, before it can be stored.
-    const globRuled = autoRunRefusal(draft.filesystem.autoRun ?? []);
-    if (globRuled) {
-      globRefusal.textContent = globRuled;
-      return;
-    }
-    globRefusal.textContent = '';
     pendingPolicy = draft;
     void cb.savePolicy(draft);
   };
 
-  // A prefix the gate will not auto-run is never saved into `autoRun`: it would be refused there
-  // anyway, so accepting the line would only hide that it does not work. An interpreter prefix
-  // that names a script passes — see `interpreterInvocation` for what that means.
+  // A program that can run other code is never saved into `autoRun`: the gate would refuse it
+  // anyway, so accepting the line would only hide that it does not work.
   const tierRefusal = h('p', { class: 'sub warn' });
   const setTier = (tier: 'autoRun' | 'needsApproval', value: string) => {
     const lines = value
       .split(/\r?\n/)
       .map((s) => s.trim())
       .filter(Boolean);
-    // The trusted list is the user's deliberate exception, so the check has to see it: a prefix
-    // they have already opted in is accepted here exactly as the gate would accept it.
-    const trusted = pendingPolicy.shell.trustedAutoRun ?? [];
-    const trustedInline = pendingPolicy.shell.trustedInline ?? [];
-    // The blanket opt-in is the last input of the tier question: with it on, a prefix typed into
-    // the run-without-asking list is no longer refused for being an interpreter.
-    const interpreterAutoRun = pendingPolicy.shell.autoRunInterpreter === true;
-    const refused =
-      tier === 'autoRun'
-        ? lines.filter(
-            (line) => tierForPrefix(line, trusted, trustedInline, interpreterAutoRun) !== 'autoRun',
-          )
-        : [];
+    const refused = tier === 'autoRun' ? lines.filter((line) => tierForPrefix(line) !== 'autoRun') : [];
     if (refused.length) {
-      tierRefusal.textContent =
-        `${refused.join(', ')} either carries the code it would run or reaches the network, so ` +
-        'it is never started without asking — keep it in the asking list, list it under the ' +
-        'trusted programs below and then add it here, or name that exact form under the inline ' +
-        'opt-in below.';
+      tierRefusal.textContent = `${refused.join(', ')} cannot be allowed to start without asking — keep it in the asking list.`;
       return;
     }
     tierRefusal.textContent = '';
@@ -247,101 +210,13 @@ export function renderPermissions(
         text: 'Commands beeCode may run without asking, one per line — for example git status or dir. A line that chains a second command (a && b, a | b) or redirects output (> file) never matches one of these: it always asks first.',
       }),
       textArea(policy.shell.autoRun.join('\n'), (value) => setTier('autoRun', value)),
-      // One explicit click, never automatic: a user whose autoRun was emptied — by an older
-      // build's migration or by hand — gets the default set back without typing it out.
-      // It unions, so entries already in the list stay, and needsApproval is not touched.
-      h('button', {
-        class: 'btn small ghost',
-        type: 'button',
-        text: 'Restore the default commands',
-        title: DEFAULT_SHELL_AUTORUN.join(', '),
-        on: {
-          click: () =>
-            update((draft) => {
-              draft.shell.autoRun = withDefaultAutoRun(draft.shell.autoRun, DEFAULT_SHELL_AUTORUN);
-            }),
-        },
-      }),
       h('p', {
         class: 'sub',
-        text:
-          `A line containing any of ${CHAIN_CHARACTERS.join(' ')} or a line break always needs ` +
-          'your approval, whichever command it starts with: those characters can start a second ' +
-          'command or redirect output. The rest — ' +
-          `${EXPANSION_CHARACTERS.join(' ')} — only expand, escape or group, so a line that ` +
-          'mentions one is still one command: a path such as "C:\\Program Files (x86)", or ' +
-          'git log --format=%H.',
-      }),
-      h('p', {
-        class: 'sub',
-        text: 'Commands that always ask you first, one per line — for example node or npm run. A program that can run other code (node, python, powershell, cmd, …) is never allowed to start on its own unless it is listed as trusted below.',
+        text: 'Commands that always ask you first, one per line — for example node or npm run. A program that can run other code (node, python, powershell, cmd, …) can never be allowed to start on its own.',
       }),
       textArea(policy.shell.needsApproval.join('\n'), (value) => setTier('needsApproval', value)),
       tierRefusal,
       patternRefusal,
-      // The opt-in has to exist for the refusal above not to be a wall: someone whose whole
-      // workflow is `npm run test` can decide that this one program starts on its own. The note
-      // says plainly what it means, because the tier guarantee is exactly what it overrides.
-      h('p', {
-        class: 'sub',
-        text: 'Programs you trust to run on their own, one prefix per line — the deliberate exception to the rule above, for example npm run test or node --version. An entry here really does start with nobody watching, so leave it empty unless you mean it.',
-      }),
-      textArea((policy.shell.trustedAutoRun ?? []).join('\n'), (value) => {
-        const entries = value
-          .split(/\r?\n/)
-          .map((s) => s.trim())
-          .filter(Boolean);
-        // A prefix that chains is refused here in the same words the service refuses it in: it
-        // could never match a single command line, so it would promise nothing.
-        const chained = entries.filter((entry) => isChainedCommand(entry));
-        if (chained.length) {
-          tierRefusal.textContent = `${chained.join(', ')} chains commands, so it cannot be a trusted prefix.`;
-          return;
-        }
-        update((draft) => {
-          draft.shell.trustedAutoRun = entries;
-        });
-      }),
-      h('p', {
-        class: 'sub',
-        text: 'Inline code you trust, one prefix per line — for example python -c or node -e. The narrower opt-in: it lets that one form of that one program start with nobody watching, so python -c covers "python -c print(1)" and not python -m venv or an install. A line that still chains a second command, or that a word below refuses, is unaffected.',
-      }),
-      textArea((policy.shell.trustedInline ?? []).join('\n'), (value) => {
-        const entries = value
-          .split(/\r?\n/)
-          .map((s) => s.trim())
-          .filter(Boolean);
-        const chained = entries.filter((entry) => isChainedCommand(entry));
-        if (chained.length) {
-          tierRefusal.textContent = `${chained.join(', ')} chains commands, so it cannot be a trusted prefix.`;
-          return;
-        }
-        update((draft) => {
-          draft.shell.trustedInline = entries;
-        });
-      }),
-      // The blanket switch, and the reason it is a switch with a warning instead of a list: it
-      // removes the interpreter rule for every form at once, so the panel says so while it is on.
-      toggle(
-        INTERPRETER_GRANT_LABEL,
-        policy.shell.autoRunInterpreter === true,
-        (checked) =>
-          update((draft) => {
-            draft.shell.autoRunInterpreter = checked;
-          }),
-      ),
-      h('p', {
-        class: 'sub',
-        text: 'Instead of naming the forms you trust: every form of every interpreter runs without a card — code on the command line (-c, -e, -m), a bare interpreter, npm install and npx or dlx across the network. The two trusted lists above become redundant while this is on.',
-      }),
-      ...(policy.shell.autoRunInterpreter === true
-        ? [
-            h('p', {
-              class: 'sub warn',
-              text: 'Warning: the interpreter restrictions are off. Inline code, a package install from the network and a bare interpreter all run on this computer with nobody watching, including in an unattended session — a command line that arrives from a model, a skill or a document is executed without a card. Only a blocked word below and a line that chains or redirects still stop it.',
-            }),
-          ]
-        : []),
       h('p', { class: 'sub', text: 'Words that must never appear in a command, one per line. This is a safety net on top of the two lists above, not the rule itself: a command containing one of these is refused even when a list would allow it.' }),
       textArea(policy.shell.blocked.join('\n'), (value) =>
         update((draft) => {
@@ -374,16 +249,6 @@ export function renderPermissions(
     ),
   );
 
-  // The one-click way into the write tier: a user whose unattended run has to save a document or
-  // a source file should not have to know the glob syntax to say so. It unions, so patterns
-  // already there stay, and `autoRunRefusal` above still sees the result before it is stored.
-  const grantGlob = (glob: string) =>
-    update((draft) => {
-      const list = draft.filesystem.autoRun ?? [];
-      if (list.some((entry) => entry.trim().toLowerCase() === glob)) return;
-      draft.filesystem.autoRun = [...list, glob];
-    });
-
   host.append(
     h(
       'div',
@@ -407,60 +272,6 @@ export function renderPermissions(
         class: 'sub',
         text: 'Off means look but do not touch: beeCode can read files but cannot save, move, rename or delete them.',
       }),
-      h('p', {
-        class: 'sub',
-        text: 'Folders beeCode may write without asking first, one pattern per line, relative to the project folder: a write that matches one of these skips the approval card and is still recorded in the audit trail. ** is everything below that folder. Without them an unattended run can keep no scratch file and write no slate.',
-      }),
-      textArea((policy.filesystem.autoRun ?? []).join('\n'), (value) =>
-        update((draft) => {
-          draft.filesystem.autoRun = value
-            .split(/\r?\n/)
-            .map((s) => s.trim())
-            .filter(Boolean);
-        }),
-      ),
-      globRefusal,
-      h(
-        'div',
-        { class: 'actions-grid', style: 'margin-top:8px' },
-        ...['docs/**', 'src/**', 'tests/**', '.local/**'].map((glob) =>
-          h('button', {
-            class: 'btn small ghost',
-            type: 'button',
-            text: `Add ${glob}`,
-            title: `Let an unattended run write below ${glob.replace('/**', '')} — still recorded in the audit trail`,
-            on: { click: () => grantGlob(glob) },
-          }),
-        ),
-      ),
-      h('p', {
-        class: 'sub',
-        text: `Default: ${DEFAULT_FILESYSTEM_AUTORUN.join(', ')}`,
-      }),
-      // The blanket switch, and the reason it is a switch with a warning instead of a glob: it
-      // drops the card for every write the policy already allows, so the panel says so while it
-      // is on. The boundary is untouched — confinement, `writable` and the knowledge folders
-      // still refuse, and every write still lands in the audit trail.
-      toggle(
-        WORKSPACE_WRITE_GRANT_LABEL,
-        policy.filesystem.autoRunWorkspace === true,
-        (checked) =>
-          update((draft) => {
-            draft.filesystem.autoRunWorkspace = checked;
-          }),
-      ),
-      h('p', {
-        class: 'sub',
-        text: 'Instead of naming patterns: every write the file policy allows runs without an approval card — anywhere in the project folder and in the other folders beeCode is allowed to use. The pattern list above becomes redundant while this is on. A read-only knowledge folder, a write outside the workspace and "Allow beeCode to change files" switched off are refused exactly as before.',
-      }),
-      ...(policy.filesystem.autoRunWorkspace === true
-        ? [
-            h('p', {
-              class: 'sub warn',
-              text: 'Warning: an unattended run can now create, change or delete any file it can reach without you seeing a card first — source files, tests, configuration, everything under the workspace. Every write is still recorded in the audit trail. Leave this off and use the pattern list when you only want the narrower grant.',
-            }),
-          ]
-        : []),
       ...(policy.filesystem.workspaceOnly
         ? []
         : [

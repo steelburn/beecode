@@ -366,11 +366,7 @@ export const DESKTOP_ACTIONS: DesktopAction[] = [
 // v6: the shell allow-list split into the `autoRun` / `needsApproval` tiers.
 // v7: `media.autoRunLocal` joined the document, so a capability on its local preset can be
 //     approved for unattended runs instead of being refused outright.
-// v8: `shell.autoRun` ships seeded with the read-only prefixes, and the migration unions the
-//     seeded set into a stored list instead of leaving the tier empty.
-// v9: `filesystem.autoRun` joined the document, so an unattended session can write under
-//     `.beecode/tmp` and `.beecode/slates` without widening the workspace.
-export const POLICY_DOCUMENT_VERSION = 9;
+export const POLICY_DOCUMENT_VERSION = 7;
 
 export interface AppRule {
   /** Stable id used by tools (`desktop_*` take an `app` id). */
@@ -435,37 +431,12 @@ export interface PolicyDocument {
     /**
      * Command prefixes that run without an approval card: one command, matched token-wise.
      *
-     * At load, a prefix naming an interpreter or a program outside the agent's reach moves to
-     * `needsApproval` unless `trustedAutoRun` names it, and a chain is never auto-run whatever
-     * this list says (see src/shared/shellPolicy.ts).
+     * Never an interpreter and never a chain — the gate refuses both whatever this list says
+     * (see src/shared/shellPolicy.ts).
      */
     autoRun: string[];
     /** Command prefixes permitted in principle that always raise an approval card. */
     needsApproval: string[];
-    /**
-     * Prefixes the user deliberately starts unattended *despite* the tier guarantee: an
-     * interpreter (`node`, `python`) or a program outside the agent's reach (`curl`, `gh`) named
-     * here stays in `autoRun` exactly as written. Written by hand in `policy.json` or in the
-     * settings panel — never by the model — and it exempts only what it matches.
-     */
-    trustedAutoRun?: string[];
-    /**
-     * Interpreter prefixes whose code-on-the-line the user is willing to run unattended
-     * (`python -c`, `node -e`).
-     *
-     * The narrower opt-in next to `trustedAutoRun`, and the only thing that puts an `inline`
-     * invocation in the auto-run tier: it covers that form of the prefix it names and nothing
-     * else, so `python -c` does not widen `python -m venv`, an install, or a line carrying a
-     * second command. Hand-written in `policy.json` or the settings panel, never by the model.
-     */
-    trustedInline?: string[];
-    /**
-     * The blanket opt-in: run every interpreter invocation without a card, including the forms
-     * the interpreter rule otherwise gates — code on the line (`-c`, `-e`, `-m`, a bare `-`),
-     * a bare interpreter, a package install or `npx`. Off by default; the settings panel shows a
-     * warning for as long as it is on. A `blocked` word and a chained line still stop a command.
-     */
-    autoRunInterpreter?: boolean;
     /**
      * Substrings that are always refused. Defence in depth, not the boundary: the tier check
      * above is the boundary, this list survives a prefix list that was widened by hand.
@@ -477,20 +448,6 @@ export interface PolicyDocument {
     workspaceOnly: boolean;
     allowedRoots: string[];
     writable: boolean;
-    /**
-     * Workspace-relative globs whose writes run without an approval card — the file twin of
-     * `shell.autoRun`, so an unattended session can keep a scratch file and write a slate.
-     * Matched against the resolved, realpath'd path; nothing outside the session workspace
-     * can ever match, and a knowledge folder stays read-only whatever the list says.
-     */
-    autoRun: string[];
-    /**
-     * Every write the file policy allows runs without an approval card — the blanket form of
-     * `autoRun`, for a user whose hands-off run writes all over the workspace. Off by default.
-     * It removes the card, not the boundary: the workspace confinement, `writable` and the
-     * read-only knowledge folders refuse a write exactly as before.
-     */
-    autoRunWorkspace?: boolean;
   };
   browser: BrowserPolicy;
   media: MediaPolicy;

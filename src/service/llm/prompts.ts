@@ -54,9 +54,7 @@ const MODE_RULES: Record<AgentMode, string> = {
     'Execute end-to-end without asking, staying strictly inside the permissible-application policy',
     'and the tools you have. Nobody is at the keyboard, so a call that would need approval is',
     'refused instead of shown to anyone: plan around it, and stop and report if the task cannot',
-    'be done without one. Running a script file through an interpreter needs no approval, so write',
-    'the code to a file and run that instead of passing it to `-e` or `-c`, and send one command',
-    'per call rather than chaining them.',
+    'be done without one.',
   ].join('\n'),
 };
 

@@ -46,15 +46,7 @@ const DENY = ['deniedExe', 'blocked', 'deniedHosts'];
 const OPEN_WHEN_EMPTY = ['allowedPaths', 'allowedRoots'];
 /** Switches that restrict while on. */
 const GUARDS = ['workspaceOnly', 'requireApproval'];
-const SWITCHES = [
-  'enabled',
-  'writable',
-  'allowAnyHost',
-  'allowInput',
-  'autoApprove',
-  'autoRunInterpreter',
-  'autoRunWorkspace',
-];
+const SWITCHES = ['enabled', 'writable', 'allowAnyHost', 'allowInput', 'autoApprove'];
 
 /**
  * What going from `current` to `next` would give back, one line each; empty when it only

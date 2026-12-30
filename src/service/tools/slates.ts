@@ -144,23 +144,11 @@ export function slateTools(deps: SlateToolDeps): ToolDefinition[] {
         'Create a slate: a document (markdown, html or csv) the app renders in its own tab beside the chat, instead of pasting the whole document into the transcript. Use it for reports, tables, dashboards and any document the user will read or keep. Returns the slate id and version; revise it with update_slate rather than creating a second slate.',
       mutating: true,
       group: 'slate',
-      preview: (args, ctx) => {
-        // `.beecode/slates` is in the shipped `filesystem.autoRun` list, so an unattended run can
-        // deliver a document; a policy that took the glob out still raises the card.
-        const target = resolve(ctx.cwd, '.beecode', 'slates');
-        const decision = deps.policy.evaluateFile(target, true, ctx.workspaceRoots ?? []);
-        return {
-          requiresApproval: decision.allowed ? decision.requiresApproval : false,
-          summary: `Create slate "${str(args, 'title') ?? ''}"${liveLabel(args)}`,
-          // A card keeps the sentence that explains the slate to a person; the policy reason
-          // names the rule that held it, which is what the model needs in an unattended run.
-          reason:
-            decision.requiresApproval
-              ? `writes a new slate into .beecode/slates — one card per slate, later edits ` +
-                `are free (${decision.reason})`
-              : decision.reason,
-        };
-      },
+      preview: (args) => ({
+        requiresApproval: true,
+        summary: `Create slate "${str(args, 'title') ?? ''}"${liveLabel(args)}`,
+        reason: 'writes a new slate into .beecode/slates — one card per slate, later edits are free',
+      }),
       inputSchema: {
         type: 'object',
         properties: {

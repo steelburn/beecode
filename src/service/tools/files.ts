@@ -15,28 +15,6 @@ interface FileToolDeps {
 const MAX_READ_BYTES = 256 * 1024;
 const MAX_SEARCH_HITS = 200;
 
-/**
- * The approval a write preview asks for.
- *
- * The card is the policy's call, so the preview asks the engine instead of assuming: a write
- * that matches a `filesystem.autoRun` glob runs without one and is audited by the handler
- * like any other. Everything the pattern list does not name keeps its card.
- */
-function writeApproval(
-  policy: PolicyEngine,
-  ctx: { cwd: string; workspaceRoots: string[] },
-  raw: unknown,
-  fallback: string,
-): { requiresApproval: boolean; reason: string } {
-  const path = typeof raw === 'string' ? raw.trim() : '';
-  if (!path) return { requiresApproval: true, reason: fallback };
-  const decision = policy.evaluateFile(resolve(ctx.cwd, path), true, ctx.workspaceRoots);
-  return {
-    requiresApproval: decision.allowed ? decision.requiresApproval : false,
-    reason: decision.reason ?? fallback,
-  };
-}
-
 function allowPath(
   policy: PolicyEngine,
   target: string,
@@ -188,14 +166,10 @@ export function fileTools(deps: FileToolDeps): ToolDefinition[] {
         required: ['path', 'content'],
         additionalProperties: false,
       },
-      preview: (args, ctx) => ({
-        ...writeApproval(
-          policy,
-          ctx,
-          args.path,
-          `${String(args.path ?? '')} is not covered by filesystem.autoRun, so a write there needs a human's approval`,
-        ),
+      preview: (args) => ({
+        requiresApproval: true,
         summary: `Write ${String(args.path ?? '')} (${String(args.content ?? '').length} chars)`,
+        reason: 'file writes modify the workspace',
       }),
       async handler(args, ctx) {
         const abs = resolve(ctx.cwd, requireStr(args, 'path'));

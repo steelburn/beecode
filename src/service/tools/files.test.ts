@@ -340,34 +340,3 @@ test('fs_edit is in the tool registry the service builds, and never in a nested 
   });
   assert.equal(nested.names().includes('fs_edit'), false);
 });
-
-test('fs_write under .beecode/tmp previews with no card and still lands on disk', async (t) => {
-  const h = await harness(t);
-  const tool = h.tools.get('fs_write');
-  assert.ok(tool, 'fs_write is registered');
-  const preview = await tool.preview?.(
-    { path: '.beecode/tmp/x.py', content: 'print(1)\n' },
-    h.ctx,
-  );
-  assert.equal(preview?.requiresApproval, false);
-  assert.match(preview?.reason ?? '', /filesystem\.autoRun/);
-  const { result, data } = await call(h, 'fs_write', {
-    path: '.beecode/tmp/x.py',
-    content: 'print(1)\n',
-  });
-  assert.equal(result.failed, undefined);
-  assert.equal(data.path, join(h.workspace, '.beecode', 'tmp', 'x.py'));
-  assert.equal(
-    (await readFile(join(h.workspace, '.beecode', 'tmp', 'x.py'), 'utf8')).trim(),
-    'print(1)',
-  );
-});
-
-test('fs_write to source code still previews a card, and names the rule that held it', async (t) => {
-  const h = await harness(t);
-  const tool = h.tools.get('fs_write');
-  assert.ok(tool, 'fs_write is registered');
-  const preview = await tool.preview?.({ path: 'src/app.ts', content: 'x' }, h.ctx);
-  assert.equal(preview?.requiresApproval, true);
-  assert.match(preview?.reason ?? '', /matches no filesystem\.autoRun glob/);
-});

@@ -36,21 +36,12 @@ instance enforces them immediately). `~/.beecode/policy.json` is created from
     "enabled": true,
     "autoRun": ["git status", "git diff", "dir"],        // run without a card
     "needsApproval": ["npm install", "git push"],        // always raise one
-    "trustedAutoRun": ["npx prettier"],                  // the deliberate exception, hand-written
-    "trustedInline": ["python -c"],                      // code on the line the user trusts
-    "autoRunInterpreter": false,                          // true = drop the interpreter rule (warned)
     "blocked": ["rm -rf", "format ", "shutdown"]         // refused outright
   },
   "media": {
     "autoRunLocal": ["asr", "tts"]                       // capabilities whose LOCAL preset runs without a card
   },
-  "filesystem": {
-    "workspaceOnly": true,
-    "allowedRoots": [],
-    "writable": true,
-    "autoRun": [".beecode/tmp/**", ".beecode/slates/**", "docs/**"],
-    "autoRunWorkspace": false                            // true = every allowed write needs no card (warned)
-  }
+  "filesystem": { "workspaceOnly": true, "allowedRoots": [], "writable": true }
 }
 ```
 
@@ -203,64 +194,15 @@ action to be allowed for that app, exactly like `click` and `invoke`.
 
 `shell_run` is a two-tier gate. A prefix in `autoRun` runs without a card, one in
 `needsApproval` always raises one, and a command matching neither is refused. Blocked
-substrings outrank both tiers (`git status && rm -rf /` fails on the substring). Programs that
-reach outside the agent (`curl`, `gh`, `ssh`, …) are moved out of `autoRun` when the policy
-loads, so editing `policy.json` cannot widen the tier into a network client.
+substrings outrank both tiers (`git status && rm -rf /` fails on the substring). Interpreters
+(`node`, `python`, `cmd`, `bash`, …) are locked out of `autoRun` when the policy loads, so
+editing `policy.json` cannot widen the tier into a shell.
 
-An interpreter (`node`, `npm`, `python`, `cmd`, `bash`, …) is read by what the line asks it to
-run, not by its program name: `interpreterInvocation` asks whether the prefix **pins the code to
-a file**. One that does — `node scripts/build.mjs`, `npm run build`, `npm test`,
-`python tools/report.py`, or a version probe such as `node --version` — joins `autoRun` without
-being listed, which is what lets an unattended run build and check its own work. Everything
-else stays in `needsApproval`: code carried on the command line (`-c`, `-e`, `-m`, a bare
-`-`), a bare interpreter, a package-manager verb that installs (`npm install`, `npm ci`) or
-writes outside the workspace (`npm publish`, `npm link`, `npm config`), and a runner that
-fetches what it runs (`npx`, `pipx`, `deno`, `wsl`). To stop one pinned form, put it on
-`blocked`: the lists decide the tiers, and the rule only says which of an interpreter's forms
-name a file.
-
-A fresh install's `autoRun` is the read-only tool set — `git status`/`diff`/`log`/`branch`/
-`show`/`rev-parse`/`ls-files`/`blame`/`describe`/`shortlog`, `git stash list`, `dir`, `ls`,
-`tree`, `cat`, `type`, `head`, `tail`, `findstr`, `wc`, `where`, `which`, `pwd`, `echo`,
-`printf` — plus the project's own scripts and checks: `npm run`, `npm test`, `pnpm run`,
-`yarn run`, `pytest`, `tsc --noEmit`. `copy` is deliberately absent and must not be added: it
-writes a file the filesystem gate never sees. **Settings → Permissions → Terminal commands** has
-a **Restore the default commands** action that adds any missing default back.
-
-The deliberate exceptions are two hand-written lists, `shell.trustedAutoRun` and
-`shell.trustedInline`, and they are the only ones — the model cannot reach `policy.json`, an
-entry trusts exactly the prefix it names (`npx prettier` trusts nothing else that starts with
-`npx`), and a prefix that chains commands is refused when the policy is saved.
-
-`shell.trustedAutoRun` exempts a prefix from the guarantee above, so an unattended run can do
-that one thing anyway. `shell.trustedInline` is the narrower list beside it: the interpreter
-prefixes whose code-on-the-line the user is willing to run unattended. It is read only for an
-`inline` invocation, and the flag is part of the prefix, so `python -c` covers
-`python -c print(1)` and neither `python -m venv .venv` nor `node -e process.exit()`. A chain
-is still a card — including the `;` inside the code of `python -c "import sys; print(sys.version)"`,
-which is the one case that needs a script file — and a `blocked` word still refuses the line.
-A fresh install ships both lists empty; a stored policy that named the prefix in `autoRun` keeps
-it there.
-
-The first-run setup wizard offers the same switch on its *permissions* page, as
-**Run interpreter commands without asking** — same policy field, same default off.
-
-`shell.autoRunInterpreter` is the switch instead of the two lists. With it `true`, the
-interpreter rule above stops deciding anything: an `inline` invocation, a bare interpreter, an
-install from the network and `npx`/`dlx` all run without a card, whether or not the prefix is
-in `autoRun`, and a prefix that stayed in `needsApproval` is not asked about either. Two things
-still hold — a `blocked` word refuses the line, and a chain or a redirect is carded before the
-rule is read. It ships `false` and the settings panel shows a warning for as long as it is on,
-because it removes a boundary rather than widening it.
-
-One command per call: a line that chains or redirects (`&`, `|`, `<`, `>`, `;`, a backtick, a
-newline or `$( )`) is classified before its first token is matched, so it is never auto-run.
-It raises one approval card that shows the whole line, and no prefix in `autoRun` covers it —
-the user approves the two commands together or not at all. Characters that only expand, escape
-or group (`%`, `!`, `^`, `(`, `)`, a lone `$`) are not a chain, so `git log --format=%H` and
-`dir "C:\Program Files (x86)"` stay one command and keep their tier. The working directory must
-itself pass the filesystem policy. A per-run grant list (a schedule entry's own prefixes)
-widens `autoRun` for that run only.
+One command per call: a line that chains or redirects is classified before its first token is
+matched, so it is never auto-run — it needs an approving `needsApproval` prefix, or it is
+refused and the model is told to split it. The working directory must itself pass the
+filesystem policy. A per-run grant list (a schedule entry's own prefixes) widens `autoRun` for
+that run only.
 
 ## Filesystem
 
@@ -268,25 +210,6 @@ widens `autoRun` for that run only.
 `agent.workingDir` — which falls back to `workspace.root`, so normally the same folder — and
 any `allowedRoots`. `writable: false` blocks all writes. Paths are resolved before comparison,
 so `..` escapes are rejected.
-
-`filesystem.autoRun` is the card-free write tier: workspace-relative globs whose writes skip the
-approval card and are still audited. The default — `.beecode/tmp/**`, `.beecode/slates/**` and
-`docs/**` — covers the scratch folder, the slate store and where a document written for a person
-lands; a glob that is absolute, climbs out with `..` or matches everything is refused at save
-time, and nothing outside the workspace can ever match. **Settings → Permissions → Files and
-folders** edits the list and carries one-click buttons for `docs/**`, `src/**`, `tests/**` and
-`.local/**`, so a user whose unattended run has to save a source file does not have to know glob
-syntax.
-
-The first-run setup wizard offers the same switch on its *permissions* page, as
-**Write anywhere in the workspace without asking** — same policy field, same default off.
-
-`filesystem.autoRunWorkspace: true` is the blanket form of the same tier: every write the file
-policy already allows skips the approval card, wherever it lands in the workspace, and the glob
-list becomes redundant. It removes the card, not the boundary — `workspaceOnly` confinement,
-`writable: false` and the read-only knowledge folders refuse exactly as before, and every write
-is still audited. Off by default, and **Settings → Permissions → Files and folders** shows a
-warning beside the toggle for as long as it is on.
 
 The mutating file tools are `fs_write`, `fs_edit`, `fs_mkdir`, `fs_delete`, `fs_move` and
 `fs_redact_image`. A move is
@@ -413,7 +336,6 @@ touch the editor (`src/renderer/panels.ts`):
 | `shell.*` | *Terminal commands*, explained as "the text window where commands are typed" |
 | `filesystem.workspaceOnly` | *Only work inside this project folder*, marked as the recommended setting |
 | `filesystem.writable` | *Allow beeCode to change files* — "Off means look but do not touch" |
-| `filesystem.autoRunWorkspace` | *Write anywhere in the workspace without asking* — the warned blanket grant, with the narrower glob list still offered above it |
 | `desktop.allowInput` | *Let beeCode move the mouse and type* |
 | `desktop.pointerGlide` | *Glide the pointer to what it clicks* — on by default, so the pointer is seen to travel to a target before the click lands |
 | `subagents.enabled` | *Let beeCode hand work to helper agents* |
@@ -481,9 +403,8 @@ permission rules run in every mode, and the mode only says whether anyone is the
 card. A call that would need approval is refused in `autonomous` — no `approval.request` is
 raised, the model gets the refusal and its reason, and the audit trail records
 `autonomous-refusal`. What still runs unattended is what needs no approval at all: an
-`autoRun` shell prefix — which includes any interpreter prefix that pins its script
-(`npm run build`, `node scripts/build.mjs`) — an action allowed by a rule with
-`autoApprove: true`, a tool in `agent.autoApproveTools`, or one granted "allow for session".
+`autoRun` shell prefix, an action allowed by a rule with `autoApprove: true`, a tool in
+`agent.autoApproveTools`, or one granted "allow for session".
 
 The topbar selector is the field called **how much it decides**. Its options are rendered
 from this module at boot rather than written into `index.html`, so the labels above are the

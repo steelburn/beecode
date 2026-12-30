@@ -12,25 +12,6 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ### Added
 
-- **One switch grants every workspace write without a card.** `filesystem.autoRunWorkspace`
-  (off by default) is the blanket form of `filesystem.autoRun`: while it is on, any write the
-  file policy already allows — a source file, a test, a configuration file — runs without an
-  approval card instead of being refused as an autonomous refusal, so a hands-off run does not
-  have to be handed a glob per folder. It removes the card, not the boundary: `workspaceOnly`
-  confinement, `writable: false` and the read-only knowledge folders still refuse, and every
-  write stays in the audit trail. Settings → Permissions → Files and folders renders it as
-  *Write anywhere in the workspace without asking* with a warning beside it while it is on,
-  and the permissions page of first-run setup offers the same switch, so a grant can be made
-  while the app is being set up.
-- **The interpreter rule has a switch beside its two trusted lists.** `shell.autoRunInterpreter`
-  (Settings → Permissions → Terminal commands, "Run interpreter commands without asking") is a
-  boolean that removes the rule for every form it gates: with it on, code on the command line (`-c`,
-  `-e`, `-m`, a bare `-`), a bare interpreter, `npm install` and `npx`/`dlx` run without an approval
-  card whichever tier the prefix sits in, so a prefix left in `needsApproval` is not asked about
-  either. Two things still hold — a `blocked` word refuses the line, and a chain or a redirect is
-  carded before the rule is read. It ships `false`, and the panel shows a warning for as long as it
-  is on, because it removes a boundary rather than widening one. First-run setup's permissions page
-  offers the same switch next to the mode choice.
 - **An unattended session can write its own scratch and slates.** `policy.json` (now version 9)
   gains `filesystem.autoRun`: workspace-relative globs whose writes run without an approval card
   and are still audited. The default, `[".beecode/tmp/**", ".beecode/slates/**", "docs/**"]`, is
@@ -60,45 +41,13 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
   hand-written list of prefixes exempt from the tier guarantee, so a workflow that is
   `npm run test` end to end no longer costs a card on every call and an unattended run can build
   and check its work. It is the deliberate exception and nothing else writes it: the model cannot
-  reach `policy.json`, an entry trusts exactly the prefix it names (`npx prettier` trusts
-  nothing else that starts with `npx`), a prefix that chains is refused when the policy is saved,
-  and the Settings
+  reach `policy.json`, an entry trusts exactly the prefix it names (`node --version` does not
+  trust `node -e …`), a prefix that chains is refused when the policy is saved, and the Settings
   panel carries the list with a line saying plainly that an entry really does start with nobody
   watching.
-- **Inline code can be trusted one prefix at a time.** `shell.trustedInline` is the second
-  hand-written opt-in beside `shell.trustedAutoRun`: the interpreter prefixes whose
-  code-on-the-line the user is willing to run unattended, so `python -c print(1)` no longer
-  stops a hands-off run that has to ask an interpreter something. It is read only for an
-  `inline` invocation and the flag is part of the prefix, so `python -c` covers
-  `python -c print(1)` and neither `python -m venv .venv`, an install, nor `node -e
-  process.exit(0)`; a chain is still a card — the `;` inside
-  `python -c "import sys; print(sys.version)"` included, which is what a script file is for —
-  and a `blocked` word still refuses the line. A fresh install ships the list empty,
-  **Settings → Permissions → Terminal commands** carries it, and the load keeps a prefix that an
-  older policy named in `autoRun` where the user put it.
 
 ### Changed
 
-- **An interpreter prefix that pins its script runs without a card, and the default auto-run tier
-  is much wider.** `shell_run` gated `node`, `npm`, `python` and the rest by their program name
-  alone, so `npm run build` and `python tools/report.py` each cost a card and an unattended run
-  stopped at the first thing it needed to check, which is what made hands-off mode mostly
-  unusable. `interpreterInvocation` now reads the invocation instead: a prefix that pins the code
-  to a file — a script path, one of the project's own scripts, a version probe — belongs to
-  `autoRun` without being listed, while the code carried on the command line (`-c`, `-e`,
-  `-m`, a bare `-`), a bare interpreter, a package-manager verb that installs (`npm install`,
-  `npm ci`) or writes outside the workspace and a runner that fetches what it runs (`npx`,
-  `pipx`, `deno`, `wsl`) stay in `needsApproval`. The default `autoRun` list grows from seven
-  read-only prefixes to the read-only set — git `show`/`rev-parse`/`ls-files`/`blame`/
-  `describe`/`shortlog`, `git stash list`, `ls`, `tree`, `cat`, `head`, `tail`, `findstr`,
-  `wc`, `where`, `which`, `pwd`, `printf` — plus the project's own scripts and checks
-  (`npm run`, `npm test`, `pnpm run`, `yarn run`, `pytest`, `tsc --noEmit`); `npm run` leaves
-  the asking tier, and `npx` raises a card instead of being refused outright. `tierForPrefix`, the
-  migration and the Settings panel read the same rule, so a stored `policy.json` is re-tiered
-  when it loads, and **Restore the default commands** puts the widened set back. Hands-off mode
-  still refuses what no tier allows — a chained line, or inline code — and the refusal now names
-  the way out: write the code to a file and run that, or list the form under
-  `shell.trustedInline`.
 - **A chained command is an approval card instead of a dead end.** `evaluateShell` answered a
   line that chains or redirects with a denial the user could not authorize, so `git status &&
   git diff` — two prefixes already in the auto-run list — was refused outright, and the reason
@@ -139,11 +88,6 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
   Re-seeding only happens below the current policy version, so an `autoRun` emptied on
   purpose stays empty; **Settings → Permissions → Terminal commands** gains a "Restore the
   default read-only commands" action for a list the migration emptied.
-- **Rolling a permission snapshot back reports the interpreter switch as restored access.**
-  `autoRunInterpreter` was the one switch missing from the `SWITCHES` list in
-  `policyHistory.ts`, so an undo that re-enabled `shell.autoRunInterpreter` reported a generic
-  "changed" instead of the access it hands back, which is what every other auto-run switch
-  already produced.
 
 ## [0.4.8] - 2026-12-30
 

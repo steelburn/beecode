@@ -10,7 +10,7 @@ const policy: PolicyDocument = {
   deniedExe: ['cmd.exe'],
   shell: { enabled: false, autoRun: [], needsApproval: [], blocked: [] },
   media: { autoRunLocal: [] },
-  filesystem: { workspaceOnly: true, allowedRoots: [], writable: false, autoRun: ['.beecode/tmp/**'] },
+  filesystem: { workspaceOnly: true, allowedRoots: [], writable: false },
   browser: {
     enabled: false,
     allowAnyHost: false,
@@ -34,12 +34,5 @@ describe('permission undo', () => {
     const open = { ...policy, deniedExe: [], filesystem: { ...policy.filesystem, workspaceOnly: false } };
     assert.equal(restoredAccess(policy, open).length, 2);
     assert.deepEqual(restoredAccess(open, policy), []);
-  });
-
-  it('reports the shell interpreter switch as restored access', () => {
-    const off = { ...policy, shell: { ...policy.shell, autoRunInterpreter: false } };
-    const on = { ...policy, shell: { ...policy.shell, autoRunInterpreter: true } };
-    assert.deepEqual(restoredAccess(off, on), ['shell.autoRunInterpreter: on']);
-    assert.deepEqual(restoredAccess(on, off), []);
   });
 });

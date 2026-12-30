@@ -1,13 +1,7 @@
-import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
 import { BROWSER_ACTIONS, type BrowserAction } from '../shared/browser';
-import {
-  DEFAULT_FILESYSTEM_AUTORUN,
-  DEFAULT_SHELL_AUTORUN,
-  DEFAULT_SHELL_RUNTIMES,
-  defaultPolicy,
-} from '../shared/defaults';
+import { DEFAULT_SHELL_RUNTIMES, defaultPolicy } from '../shared/defaults';
 import type {
   AppRule,
   BrowserPolicy,
@@ -15,17 +9,14 @@ import type {
   MediaCapability,
   PolicyDocument,
 } from '../shared/protocol';
-import { autoRunPatternRefusal, autoRunRefusal } from '../shared/fileAutoRun';
 import { POLICY_DOCUMENT_VERSION } from '../shared/protocol';
 import {
   blockedMatches,
-  interpreterInvocation,
   isChainedCommand,
   prefixMatches,
   programOf,
   SHELL_INTERPRETERS,
   splitTiers,
-  withDefaultAutoRun,
   type TierSplit,
 } from '../shared/shellPolicy';
 import { writeJsonFile } from './logger';
@@ -67,132 +58,13 @@ function shellDenial(command: string, cfg: PolicyDocument['shell']): string {
   if (program === 'cd' || program === 'chdir') {
     return `"${program}" is not a shell prefix here: shell_run has a cwd argument, so run the command itself and pass cwd instead. ${permitted}`;
   }
-  // Only reached when no list names the program: an entry in `needsApproval` is allowed above
-  // with `requiresApproval: true` (one card), a pinned interpreter prefix is allowed by the
-  // interpreter rule, and an entry in `autoRun` is filtered out by `tierForPrefix`. An
-  // interpreter that lands here either carries its code on the line or is listed nowhere, so the
-  // answer names the ways out: run a script file instead, allow the prefix, or — when the code
-  // has to stay on the command line — trust that form under `shell.trustedInline`.
   if (SHELL_INTERPRETERS.includes(program)) {
-    return `"${program}" is an interpreter: running a script file through it needs no card, but ` +
-      `this line either carries its code on the command line or names a form no list allows. ` +
-      `Write the code to a file and run that, or add the prefix in Settings → Permissions → ` +
-      `Terminal commands. If the code has to stay on the command line, list that prefix under ` +
-      `shell.trustedInline and that form runs unattended — or turn on ` +
-      `shell.autoRunInterpreter in Settings → Permissions → Terminal commands to stop ` +
-      `asking about every interpreter form (it warns while it is on). ${permitted}`;
+    return `"${program}" is not permitted in this session: raise it as an approval request. ${permitted}`;
   }
   return `command does not start with an allowed prefix. ${permitted}`;
 }
 
 const DENY = (reason: string): PolicyDecision => ({ allowed: false, reason, requiresApproval: false });
-
-/** A write the `filesystem.autoRun` tier lets through: allowed, no card, and named. */
-const autoRunDecision = (abs: string, glob: string): PolicyDecision => ({
-  allowed: true,
-  reason: `${abs} matches filesystem.autoRun ("${glob}"), so the write needs no approval card`,
-  requiresApproval: false,
-});
-
-/** A write the `filesystem.autoRunWorkspace` switch lets through: allowed, no card, and named. */
-const autoRunWorkspaceDecision = (abs: string): PolicyDecision => ({
-  allowed: true,
-  reason: `${abs} is inside the workspace and filesystem.autoRunWorkspace is on, so the write needs no approval card`,
-  requiresApproval: false,
-});
-
-/** A glob as an anchored regular expression: `**` crosses folders, `*` and `?` do not. */
-function globRegExp(glob: string): RegExp {
-  let source = '';
-  for (let index = 0; index < glob.length; index += 1) {
-    const char = glob[index];
-    if (char === '*') {
-      if (glob[index + 1] === '*') {
-        index += 1;
-        source += '.*';
-      } else {
-        source += '[^/]*';
-      }
-      continue;
-    }
-    if (char === '?') {
-      source += '[^/]';
-      continue;
-    }
-    source += char.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-  }
-  // `path.relative` compares case-insensitively on Windows, so the glob has to as well.
-  return new RegExp(`^${source}$`, process.platform === 'win32' ? 'i' : '');
-}
-
-/**
- * Does a workspace-relative path match a `filesystem.autoRun` glob?
- *
- * `a/**` names the folder `a` as well as everything under it, so creating `.beecode/slates`
- * is the same grant as writing a file inside it.
- */
-function globMatches(pattern: string, relPath: string): boolean {
-  const glob = pattern.trim().replace(/\\/g, '/').replace(/\/+$/, '');
-  const path = relPath.replace(/\\/g, '/');
-  if (glob.endsWith('/**') && globMatches(glob.slice(0, -3), path)) return true;
-  return globRegExp(glob).test(path);
-}
-
-/**
- * The realpath of a target, or of its nearest existing ancestor with the missing tail put
- * back — so a file that does not exist yet still resolves through the links above it.
- */
-function realPathOf(target: string): string {
-  const tail: string[] = [];
-  let current = resolve(target);
-  for (;;) {
-    try {
-      return join(realpathSync(current), ...tail);
-    } catch {
-      const parent = dirname(current);
-      if (parent === current) return resolve(target);
-      tail.unshift(basename(current));
-      current = parent;
-    }
-  }
-}
-
-/**
- * The workspace-relative path a write resolves to, or undefined when it resolves outside the
- * root.
- *
- * Both sides go through realpath: a symlink or junction inside `.beecode/tmp` that points out
- * of the workspace resolves to where it really leads, so the pattern match never sees the
- * name the link was called by.
- */
-function workspaceRelativeTo(root: string, target: string): string | undefined {
-  const rel = relative(realPathOf(root), realPathOf(target));
-  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return undefined;
-  return rel.split(sep).join('/');
-}
-
-/**
- * The `filesystem.autoRun` glob a write target matches, or undefined.
- *
- * This is the resolved-path match the whole tier rests on: resolve against the root, follow
- * symlinks, make the path relative to the root, and only then match a pattern. A pattern
- * `autoRunPatternRefusal` rejects is skipped rather than trusted.
- */
-function autoRunGlobFor(
-  patterns: readonly string[],
-  roots: readonly string[],
-  target: string,
-): string | undefined {
-  const usable = patterns.filter((pattern) => !autoRunPatternRefusal(pattern));
-  if (!usable.length) return undefined;
-  for (const root of roots) {
-    const rel = workspaceRelativeTo(root, target);
-    if (!rel) continue;
-    const hit = usable.find((pattern) => globMatches(pattern, rel));
-    if (hit) return hit.trim();
-  }
-  return undefined;
-}
 
 /**
  * Widens a stored policy to the actions the current build grants by default.
@@ -236,37 +108,15 @@ function withTiers(
   if (split.moved.length) {
     warn?.(
       `shell policy: moved ${split.moved.map((prefix) => `"${prefix}"`).join(', ')} to the approval tier — ` +
-        'a prefix that can run code or reach the network is never run without a human. ' +
-        'If you meant one of them to run unattended, list it under shell.trustedAutoRun as well',
+        'a prefix that can run code or reach the network is never run without a human',
     );
   }
   return {
     enabled: shell.enabled,
     autoRun: split.autoRun,
     needsApproval: split.needsApproval,
-    trustedAutoRun: shell.trustedAutoRun ?? [],
-    trustedInline: shell.trustedInline ?? [],
-    autoRunInterpreter: shell.autoRunInterpreter === true,
     blocked: shell.blocked ?? [],
   };
-}
-
-/**
- * The filesystem half of a migration: the default `autoRun` globs, added where missing.
- *
- * The same shape as `withDefaultRuntimes` for the shell list. A policy already at the
- * current version never reaches this, so a user who emptied the list keeps it empty.
- */
-function withDefaultFileAutoRun(
-  filesystem: PolicyDocument['filesystem'] | undefined,
-): PolicyDocument['filesystem'] {
-  // Merged over the defaults the way the browser and media blocks are: a document written
-  // before the block existed gets `writable` / `workspaceOnly` too, not just the glob list.
-  const base = { ...defaultPolicy().filesystem, ...(filesystem ?? {}) };
-  const stored = Array.isArray(base.autoRun) ? base.autoRun : [];
-  const present = new Set(stored.map((pattern) => pattern.trim().toLowerCase()));
-  const added = DEFAULT_FILESYSTEM_AUTORUN.filter((pattern) => !present.has(pattern.toLowerCase()));
-  return { ...base, autoRun: [...stored, ...added] };
 }
 
 export function migratePolicy(
@@ -293,81 +143,13 @@ export function migratePolicy(
   const media = { ...defaultPolicy().media, ...(parsed.media ?? {}) };
   // POLICY_DOCUMENT_VERSION 6: one prefix list became two tiers.
   const shell = parsed.shell
-    ? withTiers(parsed.shell, migrateShellTiers(parsed.shell, warn), warn)
+    ? withTiers(
+        parsed.shell,
+        splitTiers(legacyCommands(parsed.shell), withDefaultRuntimes(parsed.shell.needsApproval ?? [])),
+        warn,
+      )
     : parsed.shell;
-  const filesystem = withDefaultFileAutoRun(parsed.filesystem);
-  return {
-    ...parsed,
-    version: POLICY_DOCUMENT_VERSION,
-    allowedApps,
-    browser,
-    media,
-    shell,
-    filesystem,
-  };
-}
-
-/**
- * The shell half of a migration: total, and forward only.
- *
- * Two shapes arrive here.
- *
- *   - A policy from before version 6 carries one `allowedCommands` list and no tiers. It
- *     is classified by `splitTiers`, which puts every entry in exactly one tier — an
- *     interpreter or a program outside reach goes to `needsApproval`, everything else to
- *     `autoRun` — and drops none of them.
- *   - A tiered policy from version 6 or 7 already has both lists. They are kept as the user
- *     left them: `splitTiers` is handed nothing to classify, so nothing is re-tiered and
- *     nothing is lost by being read back in.
- *
- * Both then get the seeded read-only entries added back where they are missing, which is
- * safe only because `migratePolicy` returns early for a policy already at the current
- * version: a user who emptied `autoRun` on purpose keeps it empty on the next start. This
- * is also the repair path for the 0.4.8 migration, which classified an empty legacy list
- * and so kept the stored `autoRun` out of the rebuilt shell block entirely.
- */
-function migrateShellTiers(shell: PolicyDocument['shell'], warn?: (line: string) => void): TierSplit {
-  const legacy = legacyCommands(shell);
-  const storedAutoRun = shell.autoRun ?? [];
-  const storedNeedsApproval = shell.needsApproval ?? [];
-  const split = legacy.length
-    ? splitTiers(legacy, [])
-    : { autoRun: [...storedAutoRun], needsApproval: [...storedNeedsApproval], moved: [] };
-  // A legacy policy has no asking tier to preserve; a tiered one keeps exactly the entries
-  // the user left there, with the default runtimes unioned in as they always were.
-  const needsApproval = withDefaultRuntimes(
-    legacy.length ? split.needsApproval : [...storedNeedsApproval],
-  );
-  // A read-only default the user has deliberately put behind a card stays behind it: seeding
-  // it into autoRun as well would leave one prefix in both tiers.
-  const askFirst = new Set(needsApproval.map((entry) => entry.trim().toLowerCase()));
-  const seedable = DEFAULT_SHELL_AUTORUN.filter((entry) => !askFirst.has(entry.toLowerCase()));
-  const autoRun = withDefaultAutoRun(split.autoRun, seedable);
-  const runnable = new Set(autoRun.map((entry) => entry.trim().toLowerCase()));
-  // How many of the read-only defaults the migration leaves in the tier — 7 of 7 when the
-  // tier was empty, 0 added when the legacy list already classified all of them there.
-  const seeded = DEFAULT_SHELL_AUTORUN.filter((entry) => runnable.has(entry.toLowerCase()));
-  const arrived = new Set(
-    [...legacy, ...storedAutoRun, ...storedNeedsApproval]
-      .map((entry) => entry.trim().toLowerCase())
-      .filter(Boolean),
-  );
-  const placed = new Set(
-    [...autoRun, ...needsApproval].map((entry) => entry.trim().toLowerCase()),
-  );
-  const leftOut = [...arrived].filter((entry) => !placed.has(entry));
-  // One line per run, on the logger that was already there: the counts are the whole point,
-  // because the migration this replaces lost eight prefixes without saying so.
-  warn?.(
-    `shell policy: migrated ${arrived.size} prefixes — ${autoRun.length} run without asking, ` +
-      `${needsApproval.length} need approval` +
-      (split.moved.length
-        ? ` (moved to the approval tier: ${split.moved.map((prefix) => `"${prefix}"`).join(', ')})`
-        : '') +
-      `, ${seeded.length} seeded from the default commands, ${leftOut.length} left out` +
-      `${leftOut.length ? `: ${leftOut.join(', ')}` : ''}`,
-  );
-  return { autoRun, needsApproval, moved: [] };
+  return { ...parsed, version: POLICY_DOCUMENT_VERSION, allowedApps, browser, media, shell };
 }
 
 /**
@@ -445,23 +227,6 @@ export class PolicyEngine {
     // A pattern that does not compile is refused here, with the rule named, while the user can
     // still see it — not later, deep inside a permission decision.
     this.assertTitlePatterns(policy);
-    // A trusted prefix is a prefix: one that chains commands could never match a single command
-    // line, so storing it would only promise a permission the gate cannot grant.
-    const trustedLists: [string, string[]][] = [
-      ['shell.trustedAutoRun', policy.shell?.trustedAutoRun ?? []],
-      ['shell.trustedInline', policy.shell?.trustedInline ?? []],
-    ];
-    for (const [list, entries] of trustedLists) {
-      const chainedTrust = entries.find((entry) => isChainedCommand(entry));
-      if (chainedTrust) {
-        throw new Error(`${list}: "${chainedTrust}" chains commands, so it cannot be a prefix`);
-      }
-    }
-    // Same reason for `filesystem.autoRun`: a glob that is absolute, carries `..` or matches
-    // every path reaches outside the workspace, so it never becomes policy at all. Checked
-    // again in `autoRunGlobFor` on every match, because policy.json is a file a hand can edit.
-    const globRefusal = autoRunRefusal(policy.filesystem?.autoRun ?? []);
-    if (globRefusal) throw new Error(`filesystem.autoRun: ${globRefusal}`);
     this.policy = { ...policy, defaultDecision: 'deny', updatedAt: new Date().toISOString() };
     this.compileTitlePatterns();
     return this.policy;
@@ -632,17 +397,7 @@ export class PolicyEngine {
    * announce it.
    */
   private lockedShell(shell: PolicyDocument['shell']): PolicyDocument['shell'] {
-    return withTiers(
-      shell,
-      splitTiers(
-        shell.autoRun ?? [],
-        shell.needsApproval ?? [],
-        shell.trustedAutoRun ?? [],
-        shell.trustedInline ?? [],
-        shell.autoRunInterpreter === true,
-      ),
-      this.warn,
-    );
+    return withTiers(shell, splitTiers(shell.autoRun ?? [], shell.needsApproval ?? []), this.warn);
   }
 
   /**
@@ -650,17 +405,7 @@ export class PolicyEngine {
    *
    *   - `autoRun`       runs without a card.
    *   - `needsApproval` always raises one.
-   *   - a line that chains or redirects always raises a card, whatever its first token is: the
-   *     whole line is shown and approved as one, and it never runs unattended.
-   *
-   * Interpreter prefixes are read through `interpreterInvocation`: a prefix that pins the code to
-   * a script on disk (`node scripts/build.mjs`, `npm run build`) is `autoRun` whether or not the
-   * policy spells it out, while `-c` / `-e` / `-m`, a bare REPL, a package install and a runner
-   * that fetches stay in the asking tier. The policy still decides the two tiers; the rule only
-   * answers which of an interpreter's forms name a file the line can point at.
-   *
-   * `shell.autoRunInterpreter` is the one switch that turns the rule off: every interpreter form
-   * then runs without a card, and the settings panel warns for as long as it is on.
+   *   - a line that chains or redirects is never auto-run, whatever its first token is.
    *
    * `grants` are prefixes the caller vouches for *for this one call*: the per-run grant list a
    * user wrote by hand into a schedule entry. It is read from the schedule store, never from the
@@ -684,18 +429,19 @@ export class PolicyEngine {
     const autoRun = [...cfg.autoRun, ...grants.map((grant) => grant.trim()).filter(Boolean)];
 
     // Classified before the tier lookup: `dir && del /s /q C:\anything` starts with an auto-run
-    // prefix and is still two commands, and the second one was never looked at. The answer is a
-    // card, not a wall — the user reads the whole line before anything runs, which is the only
-    // honest way to approve a chain — and no prefix ever makes one of these run by itself.
+    // prefix and is still two commands, and the second one was never looked at.
     if (isChainedCommand(command)) {
       const approved = match(cfg.needsApproval);
-      return {
-        allowed: true,
-        reason: approved
-          ? `command chains or redirects; it matches "${approved}", which needs approval anyway`
-          : 'command chains or redirects — approve the line as a whole, or send the commands one at a time',
-        requiresApproval: true,
-      };
+      if (approved) {
+        return {
+          allowed: true,
+          reason: `command chains or redirects; it matches "${approved}", which needs approval anyway`,
+          requiresApproval: true,
+        };
+      }
+      return DENY(
+        'command chains or redirects; this needs approval — one command per call is supported, so split it and approve each half on its own',
+      );
     }
 
     const auto = match(autoRun);
@@ -705,47 +451,6 @@ export class PolicyEngine {
         reason: `command matches "${auto}", which runs without asking`,
         requiresApproval: false,
       };
-    }
-    // The interpreter family, decided per invocation. A prefix that pins the code to a script on
-    // disk is the same class of action as the build it belongs to, so it joins the auto-run tier
-    // that way — this is what makes `npm run build` and `node scripts/build.mjs` run without
-    // pre-listing every script in the policy. Everything that carries the code on the line falls
-    // through to the asking tier below. To stop one pinned form, put it on `blocked`: the lists
-    // decide the tiers, and the rule only says which of an interpreter's forms name a file.
-    const invocation = interpreterInvocation(command);
-    if (invocation === 'pinned') {
-      return {
-        allowed: true,
-        reason: `"${programOf(command)}" runs the script this line names, which needs no card`,
-        requiresApproval: false,
-      };
-    }
-    // The blanket opt-in, `shell.autoRunInterpreter`: the user has turned the interpreter rule
-    // off for every form it gates, so a prefix that carries its code on the line, reaches the
-    // network or names no file at all runs without a card too. Only two things still stop it —
-    // `blocked` above, and a chained or redirected line, which was carded before this point.
-    if (invocation && cfg.autoRunInterpreter === true) {
-      return {
-        allowed: true,
-        reason: `shell.autoRunInterpreter is on, so "${programOf(command)}" runs without asking`,
-        requiresApproval: false,
-      };
-    }
-    // The second deliberate opt-in, next to `shell.trustedAutoRun`: the user has named the prefix
-    // whose code-on-the-line they are willing to run unattended (`python -c`, `node -e`). Only
-    // an `inline` invocation reaches this branch, and the chain check above already ran, so
-    // trusting `python -c` widens nothing else — not `python -m venv`, not `npm install`, not a
-    // line that carries a second command. A `blocked` entry still wins, because it is decided
-    // before the tiers.
-    if (invocation === 'inline') {
-      const trusted = match(cfg.trustedInline ?? []);
-      if (trusted) {
-        return {
-          allowed: true,
-          reason: `command matches "${trusted}", which is on shell.trustedInline and runs without asking`,
-          requiresApproval: false,
-        };
-      }
     }
     const approved = match(cfg.needsApproval);
     if (approved) {
@@ -804,51 +509,13 @@ export class PolicyEngine {
       if (!roots.some((root) => isInside(root, abs))) {
         return DENY(`${abs} is outside the workspace (workspace-only file policy)`);
       }
-      const glob = write ? this.autoRunGlobForWrite(abs, sessionRoots) : undefined;
-      if (glob) return autoRunDecision(abs, glob);
-      if (write && cfg.autoRunWorkspace === true) return autoRunWorkspaceDecision(abs);
-      return {
-        allowed: true,
-        reason: write
-          ? `${abs} is inside the workspace but matches no filesystem.autoRun glob`
-          : 'path is inside the workspace',
-        requiresApproval: write,
-      };
+      return { allowed: true, reason: 'path is inside the workspace', requiresApproval: write };
     }
     const roots = [...sessionRoots, ...cfg.allowedRoots.map((r) => resolve(r))];
     if (roots.length && !roots.some((root) => isInside(root, abs))) {
       return DENY(`${abs} is outside the configured allowed roots`);
     }
-    const glob = write ? this.autoRunGlobForWrite(abs, sessionRoots) : undefined;
-    if (glob) return autoRunDecision(abs, glob);
-    if (write && cfg.autoRunWorkspace === true) return autoRunWorkspaceDecision(abs);
-    return {
-      allowed: true,
-      reason: write
-        ? `${abs} is allowed by policy but matches no filesystem.autoRun glob`
-        : 'path is allowed by policy',
-      requiresApproval: write,
-    };
-  }
-
-  /**
-   * The `filesystem.autoRun` glob a write to `target` matches, or undefined when it matches
-   * none and the write needs a card.
-   *
-   * Only the session's own workspace roots count: `filesystem.allowedRoots` widens what may
-   * be written, never what runs without a card. A knowledge folder is read-only whatever the
-   * patterns say, and that is checked on the resolved path as well as the given one, so a
-   * link into a knowledge folder is still a link into a knowledge folder.
-   */
-  autoRunGlobForWrite(target: string, sessionRoots: string[] = []): string | undefined {
-    const abs = resolve(target);
-    const candidates = [abs, realPathOf(abs)];
-    const readOnly = candidates.some((candidate) =>
-      this.knowledgeRoots.some((root) => isInside(root, candidate)),
-    );
-    if (readOnly) return undefined;
-    const roots = [...this.workspaceRoots, ...sessionRoots.map((root) => resolve(root))];
-    return autoRunGlobFor(this.policy.filesystem?.autoRun ?? [], roots, abs);
+    return { allowed: true, reason: 'path is allowed by policy', requiresApproval: write };
   }
 
   /**
