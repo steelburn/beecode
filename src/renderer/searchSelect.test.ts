@@ -213,7 +213,11 @@ function popupOn(body: FakeElement): FakeElement | undefined {
  */
 function openPicker(
   box: { left: number; top: number; width: number; height: number } | null,
-  options: { variant?: 'dropdown' | 'palette'; innerHeight?: number } = {},
+  options: {
+    variant?: 'dropdown' | 'palette';
+    innerHeight?: number;
+    trigger?: { left: number; top: number; right: number; bottom: number; width: number; height: number };
+  } = {},
 ): {
   panel: FakeElement | undefined;
   scrim: FakeElement | undefined;
@@ -237,7 +241,7 @@ function openPicker(
     ...(options.variant ? { variant: options.variant } : {}),
   });
   const trigger = dom.mount.children[0];
-  trigger.rect = TRIGGER_RECT as unknown as FakeElement['rect'];
+  trigger.rect = (options.trigger ?? TRIGGER_RECT) as unknown as FakeElement['rect'];
   handle.open();
   return {
     panel: popupOn(dom.body),
@@ -290,6 +294,27 @@ test('a page that leaves no room below makes the panel flip up and clamp there',
   } finally {
     unregister();
     restore();
+  }
+});
+
+test('the panel hangs from its trigger and stays inside the window at the right edge', () => {
+  // 150 wide trigger at 170: the 240px panel starts at the trigger and fits. Without `left`
+  // the fixed panel falls back to its static position and lands on the far side of the window.
+  const left = openPicker(null);
+  try {
+    assert.equal(left.panel?.style.left, '170px', 'the panel starts at the trigger');
+  } finally {
+    left.unregister();
+    left.restore();
+  }
+  // The same trigger pushed against the right edge of the 660px window: 500 + 240 would run
+  // past it, so the panel is right-aligned to the trigger it hangs from.
+  const right = openPicker(null, { trigger: { left: 500, top: 66, right: 650, bottom: 88, width: 150, height: 22 } });
+  try {
+    assert.equal(right.panel?.style.left, '410px', 'the panel is right-aligned to the trigger');
+  } finally {
+    right.unregister();
+    right.restore();
   }
 });
 

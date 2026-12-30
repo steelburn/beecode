@@ -312,6 +312,11 @@ export function searchSelect(config: SearchSelectConfig): SearchSelectHandle {
     const width = Math.min(POPUP_MAX_WIDTH, Math.max(POPUP_MIN_WIDTH, anchor.width));
     popup.style.width = `${width}px`;
     const room = Math.max(VIEWPORT_INSET, window.innerWidth - width - VIEWPORT_INSET);
+    // The panel hangs from the trigger it belongs to: right-aligned to it when it would
+    // otherwise run past the window edge, then clamped so it never leaves the viewport. A
+    // fixed panel with no `left` sits at its static position — the far side of the window.
+    const left = anchor.left + width > window.innerWidth - VIEWPORT_INSET ? anchor.right - width : anchor.left;
+    popup.style.left = `${Math.min(Math.max(VIEWPORT_INSET, left), room)}px`;
     // A native page paints above this document, so a panel that reaches into one is covered
     // rather than clipped. The band the panel may use stops at the first page in the way, so the
     // panel is clamped into what is left and the list scrolls inside the room it was given.

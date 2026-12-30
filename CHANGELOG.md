@@ -58,6 +58,12 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ### Fixed
 
+- **The model picker opens under its trigger again.** `place()` in `searchSelect.ts` computed the
+  width, the height cap and the top offset but never assigned `left`, so the `position: fixed`
+  panel fell back to its static position — the left edge of the body — and the filter list floated
+  over the sidebar instead of hanging from the model button. It now starts at the trigger’s left
+  edge, right-aligns to it when that would run past the window edge, and is clamped to the
+  viewport.
 - **A block-list entry keeps its own spacing.** `blockedMatches` trimmed the entry before
   comparing, which turned the seeded `format ` entry — written with a trailing space so that it
   catches `format c:` — into a substring of `--format=`, so `git log --format=%H` was refused as
