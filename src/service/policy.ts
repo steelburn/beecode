@@ -78,7 +78,9 @@ function shellDenial(command: string, cfg: PolicyDocument['shell']): string {
       `this line either carries its code on the command line or names a form no list allows. ` +
       `Write the code to a file and run that, or add the prefix in Settings → Permissions → ` +
       `Terminal commands. If the code has to stay on the command line, list that prefix under ` +
-      `shell.trustedInline and that form runs unattended. ${permitted}`;
+      `shell.trustedInline and that form runs unattended — or turn on ` +
+      `shell.autoRunInterpreter in Settings → Permissions → Terminal commands to stop ` +
+      `asking about every interpreter form (it warns while it is on). ${permitted}`;
   }
   return `command does not start with an allowed prefix. ${permitted}`;
 }
@@ -237,6 +239,7 @@ function withTiers(
     needsApproval: split.needsApproval,
     trustedAutoRun: shell.trustedAutoRun ?? [],
     trustedInline: shell.trustedInline ?? [],
+    autoRunInterpreter: shell.autoRunInterpreter === true,
     blocked: shell.blocked ?? [],
   };
 }
@@ -629,6 +632,7 @@ export class PolicyEngine {
         shell.needsApproval ?? [],
         shell.trustedAutoRun ?? [],
         shell.trustedInline ?? [],
+        shell.autoRunInterpreter === true,
       ),
       this.warn,
     );
@@ -647,6 +651,9 @@ export class PolicyEngine {
    * policy spells it out, while `-c` / `-e` / `-m`, a bare REPL, a package install and a runner
    * that fetches stay in the asking tier. The policy still decides the two tiers; the rule only
    * answers which of an interpreter's forms name a file the line can point at.
+   *
+   * `shell.autoRunInterpreter` is the one switch that turns the rule off: every interpreter form
+   * then runs without a card, and the settings panel warns for as long as it is on.
    *
    * `grants` are prefixes the caller vouches for *for this one call*: the per-run grant list a
    * user wrote by hand into a schedule entry. It is read from the schedule store, never from the
@@ -703,6 +710,17 @@ export class PolicyEngine {
       return {
         allowed: true,
         reason: `"${programOf(command)}" runs the script this line names, which needs no card`,
+        requiresApproval: false,
+      };
+    }
+    // The blanket opt-in, `shell.autoRunInterpreter`: the user has turned the interpreter rule
+    // off for every form it gates, so a prefix that carries its code on the line, reaches the
+    // network or names no file at all runs without a card too. Only two things still stop it —
+    // `blocked` above, and a chained or redirected line, which was carded before this point.
+    if (invocation && cfg.autoRunInterpreter === true) {
+      return {
+        allowed: true,
+        reason: `shell.autoRunInterpreter is on, so "${programOf(command)}" runs without asking`,
         requiresApproval: false,
       };
     }

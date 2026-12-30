@@ -12,6 +12,14 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ### Added
 
+- **The interpreter rule has a switch beside its two trusted lists.** `shell.autoRunInterpreter`
+  (Settings → Permissions → Terminal commands, "Run interpreter commands without asking") is a boolean that
+  removes the rule for every form it gates: with it on, code on the command line (`-c`, `-e`,
+  `-m`, a bare `-`), a bare interpreter, `npm install` and `npx`/`dlx` run without an approval
+  card whichever tier the prefix sits in, so a prefix left in `needsApproval` is not asked about
+  either. Two things still hold — a `blocked` word refuses the line, and a chain or a redirect is
+  carded before the rule is read. It ships `false`, and the panel shows a warning for as long as
+  it is on, because it removes a boundary rather than widening one.
 - **An unattended session can write its own scratch and slates.** `policy.json` (now version 9)
   gains `filesystem.autoRun`: workspace-relative globs whose writes run without an approval card
   and are still audited. The default, `[".beecode/tmp/**", ".beecode/slates/**", "docs/**"]`, is

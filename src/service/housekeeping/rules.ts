@@ -405,6 +405,7 @@ export function applyChange(policy: PolicyDocument, change: HousekeepingChange):
         change.command,
         policy.shell.trustedAutoRun ?? [],
         policy.shell.trustedInline ?? [],
+        policy.shell.autoRunInterpreter === true,
       );
       const commands = policy.shell[tier];
       if (commands.some((entry) => sameText(entry, change.command))) return unchanged(policy, change);

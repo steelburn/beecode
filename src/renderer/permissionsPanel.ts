@@ -147,9 +147,14 @@ export function renderPermissions(
     // they have already opted in is accepted here exactly as the gate would accept it.
     const trusted = pendingPolicy.shell.trustedAutoRun ?? [];
     const trustedInline = pendingPolicy.shell.trustedInline ?? [];
+    // The blanket opt-in is the last input of the tier question: with it on, a prefix typed into
+    // the run-without-asking list is no longer refused for being an interpreter.
+    const interpreterAutoRun = pendingPolicy.shell.autoRunInterpreter === true;
     const refused =
       tier === 'autoRun'
-        ? lines.filter((line) => tierForPrefix(line, trusted, trustedInline) !== 'autoRun')
+        ? lines.filter(
+            (line) => tierForPrefix(line, trusted, trustedInline, interpreterAutoRun) !== 'autoRun',
+          )
         : [];
     if (refused.length) {
       tierRefusal.textContent =
@@ -314,6 +319,28 @@ export function renderPermissions(
           draft.shell.trustedInline = entries;
         });
       }),
+      // The blanket switch, and the reason it is a switch with a warning instead of a list: it
+      // removes the interpreter rule for every form at once, so the panel says so while it is on.
+      toggle(
+        'Run interpreter commands without asking',
+        policy.shell.autoRunInterpreter === true,
+        (checked) =>
+          update((draft) => {
+            draft.shell.autoRunInterpreter = checked;
+          }),
+      ),
+      h('p', {
+        class: 'sub',
+        text: 'Instead of naming the forms you trust: every form of every interpreter runs without a card — code on the command line (-c, -e, -m), a bare interpreter, npm install and npx or dlx across the network. The two trusted lists above become redundant while this is on.',
+      }),
+      ...(policy.shell.autoRunInterpreter === true
+        ? [
+            h('p', {
+              class: 'sub warn',
+              text: 'Warning: the interpreter restrictions are off. Inline code, a package install from the network and a bare interpreter all run on this computer with nobody watching, including in an unattended session — a command line that arrives from a model, a skill or a document is executed without a card. Only a blocked word below and a line that chains or redirects still stop it.',
+            }),
+          ]
+        : []),
       h('p', { class: 'sub', text: 'Words that must never appear in a command, one per line. This is a safety net on top of the two lists above, not the rule itself: a command containing one of these is refused even when a list would allow it.' }),
       textArea(policy.shell.blocked.join('\n'), (value) =>
         update((draft) => {

@@ -38,6 +38,7 @@ instance enforces them immediately). `~/.beecode/policy.json` is created from
     "needsApproval": ["npm install", "git push"],        // always raise one
     "trustedAutoRun": ["npx prettier"],                  // the deliberate exception, hand-written
     "trustedInline": ["python -c"],                      // code on the line the user trusts
+    "autoRunInterpreter": false,                          // true = drop the interpreter rule (warned)
     "blocked": ["rm -rf", "format ", "shutdown"]         // refused outright
   },
   "media": {
@@ -234,6 +235,14 @@ is still a card — including the `;` inside the code of `python -c "import sys;
 which is the one case that needs a script file — and a `blocked` word still refuses the line.
 A fresh install ships both lists empty; a stored policy that named the prefix in `autoRun` keeps
 it there.
+
+`shell.autoRunInterpreter` is the switch instead of the two lists. With it `true`, the
+interpreter rule above stops deciding anything: an `inline` invocation, a bare interpreter, an
+install from the network and `npx`/`dlx` all run without a card, whether or not the prefix is
+in `autoRun`, and a prefix that stayed in `needsApproval` is not asked about either. Two things
+still hold — a `blocked` word refuses the line, and a chain or a redirect is carded before the
+rule is read. It ships `false` and the settings panel shows a warning for as long as it is on,
+because it removes a boundary rather than widening it.
 
 One command per call: a line that chains or redirects (`&`, `|`, `<`, `>`, `;`, a backtick, a
 newline or `$( )`) is classified before its first token is matched, so it is never auto-run.

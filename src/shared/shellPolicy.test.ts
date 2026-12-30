@@ -39,6 +39,24 @@ const LEGACY_0_4_4 = [
   'gh',
 ];
 
+test('shell.autoRunInterpreter is a switch, not a prefix list', () => {
+  // Off by default, and off is still the rule: every form but a pinned script asks.
+  assert.equal(defaultPolicy().shell.autoRunInterpreter, false);
+  assert.equal(tierForPrefix('python -c print(1)'), 'needsApproval');
+  // On, every form the interpreter rule gates moves to the run-without-asking tier.
+  assert.equal(tierForPrefix('python -c print(1)', [], [], true), 'autoRun');
+  assert.equal(tierForPrefix('node -e process.exit()', [], [], true), 'autoRun');
+  assert.equal(tierForPrefix('npm install electron', [], [], true), 'autoRun');
+  assert.equal(tierForPrefix('npx prettier', [], [], true), 'autoRun');
+  assert.equal(tierForPrefix('python', [], [], true), 'autoRun');
+  // It is the interpreter rule and nothing wider: a tool outside reach still asks.
+  assert.equal(tierForPrefix('curl -s https://example.com', [], [], true), 'needsApproval');
+  // And the tier split stops demoting them, so a stored prefix stays where the user put it.
+  const split = splitTiers(['python -c print(1)', 'npm install'], [], [], [], true);
+  assert.deepEqual(split.autoRun, ['python -c print(1)', 'npm install']);
+  assert.deepEqual(split.needsApproval, []);
+  assert.deepEqual(split.moved, []);
+});
 test('shell.trustedInline only widens an inline invocation of the prefix it names', () => {
   assert.equal(tierForPrefix('python -c print(1)', [], ['python -c']), 'autoRun');
   // The flag is part of the prefix, so `-c` cannot cover `-m`, and another program is untouched.

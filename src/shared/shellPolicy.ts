@@ -267,16 +267,23 @@ export function interpreterInvocation(command: string): InterpreterInvocation | 
  * `python -c` covers `python -c print(1)` and not `python -m venv .venv`. Both lists are written
  * by hand in `policy.json` or in the settings panel, never by the model, so no session can talk
  * either into existence.
+ *
+ * `autoRunInterpreter` (`shell.autoRunInterpreter`) is the blanket opt-in next to those two
+ * lists: one tick in the settings panel removes the interpreter rule for every form it gates,
+ * so the prefix runs whichever way the interpreter is invoked. The settings panel warns while
+ * it is on.
  */
 export function tierForPrefix(
   prefix: string,
   trusted: readonly string[] = [],
   trustedInline: readonly string[] = [],
+  autoRunInterpreter = false,
 ): ShellTier {
   const program = programOf(prefix);
   if (!program) return 'needsApproval';
   if (isTrustedPrefix(prefix, trusted)) return 'autoRun';
   const invocation = interpreterInvocation(prefix);
+  if (autoRunInterpreter && invocation) return 'autoRun';
   if (invocation === 'pinned') return 'autoRun';
   if (invocation === 'inline' && isTrustedPrefix(prefix, trustedInline)) return 'autoRun';
   if (invocation) return 'needsApproval';
@@ -318,6 +325,7 @@ export function splitTiers(
   keep: readonly string[] = [],
   trusted: readonly string[] = [],
   trustedInline: readonly string[] = [],
+  autoRunInterpreter = false,
 ): TierSplit {
   const autoRun: string[] = [];
   const needsApproval: string[] = [];
@@ -329,7 +337,7 @@ export function splitTiers(
     const key = prefix.toLowerCase();
     if (!prefix || seen.has(key)) continue;
     seen.add(key);
-    if (tierForPrefix(prefix, trusted, trustedInline) === 'autoRun') {
+    if (tierForPrefix(prefix, trusted, trustedInline, autoRunInterpreter) === 'autoRun') {
       autoRun.push(prefix);
       continue;
     }

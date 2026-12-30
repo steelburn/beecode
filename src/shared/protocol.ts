@@ -460,6 +460,13 @@ export interface PolicyDocument {
      */
     trustedInline?: string[];
     /**
+     * The blanket opt-in: run every interpreter invocation without a card, including the forms
+     * the interpreter rule otherwise gates — code on the line (`-c`, `-e`, `-m`, a bare `-`),
+     * a bare interpreter, a package install or `npx`. Off by default; the settings panel shows a
+     * warning for as long as it is on. A `blocked` word and a chained line still stop a command.
+     */
+    autoRunInterpreter?: boolean;
+    /**
      * Substrings that are always refused. Defence in depth, not the boundary: the tier check
      * above is the boundary, this list survives a prefix list that was widened by hand.
      */

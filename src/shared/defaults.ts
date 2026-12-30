@@ -323,6 +323,8 @@ export function defaultPolicy(): PolicyDocument {
       // The same for code on the command line: `python -c` / `node -e` stay in the asking tier
       // until the user names the prefix here.
       trustedInline: [],
+      // Off by default: one tick here removes the interpreter rule for every form it gates.
+      autoRunInterpreter: false,
       blocked: [
         'rm -rf',
         'rmdir /s',

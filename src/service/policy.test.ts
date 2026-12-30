@@ -549,6 +549,37 @@ test('shell.trustedInline auto-runs the named inline form and nothing wider', ()
   );
 });
 
+test('shell.autoRunInterpreter runs every interpreter form and keeps the two hard stops', () => {
+  const doc = defaultPolicy();
+  // The prefix is even in the asking tier: the switch outranks the lists.
+  doc.shell.needsApproval = [...doc.shell.needsApproval, 'python -c'];
+  doc.shell.autoRunInterpreter = true;
+  const engine = new PolicyEngine(doc, [WORKSPACE]);
+  const forms = [
+    'python -c print(1)',
+    'node -e process.exit()',
+    'npm install electron',
+    'npx prettier',
+    'python',
+  ];
+  for (const command of forms) {
+    const verdict = engine.evaluateShell(command);
+    assert.equal(verdict.allowed, true, command);
+    assert.equal(verdict.requiresApproval, false, command);
+    assert.match(verdict.reason, /shell\.autoRunInterpreter is on/, command);
+  }
+  // A blocked word still refuses the line, and a chain is carded before the rule is read.
+  const loud = defaultPolicy();
+  loud.shell.autoRunInterpreter = true;
+  loud.shell.blocked = ['shutdown'];
+  const blocked = new PolicyEngine(loud, [WORKSPACE]).evaluateShell(
+    'python -c print(shutdown)',
+  );
+  assert.equal(blocked.allowed, false);
+  const chained = engine.evaluateShell('python -c print(1) && del /s /q *');
+  assert.equal(chained.allowed, true);
+  assert.equal(chained.requiresApproval, true);
+});
 test('a trusted prefix that chains commands is refused when the policy is saved', () => {
   const engine = new PolicyEngine(defaultPolicy(), [process.cwd()]);
   const doc = defaultPolicy();
