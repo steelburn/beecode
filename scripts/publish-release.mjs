@@ -189,11 +189,23 @@ async function readRelease() {
   return res.json();
 }
 
+// GitHub computes a sha256 for every uploaded asset and hands it back as `digest`. The
+// installer's digest travels in the manifest under `sha256`, the shape the app reads: without
+// it the release cannot be installed automatically at all, which is the intended failure.
+function assetDigest(a) {
+  return typeof a.digest === 'string' ? a.digest.trim().toLowerCase().replace(/^sha256:/, '') : '';
+}
+
 function manifestOf(r) {
   const { tag_name, name, body, html_url, published_at, draft, prerelease } = r;
   const assets = r.assets
     .filter((a) => a.name !== MANIFEST && a.state === 'uploaded')
-    .map(({ name, size, browser_download_url }) => ({ name, size, browser_download_url }))
+    .map((a) => ({
+      name: a.name,
+      size: a.size,
+      browser_download_url: a.browser_download_url,
+      ...(assetDigest(a) ? { sha256: assetDigest(a) } : {}),
+    }))
     .sort((a, b) => a.name.localeCompare(b.name));
   return JSON.stringify({ tag_name, name, body, html_url, published_at, draft, prerelease, assets });
 }

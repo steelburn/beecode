@@ -30,6 +30,12 @@ export interface UpdateAsset {
   name: string;
   size: number;
   url: string;
+  /**
+   * sha256 of the installer's bytes, lowercase hex. Read from the GitHub API asset's `digest`
+   * field or the `sha256` the release manifest carries. Absent when the release published no
+   * digest: such an installer is never started, because nothing would prove it is the update.
+   */
+  sha256?: string;
 }
 
 export interface UpdateRelease {
@@ -63,6 +69,7 @@ export type UpdateDownloadState =
   | { state: 'downloading'; version: string; received: number; total: number }
   | { state: 'ready'; version: string; file: string }
   | { state: 'installing'; version: string; file: string }
+  | { state: 'manual'; version: string; message: string }
   | { state: 'error'; version: string; message: string };
 
 /** 0–100 while the total is known, `0` while it is not: a bar that guesses is worse than none. */
@@ -91,6 +98,8 @@ export function downloadNotice(state: UpdateDownloadState): string | undefined {
       return 'Starting the installer…';
     case 'installing':
       return 'Installing…';
+    case 'manual':
+      return `The update cannot be installed automatically — ${state.message}`;
     case 'error':
       return `The update could not be downloaded — ${state.message}`;
     default:
@@ -157,6 +166,13 @@ function hostPlatform(): NodeJS.Platform {
   return typeof process === 'undefined' ? 'win32' : process.platform;
 }
 
+/** A digest is 64 hex characters and nothing else; `sha256:` is the API's prefix. */
+export function digestOf(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const hex = value.trim().toLowerCase().replace(/^sha256:/, '');
+  return /^[0-9a-f]{64}$/.test(hex) ? hex : '';
+}
+
 /**
  * The asset that installs on `platform` — the Windows `.exe`, the Linux `.AppImage` — or
  * `null` when the release carries nothing this platform can install from, which leaves the
@@ -178,7 +194,10 @@ function pickInstaller(assets: unknown, platform: NodeJS.Platform): UpdateAsset 
   const name = chosen.name as string;
   const size = typeof chosen.size === 'number' ? chosen.size : 0;
   const url = typeof chosen.browser_download_url === 'string' ? chosen.browser_download_url : '';
-  return { name, size, url };
+  // The API publishes `digest: "sha256:<hex>"`; the manifest `sha256: "<hex>"`. Either shape,
+  // or nothing: a value that is not 64 hex characters is not a digest and is dropped.
+  const sha256 = digestOf(chosen.digest) || digestOf(chosen.sha256);
+  return sha256 ? { name, size, url, sha256 } : { name, size, url };
 }
 
 /** Longest release body the update dialog renders, in characters. */

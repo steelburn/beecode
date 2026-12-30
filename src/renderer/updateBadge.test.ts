@@ -78,3 +78,14 @@ test('a failed download is offered again rather than leaving the row stuck', () 
   assert.equal(row.download, 'Try again');
   assert.equal(row.busy, undefined);
 });
+
+test('a release with no digest points at the release page instead of a download', () => {
+  const text = updateSectionText(available, '0.1.3', {
+    state: 'manual',
+    version: '0.1.5',
+    message: 'this release publishes no digest for its installer',
+  });
+  assert.match(text.note, /cannot be installed automatically/);
+  assert.match(text.note, /no digest/);
+  assert.equal(text.download, 'Open the release page');
+});

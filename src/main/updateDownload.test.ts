@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import type { UpdateDownloadState, UpdateRelease } from '../shared/update';
+import { downloadNotice, type UpdateDownloadState, type UpdateRelease } from '../shared/update';
 import { UpdateDownloader } from './updateDownload';
 
 const BODY = Buffer.from('MZ installer bytes');
+/** The same length, different bytes: what the byte-count check used to wave through. */
+const TAMPERED = Buffer.from('MZ installer bytez');
+const DIGEST = createHash('sha256').update(BODY).digest('hex');
+const TAMPERED_DIGEST = createHash('sha256').update(TAMPERED).digest('hex');
 
 const release = (overrides: Partial<UpdateRelease> = {}): UpdateRelease => ({
   version: '0.1.9',
@@ -15,7 +20,12 @@ const release = (overrides: Partial<UpdateRelease> = {}): UpdateRelease => ({
   notes: 'notes',
   url: 'https://github.com/steelburn/beecode/releases/tag/v0.1.9',
   publishedAt: '2024-05-01T00:00:00Z',
-  asset: { name: 'beeCode Setup 0.1.9.exe', size: BODY.length, url: 'https://example.test/setup.exe' },
+  asset: {
+    name: 'beeCode Setup 0.1.9.exe',
+    size: BODY.length,
+    url: 'https://example.test/setup.exe',
+    sha256: DIGEST,
+  },
   ...overrides,
 });
 
@@ -168,6 +178,126 @@ test('a failed fetch is reported, and a retry after it is allowed', async () => 
   rmSync(dir, { recursive: true, force: true });
 });
 
+test('an installer whose bytes do not match the published digest is deleted, never launched', async () => {
+  // Right length, wrong bytes: the download would have passed the old size check.
+  const { dir, launched, downloader } = setup({ open: async () => body([TAMPERED]) });
+
+  downloader.start(release());
+  await settle();
+
+  const failed = downloader.status();
+  assert.equal(failed.state, 'error');
+  assert.match(failed.state === 'error' ? failed.message : '', /does not match the published digest/);
+  assert.deepEqual(launched, []);
+  assert.equal(existsSync(join(dir, 'beeCode Setup 0.1.9.exe')), false);
+
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('a cached file of exactly the right size with different content is fetched again', async () => {
+  let opens = 0;
+  const { dir, launched, downloader } = setup({
+    open: async () => {
+      opens += 1;
+      return body();
+    },
+  });
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'beeCode Setup 0.1.9.exe'), TAMPERED);
+
+  downloader.start(release());
+  await settle();
+
+  assert.equal(opens, 1, 'the file on disk was not the installer the digest describes');
+  assert.equal(readFileSync(join(dir, 'beeCode Setup 0.1.9.exe')).toString(), BODY.toString());
+  assert.equal(launched.length, 1);
+
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('a cached file that still matches its digest is used without asking the network again', async () => {
+  let opens = 0;
+  const { dir, launched, downloader } = setup({
+    open: async () => {
+      opens += 1;
+      return body();
+    },
+  });
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'beeCode Setup 0.1.9.exe'), BODY);
+
+  downloader.start(release());
+  await settle();
+
+  assert.equal(opens, 0);
+  assert.equal(launched.length, 1);
+
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('a release with no published digest is not fetched and the release page opens instead', async () => {
+  let opens = 0;
+  const { launched, external, downloader } = setup({
+    open: async () => {
+      opens += 1;
+      return body();
+    },
+  });
+  const noDigest = release({
+    asset: { name: 'beeCode Setup 0.1.9.exe', size: BODY.length, url: 'https://example.test/setup.exe' },
+  });
+
+  const state = downloader.start(noDigest);
+
+  assert.equal(state.state, 'manual');
+  assert.match(downloadNotice(state) ?? '', /cannot be installed automatically/);
+  assert.equal(opens, 0);
+  assert.deepEqual(launched, []);
+  assert.deepEqual(external, [noDigest.url]);
+});
+
+test('a manifest digest is the only thing trusted: a wrong one is refused', async () => {
+  const { dir, launched, downloader } = setup({ open: async () => body() });
+  const wrong = release({
+    asset: {
+      name: 'beeCode Setup 0.1.9.exe',
+      size: BODY.length,
+      url: 'https://example.test/setup.exe',
+      sha256: TAMPERED_DIGEST,
+    },
+  });
+
+  downloader.start(wrong);
+  await settle();
+
+  assert.equal(downloader.status().state, 'error');
+  assert.deepEqual(launched, []);
+  assert.equal(existsSync(join(dir, 'beeCode Setup 0.1.9.exe')), false);
+
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('on Linux the AppImage is checked before the running build is replaced', async () => {
+  const { app, running } = appImage();
+  const { dir, launched, downloader, quits } = setup({
+    appImage: () => running,
+    // The bytes that arrive are not the ones the release published.
+    open: async () => body([TAMPERED]),
+  });
+
+  downloader.start(linuxRelease());
+  await settle();
+
+  assert.equal(downloader.status().state, 'error');
+  // The running AppImage is untouched and nothing was started in its place.
+  assert.equal(readFileSync(running).toString(), 'the build that is running');
+  assert.deepEqual(launched, []);
+  assert.equal(quits(), 0);
+
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(app, { recursive: true, force: true });
+});
+
 const appImage = (): { app: string; running: string } => {
   const app = mkdtempSync(join(tmpdir(), 'beecode-appimage-'));
   const running = join(app, 'beeCode-0.1.8.AppImage');
@@ -177,7 +307,12 @@ const appImage = (): { app: string; running: string } => {
 
 const linuxRelease = (): UpdateRelease =>
   release({
-    asset: { name: 'beeCode-0.1.9.AppImage', size: BODY.length, url: 'https://example.test/beeCode.AppImage' },
+    asset: {
+      name: 'beeCode-0.1.9.AppImage',
+      size: BODY.length,
+      url: 'https://example.test/beeCode.AppImage',
+      sha256: DIGEST,
+    },
   });
 
 test('on Linux the download takes the running AppImage’s place and is started instead', async () => {

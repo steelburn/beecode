@@ -823,7 +823,7 @@ async function checkForUpdatesFromMenu(): Promise<void> {
       `You are running ${status.version}.`,
       size ? `The published installer is ${size}.` : 'The release carries no installer yet.',
       '',
-      'Downloading opens the release page in your browser — beeCode does not fetch or run the installer itself.',
+      'Downloading fetches the installer and checks it against the digest the release published before running it.',
     ].join('\n');
     if ((await notifyUpdate(`beeCode ${status.release.version} is available`, detail, ['Download', 'Later'])) === 0) {
       downloads.start(status.release);

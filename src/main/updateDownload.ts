@@ -9,6 +9,8 @@
  * run, an installer that must be started exactly once — is testable without a window.
  */
 
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { chmod, copyFile, mkdir, open, rename, rm, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { formatUpdateSize, type UpdateAsset, type UpdateDownloadState, type UpdateRelease } from '../shared/update';
@@ -42,6 +44,8 @@ export class UpdateDownloader {
   #options: UpdateDownloadOptions;
   #state: UpdateDownloadState = { state: 'idle' };
   #running = false;
+  /** The digest the file has to hash to before it is started; empty until a release is taken. */
+  #digest = '';
 
   constructor(options: UpdateDownloadOptions) {
     this.#options = options;
@@ -67,6 +71,19 @@ export class UpdateDownloader {
       this.#options.openExternal(release.url);
       return this.#state;
     }
+    const digest = asset.sha256 ?? '';
+    if (!digest) {
+      // Nothing would prove the file is the update, so it is neither downloaded nor run: the
+      // browser is the only place the person can still get at the installer.
+      this.#set({
+        state: 'manual',
+        version: release.version,
+        message: 'this release publishes no digest for its installer',
+      });
+      this.#options.openExternal(release.url);
+      return this.#state;
+    }
+    this.#digest = digest;
     this.#running = true;
     this.#set({ state: 'downloading', version: release.version, received: 0, total: asset.size || 0 });
     void this.#run(release, asset).finally(() => {
@@ -79,22 +96,24 @@ export class UpdateDownloader {
    * Run an installer that is already on disk — the second chance after the launch itself
    * failed. Anything else (a download still running, a failed fetch) is left alone.
    */
-  install(): UpdateDownloadState {
+  install(): Promise<UpdateDownloadState> {
     const state = this.#state;
-    if (state.state !== 'ready') return state;
+    if (state.state !== 'ready') return Promise.resolve(state);
     return this.#launch(state);
   }
 
   async #run(release: UpdateRelease, asset: UpdateAsset): Promise<void> {
     const dir = this.#options.dir();
     const file = join(dir, safeName(asset.name));
+    const digest = this.#digest;
     try {
       await mkdir(dir, { recursive: true });
-      // An installer of this exact size is the one this run would fetch: the asset name
-      // carries the version, so a byte count that matches means the download is done.
-      if (await alreadyThere(file, asset.size)) {
+      // The asset name carries the version, so a file of the right size *and* of the right
+      // digest is the one this run would fetch. A byte count alone is only a length: a
+      // corrupted or swapped file of the same size is fetched again, never launched.
+      if (await alreadyThere(file, asset.size, digest)) {
         this.#set({ state: 'ready', version: release.version, file });
-        this.#launch({ state: 'ready', version: release.version, file });
+        await this.#launch({ state: 'ready', version: release.version, file });
         return;
       }
       const body = await this.#options.open(asset.url);
@@ -103,8 +122,14 @@ export class UpdateDownloader {
       if (asset.size > 0 && received !== asset.size) {
         throw new Error(`stopped at ${formatUpdateSize(received)} of ${formatUpdateSize(asset.size)}`);
       }
+      // What arrived has to be what the release published: the length was already checked, and
+      // the digest is the check that actually says which file this is.
+      const actual = await sha256Of(file);
+      if (actual !== digest) {
+        throw new Error(`the installer does not match the published digest (got ${actual.slice(0, 12)}…)`);
+      }
       this.#set({ state: 'ready', version: release.version, file });
-      this.#launch({ state: 'ready', version: release.version, file });
+      await this.#launch({ state: 'ready', version: release.version, file });
     } catch (err) {
       // A half-written file must not be mistaken for a finished one by the size check above.
       await rm(file, { force: true }).catch(() => undefined);
@@ -138,10 +163,19 @@ export class UpdateDownloader {
     return received;
   }
 
-  #launch(state: { state: 'ready'; version: string; file: string }): UpdateDownloadState {
+  async #launch(state: { state: 'ready'; version: string; file: string }): Promise<UpdateDownloadState> {
     const appImage = this.#options.appImage?.();
     if (appImage) return this.#replaceAppImage(state, appImage);
     this.#set({ state: 'installing', version: state.version, file: state.file });
+    try {
+      // Last look before the file is handed to the OS: whatever happened between the download
+      // and this line, only bytes that still hash to the published digest are started.
+      await verifyFile(state.file, this.#digest);
+    } catch (err) {
+      await rm(state.file, { force: true }).catch(() => undefined);
+      this.#set({ state: 'error', version: state.version, message: describe(err) });
+      return this.#state;
+    }
     try {
       this.#options.launch(state.file);
     } catch (err) {
@@ -163,6 +197,15 @@ export class UpdateDownloader {
   ): UpdateDownloadState {
     this.#set({ state: 'installing', version: state.version, file: state.file });
     void (async () => {
+      try {
+        // The swap replaces the binary this app is running from — the one branch where a wrong
+        // file cannot be undone — so the digest is checked before the rename, not after.
+        await verifyFile(state.file, this.#digest);
+      } catch (err) {
+        await rm(state.file, { force: true }).catch(() => undefined);
+        this.#set({ state: 'error', version: state.version, message: describe(err) });
+        return;
+      }
       try {
         await swapAppImage(state.file, target);
       } catch (err) {
@@ -203,12 +246,28 @@ function safeName(name: string): string {
   return base && base !== '.' && base !== '..' ? base : 'beeCode-setup.exe';
 }
 
-async function alreadyThere(file: string, size: number): Promise<boolean> {
-  if (size <= 0) return false;
+async function alreadyThere(file: string, size: number, sha256: string): Promise<boolean> {
+  if (size <= 0 || !sha256) return false;
   try {
-    return (await stat(file)).size === size;
+    if ((await stat(file)).size !== size) return false;
+    return (await sha256Of(file)) === sha256;
   } catch {
     return false;
+  }
+}
+
+/** sha256 of a file on disk, streamed: an installer is too big to read into one buffer. */
+async function sha256Of(file: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+  return hash.digest('hex');
+}
+
+/** Throws unless the file still hashes to `sha256`. */
+async function verifyFile(file: string, sha256: string): Promise<void> {
+  const actual = await sha256Of(file);
+  if (actual !== sha256) {
+    throw new Error(`the installer does not match the published digest (got ${actual.slice(0, 12)}…)`);
   }
 }
 

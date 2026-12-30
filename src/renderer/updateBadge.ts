@@ -37,10 +37,19 @@ export function updateSectionText(
   switch (status.state) {
     case 'available': {
       const size = formatUpdateSize(status.release.asset?.size ?? 0);
-      const failed = download.state === 'error' ? downloadNotice(download) : undefined;
+      // A release that published no digest cannot be installed by the app at all: the row says
+      // so and the button goes to the release page instead of fetching an unverified file.
+      const blocked = download.state === 'manual' ? downloadNotice(download) : undefined;
+      const failed = blocked ?? (download.state === 'error' ? downloadNotice(download) : undefined);
       return {
-        note: failed ?? `${head} · ${status.release.version} is available${size ? ` (${size})` : ''}`,
-        download: failed ? 'Try again' : `Download ${status.release.version}`,
+        note:
+          failed ?? `${head} · ${status.release.version} is available${size ? ` (${size})` : ''}`,
+        download:
+          blocked
+            ? 'Open the release page'
+            : failed
+              ? 'Try again'
+              : `Download ${status.release.version}`,
       };
     }
     case 'current':

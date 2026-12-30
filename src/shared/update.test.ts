@@ -8,6 +8,7 @@ import {
   downloadNotice,
   downloadPercent,
   evaluateRelease,
+  digestOf,
   formatUpdateSize,
   isNewerVersion,
   parseVersion,
@@ -244,4 +245,40 @@ test('a download in flight is busy and a second click must not start another', (
   // A failure is not busy: the person is meant to be able to try again.
   assert.equal(downloadBusy({ state: 'error', version: '0.1.4', message: 'x' }), false);
   assert.equal(downloadBusy({ state: 'idle' }), false);
+});
+
+test('the installer digest is read from the API digest and from the manifest', () => {
+  const assets = [
+    {
+      name: 'beeCode Setup 0.1.4.exe',
+      size: 100,
+      browser_download_url: 'https://example.test/setup.exe',
+      digest: 'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    },
+  ];
+  assert.equal(readLatestRelease(release({ assets }), 'win32')?.asset?.sha256, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+  // The API's prefix and the case of the hex do not matter.
+  assert.equal(digestOf('SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB'), 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+
+  // The manifest written by publish-release.mjs carries the same value under `sha256`.
+  const manifest = [
+    { name: 'beeCode Setup 0.1.4.exe', size: 100, browser_download_url: 'https://example.test/setup.exe', sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
+  ];
+  assert.equal(readLatestRelease(release({ assets: manifest }), 'win32')?.asset?.sha256, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+
+  // Anything that is not 64 hex characters is not a digest: no digest beats a wrong one.
+  for (const digest of ['', 'sha256:', 'not-a-digest', 'a'.repeat(63), 'z'.repeat(64), undefined]) {
+    const broken = [
+      { name: 'beeCode Setup 0.1.4.exe', size: 100, browser_download_url: 'https://example.test/setup.exe', digest },
+    ];
+    assert.equal(readLatestRelease(release({ assets: broken }), 'win32')?.asset?.sha256, undefined, String(digest));
+  }
+});
+
+test('an updater with no digest says it cannot be installed automatically', () => {
+  assert.equal(downloadBusy({ state: 'manual', version: '0.1.4', message: 'no digest' }), false);
+  assert.match(
+    downloadNotice({ state: 'manual', version: '0.1.4', message: 'no digest' }) ?? '',
+    /cannot be installed automatically/,
+  );
 });

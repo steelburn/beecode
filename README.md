@@ -215,7 +215,11 @@ renamed over it — the one write that cannot leave half a binary behind — and
 place; a folder that refuses that write leaves the running AppImage untouched and says where
 the download is. An installer that already landed is not fetched twice, a download that stops
 short is discarded and offered again, and the check itself stays read-only: no telemetry, and
-nothing is installed without that click. If GitHub cannot be reached the notice says so (and
+nothing is installed without that click. What is started is only what the release published:
+the sha256 from `latest.json` (or the GitHub API's own `digest`) is checked before the file is
+called ready and again before it is run or renamed over the running AppImage, and a release
+that published no digest at all cannot be installed by the app — the release page opens
+instead. If GitHub cannot be reached the notice says so (and
 keeps any update it already found) rather than claiming you are up to date. A platform the
 release publishes nothing for — macOS, so far — gets the release page in the browser instead,
 since there is no asset to fetch.
