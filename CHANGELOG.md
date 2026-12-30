@@ -10,6 +10,8 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ## [Unreleased]
 
+## [0.4.8] - 2026-12-30
+
 ### Changed
 
 - **A local media preset is approved by the policy, not refused by the mode.** `media_transcribe`
