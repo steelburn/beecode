@@ -52,6 +52,7 @@ const SWITCHES = [
   'allowAnyHost',
   'allowInput',
   'autoApprove',
+  'autoRunInterpreter',
   'autoRunWorkspace',
 ];
 

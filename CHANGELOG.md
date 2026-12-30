@@ -136,6 +136,11 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
   Re-seeding only happens below the current policy version, so an `autoRun` emptied on
   purpose stays empty; **Settings → Permissions → Terminal commands** gains a "Restore the
   default read-only commands" action for a list the migration emptied.
+- **Rolling a permission snapshot back reports the interpreter switch as restored access.**
+  `autoRunInterpreter` was the one switch missing from the `SWITCHES` list in
+  `policyHistory.ts`, so an undo that re-enabled `shell.autoRunInterpreter` reported a generic
+  "changed" instead of the access it hands back, which is what every other auto-run switch
+  already produced.
 
 ## [0.4.8] - 2026-12-30
 

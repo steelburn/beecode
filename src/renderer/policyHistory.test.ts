@@ -35,4 +35,11 @@ describe('permission undo', () => {
     assert.equal(restoredAccess(policy, open).length, 2);
     assert.deepEqual(restoredAccess(open, policy), []);
   });
+
+  it('reports the shell interpreter switch as restored access', () => {
+    const off = { ...policy, shell: { ...policy.shell, autoRunInterpreter: false } };
+    const on = { ...policy, shell: { ...policy.shell, autoRunInterpreter: true } };
+    assert.deepEqual(restoredAccess(off, on), ['shell.autoRunInterpreter: on']);
+    assert.deepEqual(restoredAccess(on, off), []);
+  });
 });
