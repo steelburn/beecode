@@ -245,6 +245,7 @@ export const RENDERER_METHODS: RpcMethod[] = [
   'media.library',
   'media.remove',
   'media.toolchain',
+  'media.asr',
   'media.toolchain.install',
   'media.toolchain.remove',
   'media.transcribe',

@@ -1,5 +1,6 @@
-import { LOCAL_KOKORO_MEDIA_PRESET, LOCAL_MEDIA_PRESET, type LocalTtsEngine } from './mediaToolchain';
+import { LOCAL_KOKORO_MEDIA_PRESET, LOCAL_MEDIA_PRESET, type LocalTtsEngine, type WhisperQuant } from './mediaToolchain';
 import { LOGIN_PROVIDER_IDS } from './protocol';
+import { isKnownModel, isQuantAllowed } from './asrTiering';
 import type {
   BeeCodeConfig,
   BrowserConfig,
@@ -359,6 +360,9 @@ export function normalizeWorkspace(
  * One media capability. An unknown payload keeps the fallback (off) and never turns a
  * capability on by accident; `presetId`/`model`/`voice` stay empty when absent.
  */
+/** A whisper language code (`ms`, `tr`, `zh`, or a regional form like `pt-br`). `auto` is not one. */
+const LANGUAGE_CODE = /^[a-z]{2,3}(-[a-z0-9]{2,8})?$/;
+
 export function normalizeMediaCapability(
   input: Partial<MediaCapabilityConfig> | undefined,
   fallback: MediaCapabilityConfig,
@@ -385,6 +389,19 @@ export function normalizeMediaCapability(
   if (model) capability.model = model;
   if (voice) capability.voice = voice;
   if (localEngine) capability.localEngine = localEngine;
+  // Local whisper settings. The quant is filtered through the allowed list, so a hand-edited
+  // config carrying q4 cannot reach the decoder (docs/asr-tiering.md).
+  const whisperModel = text(input?.whisperModel);
+  if (whisperModel && isKnownModel(whisperModel)) capability.whisperModel = whisperModel;
+  const whisperQuant = text(input?.whisperQuant);
+  if (isQuantAllowed(whisperQuant)) capability.whisperQuant = whisperQuant as WhisperQuant;
+  if (typeof input?.whisperAccuracy === 'boolean') capability.whisperAccuracy = input.whisperAccuracy;
+  const language = text(input?.language).toLowerCase();
+  if (language && LANGUAGE_CODE.test(language)) capability.language = language;
+  const detectedLanguage = text(input?.detectedLanguage).toLowerCase();
+  if (detectedLanguage && LANGUAGE_CODE.test(detectedLanguage)) {
+    capability.detectedLanguage = detectedLanguage;
+  }
   return capability;
 }
 

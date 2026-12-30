@@ -74,6 +74,7 @@ import { MediaClient, MediaError } from './media/client';
 import { LocalMedia } from './media/local';
 import { isLocalMediaPreset } from '../shared/mediaToolchain';import { findPiperVoice } from '../shared/piperVoices';
 import { listLibrary, removeFromLibrary } from './media/library';
+import { asrCapabilityReport } from './media/asrProbe';
 import { installComponent, removeComponent, toolchainStates } from './media/toolchain';
 import type { MediaToolDeps } from './tools/media';
 import { SchedulerRunner } from './scheduler/runner';
@@ -2228,7 +2229,18 @@ export class BeeCodeService {
           filename: typeof args.filename === 'string' ? args.filename : `voice-${Date.now()}.webm`,
           language: typeof args.language === 'string' && args.language ? args.language : undefined,
         });
-        return { text: result.text, model: result.model };
+        // The language the decoder used, and whether this run paid for a detection pass over
+        // the buffered audio. A detection is cached per user so the next clip does not have to
+        // guess again (docs/asr-tiering.md) — the setting follows the language actually used.
+        if (result.languageDetected && result.language) {
+          await this.cacheDetectedLanguage(result.language);
+        }
+        return {
+          text: result.text,
+          model: result.model,
+          ...(result.language ? { language: result.language } : {}),
+          ...(result.languageDetected ? { languageDetected: true } : {}),
+        };
       }
 
       case 'media.speak': {
@@ -2280,6 +2292,14 @@ export class BeeCodeService {
        */
       case 'media.toolchain':
         return { components: toolchainStates() };
+
+      /**
+       * The ASR capability probe (docs/asr-tiering.md): what this machine is, which whisper
+       * model the tier table picks from it, and what the plan will really load after the
+       * slow-machine ceiling, the user override and the load gate.
+       */
+      case 'media.asr':
+        return asrCapabilityReport(this.config.media.asr);
 
       case 'media.toolchain.install': {
         const id = this.requireString(args, 'id');
@@ -2952,6 +2972,18 @@ export class BeeCodeService {
     await this.persistConfig();
     this.emit({ type: 'service.health', payload: this.health() });
     return this.workspaceState();
+  }
+
+  /**
+   * Remember the language a detection run settled on, in the ASR capability settings. Only a
+   * run the language rules allowed to happen (15 seconds of audio, or two low-confidence
+   * transcripts in a row) gets here, so this never caches a coin flip.
+   */
+  private async cacheDetectedLanguage(language: string): Promise<void> {
+    const asr = this.config.media?.asr;
+    if (!asr || asr.detectedLanguage === language) return;
+    asr.detectedLanguage = language;
+    await this.persistConfig();
   }
 
   private async persistConfig(): Promise<void> {

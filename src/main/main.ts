@@ -1,5 +1,6 @@
 import { DesktopOutline } from './desktopOutline';
 import { DesktopPresence } from './desktopPresence';
+import { captureGpuInfo } from './gpuInfo';
 import { app, BrowserWindow, dialog, globalShortcut, Menu, nativeImage, nativeTheme, net, Notification, protocol, session, shell, Tray } from 'electron';
 import { WINDOW_BACKGROUND } from '../shared/theme';
 import { USER_THEME_DIR } from '../shared/themes';
@@ -272,6 +273,10 @@ async function bootstrap(): Promise<void> {
   // The service's child process, Node boot and registry build are the long pole of a launch,
   // and none of the host wiring below — the update checker, the download store, the tray, the
   // window — needs it to be un-spawned. Kicked off here; awaited once the window exists.
+  // The GPU is only visible from here, and the ASR capability probe (docs/asr-tiering.md)
+  // reads it out of gpu.json. It has to be on disk before the service answers its first
+  // transcription, or a slower machine would cache 'no GPU' for the life of the install.
+  await captureGpuInfo((infoType) => app.getGPUInfo(infoType));
   const serviceBoot = supervisor.start();
   // The await is further down: a rejection in between must not surface as unhandled.
   void serviceBoot.catch(() => {});

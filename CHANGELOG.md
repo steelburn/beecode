@@ -10,6 +10,36 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ## [Unreleased]
 
+### Added
+
+- **Local transcription picks its whisper model from the detected hardware, and the decoder is
+  always told which language to speak.** A capability probe
+  (`src/service/media/asrProbe.ts`, `src/shared/asrTiering.ts`) reads RAM and cores from Node
+  and the GPU from `app.getGPUInfo('complete')`, caches the answer to disk, and selects from
+  one table: T3 (CUDA 6 GB+ VRAM or macOS arm64) `large-v3-turbo` at f16, T2 (16 GB RAM and 6
+  threads) `large-v3-turbo` at q5_0, T1 (8 GB) `small` at q8_0, T0 (below) `base` at q5_0. An
+  8 GB laptop and a 32 GB workstation no longer load the same weight file.
+- **A load gate re-reads free memory at model load and drops a tier while the model's peak plus
+  0.8 GB of headroom is not there.** A T3 machine with 40 Chrome tabs therefore degrades to T2
+  instead of thrashing the page file, and Settings says that it did.
+- **q4 and smaller are no longer selectable.** The quant floor is a whitelist honoured both
+  when the settings are normalised and where the weight file is resolved: q4 roughly doubles
+  the word error rate on Malay, Turkish, Arabic and Tamil for very little English gain.
+- **Language handling: detection runs on at least 15 seconds of concatenated audio, the
+  detected language is cached per user, a pinned language nothing may override, and `-l` is
+  always passed to the decoder.** It is `auto` when nothing is known, because whisper's own
+  default is English — which turns every Malay or Turkish clip into gibberish. A rolling buffer
+  feeds the detector, a clip under 5 seconds never re-detects, and a re-detection waits for two
+  low-confidence transcripts in a row (`src/service/media/asrLanguage.ts`).
+- **An accuracy toggle on T2 and T3 swaps `large-v3-turbo` for `large-v3`, labelled with the
+  memory it costs.** It covers the Thai, Arabic and Turkish cases where the turbo model
+  translates inside the transcript instead of transcribing.
+- **After 100 transcriptions a median real-time factor above 1.0 drops the tier one step, once
+  per install.** Settings notes it: a silent downgrade would be worse than the slowness.
+- **Settings → Media gained one row saying what was detected and what was picked.** It reads
+  `Detected: 16 GB RAM, 6 cores, no GPU → recommended large-v3-turbo q5_0 (~1 GB)`, and carries
+  a model dropdown that overrides the recommendation. See `docs/asr-tiering.md`.
+
 ## [0.4.6] - 2026-12-30
 
 ### Added

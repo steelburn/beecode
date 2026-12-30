@@ -22,6 +22,8 @@ import {
 } from '../../shared/mediaToolchain';
 import type { MediaVoiceGallery } from '../../shared/protocol';
 import { MediaError, type SpeakInput, type SpeakResult, type TranscribeInput, type TranscribeResult } from './client';
+import { asrPlan, recordRtf, type AsrPlan } from './asrProbe';
+import { LanguageTracker, readTranscriptInfo } from './asrLanguage';
 import { fetchPinnedFile, modelPath, modelsDir, modelPresent } from './models';
 import {
   PIPER_DEFAULT_VOICE,
@@ -168,6 +170,8 @@ function kokoroVoice(python: ToolchainPython, wanted: string | undefined): strin
 
 export class LocalMedia {
   private readonly run: LocalRunner;
+  /** The rolling audio buffer and low-confidence streak the language rules read. */
+  private readonly languageTracker = new LanguageTracker();
 
   constructor(deps: LocalMediaDeps = {}) {
     this.run = deps.run ?? runCommand;
@@ -281,7 +285,7 @@ export class LocalMedia {
 
     const status = toolchainState(component);
     const executable = status.executable;
-    const model = this.model(capability, component);
+    const model = this.model(capability, component, settings);
     if (component.python) {
       // A Python component is ready only when the interpreter, the wheels and the weight
       // files are all on disk, and `toolchainState` is the one that reads all three.
@@ -308,11 +312,62 @@ export class LocalMedia {
     };
   }
 
+  /**
+   * The detection pass: whisper with `-l auto` over the buffered audio, read out of the JSON it
+   * writes. Only ever called with at least 15 seconds of concatenated speech (docs/asr-tiering.md),
+   * and never fatal — the transcript it is helping has already been returned to the user.
+   */
+  private async detectLanguage(
+    state: { executable?: string; model?: string },
+    plan: AsrPlan,
+    work: string,
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
+    const wav = this.languageTracker.wav();
+    if (!wav || !state.executable || !state.model) return undefined;
+    const input = join(work, 'detect.wav');
+    const prefix = join(work, 'detect');
+    try {
+      writeFileSync(input, wav);
+      const result = await this.run(
+        state.executable,
+        [
+          '-m',
+          state.model,
+          '-f',
+          input,
+          '-l',
+          'auto',
+          '-ojf',
+          '-of',
+          prefix,
+          '-np',
+          '-t',
+          String(plan.threads),
+        ],
+        undefined,
+        TRANSCRIBE_TIMEOUT_MS,
+        signal,
+      );
+      if (result.code !== 0) return undefined;
+      const json = `${prefix}.json`;
+      if (!existsSync(json)) return undefined;
+      return readTranscriptInfo(readFileSync(json, 'utf8'))?.language;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Speech to text, out of `whisper-cli`. */
-  async transcribe(input: TranscribeInput, signal?: AbortSignal): Promise<TranscribeResult> {
-    const state = this.state('asr');
+  async transcribe(
+    input: TranscribeInput,
+    settings?: LocalMediaSettings,
+    signal?: AbortSignal,
+  ): Promise<TranscribeResult> {
+    const state = this.state('asr', settings);
     if (!state.available || !state.executable || !state.model) throw new MediaError(state.missing ?? '');
     const model = basename(state.model);
+    const plan = this.plan(settings);
 
     const work = mkdtempSync(join(tmpdir(), 'beecode-asr-'));
     try {
@@ -324,18 +379,67 @@ export class LocalMedia {
       // it the clip is handed over as-is, and whisper's own refusal is the error.
       const audio = this.toWhisperWav(source, work);
       const prefix = join(work, 'transcript');
-      const args = ['-m', state.model, '-f', audio, '-otxt', '-of', prefix, '-np'];
-      const language = input.language?.trim();
-      if (language) args.push('-l', language);
+      // -t: the thread budget the probe sized for this machine. -l: always passed when a
+      // language is known, pinned or cached — the single change that buys the most accuracy
+      // (docs/asr-tiering.md). The caller's own language is the last resort.
+      const args = [
+        '-m',
+        state.model,
+        '-f',
+        audio,
+        '-otxt',
+        // The JSON output carries the language whisper used and, in its full form, the token
+        // probabilities the confidence check is computed from (docs/asr-tiering.md).
+        '-ojf',
+        '-of',
+        prefix,
+        '-np',
+        '-t',
+        String(plan.threads),
+      ];
+      // Never leave the language unset: whisper's own default is English, which would turn
+      // every Malay or Turkish clip into gibberish. Auto makes the decoder detect it.
+      const language = plan.language ?? input.language?.trim();
+      args.push('-l', language ?? 'auto');
 
+      const started = Date.now();
       const result = await this.run(state.executable, args, undefined, TRANSCRIBE_TIMEOUT_MS, signal);
       if (result.code !== 0) throw new MediaError(`whisper failed: ${tail(result.stderr)}`);
+      // The real-time factor feeds the slow-machine nudge: 100 transcriptions later, a median
+      // above 1.0 means this machine cannot keep up and the tier drops once.
+      const audioBytes = readFileSync(audio);
+      const audioSeconds = wavSeconds(audioBytes);
+      if (audioSeconds > 0) recordRtf((Date.now() - started) / 1000 / audioSeconds, plan.tier);
 
       const written = `${prefix}.txt`;
       if (!existsSync(written)) {
         throw new MediaError(`whisper wrote no transcript: ${tail(result.stderr)}`);
       }
-      return { text: readFileSync(written, 'utf8').trim(), model };
+
+      // Language. The clip is added to the rolling buffer first, then the rules decide whether
+      // the cached language is doubtful enough to be worth 15 seconds of concatenated audio and
+      // a detection run. Detection happens after the transcript, never before: it is the next
+      // clip that benefits, and the transcript is never re-decoded behind the user's back.
+      const json = `${prefix}.json`;
+      const info = readTranscriptInfo(existsSync(json) ? readFileSync(json, 'utf8') : undefined);
+      this.languageTracker.remember(audioBytes);
+      const verdict = this.languageTracker.observe(info?.confidence, {
+        language: settings?.language,
+        detectedLanguage: settings?.detectedLanguage,
+      });
+      const detected =
+        verdict.action === 'detect' ? await this.detectLanguage(state, plan, work, signal) : undefined;
+      if (detected) this.languageTracker.detected();
+
+      // What the user is told: a detection worth caching, else what the decoder was handed,
+      // else what whisper says it used when it ran on `auto`.
+      const used = detected ?? language ?? info?.language;
+      return {
+        text: readFileSync(written, 'utf8').trim(),
+        model,
+        ...(used ? { language: used } : {}),
+        ...(detected ? { languageDetected: true } : {}),
+      };
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
@@ -430,7 +534,11 @@ export class LocalMedia {
   }
 
   /** The weight file a capability would load, when it is on disk. */
-  private model(capability: LocalCapability, component: ToolchainComponent): ToolchainModel | undefined {
+  private model(
+    capability: LocalCapability,
+    component: ToolchainComponent,
+    settings?: LocalMediaSettings,
+  ): ToolchainModel | undefined {
     const files = modelsFor(component).filter((model) => model.file.endsWith(WEIGHT_SUFFIX[capability]));
     // piper keeps one voice per file and the manifest lists the whole catalogue, so with no
     // voice asked for the one to load is the catalogue's default — not whichever file sorts
@@ -439,7 +547,25 @@ export class LocalMedia {
       const preferred = files.find((model) => model.file === `${PIPER_DEFAULT_VOICE}.onnx`);
       if (preferred && modelPresent(preferred)) return preferred;
     }
+    // whisper: the weight file the capability probe picked for this machine, then the user's
+    // override (docs/asr-tiering.md). A tier model that has not been downloaded yet falls back
+    // to whichever whisper file *is* installed, so an install that predates the model it was
+    // assigned still transcribes instead of reporting the capability missing.
+    if (component.id === 'whisper') {
+      const plan = this.plan(settings);
+      const preferred = files.find((model) => model.file === plan.file);
+      if (preferred && modelPresent(preferred)) return preferred;
+    }
     return files.find((model) => modelPresent(model));
+  }
+
+  /**
+   * The transcription plan for these settings — which weight file, how many threads, which
+   * language. Read through the probe once per load; a missing or unreadable home simply means
+   * the machine is probed again (docs/asr-tiering.md).
+   */
+  plan(settings?: LocalMediaSettings): AsrPlan {
+    return asrPlan(settings ?? {});
   }
 
   /** The installed voice a requested name refers to, so `voice: 'en_US-lessac-medium'` works. */
@@ -477,6 +603,24 @@ export class LocalMedia {
 
 /** The weight file suffix each capability loads: whisper models, piper voices. */
 const WEIGHT_SUFFIX: Record<LocalCapability, string> = { asr: '.bin', tts: '.onnx' };
+
+/**
+ * The length of a WAV in seconds, from its header. Only used to turn a decode time into the
+ * real-time factor the slow-machine nudge counts, so a malformed file answers 0 and the sample
+ * is skipped rather than guessed.
+ */
+function wavSeconds(bytes: Buffer): number {
+  let offset = 12;
+  let byteRate = 0;
+  while (offset + 8 <= bytes.length) {
+    const id = bytes.toString('ascii', offset, offset + 4);
+    const size = bytes.readUInt32LE(offset + 4);
+    if (id === 'fmt ' && offset + 16 <= bytes.length) byteRate = bytes.readUInt32LE(offset + 16);
+    if (id === 'data') return byteRate > 0 ? size / byteRate : 0;
+    offset += 8 + size + (size % 2);
+  }
+  return 0;
+}
 
 /** Samples already fetched, by voice: a Hear click repeats without another download. */
 const sampleCache = new Map<string, Buffer>();

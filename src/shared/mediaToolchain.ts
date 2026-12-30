@@ -180,12 +180,89 @@ export const TOOLCHAIN_COMPONENTS: ReadonlyArray<ToolchainComponent> = [
   {
     id: 'whisper',
     models: [
+      // The multilingual weights. Which of these is fetched is decided by the capability
+      // probe, not by the manifest: a 8 GB laptop installs small q8_0, a 32 GB workstation
+      // large-v3-turbo q5_0. Only the 99-language floor is required, so a fresh install can
+      // always transcribe in any language before the tier model has been downloaded.
+      //
+      // ggml-base and ggml-small publish no q5_0 file upstream; q5_1 is the same 5-bit size
+      // with better scales, so it is above the floor and never below it.
       {
-        label: 'ggml-base.en — English speech recognition',
-        file: 'ggml-base.en.bin',
-        url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin',
-        bytes: 147_964_211,
-        sha256: 'a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002',
+        label: 'ggml-base q5_1 — 99-language floor (installed by default)',
+        file: 'ggml-base-q5_1.bin',
+        url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin',
+        bytes: 59_707_625,
+        sha256: '422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898',
+      },
+      {
+        label: 'ggml-small q5_1',
+        file: 'ggml-small-q5_1.bin',
+        url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin',
+        bytes: 190_085_487,
+        sha256: 'ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb',
+        // Optional: fetched on demand once the capability probe names it
+        // (docs/asr-tiering.md). Only the floor model travels with an Install.
+        optional: true,
+      },
+      {
+        label: 'ggml-small q8_0 — tier T1',
+        file: 'ggml-small-q8_0.bin',
+        url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q8_0.bin',
+        bytes: 264_464_607,
+        sha256: '49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f',
+        // Optional: fetched on demand once the capability probe names it
+        // (docs/asr-tiering.md). Only the floor model travels with an Install.
+        optional: true,
+      },
+      {
+        label: 'ggml-large-v3-turbo q5_0 — tier T2',
+        file: 'ggml-large-v3-turbo-q5_0.bin',
+        url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin',
+        bytes: 574_041_195,
+        sha256: '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2',
+        // Optional: fetched on demand once the capability probe names it
+        // (docs/asr-tiering.md). Only the floor model travels with an Install.
+        optional: true,
+      },
+      {
+        label: 'ggml-large-v3-turbo q8_0',
+        file: 'ggml-large-v3-turbo-q8_0.bin',
+        url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin',
+        bytes: 874_188_075,
+        sha256: '317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1',
+        // Optional: fetched on demand once the capability probe names it
+        // (docs/asr-tiering.md). Only the floor model travels with an Install.
+        optional: true,
+      },
+      {
+        label: 'ggml-large-v3-turbo f16 — tier T3',
+        file: 'ggml-large-v3-turbo.bin',
+        url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin',
+        bytes: 1_624_555_275,
+        sha256: '1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69',
+        // Optional: fetched on demand once the capability probe names it
+        // (docs/asr-tiering.md). Only the floor model travels with an Install.
+        optional: true,
+      },
+      {
+        label: 'ggml-large-v3 q5_0 — accuracy toggle at T2',
+        file: 'ggml-large-v3-q5_0.bin',
+        url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-q5_0.bin',
+        bytes: 1_081_140_203,
+        sha256: 'd75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1',
+        // Optional: fetched on demand once the capability probe names it
+        // (docs/asr-tiering.md). Only the floor model travels with an Install.
+        optional: true,
+      },
+      {
+        label: 'ggml-large-v3 f16 — accuracy toggle at T3',
+        file: 'ggml-large-v3.bin',
+        url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin',
+        bytes: 3_095_033_483,
+        sha256: '64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2',
+        // Optional: fetched on demand once the capability probe names it
+        // (docs/asr-tiering.md). Only the floor model travels with an Install.
+        optional: true,
       },
     ],
     label: 'Whisper (speech to text)',
@@ -456,6 +533,13 @@ export const LOCAL_KOKORO_MEDIA_PRESET = 'local:kokoro';
 /** Which engine a local speaker runs. `local` has always meant piper. */
 export type LocalTtsEngine = 'piper' | 'kokoro';
 
+/**
+ * The quantizations the local whisper engine may be asked for. q4 and smaller are absent on
+ * purpose, not merely un-defaulted: they roughly double the WER on Malay, Turkish, Arabic and
+ * Tamil (docs/asr-tiering.md).
+ */
+export type WhisperQuant = 'q5_0' | 'q8_0' | 'f16';
+
 /** The local speakers Settings offers, in the order it offers them. */
 export const LOCAL_TTS_ENGINES: ReadonlyArray<{ id: LocalTtsEngine; label: string; note: string }> = [
   { id: 'piper', label: 'piper', note: 'the smaller download, installed by default' },
@@ -471,6 +555,15 @@ export interface LocalMediaSettings {
   presetId?: string;
   /** Text to speech only: the engine the Settings switch is set to. */
   localEngine?: string;
+  /** Speech to text: the model family and quant the user picked, overriding the probe. */
+  whisperModel?: string;
+  whisperQuant?: WhisperQuant;
+  /** Speech to text: the accuracy toggle — `large-v3` instead of `large-v3-turbo`. */
+  whisperAccuracy?: boolean;
+  /** Speech to text: a pinned language, handed to the decoder on every transcription. */
+  language?: string;
+  /** Speech to text: the cached language detection, so a short clip never re-detects. */
+  detectedLanguage?: string;
 }
 
 /** True when a configured preset id names the local provider, either engine. */

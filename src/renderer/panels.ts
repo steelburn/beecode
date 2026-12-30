@@ -74,9 +74,10 @@ import {
   localTtsEngine,
   type LocalTtsEngine,
 } from '../shared/mediaToolchain';
+import { asrModelField, type AsrModelCallbacks } from './asrModelPanel';
 import { mediaToolchainCard, type MediaToolchainCallbacks } from './mediaToolchainPanel';
 
-export interface PanelCallbacks extends MediaToolchainCallbacks, CuaDriverCallbacks {
+export interface PanelCallbacks extends MediaToolchainCallbacks, AsrModelCallbacks, CuaDriverCallbacks {
   savePolicy(next: PolicyDocument): Promise<void>;
   /**
    * Chat verbosity — how much of a turn the Chat tab paints. A display preference beside the
@@ -4129,6 +4130,16 @@ export function renderSettings(
               ),
             );
           }
+        } else if (row.id === 'asr' && capability.presetId === LOCAL_MEDIA_PRESET) {
+          // What this machine was detected as, and which whisper model the tier table picked
+          // from it, with the model dropdown that overrides the pick (docs/asr-tiering.md).
+          mediaCard.append(
+            asrModelField({
+              capability,
+              probe: cb.mediaAsr,
+              onChange: () => setNote('unsaved changes'),
+            }),
+          );
         }
       }
       host.append(mediaCard);

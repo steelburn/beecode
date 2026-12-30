@@ -1,5 +1,5 @@
 import type { BrowserUserAgentPreset } from './browser';
-import type { LocalTtsEngine } from './mediaToolchain';
+import type { LocalTtsEngine, WhisperQuant } from './mediaToolchain';
 import type { ModelModalities } from './modelCapability';
 import type { PromptImage } from './promptImages';
 import type { SlateDiff } from './slateDiff';
@@ -1200,6 +1200,37 @@ export interface LlmPortalStatus {
   error?: string;
 }
 
+/**
+ * What the ASR capability probe found and what the tier picked from it
+ * (docs/asr-tiering.md) — one object, so the Settings row cannot show a model the loader is
+ * not going to use.
+ */
+export interface AsrCapabilityReport {
+  tier: string;
+  arch: string;
+  threads: number;
+  ramTotalGB: number;
+  ramFreeGB: number;
+  gpu: { kind: string; vramGB: number };
+  /** What the tier table recommended, before any override. */
+  selectedModel: string;
+  selectedQuant: string;
+  reason: string;
+  peakRamGB: number;
+  /** "Detected: 16 GB RAM, 6 cores, no GPU → recommended large-v3-turbo q5_0 (~1 GB)". */
+  detected: string;
+  /** The `ggml-*.bin` file the loader wants on disk. */
+  file: string;
+  /** Why the plan differs from the recommendation — load gate, nudge or an override. */
+  note?: string;
+  /** True when the accuracy toggle is offered: `large-v3` still fits this tier. */
+  accuracyAvailable: boolean;
+  /** The model families the dropdown offers, cheapest first. */
+  models: { value: string; label: string }[];
+  /** True once the slow-machine nudge has fired — never twice on one install. */
+  slowNudge: boolean;
+}
+
 /** The four media capabilities (docs/media.md). */
 export type MediaCapability = 'asr' | 'tts' | 'image' | 'video';
 
@@ -1219,6 +1250,29 @@ export interface MediaCapabilityConfig {
    * re-picking the preset. Absent means piper.
    */
   localEngine?: LocalTtsEngine;
+  /**
+   * Speech to text, local engine only: the whisper model family to load instead of the one the
+   * capability probe recommends (docs/asr-tiering.md). A recommendation, not a lock — someone
+   * who knows their machine picks `large-v3`.
+   */
+  whisperModel?: string;
+  /** Speech to text: the quantization the user picked. Never below q5_0. */
+  whisperQuant?: WhisperQuant;
+  /**
+   * Speech to text, local engine only: the accuracy toggle. `large-v3` degrades less on Thai,
+   * Arabic and Turkish but costs roughly double the memory of `large-v3-turbo`.
+   */
+  whisperAccuracy?: boolean;
+  /**
+   * Speech to text: a language the user pinned. Nothing auto-detected ever overrides it, and it
+   * is handed to the decoder on every transcription.
+   */
+  language?: string;
+  /**
+   * Speech to text: the language detection last agreed on, cached in settings so a short clip
+   * never re-detects on a coin flip.
+   */
+  detectedLanguage?: string;
 }
 
 /**
@@ -1328,6 +1382,10 @@ export interface MediaVoicePreviewResult {
 export interface MediaTranscribeResult {
   text: string;
   model: string;
+  /** The language the decoder used, when one was pinned, cached or detected. */
+  language?: string;
+  /** True when this run re-detected the language, so the renderer may cache it. */
+  languageDetected?: boolean;
 }
 
 export interface MediaSpeakResult {
@@ -2492,6 +2550,7 @@ export interface RpcRequests {
   'media.remove': { params: { path: string }; result: { removed: boolean; reason?: string } };
   /** Which local media components this machine has, and how each one is allowed to arrive. */
   'media.toolchain': { params: Record<string, never>; result: { components: MediaToolchainState[] } };
+  'media.asr': { params: Record<string, never>; result: AsrCapabilityReport };
   /**
    * Install one component into `~/.beecode/toolchain`. This is the first-run dependency
    * installer: it runs only when the user (or a capability they just switched on) asks for

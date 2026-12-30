@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import test from 'node:test';
@@ -185,8 +194,15 @@ test('local: a failing executable surfaces its own stderr, not a bare exit code'
 
 test('local: the model file is the pinned one, so a truncated download is not used', async () => {
   await withMachine({ binaries: true, weights: true }, async (home) => {
-    const model = join(home, 'toolchain', 'models', 'ggml-base.en.bin');
-    truncateSync(model, readFileSync(model).length + 1);
+    // Every weight file the manifest declares, not just the required one: the capability probe
+    // picks a file per tier, so any of them can be the one the provider would load.
+    const weights = toolchainComponent('whisper')?.models ?? [];
+    assert.ok(weights.length > 0, 'the whisper component declares its weight files');
+    for (const model of weights) {
+      const path = join(home, 'toolchain', 'models', model.file);
+      if (!existsSync(path)) continue;
+      truncateSync(path, statSync(path).size + 1);
+    }
     const local = new LocalMedia({ run: fakeRunner([]) });
     assert.equal(local.available('asr'), false, 'the wrong size is not the promised file');
   });

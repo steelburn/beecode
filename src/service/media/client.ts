@@ -63,6 +63,10 @@ export interface TranscribeInput {
 export interface TranscribeResult {
   text: string;
   model: string;
+  /** The language the decoder used, when one was pinned, cached or detected. */
+  language?: string;
+  /** True when this run re-detected the language over the buffered audio (docs/asr-tiering.md). */
+  languageDetected?: boolean;
 }
 
 export interface SpeakInput {
@@ -312,7 +316,9 @@ export class MediaClient {
   async transcribe(input: TranscribeInput, signal?: AbortSignal): Promise<TranscribeResult> {
     if (this.usesLocal('asr')) {
       if (!this.local) throw new MediaError(LOCAL_UNAVAILABLE);
-      return this.local.transcribe(input, signal);
+      // The ASR capability settings carry the model override, pinned language and accuracy
+      // toggle the local provider needs (docs/asr-tiering.md).
+      return this.local.transcribe(input, this.config.asr, signal);
     }
     const target = this.resolve('asr');
     const form = new FormData();
