@@ -50,6 +50,13 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ### Changed
 
+- **The Download button in the What's new dialog becomes a progress bar the moment it is
+  pressed, and cannot be pressed twice.** The installer download runs in the main process,
+  so the dialog that offered it now shows what that job is doing — `Downloading 35%` over a
+  track filled with the bytes reported, the bar full while the installer starts, then an
+  unbounded bar and `Installing…` while it runs. A failure drops the bar and puts the button
+  back; while anything is in flight the button is hidden and disabled, so a second click
+  cannot reach the main process. `whatsNewProgress` in `src/renderer/whatsNew.ts`.
 - **The shell allow-list is two tiers instead of one list, and a chained command is refused
   before either tier is consulted.** `policy.json` (now version 6) splits `shell.autoRun` —
   `git status`, `dir`, `echo` and friends, which never ask — from `shell.needsApproval`, which

@@ -29,11 +29,13 @@
 
   /* Progress is a length, so it snaps to its value instead of growing into it. */
   .plan-bar-fill,
-  .gallery-progress-track i { transition: none; }
+  .gallery-progress-track i,
+  .whats-new-progress-track i { transition: none; }
 
   /* Unknown length: a still, dim full track says "working" without a stripe running across
      it. The 34% travelling stripe reads as a real partial percentage, which it never was. */
-  .gallery-progress-track.unknown i { animation: none; width: 100%; opacity: 0.22; }
+  .gallery-progress-track.unknown i,
+  .whats-new-progress-track.unsized i { animation: none; width: 100%; opacity: 0.22; }
 
   /* The "just created" cue is colour-only, so it survives as one static accent border for
      as long as renderer/slateNotice.ts keeps the class on — the pulse is what goes. */

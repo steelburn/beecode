@@ -8,7 +8,12 @@
  */
 
 import type { ChangelogEntry, WhatsNewView } from '../shared/changelog';
-import type { UpdateRelease } from '../shared/update';
+import {
+  downloadNotice,
+  downloadPercent,
+  type UpdateDownloadState,
+  type UpdateRelease,
+} from '../shared/update';
 import { renderMarkdown } from './dom';
 
 /** One painted section: the heading's version and date, and its markdown body. */
@@ -36,6 +41,11 @@ export interface WhatsNewElements {
   body: HTMLElement;
   full: HTMLButtonElement;
   download: HTMLButtonElement;
+  /** The bar that takes the Download button's place once the installer is on its way. */
+  progress: HTMLElement;
+  progressLabel: HTMLElement;
+  progressTrack: HTMLElement;
+  progressFill: HTMLElement;
   close: HTMLButtonElement;
 }
 
@@ -100,6 +110,97 @@ export function hasFullLog(model: WhatsNewModel): boolean {
   return Boolean(model.full && model.full.length > model.sections.length);
 }
 
+/** The footer's progress: what it says, how full it is, and whether Download is still offered. */
+export interface WhatsNewProgress {
+  /** The line beside the bar — "Downloading 35%", "Installing…", or why it failed. */
+  label: string;
+  /** Fill of the bar, 0–100; `undefined` when the work has no size to measure (installing). */
+  percent?: number;
+  /** False only for a failure: the message stands alone and Download comes back. */
+  bar: boolean;
+  /** True while the app is busy, which is what keeps Download off the footer. */
+  busy: boolean;
+}
+
+/**
+ * What the dialog shows for a download the main process is running. `undefined` when nothing is
+ * under way — the ordinary state, in which the footer offers Download or nothing at all.
+ */
+export function whatsNewProgress(state: UpdateDownloadState): WhatsNewProgress | undefined {
+  switch (state.state) {
+    case 'downloading':
+      return {
+        label: downloadNotice(state) ?? 'Downloading…',
+        percent: state.total > 0 ? downloadPercent(state) : undefined,
+        bar: true,
+        busy: true,
+      };
+    case 'ready':
+      return {
+        label: downloadNotice(state) ?? 'Starting the installer…',
+        percent: 100,
+        bar: true,
+        busy: true,
+      };
+    case 'installing':
+      return { label: downloadNotice(state) ?? 'Installing…', bar: true, busy: true };
+    case 'error':
+    case 'manual':
+      return {
+        label: downloadNotice(state) ?? 'The update could not be installed.',
+        bar: false,
+        busy: false,
+      };
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Paint the footer for one download state. Download and the bar never show together, and while
+ * the app is busy the button is both hidden and disabled — a second press cannot reach the main
+ * process, which would start nothing anyway but would still look like it did something.
+ */
+export function paintWhatsNewFooter(
+  els: WhatsNewElements,
+  model: WhatsNewModel,
+  view: WhatsNewProgress | undefined,
+): void {
+  // A model without a download is a plain changelog: a download running elsewhere is not its
+  // business, so its footer stays exactly as the model painted it.
+  if (!model.download) {
+    els.download.classList.add('hidden');
+    els.download.disabled = true;
+    els.progress.classList.add('hidden');
+    return;
+  }
+
+  const busy = Boolean(view?.busy);
+  els.download.classList.toggle('hidden', busy);
+  els.download.disabled = busy;
+  els.progress.classList.toggle('hidden', !view);
+  if (!view) return;
+
+  els.progressLabel.textContent = view.label;
+  els.progressTrack.classList.toggle('hidden', !view.bar);
+  els.progressTrack.classList.toggle('unsized', view.bar && view.percent === undefined);
+  els.progressFill.style.width = view.bar && view.percent !== undefined ? `${view.percent}%` : '0%';
+}
+
+/** The gap between the press and the first progress the main process reports. */
+const PENDING_DOWNLOAD: WhatsNewProgress = {
+  label: 'Starting the download…',
+  bar: true,
+  busy: true,
+};
+
+/**
+ * The footer painter of the dialog on screen. Progress arrives from the main process long after
+ * the model was painted, so this is the handle `paintWhatsNewDownload` reaches it through;
+ * closing the dialog drops it.
+ */
+let footer: ((view: WhatsNewProgress | undefined) => void) | undefined;
+
 export interface WhatsNewHandlers {
   /** The primary button was pressed; absent when the model carries no download. */
   onDownload?: () => void;
@@ -131,9 +232,16 @@ export function presentWhatsNew(
     els.full.classList.add('hidden');
   };
 
-  els.download.classList.toggle('hidden', !model.download);
   els.download.textContent = model.download ?? '';
-  els.download.onclick = (): void => handlers.onDownload?.();
+  els.download.onclick = (): void => {
+    // Hidden and disabled long before a second press could land, but the guard is the promise.
+    if (!handlers.onDownload || els.download.disabled) return;
+    paintWhatsNewFooter(els, model, PENDING_DOWNLOAD);
+    handlers.onDownload();
+  };
+
+  footer = (view) => paintWhatsNewFooter(els, model, view);
+  paintWhatsNewFooter(els, model, undefined);
 
   els.close.onclick = (): void => handlers.onClose();
   els.backdrop.classList.remove('hidden');
@@ -141,7 +249,13 @@ export function presentWhatsNew(
   els.close.focus();
 }
 
+/** Push what the download is doing into the dialog that is open; a no-op when none is. */
+export function paintWhatsNewDownload(state: UpdateDownloadState): void {
+  footer?.(whatsNewProgress(state));
+}
+
 export function closeWhatsNew(els: WhatsNewElements): void {
+  footer = undefined;
   els.backdrop.classList.add('hidden');
   els.backdrop.hidden = true;
   els.body.replaceChildren();

@@ -36,6 +36,7 @@ import { renderHelpCard } from './helpPanel';
 import {
   closeWhatsNew,
   isWhatsNewOpen,
+  paintWhatsNewDownload,
   presentWhatsNew,
   whatsNewForInstall,
   whatsNewForLog,
@@ -587,6 +588,10 @@ const els = {
     body: document.getElementById('whats-new-body') as HTMLElement,
     full: document.getElementById('whats-new-full') as HTMLButtonElement,
     download: document.getElementById('whats-new-download') as HTMLButtonElement,
+    progress: document.getElementById('whats-new-progress') as HTMLElement,
+    progressLabel: document.getElementById('whats-new-progress-label') as HTMLElement,
+    progressTrack: document.getElementById('whats-new-progress-track') as HTMLElement,
+    progressFill: document.getElementById('whats-new-progress-fill') as HTMLElement,
     close: document.getElementById('close-whats-new') as HTMLButtonElement,
   } satisfies WhatsNewElements,
   whatsNewCloseHead: document.getElementById('close-whats-new-head') as HTMLButtonElement,
@@ -2925,6 +2930,9 @@ function handleEvent(event: import('../shared/protocol').ServiceEvent): void {
  */
 function paintUpdates(): void {
   paintUpdateBadge(els.updateBadge, state.update, state.download);
+  // The dialog that offered the button is the one that has to show the bar: the download runs in
+  // the main process, so the progress reaches this footer through the same push as the badge.
+  if (whatsNewOpen()) paintWhatsNewDownload(state.download);
   if (
     state.settings.open &&
     (state.settings.section === 'general' || state.settings.section === 'about')
@@ -4856,6 +4864,8 @@ function showWhatsNew(model: WhatsNewModel): void {
     onDownload: () => void api.updates.download(),
     onClose: closeWhatsNewDialog,
   });
+  // Reopened while an installer is already on its way: the footer picks the bar up where it is.
+  paintWhatsNewDownload(state.download);
 }
 
 function closeWhatsNewDialog(): void {
