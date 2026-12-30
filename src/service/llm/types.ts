@@ -36,6 +36,14 @@ export interface LlmRequest {
   temperature?: number;
   maxTokens?: number;
   signal?: AbortSignal;
+  /**
+   * How long the provider may stay silent before the call is abandoned, in ms: until the
+   * first chunk arrives, and between any two chunks after that. The defaults live next to
+   * STREAM_ATTEMPTS in llm/client.ts; tests set them so a stalled provider fails in
+   * milliseconds instead of minutes.
+   */
+  firstTokenMs?: number;
+  idleMs?: number;
 }
 
 export type LlmChunk =

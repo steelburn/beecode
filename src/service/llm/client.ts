@@ -18,19 +18,34 @@ export async function* streamChat(req: LlmRequest): AsyncGenerator<LlmChunk> {
   // A signed-in preset carries an OAuth token, not a key: renew it here, once, before either
   // wire format reads it. A preset on an API key passes straight through.
   await refreshLoginCredential(req.preset);
+  const firstTokenMs = req.firstTokenMs ?? FIRST_TOKEN_MS;
+  const idleMs = req.idleMs ?? IDLE_MS;
   for (let attempt = 1; ; attempt += 1) {
     let delivered = false;
+    // One controller per attempt: the watchdog tears this attempt's socket down without
+    // touching the caller's signal, and a cancel is forwarded into it so that a person
+    // pressing Cancel still wins over a provider that has gone quiet.
+    const ctl = new AbortController();
+    const cancel = () => ctl.abort();
+    if (req.signal?.aborted) ctl.abort();
+    else req.signal?.addEventListener('abort', cancel, { once: true });
     try {
-      const stream = req.preset.provider === 'anthropic' ? streamAnthropic(req) : streamOpenAi(req);
-      for await (const chunk of stream) {
+      const attemptReq = { ...req, signal: ctl.signal };
+      const stream = req.preset.provider === 'anthropic' ? streamAnthropic(attemptReq) : streamOpenAi(attemptReq);
+      for await (const chunk of watched(stream, ctl, firstTokenMs, idleMs)) {
         delivered = true;
         yield chunk;
       }
       return;
     } catch (err) {
-      // Once a chunk is out, a second run would duplicate text or tool calls.
-      if (delivered || attempt >= STREAM_ATTEMPTS || req.signal?.aborted || !(err instanceof StreamDropError)) throw err;
+      // Once a chunk is out, a second run would duplicate text or tool calls. A silence
+      // that ends an attempt before its first chunk is retried like any other drop; one
+      // that ends it after a chunk is not — the partial answer is already with the caller.
+      const dropped = err instanceof StreamDropError || err instanceof StreamSilenceError;
+      if (delivered || attempt >= STREAM_ATTEMPTS || req.signal?.aborted || !dropped) throw err;
       await sleep(500 * attempt);
+    } finally {
+      req.signal?.removeEventListener('abort', cancel);
     }
   }
 }
@@ -39,6 +54,98 @@ const STREAM_ATTEMPTS = 3;
 
 /** The connection failed while the response body was being read. */
 export class StreamDropError extends LlmError {}
+
+/**
+ * How long the provider may stay silent before the attempt is abandoned, in ms.
+ *
+ * `FIRST_TOKEN_MS` covers the wait from the request being sent to the first chunk: a
+ * reasoning model can think for half a minute before it says anything, so 60 s leaves room
+ * for that and still turns a wedged proxy or a half-open socket into an error a person can
+ * read instead of an endless spinner. `IDLE_MS` covers the gap between any two chunks after
+ * that: a live stream emits something every few seconds (text, reasoning, a tool call), so
+ * 30 s of silence means the socket is gone. Both are overridable per request for tests.
+ */
+export const FIRST_TOKEN_MS = 60_000;
+export const IDLE_MS = 30_000;
+
+type Silence = 'first-token' | 'idle';
+
+/** The provider went quiet: no first token, or nothing between two chunks. */
+export class StreamSilenceError extends LlmError {
+  constructor(
+    readonly silence: Silence,
+    readonly budgetMs: number,
+  ) {
+    const forHowLong = budgetMs < 1000 ? `${budgetMs} ms` : `${Math.round(budgetMs / 100) / 10} s`;
+    super(
+      silence === 'first-token'
+        ? `The provider sent nothing for ${forHowLong}: the request was accepted but no first token ` +
+          'arrived (beeCode\'s own timeout — this is not a cancellation).'
+        : `The response stalled: nothing from the provider for ${forHowLong} after the last chunk ` +
+          '(beeCode\'s own timeout — this is not a cancellation). Anything already received is kept.',
+    );
+    this.name = 'StreamSilenceError';
+  }
+}
+
+/**
+ * Iterates a provider stream under a silence budget: `firstTokenMs` until the first chunk,
+ * `idleMs` between any two chunks.
+ *
+ * The wait is abandoned by us rather than left to the transport: a wedged proxy or a
+ * half-open socket can hold a request open for ever without ever rejecting the read. On
+ * expiry the attempt's controller is aborted — which is what actually tears the socket
+ * down — and the iterator throws StreamSilenceError.
+ */
+async function* watched(
+  stream: AsyncGenerator<LlmChunk>,
+  ctl: AbortController,
+  firstTokenMs: number,
+  idleMs: number,
+): AsyncGenerator<LlmChunk> {
+  const it = stream[Symbol.asyncIterator]();
+  let budget = firstTokenMs;
+  let silence: Silence = 'first-token';
+  let timedOut = false;
+  for (;;) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unlisten: (() => void) | undefined;
+    const expiry = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        ctl.abort();
+        reject(new StreamSilenceError(silence, budget));
+      }, budget);
+    });
+    // A cancel must not wait for the budget: whoever aborts the attempt ends the wait
+    // now, with the reason the abort carried — AbortError for a person pressing Cancel,
+    // which is exactly how the caller tells that apart from the silence above.
+    const cancelled = new Promise<never>((_, reject) => {
+      const onAbort = () => {
+        if (!timedOut) reject(ctl.signal.reason ?? new DOMException("aborted", "AbortError"));
+      };
+      if (ctl.signal.aborted) onAbort();
+      else {
+        ctl.signal.addEventListener('abort', onAbort, { once: true });
+        unlisten = () => ctl.signal.removeEventListener('abort', onAbort);
+      }
+    });
+    const next = it.next();
+    // The read we walk away from still settles once the socket closes; nobody awaits it.
+    next.catch(() => {});
+    let step: IteratorResult<LlmChunk>;
+    try {
+      step = await Promise.race([next, expiry, cancelled]);
+    } finally {
+      clearTimeout(timer);
+      unlisten?.();
+    }
+    if (step.done) return;
+    budget = idleMs;
+    silence = 'idle';
+    yield step.value;
+  }
+}
 
 /* --------------------------------------------------------------------- OpenAI */
 

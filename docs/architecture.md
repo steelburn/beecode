@@ -116,6 +116,22 @@ landed, and how to measure a launch: [./startup-performance.md](./startup-perfor
 4. For each tool call: **permission gate** → execute → append result.
 5. Repeat until no tool calls or `agent.maxSteps` (default 24).
 
+### A provider that goes quiet
+
+`streamChat` puts a silence budget on every attempt — `FIRST_TOKEN_MS` (60 s) until the
+first chunk and `IDLE_MS` (30 s) between any two chunks after it, both in
+`src/service/llm/client.ts` next to `STREAM_ATTEMPTS` and overridable per request
+(`LlmRequest.firstTokenMs` / `idleMs`) so tests can drive a stalled provider in
+milliseconds. The wait is abandoned by beeCode itself, not left to the transport, and the
+attempt's `AbortController` is aborted so the socket really closes.
+
+- silence **before** the first token throws `StreamSilenceError` and is retried like any
+  other dropped stream (up to `STREAM_ATTEMPTS`, 500 ms × attempt backoff);
+- silence **after** a chunk is thrown straight to the loop — a retry would duplicate text
+  or tool calls — with the partial answer kept and a message saying how long it stalled;
+- a caller cancel ends the wait at once and still arrives as an `AbortError`, so "the user
+  pressed Cancel" and "the provider stopped answering" are never confused.
+
 The gate, in `executeTool`, is the security-critical part:
 
 | Check | Result |
