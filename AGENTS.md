@@ -12,7 +12,7 @@ beeCode — agentic desktop application with a background agent service, a permi
 - Testing is billed to the user in tokens: quote only the failing test and the head of its error, prefer one file or a `--grep <name>` filter over the whole suite, and never paste a full test log.
 - A red run already names the failing tests: read that block instead of re-running the suite to see the failure.
 - Tests run in parallel by default — keep them order-independent (own fixture, no fixed port, no order dependence). A single-worker run is diagnosis only: fix the shared state, do not commit the flag.
-- `npm run build` — Production build
+- `npm run build` — dev build, keeps the source maps (a stack then points at a real file:line). `npm run dist` / `npm run package` rebuild with `--no-maps` in `predist`/`prepackage`: a map carries `sourcesContent`, i.e. the whole `src/` tree, and was 6.6 MB of `app.asar`
 
 ## Project Structure
 - `dist/` — project directory

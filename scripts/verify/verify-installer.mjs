@@ -5,6 +5,7 @@
 //   - the Windows driver actually runs from the packaged bundle (read-only window listing),
 //   - the Settings panel (endpoint, model, working directory) is inside the archive,
 //   - the packaged bundles are byte-identical to dist/ (no stale build),
+//   - no source map is in the archive and no bundle ends in a sourceMappingURL comment,
 //   - the LLM answers through the packaged service,
 //   - the NSIS installer actually installs, and the INSTALLED exe boots its window
 //     (a build cut short mid-write leaves an installer that dies with "NSIS Error").
@@ -50,6 +51,20 @@ check(
 );
 check('Settings dialog in packaged index.html', /id="settings-modal"/.test(packedIndex));
 check('Terminal switch in packaged index.html', /id="toggle-terminal"/.test(packedIndex));
+
+// M1: every map under dist/ maps back to its sourcesContent — the complete src/ tree — and
+// the three biggest were 2.9 / 2.3 / 1.4 MB of app.asar. A bundle that still ends in a
+// //# sourceMappingURL comment would also make the renderer fetch a file that is not there.
+const packedDistFiles = readdirSync(join(workDir, 'dist'), { recursive: true, withFileTypes: true });
+const packedMaps = packedDistFiles.filter((e) => e.isFile() && e.name.endsWith('.map'));
+const mapRefs = packedDistFiles
+  .filter((e) => e.isFile() && e.name.endsWith('.js'))
+  .filter((e) => {
+    const p = join(e.parentPath ?? workDir, e.name);
+    return /sourceMappingURL/.test(readFileSync(p, 'utf8').slice(-400));
+  });
+check('no source map in the packaged asar', packedMaps.length === 0, packedMaps.map((e) => e.name).join(', ') || 'none');
+check('no bundle ends in a sourceMappingURL comment', mapRefs.length === 0, mapRefs.map((e) => e.name).join(', ') || 'none');
 
 // Byte-identity with dist/ rules out shipping a stale build.
 try {

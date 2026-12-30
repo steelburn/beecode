@@ -5,6 +5,10 @@ directories:
   buildResources: resources
 files:
   - dist/**/*
+  # No source map may reach the package. A map's sourcesContent is the whole src/ tree, and
+  # the maps were ~6.5 MB of app.asar. `npm run dist` builds with --no-maps, so nothing
+  # emits one; this single glob is the backstop and covers every bundle added under dist/.
+  - "!dist/**/*.map"
   - resources/**/*
   # The vendored Python runtime cannot be executed from inside the asar, so it is kept out
   # of the archive and copied next to it by extraResources below.

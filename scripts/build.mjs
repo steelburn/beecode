@@ -2,7 +2,7 @@
 // the slate submit runtime and static assets.
 // No runtime dependencies — everything the app executes is either bundled or a Node builtin.
 import * as esbuild from 'esbuild';
-import { cp, mkdir, rm } from 'node:fs/promises';
+import { cp, mkdir, readdir, rm } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildUiRuntime, uiRuntimeTarget, uiRuntimeTextFromFile } from './ui-runtime.mjs';
@@ -10,11 +10,16 @@ import { buildUiRuntime, uiRuntimeTarget, uiRuntimeTextFromFile } from './ui-run
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = resolve(root, 'dist');
 const watch = process.argv.includes('--watch');
+// Production packaging passes --no-maps. A bundle map carries sourcesContent, i.e. the
+// complete TypeScript source with every comment, and electron-builder packs the maps into
+// app.asar (~6.5 MB of it). The default build keeps them: a stack thrown from src/ then
+// still points at a real file and line.
+const maps = !process.argv.includes('--no-maps');
 
 /** @type {import('esbuild').BuildOptions} */
 const common = {
   bundle: true,
-  sourcemap: true,
+  sourcemap: maps,
   logLevel: 'info',
   target: 'node24',
   external: ['electron'],
@@ -67,6 +72,18 @@ const targets = [
  */
 const bundles = targets.map((target) => ({ ...target, plugins: [uiRuntimeTextFromFile()] }));
 
+/**
+ * A build without maps must also drop the previous build's maps: esbuild writes them but
+ * never deletes, so a dist/main.js.map left by a dev run would still be packed.
+ */
+async function removeStaleMaps(dir) {
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const p = resolve(dir, entry.name);
+    if (entry.isDirectory()) await removeStaleMaps(p);
+    else if (entry.name.endsWith('.map')) await rm(p, { force: true });
+  }
+}
+
 async function copyAssets() {
   await mkdir(out, { recursive: true });
   await cp(resolve(root, 'src/renderer'), resolve(out, 'renderer'), {
@@ -93,6 +110,7 @@ if (watch) {
   console.log('[build] watching — edit, then relaunch Electron');
 } else {
   await Promise.all(bundles.map((t) => esbuild.build(t)));
+  if (!maps) await removeStaleMaps(out);
   await copyAssets();
-  console.log('[build] dist/ ready');
+  console.log(`[build] dist/ ready (${maps ? 'with' : 'without'} source maps)`);
 }

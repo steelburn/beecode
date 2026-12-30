@@ -24,6 +24,7 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
+    "build:release": "node scripts/build.mjs --no-maps",
     "watch": "node scripts/build.mjs --watch",
     "typecheck": "tsc --noEmit",
     "styles": "node scripts/check-styles.mjs",
@@ -37,8 +38,8 @@
     "python:fetch": "node scripts/fetch-python.mjs",
     "media:fetch": "node scripts/fetch-media.mjs",
     "helper:build": "node scripts/build-helper.mjs",
-    "prepackage": "node scripts/build-helper.mjs && node scripts/fetch-python.mjs && node scripts/fetch-media.mjs",
-    "predist": "node scripts/build-helper.mjs && node scripts/fetch-python.mjs && node scripts/fetch-media.mjs",
+    "prepackage": "node scripts/build.mjs --no-maps && node scripts/build-helper.mjs && node scripts/fetch-python.mjs && node scripts/fetch-media.mjs",
+    "predist": "node scripts/build.mjs --no-maps && node scripts/build-helper.mjs && node scripts/fetch-python.mjs && node scripts/fetch-media.mjs",
     "package": "electron-builder --dir",
     "dist": "electron-builder",
     "smoke": "node scripts/smoke.mjs",
