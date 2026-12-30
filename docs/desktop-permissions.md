@@ -389,13 +389,12 @@ unchanged, so prompts, schedules and the protocol keep working:
 | `act` | Work on it | Does the work, asks when the permission rules say so |
 | `autonomous` | Hands off | Finishes without stopping to ask — only for trusted work |
 
-The label is copy, the gate is the rule: `autonomous` decides nothing by itself. The
-permission rules run in every mode, and the mode only says whether anyone is there to answer a
-card. A call that would need approval is refused in `autonomous` — no `approval.request` is
-raised, the model gets the refusal and its reason, and the audit trail records
-`autonomous-refusal`. What still runs unattended is what needs no approval at all: an
-`autoRun` shell prefix, an action allowed by a rule with `autoApprove: true`, a tool in
-`agent.autoApproveTools`, or one granted "allow for session".
+The label is copy, the gate is the rule: `autonomous` forces the gate open, because nobody
+is there to answer a card. The permission rules still run — a call outside `allowedApps`, over
+a blocked substring or outside `filesystem` is refused in every mode — but nothing that the
+policy permits is held back for want of an answer: an `allowedCommands` shell prefix, an action
+allowed by a rule with `autoApprove: true`, a tool in `agent.autoApproveTools`, or one granted
+"allow for session" runs, and its audit entry is written as usual.
 
 The topbar selector is the field called **how much it decides**. Its options are rendered
 from this module at boot rather than written into `index.html`, so the labels above are the
