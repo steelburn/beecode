@@ -4459,6 +4459,12 @@ function renderPanels(): void {
      */
     mediaToolchain: () => api.invoke('media.toolchain', {}).then((state) => state.components),
     /**
+     * Settings → Voice: the local ASR row reads this probe to say what this machine can
+     * transcribe with. Supplied here rather than left to the row’s window.beeCode fallback,
+     * which hardcodes the RPC name inside the panel.
+     */
+    mediaAsr: () => api.invoke('media.asr', {}),
+    /**
      * Installing or removing an engine is not a config save — and it is exactly what opens
      * (or closes) the local voice gates, because whisper.cpp and piper are what
      * `LocalMedia.available` looks for. Without the repaint here the composer keeps the
