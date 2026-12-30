@@ -1086,7 +1086,10 @@ export class BeeCodeService {
     const p = paths();
     // Start from the shipped defaults (deny-by-default, browser section included) and let
     // `PolicyEngine.load` widen them from the user's file — never the other way round.
-    this.policy = new PolicyEngine(defaultPolicy(), [this.config.agent.workingDir]);
+    // `warn` goes to the service log: a migration or a lock that moved an entry must be visible.
+    this.policy = new PolicyEngine(defaultPolicy(), [this.config.agent.workingDir], [], (line) =>
+      this.log.warn(line),
+    );
     await this.policy.load(p.policy);
   }
 

@@ -8,7 +8,7 @@ const policy: PolicyDocument = {
   defaultDecision: 'deny',
   allowedApps: [{ id: 'notepad', name: 'Notepad', exe: ['notepad.exe'], actions: ['screenshot'] }],
   deniedExe: ['cmd.exe'],
-  shell: { enabled: false, allowedCommands: [], blocked: [] },
+  shell: { enabled: false, autoRun: [], needsApproval: [], blocked: [] },
   filesystem: { workspaceOnly: true, allowedRoots: [], writable: false },
   browser: {
     enabled: false,

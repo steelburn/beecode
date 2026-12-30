@@ -129,7 +129,12 @@ test('shell policy refuses blocked patterns and non-allow-listed prefixes', asyn
   const policy = await engine();
   assert.equal(policy.evaluateShell('git status').allowed, true);
   assert.equal(policy.evaluateShell('format c:').allowed, false);
-  assert.equal(policy.evaluateShell('npm install electron').allowed, false);
+  // `npm install` is permitted but always asks — that is what the tier split changed; an
+  // unlisted program is still refused outright.
+  const install = policy.evaluateShell('npm install electron');
+  assert.equal(install.allowed, true);
+  assert.equal(install.requiresApproval, true);
+  assert.equal(policy.evaluateShell('wget https://example.com').allowed, false);
   assert.equal(policy.evaluateShell('git status && rm -rf /').allowed, false);
 });
 
@@ -225,8 +230,9 @@ test('a policy.json written before version 4 gains the bundled runtimes on load'
       ...stale,
       version: POLICY_DOCUMENT_VERSION - 1,
       shell: {
-        ...stale.shell,
-        allowedCommands: stale.shell.allowedCommands.filter(
+        enabled: stale.shell.enabled,
+        blocked: stale.shell.blocked,
+        allowedCommands: [...stale.shell.autoRun, ...stale.shell.needsApproval].filter(
           (command) => !DEFAULT_SHELL_RUNTIMES.includes(command) && command !== 'dir',
         ),
       },
@@ -247,6 +253,113 @@ test('a policy.json written before version 4 gains the bundled runtimes on load'
     // re-migrated on every start.
     const rewritten = JSON.parse(await readFile(file, 'utf8')) as { version: number };
     assert.equal(rewritten.version, POLICY_DOCUMENT_VERSION);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a command that chains or redirects never matches autoRun', () => {
+  const engine = new PolicyEngine(defaultPolicy(), [process.cwd()]);
+  for (const command of [
+    'git status && del /s /q *',
+    'git status | more',
+    'git log > secrets.txt',
+    'git log < input.txt',
+    'git status ^& whoami',
+    'git status %COMSPEC%',
+    'git status !PATH!',
+    'git status & whoami',
+    'echo ok; whoami',
+    '(git status)',
+    'git status $(whoami)',
+    'git log \u0060whoami\u0060',
+    'git status\nwhoami',
+  ]) {
+    const verdict = engine.evaluateShell(command);
+    assert.equal(verdict.allowed, false, command);
+    assert.match(verdict.reason, /chain|redirect|approval/i, command);
+  }
+  // The single-command form of the same line still runs: the rule is about the line, not git.
+  assert.equal(engine.evaluateShell('git status --short').allowed, true);
+});
+
+test('an interpreter called by its absolute path is still gated, not refused for the drive letter', () => {
+  const engine = new PolicyEngine(defaultPolicy(), [process.cwd()]);
+  const verdict = engine.evaluateShell(
+    '"C:\\Program Files\\beeCode\\resources\\python\\python.exe" -m venv .venv',
+  );
+  assert.equal(verdict.allowed, true);
+  assert.equal(verdict.requiresApproval, true);
+});
+
+test('a prefix only matches at a token boundary', () => {
+  const engine = new PolicyEngine(defaultPolicy(), [process.cwd()]);
+  assert.equal(engine.evaluateShell('git status').allowed, true);
+  assert.equal(engine.evaluateShell('git status --short').allowed, true);
+  assert.equal(engine.evaluateShell('git statusx').allowed, false);
+  assert.equal(engine.evaluateShell('git').allowed, false);
+});
+
+test('a blocked entry catches its flags when they are written apart', () => {
+  const engine = new PolicyEngine(defaultPolicy(), [process.cwd()]);
+  assert.equal(engine.evaluateShell('rm -rf /').allowed, false);
+  assert.equal(engine.evaluateShell('rm -r -f /').allowed, false);
+});
+
+test('a policy.json that puts an interpreter in autoRun is locked back on load', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bee-policy-lock-'));
+  const file = join(dir, 'policy.json');
+  try {
+    const doc = defaultPolicy();
+    doc.shell.autoRun = [...doc.shell.autoRun, 'node'];
+    doc.shell.needsApproval = doc.shell.needsApproval.filter((command) => command !== 'node');
+    await writeFile(file, JSON.stringify(doc, null, 2), 'utf8');
+
+    const warnings: string[] = [];
+    const engine = new PolicyEngine(defaultPolicy(), [dir], [], (line) => warnings.push(line));
+    await engine.load(file);
+
+    assert.equal(engine.get().shell.autoRun.includes('node'), false);
+    assert.ok(engine.get().shell.needsApproval.includes('node'));
+    assert.ok(
+      warnings.some((line) => line.includes('approval tier')),
+      warnings.join('\n'),
+    );
+    // Still usable, just never without a card.
+    const verdict = engine.evaluateShell('node --version');
+    assert.equal(verdict.allowed, true);
+    assert.equal(verdict.requiresApproval, true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a flat allowedCommands list from 0.4.4 is split into the two tiers', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bee-policy-legacy-'));
+  const file = join(dir, 'policy.json');
+  try {
+    const doc = defaultPolicy();
+    const legacy = {
+      ...doc,
+      version: POLICY_DOCUMENT_VERSION - 1,
+      shell: {
+        enabled: doc.shell.enabled,
+        blocked: doc.shell.blocked,
+        allowedCommands: ['git status', 'node', 'powershell'],
+      },
+    };
+    await writeFile(file, JSON.stringify(legacy, null, 2), 'utf8');
+
+    const warnings: string[] = [];
+    const engine = new PolicyEngine(defaultPolicy(), [dir], [], (line) => warnings.push(line));
+    await engine.load(file);
+
+    const shell = engine.get().shell;
+    assert.deepEqual(shell.autoRun, ['git status']);
+    assert.ok(shell.needsApproval.includes('node'));
+    assert.ok(shell.needsApproval.includes('powershell'));
+    assert.equal('allowedCommands' in shell, false, 'the flat list is not carried along');
+    assert.ok(warnings.some((line) => line.includes('approval tier')));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

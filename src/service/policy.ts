@@ -4,6 +4,15 @@ import { BROWSER_ACTIONS, type BrowserAction } from '../shared/browser';
 import { DEFAULT_SHELL_RUNTIMES, defaultPolicy } from '../shared/defaults';
 import type { AppRule, BrowserPolicy, DesktopAction, PolicyDocument } from '../shared/protocol';
 import { POLICY_DOCUMENT_VERSION } from '../shared/protocol';
+import {
+  blockedMatches,
+  isChainedCommand,
+  prefixMatches,
+  programOf,
+  SHELL_INTERPRETERS,
+  splitTiers,
+  type TierSplit,
+} from '../shared/shellPolicy';
 import { writeJsonFile } from './logger';
 
 export interface PolicyDecision {
@@ -21,6 +30,27 @@ const ALLOW = (rule: AppRule, reason: string, requiresApproval: boolean): Policy
   rule,
   requiresApproval,
 });
+/**
+ * Why a command was refused, in words the model can act on.
+ *
+ * The model sees this text and nothing else, so it has to name what to do instead of just no.
+ * The prefix lists are already in `policy.json` and on the Settings panel, so printing them
+ * leaks nothing new.
+ */
+function shellDenial(command: string, cfg: PolicyDocument['shell']): string {
+  const permitted =
+    `permitted prefixes — run without asking: ${cfg.autoRun.join(', ') || '(none)'}; ` +
+    `with approval: ${cfg.needsApproval.join(', ') || '(none)'}`;
+  const program = programOf(command);
+  if (program === 'cd' || program === 'chdir') {
+    return `"${program}" is not a shell prefix here: shell_run has a cwd argument, so run the command itself and pass cwd instead. ${permitted}`;
+  }
+  if (SHELL_INTERPRETERS.includes(program)) {
+    return `"${program}" is not permitted in this session: raise it as an approval request. ${permitted}`;
+  }
+  return `command does not start with an allowed prefix. ${permitted}`;
+}
+
 const DENY = (reason: string): PolicyDecision => ({ allowed: false, reason, requiresApproval: false });
 
 /**
@@ -45,7 +75,41 @@ function withDefaultRuntimes(commands: string[]): string[] {
   return added.length ? [...commands, ...added] : commands;
 }
 
-export function migratePolicy(parsed: PolicyDocument): PolicyDocument {
+/** The single prefix list a policy written before version 6 carried, if there is one. */
+function legacyCommands(shell: PolicyDocument['shell']): string[] {
+  const legacy = (shell as { allowedCommands?: unknown }).allowedCommands;
+  return Array.isArray(legacy) ? legacy.filter((entry): entry is string => typeof entry === 'string') : [];
+}
+
+/**
+ * Rebuild a shell block from a tier split.
+ *
+ * Field by field on purpose: a spread would carry a legacy `allowedCommands` along forever, and
+ * the next reader would have to work out which of the two lists is the real one.
+ */
+function withTiers(
+  shell: PolicyDocument['shell'],
+  split: TierSplit,
+  warn?: (line: string) => void,
+): PolicyDocument['shell'] {
+  if (split.moved.length) {
+    warn?.(
+      `shell policy: moved ${split.moved.map((prefix) => `"${prefix}"`).join(', ')} to the approval tier — ` +
+        'a prefix that can run code or reach the network is never run without a human',
+    );
+  }
+  return {
+    enabled: shell.enabled,
+    autoRun: split.autoRun,
+    needsApproval: split.needsApproval,
+    blocked: shell.blocked ?? [],
+  };
+}
+
+export function migratePolicy(
+  parsed: PolicyDocument,
+  warn?: (line: string) => void,
+): PolicyDocument {
   const from = parsed.version ?? 1;
   if (from >= POLICY_DOCUMENT_VERSION) return parsed;
   const curated = new Map(defaultPolicy().allowedApps.map((rule) => [rule.id, rule]));
@@ -61,8 +125,13 @@ export function migratePolicy(parsed: PolicyDocument): PolicyDocument {
   // A policy written before the internal browser existed has no `browser` block: fill
   // it from the defaults rather than leaving every `browser_*` call to crash on undefined.
   const browser = { ...defaultPolicy().browser, ...(parsed.browser ?? {}) };
+  // POLICY_DOCUMENT_VERSION 6: one prefix list became two tiers.
   const shell = parsed.shell
-    ? { ...parsed.shell, allowedCommands: withDefaultRuntimes(parsed.shell.allowedCommands ?? []) }
+    ? withTiers(
+        parsed.shell,
+        splitTiers(legacyCommands(parsed.shell), withDefaultRuntimes(parsed.shell.needsApproval ?? [])),
+        warn,
+      )
     : parsed.shell;
   return { ...parsed, version: POLICY_DOCUMENT_VERSION, allowedApps, browser, shell };
 }
@@ -78,9 +147,17 @@ export class PolicyEngine {
   private policy: PolicyDocument;
   private workspaceRoots: string[];
   private knowledgeRoots: string[];
+  /** Where a policy that had to change under the user is announced. */
+  private readonly warn?: (line: string) => void;
 
-  constructor(policy: PolicyDocument, workspaceRoots: string[], knowledgeRoots: string[] = []) {
+  constructor(
+    policy: PolicyDocument,
+    workspaceRoots: string[],
+    knowledgeRoots: string[] = [],
+    warn?: (line: string) => void,
+  ) {
     this.policy = policy;
+    this.warn = warn;
     this.workspaceRoots = workspaceRoots.map((p) => resolve(p));
     this.knowledgeRoots = knowledgeRoots.map((p) => resolve(p));
   }
@@ -90,7 +167,8 @@ export class PolicyEngine {
       const raw = await readFile(file, 'utf8');
       const parsed = JSON.parse(raw) as PolicyDocument;
       if (parsed && Array.isArray(parsed.allowedApps)) {
-        this.policy = migratePolicy(parsed);
+        this.policy = migratePolicy(parsed, this.warn);
+        this.policy = { ...this.policy, shell: this.lockedShell(this.policy.shell) };
         if (this.policy.version !== parsed.version) {
           try {
             // Persist the migration so `policy.json` shows what the running build grants instead
@@ -205,21 +283,78 @@ export class PolicyEngine {
     return ALLOW(rule, `launch permitted for "${rule.id}"`, rule.autoApprove !== true);
   }
 
-  evaluateShell(command: string): PolicyDecision {
+  /**
+   * The standing tier guarantee, applied to every load whether the document was migrated or not:
+   * a prefix that can run code never sits in `autoRun`, whatever `policy.json` says. The entry
+   * moves to `needsApproval` instead of being dropped — the user may still want the approval
+   * card — and one warning line says so, because a policy that changed under the user has to
+   * announce it.
+   */
+  private lockedShell(shell: PolicyDocument['shell']): PolicyDocument['shell'] {
+    return withTiers(shell, splitTiers(shell.autoRun ?? [], shell.needsApproval ?? []), this.warn);
+  }
+
+  /**
+   * The shell gate: two tiers, and one rule that outranks both.
+   *
+   *   - `autoRun`       runs without a card.
+   *   - `needsApproval` always raises one.
+   *   - a line that chains or redirects is never auto-run, whatever its first token is.
+   *
+   * `grants` are prefixes the caller vouches for *for this one call*: the per-run grant list a
+   * user wrote by hand into a schedule entry. It is read from the schedule store, never from the
+   * transcript, so nothing the model writes can reach it; it widens the auto-run tier for that
+   * run and nothing else.
+   */
+  evaluateShell(command: string, grants: string[] = []): PolicyDecision {
     const cfg = this.policy.shell;
     if (!cfg.enabled) return DENY('shell access is disabled by policy');
     const normalized = command.trim().toLowerCase();
     if (!normalized) return DENY('empty command');
     const forms = this.shellForms(normalized);
-    const blocked = cfg.blocked.find((b) => forms.some((form) => form.includes(b.toLowerCase())));
+
+    // Defence in depth, not the boundary — the tier check below is the boundary. Kept because a
+    // block entry outlives a prefix list somebody widened by hand.
+    const blocked = cfg.blocked.find((entry) => forms.some((form) => blockedMatches(form, entry)));
     if (blocked) return DENY(`command contains blocked pattern "${blocked}"`);
-    if (
-      cfg.allowedCommands.length &&
-      !cfg.allowedCommands.some((p) => forms.some((form) => form.startsWith(p.toLowerCase())))
-    ) {
-      return DENY(`command does not start with an allowed prefix (${cfg.allowedCommands.join(', ')})`);
+
+    const match = (prefixes: string[]) =>
+      prefixes.find((prefix) => forms.some((form) => prefixMatches(form, prefix)));
+    const autoRun = [...cfg.autoRun, ...grants.map((grant) => grant.trim()).filter(Boolean)];
+
+    // Classified before the tier lookup: `dir && del /s /q C:\anything` starts with an auto-run
+    // prefix and is still two commands, and the second one was never looked at.
+    if (isChainedCommand(command)) {
+      const approved = match(cfg.needsApproval);
+      if (approved) {
+        return {
+          allowed: true,
+          reason: `command chains or redirects; it matches "${approved}", which needs approval anyway`,
+          requiresApproval: true,
+        };
+      }
+      return DENY(
+        'command chains or redirects; this needs approval — one command per call is supported, so split it and approve each half on its own',
+      );
     }
-    return { allowed: true, reason: 'command matches shell policy', requiresApproval: true };
+
+    const auto = match(autoRun);
+    if (auto) {
+      return {
+        allowed: true,
+        reason: `command matches "${auto}", which runs without asking`,
+        requiresApproval: false,
+      };
+    }
+    const approved = match(cfg.needsApproval);
+    if (approved) {
+      return {
+        allowed: true,
+        reason: `command matches "${approved}", which always needs approval`,
+        requiresApproval: true,
+      };
+    }
+    return DENY(shellDenial(normalized, cfg));
   }
 
   /**

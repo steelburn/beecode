@@ -257,11 +257,12 @@ function collectStaleAllow(
   windowEnd: string,
 ): void {
   const defaults = defaultPolicy();
-  const shippedCommands = new Set(defaults.shell.allowedCommands);
+  // Both tiers: a shipped prefix the user never used is not a finding either way.
+  const shippedCommands = new Set([...defaults.shell.autoRun, ...defaults.shell.needsApproval]);
   const shippedApps = new Set(defaults.allowedApps.map((rule) => rule.id));
   const shippedHosts = new Set(defaults.browser.allowedHosts);
 
-  for (const command of policy.shell.allowedCommands) {
+  for (const command of [...policy.shell.autoRun, ...policy.shell.needsApproval]) {
     if (shippedCommands.has(command)) continue;
     const head = command.trim().toLowerCase().split(/\s+/)[0] ?? '';
     if (!head) continue;

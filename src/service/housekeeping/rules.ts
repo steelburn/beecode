@@ -8,6 +8,7 @@ import type {
   HousekeepingSuggestion,
   PolicyDocument,
 } from '../../shared/protocol';
+import { tierForPrefix } from '../../shared/shellPolicy';
 import type { HousekeepingDigest } from './collect';
 
 /**
@@ -398,12 +399,18 @@ export interface ApplyResult {
 export function applyChange(policy: PolicyDocument, change: HousekeepingChange): ApplyResult {
   switch (change.kind) {
     case 'allow-command': {
-      const commands = policy.shell.allowedCommands;
+      // The tier comes from the classifier, not from the suggestion: however often the user
+      // approved `node`, a prefix that can run code is never granted run-without-asking.
+      const tier = tierForPrefix(change.command);
+      const commands = policy.shell[tier];
       if (commands.some((entry) => sameText(entry, change.command))) return unchanged(policy, change);
       return {
-        policy: { ...policy, shell: { ...policy.shell, allowedCommands: [...commands, change.command] } },
+        policy: { ...policy, shell: { ...policy.shell, [tier]: [...commands, change.command] } },
         changed: true,
-        summary: `added \`${change.command}\` to the shell allow-list`,
+        summary:
+          tier === 'autoRun'
+            ? `added \`${change.command}\` to the run-without-asking list`
+            : `added \`${change.command}\` to the approval list`,
       };
     }
     case 'allow-host': {
@@ -447,11 +454,17 @@ export function applyChange(policy: PolicyDocument, change: HousekeepingChange):
       };
     }
     case 'remove-command': {
-      const commands = policy.shell.allowedCommands;
-      const kept = commands.filter((entry) => !sameText(entry, change.command));
-      if (kept.length === commands.length) return unchanged(policy, change);
+      // Both tiers: a prefix the user wants gone goes, whichever list it sits in.
+      const autoRun = policy.shell.autoRun.filter((entry) => !sameText(entry, change.command));
+      const needsApproval = policy.shell.needsApproval.filter((entry) => !sameText(entry, change.command));
+      if (
+        autoRun.length === policy.shell.autoRun.length &&
+        needsApproval.length === policy.shell.needsApproval.length
+      ) {
+        return unchanged(policy, change);
+      }
       return {
-        policy: { ...policy, shell: { ...policy.shell, allowedCommands: kept } },
+        policy: { ...policy, shell: { ...policy.shell, autoRun, needsApproval } },
         changed: true,
         summary: `removed \`${change.command}\` from the shell allow-list`,
       };

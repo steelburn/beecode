@@ -363,7 +363,7 @@ export const DESKTOP_ACTIONS: DesktopAction[] = [
  */
 // v4: the bundled runtimes joined the default shell allow-list (see DEFAULT_SHELL_RUNTIMES).
 // v5: the pointer gained a drag gesture, so an app that may be clicked may also be dragged.
-export const POLICY_DOCUMENT_VERSION = 5;
+export const POLICY_DOCUMENT_VERSION = 6;
 
 export interface AppRule {
   /** Stable id used by tools (`desktop_*` take an `app` id). */
@@ -412,9 +412,19 @@ export interface PolicyDocument {
   deniedExe: string[];
   shell: {
     enabled: boolean;
-    /** Command prefixes that may run without extra scrutiny (still approval-gated by mode). */
-    allowedCommands: string[];
-    /** Substrings that are always refused. */
+    /**
+     * Command prefixes that run without an approval card: one command, matched token-wise.
+     *
+     * Never an interpreter and never a chain — the gate refuses both whatever this list says
+     * (see src/shared/shellPolicy.ts).
+     */
+    autoRun: string[];
+    /** Command prefixes permitted in principle that always raise an approval card. */
+    needsApproval: string[];
+    /**
+     * Substrings that are always refused. Defence in depth, not the boundary: the tier check
+     * above is the boundary, this list survives a prefix list that was widened by hand.
+     */
     blocked: string[];
   };
   filesystem: {

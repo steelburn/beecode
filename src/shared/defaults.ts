@@ -213,18 +213,22 @@ export function defaultPolicy(): PolicyDocument {
     ],
     shell: {
       enabled: true,
-      // The bundled Python is allowed by default: the app ships the interpreter, so making the
-      // user whitelist the runtime it just installed recreates the "no Python installed" loop.
-      // The prefixes cover `python -m venv` and `python -m pip` too, plus the pip shims.
-      allowedCommands: [
-        'git status',
-        'git diff',
-        'git log',
-        'git branch',
-        'dir',
-        'echo',
-        'node --version',
+      // Read-only git, listing and echoing: none of them can change anything, so none of them
+      // needs a card. Everything else asks — see the comment on `needsApproval` below.
+      autoRun: ['git status', 'git diff', 'git log', 'git branch', 'dir', 'echo'],
+      // Everything that can run code, reach the network or write outside the workspace is
+      // permitted in principle but always raises an approval card. The bundled Python is in
+      // here: the app ships the interpreter, so making the user whitelist the runtime it just
+      // installed recreates the "no Python installed" loop — but approving one
+      // `python -m venv` call is not the same as handing an unattended session an interpreter.
+      // The prefix covers `python -m venv` and `python -m pip` too, plus the pip shims.
+      needsApproval: [
+        'node',
         'npm run',
+        'npm install',
+        'npm',
+        'gh',
+        'ffmpeg',
         ...DEFAULT_SHELL_RUNTIMES,
       ],
       blocked: [

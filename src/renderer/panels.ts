@@ -43,6 +43,7 @@ import type {
 } from '../shared/protocol';
 import { parseMcpConfigText, uniqueServerName } from '../shared/mcpSetup';
 import { parseSkillInstallCommand } from '../shared/skillCommand';
+import { tierForPrefix } from '../shared/shellPolicy';
 import { MODE_LABELS } from '../shared/modes';
 import { cuaDriverCard, type CuaDriverCallbacks } from './cuaDriverCard';
 import { VERBOSITY_MAX, VERBOSITY_MIN, clampVerbosity, verbosityLabel } from '../shared/verbosity';
@@ -1052,6 +1053,25 @@ export function renderPermissions(
     void cb.savePolicy(draft);
   };
 
+  // A program that can run other code is never saved into `autoRun`: the gate would refuse it
+  // anyway, so accepting the line would only hide that it does not work.
+  const tierRefusal = h('p', { class: 'sub warn' });
+  const setTier = (tier: 'autoRun' | 'needsApproval', value: string) => {
+    const lines = value
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const refused = tier === 'autoRun' ? lines.filter((line) => tierForPrefix(line) !== 'autoRun') : [];
+    if (refused.length) {
+      tierRefusal.textContent = `${refused.join(', ')} cannot be allowed to start without asking — keep it in the asking list.`;
+      return;
+    }
+    tierRefusal.textContent = '';
+    update((draft) => {
+      draft.shell[tier] = lines;
+    });
+  };
+
   host.append(
     h(
       'div',
@@ -1123,16 +1143,18 @@ export function renderPermissions(
           draft.shell.enabled = checked;
         }),
       ),
-      h('p', { class: 'sub', text: 'Commands beeCode may run, one per line — for example git or npm. Anything not listed is refused.' }),
-      textArea(policy.shell.allowedCommands.join('\n'), (value) =>
-        update((draft) => {
-          draft.shell.allowedCommands = value
-            .split(/\r?\n/)
-            .map((s) => s.trim())
-            .filter(Boolean);
-        }),
-      ),
-      h('p', { class: 'sub', text: 'Words that must never appear in a command, one per line. A second safety net on top of the list above.' }),
+      h('p', {
+        class: 'sub',
+        text: 'Commands beeCode may run without asking, one per line — for example git status or dir. A line that chains a second command (a && b, a | b) or redirects output (> file) never matches one of these: it always asks first.',
+      }),
+      textArea(policy.shell.autoRun.join('\n'), (value) => setTier('autoRun', value)),
+      h('p', {
+        class: 'sub',
+        text: 'Commands that always ask you first, one per line — for example node or npm run. A program that can run other code (node, python, powershell, cmd, …) can never be allowed to start on its own.',
+      }),
+      textArea(policy.shell.needsApproval.join('\n'), (value) => setTier('needsApproval', value)),
+      tierRefusal,
+      h('p', { class: 'sub', text: 'Words that must never appear in a command, one per line. This is a safety net on top of the two lists above, not the rule itself: a command containing one of these is refused even when a list would allow it.' }),
       textArea(policy.shell.blocked.join('\n'), (value) =>
         update((draft) => {
           draft.shell.blocked = value
