@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { GalleryDetail, GalleryInstallResult, GalleryItem, SkillInfo } from '../shared/protocol';
-import { freshlyInstalled, skillAiPrompt } from './skillWizard';
+import { freshlyInstalled, skillAiPrompt, splitInstalled } from './skillWizard';
 
 const item: GalleryItem = {
   id: 'skill:3d-ultra-realistic-water',
@@ -77,4 +77,41 @@ test('verify lists only the skill this install wrote, not the whole shelf', () =
   );
   assert.deepEqual(freshlyInstalled(shelf, []), []);
   assert.deepEqual(freshlyInstalled(shelf, ['not-there']), []);
+});
+
+test('a collection install says which row was chosen and which came bundled', () => {
+  const shelf: SkillInfo[] = [
+    {
+      name: '3d-high-poly-models',
+      description: 'High poly models',
+      source: 'user',
+      path: 'C:\\Users\\khair\\.beecode\\skills\\3d-high-poly-models\\SKILL.md',
+    },
+    {
+      name: 'anti-ai-slop-writing',
+      description: 'Human sounding text',
+      source: 'user',
+      path: 'C:\\Users\\khair\\.beecode\\skills\\anti-ai-slop-writing\\SKILL.md',
+    },
+    {
+      name: 'Beekeeper',
+      description: 'Bees',
+      source: 'user',
+      path: '/home/dev/.beecode/skills/bee-keeper/SKILL.md',
+    },
+  ];
+
+  const picked = splitInstalled(shelf, ['3d-high-poly-models', '3D-High-Poly-Models']);
+  assert.deepEqual(picked.chosen.map((skill) => skill.name), ['3d-high-poly-models']);
+  assert.deepEqual(picked.bundled.map((skill) => skill.name), ['anti-ai-slop-writing', 'Beekeeper']);
+
+  // The entry is identified by the folder it lands in when its label says something else.
+  assert.deepEqual(
+    splitInstalled(shelf, ['bee-keeper']).chosen.map((skill) => skill.name),
+    ['Beekeeper'],
+  );
+
+  // No label to match on: nothing is claimed as the chosen one.
+  assert.deepEqual(splitInstalled(shelf, []), { chosen: [], bundled: shelf });
+  assert.deepEqual(splitInstalled(shelf, ['not-there']).chosen, []);
 });

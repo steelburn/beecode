@@ -67,6 +67,16 @@ export function skillTargetLabel(): string {
   return 'your skills folder (~/.beecode/skills), or the project’s .beecode/skills';
 }
 
+/** The folder a skill lives in: `…/skills/<folder>/SKILL.md`. */
+const folderOf = (skill: SkillInfo): string => {
+  const parts = skill.path.split(/[\\/]/).filter(Boolean);
+  return (parts[parts.length - 2] ?? '').toLowerCase();
+};
+
+/** A row answers to its folder and to its front-matter `name:`. */
+const answersTo = (skill: SkillInfo, wanted: Set<string>): boolean =>
+  wanted.has(folderOf(skill)) || wanted.has(skill.name.toLowerCase());
+
 /**
  * The skills an install actually wrote, out of the full re-scanned shelf the service answers
  * with. Matching on the folder as well as the name picks up a skill whose front-matter `name:`
@@ -75,13 +85,24 @@ export function skillTargetLabel(): string {
 export function freshlyInstalled(skills: SkillInfo[], written: string[]): SkillInfo[] {
   const wanted = new Set(written.map((name) => name.toLowerCase()));
   if (!wanted.size) return [];
-  const folderOf = (skill: SkillInfo): string => {
-    const parts = skill.path.split(/[\\/]/).filter(Boolean);
-    return (parts[parts.length - 2] ?? '').toLowerCase();
-  };
-  return skills.filter(
-    (skill) => wanted.has(folderOf(skill)) || wanted.has(skill.name.toLowerCase()),
-  );
+  return skills.filter((skill) => answersTo(skill, wanted));
+}
+
+/**
+ * Split the landed rows into the entry the user picked and the ones that came with it. A curated
+ * entry can install a whole collection, and plain "3 skills" hides which row is the one that was
+ * asked for. `picked` carries the entry's labels (slug, name, its own folder in the repo) and
+ * matches on the same folder/name fold `freshlyInstalled` uses, so an entry whose front-matter
+ * `name:` differs from its folder still counts as chosen.
+ */
+export function splitInstalled(
+  skills: SkillInfo[],
+  picked: string[],
+): { chosen: SkillInfo[]; bundled: SkillInfo[] } {
+  const wanted = new Set(picked.map((label) => label.toLowerCase()).filter(Boolean));
+  if (!wanted.size) return { chosen: [], bundled: [...skills] };
+  const chosen = skills.filter((skill) => answersTo(skill, wanted));
+  return { chosen, bundled: skills.filter((skill) => !chosen.includes(skill)) };
 }
 
 export function openSkillInstallWizard(deps: SkillWizardDeps, item: GalleryItem): void {
@@ -253,16 +274,36 @@ export function openSkillInstallWizard(deps: SkillWizardDeps, item: GalleryItem)
     return nodes;
   };
 
+  /** Labels identifying the entry the user picked: slug, name, its own folder in the repo. */
+  const pickedLabels = (): string[] => {
+    const labels = [item.slug, item.name, state.detail?.name ?? ''];
+    const parts = (state.detail?.skillPath ?? '').split(/[\\/]/).filter(Boolean);
+    if (parts.length >= 2) labels.push(parts[parts.length - 2]);
+    return labels.filter(Boolean);
+  };
+
   const verifyNodes = (installed: SkillInfo[]): Array<Node | string> => {
     const names = installed.map((skill) => skill.name);
+    const { chosen, bundled } = splitInstalled(installed, pickedLabels());
+    // A collection installs its members alongside the entry, so say which count is which.
+    const split =
+      bundled.length && installed.length > 1
+        ? ` — ${chosen.length ? `${chosen.length} chosen + ${bundled.length} bundled` : `${bundled.length} bundled`}`
+        : '';
     const nodes: Array<Node | string> = [
       h('p', {
         class: 'wizard-ok',
-        text: `Installed ${names.length === 1 ? names[0] : `${names.length} skills`} — the agent can use ${names.length === 1 ? 'it' : 'them'} from the next turn.`,
+        text:
+          names.length === 1
+            ? `Installed ${names[0]} — the agent can use it from the next turn.`
+            : `Installed ${names.length} skills${split} — the agent can use them from the next turn.`,
       }),
     ];
     for (const skill of installed) {
       nodes.push(row(skill.name, h('code', { class: 'wizard-code', text: skill.path })));
+      if (bundled.includes(skill)) {
+        nodes.push(h('p', { class: 'wizard-hint', text: 'Bundled — came with the entry you picked.' }));
+      }
       if (skill.description) nodes.push(h('p', { class: 'note', text: skill.description }));
       nodes.push(row('Loaded from', h('span', { text: skill.source === 'project' ? 'the project' : 'your user folder' })));
     }
