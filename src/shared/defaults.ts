@@ -2,6 +2,7 @@ import { LOCAL_KOKORO_MEDIA_PRESET, LOCAL_MEDIA_PRESET, type LocalTtsEngine, typ
 import { LOGIN_PROVIDER_IDS } from './protocol';
 import { isKnownModel, isQuantAllowed } from './asrTiering';
 import type {
+  AuditConfig,
   BeeCodeConfig,
   BrowserConfig,
   DesktopConfig,
@@ -31,6 +32,12 @@ import { clampVerbosity, VERBOSITY_DEFAULT } from './verbosity';
  * Off by default: the portal is an opt-in, and a preset folded in by a previous sync must
  * keep working when the user turns it off (the preset stays in `models`).
  */
+/**
+ * Rotated audit files kept by default. One rotation per 2 MB of trail; 14 is a month of
+ * daily runs and stays well inside the disk budget a settings folder should use.
+ */
+export const DEFAULT_AUDIT_RETAINED_FILES = 14;
+
 export const DEFAULT_LLM_PORTAL: LlmPortalConfig = {
   enabled: false,
   origin: 'https://enter.ne1.dev',
@@ -81,6 +88,8 @@ export function defaultConfig(): BeeCodeConfig {
       legacy: false,
     },
     plugins: { enabled: true, allowExternal: true, dirs: [], disabled: [] },
+    // The audit trail rotates to dated files and keeps this many of them (src/service/audit.ts).
+    audit: { retainedFiles: DEFAULT_AUDIT_RETAINED_FILES },
     // Housekeeping is an independent daily review of the audit trail and the session store.
     // It only ever *proposes*: nothing is archived or allowed without the user's click.
     housekeeping: {
@@ -502,6 +511,7 @@ export function normalizeConfig(
   return {
     ...input,
     workspace,
+    audit: normalizeAuditConfig(input.audit, fallback.audit),
     features: normalizeFeatures(input.features, fallback.features),
     tools: normalizeTools(input.tools, fallback.tools),
     portal: normalizePortal(input.portal, fallback.portal),
@@ -534,6 +544,16 @@ export function normalizeConfig(
  * the runner spin (one-hour floor) or to archive a session the user opened this morning, so
  * the numbers are bounded here rather than trusted at the point of use.
  */
+/** Clamp the audit retention to a sane range: at least the newest rotated file survives. */
+export function normalizeAuditConfig(input: AuditConfig | undefined, fallback: AuditConfig): AuditConfig {
+  const files = Number(input?.retainedFiles ?? fallback.retainedFiles);
+  return {
+    retainedFiles: Number.isFinite(files)
+      ? Math.min(365, Math.max(1, Math.round(files)))
+      : fallback.retainedFiles,
+  };
+}
+
 function normalizeHousekeeping(
   input: HousekeepingConfig | undefined,
   fallback: HousekeepingConfig,

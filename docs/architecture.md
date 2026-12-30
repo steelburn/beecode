@@ -415,7 +415,7 @@ resolves — there is no master switch above them. Details: [media.md](./media.m
 | --- | --- |
 | `~/.beecode/config.json` | models, modes, desktop/subagent settings (no keys) — written by `config.set` |
 | `~/.beecode/policy.json` | the permission policy |
-| `~/.beecode/audit.jsonl` | append-only audit trail (rotates at 2 MB to `.1`) |
+| `~/.beecode/audit.jsonl` | append-only, hash-chained audit trail (rotates at 2 MB to `audit-YYYYMMDD.jsonl`, keeps 14) |
 | `~/.beecode/memory/<sha1(cwd)>.json` | workspace notes written by the agent |
 | `~/.beecode/logs/service.log` | service log (JSONL) |
 

@@ -468,6 +468,51 @@ export interface AuditEntry {
   target?: string;
   outcome: 'allowed' | 'denied' | 'approved' | 'denied-by-user' | 'cancelled' | 'failed';
   detail?: string;
+  /**
+   * The hash of the record before this one — or `genesis` where the chain starts. Both
+   * fields are added by the hash chain (src/service/audit.ts); records written before it
+   * existed carry neither, and read as pre-chain history.
+   */
+  prev?: string;
+  /** sha256 of this record's canonical JSON with `prev` in it. */
+  hash?: string;
+}
+
+/**
+ * What a walk of the audit chain found (verifyAuditChain in src/service/audit.ts).
+ * `ok` with `verifiedThrough` set means every record from the anchor to there re-hashed
+ * and linked; `break` names the first record that did not.
+ */
+export interface AuditVerifyResult {
+  ok: boolean;
+  /** Records walked, oldest first, across every file of the chain. */
+  records: number;
+  /** Leading records with no hash: history written before the chain existed (0.4.4). */
+  preChain: number;
+  /**
+   * The `prev` the first hashed record carries: `genesis` for a complete history, or a
+   * real hash once retention has deleted the older files.
+   */
+  anchor?: string;
+  /** The last record that verified. */
+  verifiedThrough?: { index: number; id: string; at: string };
+  /** The first record that did not verify. */
+  break?: AuditVerifyBreak;
+  /** File names walked, oldest first. */
+  files: string[];
+}
+
+export interface AuditVerifyBreak {
+  /** Index of the record in the walk, counting from 0 at the oldest file. */
+  index: number;
+  id?: string;
+  /**
+   * `corrupt`: the line is not JSON. `unhashed`: no hash although the chain had started.
+   * `link`: `prev` does not match the record before it — a record was removed or
+   * reordered. `hash`: the record's contents were changed after it was written.
+   */
+  reason: 'corrupt' | 'hash' | 'link' | 'unhashed';
+  detail: string;
 }
 
 /* -------------------------------------------------------------- housekeeping */
@@ -1565,6 +1610,15 @@ export interface SecretsState {
   quarantine?: string;
 }
 
+/**
+ * Audit trail settings (src/service/audit.ts). The trail itself is hash-chained and
+ * rotated to dated files; this only bounds how many rotated files survive.
+ */
+export interface AuditConfig {
+  /** Rotated `audit-YYYYMMDD.jsonl` files kept beside the live file. The newest survives. */
+  retainedFiles: number;
+}
+
 export interface BeeCodeConfig {
   version: number;
   models: ModelPreset[];
@@ -1574,6 +1628,8 @@ export interface BeeCodeConfig {
    * persisted: `config.set` drops it before the config is normalized.
    */
   secretsState?: SecretsState;
+  /** How long the audit trail keeps its rotated files. */
+  audit: AuditConfig;
   service: ServiceConfig;
   agent: AgentConfig;
   desktop: DesktopConfig;
@@ -2443,6 +2499,8 @@ export interface RpcRequests {
   'config.get': { params: Record<string, never>; result: BeeCodeConfig };
   'config.set': { params: { config: BeeCodeConfig }; result: BeeCodeConfig };
   'audit.list': { params: { limit?: number }; result: AuditEntry[] };
+  /** Walk the audit chain: is the trail still exactly what was written? */
+  'audit.verify': { params: Record<string, never>; result: AuditVerifyResult };
   'agents.list': { params: Record<string, never>; result: AgentInfo[] };
   'subagent.list': { params: Record<string, never>; result: SubagentRunInfo[] };
   'subagent.cancel': { params: { runId: string }; result: { cancelled: boolean } };

@@ -4,6 +4,7 @@ import type {
   AgentMode,
   AppRule,
   AuditEntry,
+  AuditVerifyResult,
   BeeCodeConfig,
   CliAgentEntry,
   DesktopAction,
@@ -1932,7 +1933,12 @@ export function renderSubagents(
 
 /* ------------------------------------------------------------------ activity */
 
-export function renderActivity(host: HTMLElement, audit: AuditEntry[], cb: PanelCallbacks): void {
+export function renderActivity(
+  host: HTMLElement,
+  audit: AuditEntry[],
+  cb: PanelCallbacks,
+  verify?: AuditVerifyResult,
+): void {
   clear(host);
   const card = h(
     'div',
@@ -1941,8 +1947,27 @@ export function renderActivity(host: HTMLElement, audit: AuditEntry[], cb: Panel
     h('p', { class: 'sub', text: 'Every gated action, newest first — also appended to ~/.beecode/audit.jsonl.' }),
     h('button', { class: 'btn small', text: 'Refresh', on: { click: () => void cb.refreshAudit() } }),
   );
+  if (verify) card.append(chainLine(verify));
   if (!audit.length) card.append(h('div', { class: 'empty', text: 'Nothing yet.' }));
+  // The break marker sits where the chain breaks: on the record the walk named, when that
+  // record is inside the window this list shows. When it is older, the line above says it.
+  const breakId = verify && !verify.ok ? verify.break?.id : undefined;
   for (const entry of audit) {
+    if (breakId && entry.id === breakId) {
+      card.append(
+        h(
+          'div',
+          { class: 'audit-row' },
+          h('span', { class: 'time', text: '\u26a0 break' }),
+          h(
+            'span',
+            { class: 'what' },
+            h('span', { class: 'badge denied', text: 'chain break' }),
+            h('span', { text: 'this record does not verify' }),
+          ),
+        ),
+      );
+    }
     card.append(
       h(
         'div',
@@ -1959,6 +1984,28 @@ export function renderActivity(host: HTMLElement, audit: AuditEntry[], cb: Panel
     );
   }
   host.append(card);
+}
+
+/**
+ * One line above the audit list: is the trail still what was written? Quiet when it is,
+ * loud when it is not. A hashless prefix is 0.4.4 history, not a break — say so rather
+ * than scaring the user with a file that predates the chain.
+ */
+function chainLine(verify: AuditVerifyResult): HTMLElement {
+  if (!verify.ok && verify.break) {
+    const named = verify.break.id ? ` (${verify.break.id})` : '';
+    return h('p', {
+      class: 'sub',
+      text: `Audit chain broken at record ${verify.break.index}${named}: ${verify.break.detail}`,
+    });
+  }
+  if (!verify.records) return h('p', { class: 'sub', text: 'Audit chain empty — nothing to verify yet.' });
+  const through = verify.verifiedThrough ? new Date(verify.verifiedThrough.at).toLocaleString() : '';
+  const older = verify.preChain ? `, ${verify.preChain} pre-chain record(s) from an older build` : '';
+  return h('p', {
+    class: 'sub',
+    text: `Chain verified through ${through} — ${verify.records} record(s) in ${verify.files.length} file(s)${older}.`,
+  });
 }
 
 /* -------------------------------------------------------------- env fields */

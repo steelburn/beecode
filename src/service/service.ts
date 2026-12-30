@@ -3,6 +3,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import {
   defaultConfig,
   defaultPolicy,
+  normalizeAuditConfig,
   normalizeConfig,
   normalizeFeatures,
   normalizeMcpServers,
@@ -395,7 +396,9 @@ export class BeeCodeService {
     }
     await writeJsonFile(p.config, this.config);
 
-    this.audit = new AuditLog(p.audit);
+    // The chain and the retention live in AuditLog; the config only bounds how many
+    // rotated files survive (default 14, config.audit.retainedFiles).
+    this.audit = new AuditLog(p.audit, { retainedFiles: this.config.audit.retainedFiles });
     await this.loadPolicyState();
     this.syncPolicyRoots();
 
@@ -814,6 +817,7 @@ export class BeeCodeService {
       ...base,
       ...loaded,
       workspace,
+      audit: normalizeAuditConfig(loaded.audit, base.audit),
       features: normalizeFeatures(loaded.features, base.features),
       tools: normalizeTools(loaded.tools, base.tools),
       models: loaded.models?.length ? loaded.models : base.models,
@@ -2139,6 +2143,9 @@ export class BeeCodeService {
 
       case 'audit.list':
         return this.audit.recent(typeof args.limit === 'number' ? args.limit : 200);
+
+      case 'audit.verify':
+        return this.audit.verify();
 
       case 'agents.list':
         // Answered from the probe cache and never from a spawn: the renderer asks for this

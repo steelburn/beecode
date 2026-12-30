@@ -208,7 +208,33 @@ Every decision — allowed, denied, approved, denied-by-user, failed — is appe
  "outcome":"allowed","detail":"type permitted for \"notepad\"","sessionId":"s_..."}
 ```
 
-It rotates at 2 MB to `audit.jsonl.1` and is surfaced live in the **Activity** panel.
+It is surfaced live in the **Activity** panel, which also walks the chain and prints one
+line: *chain verified through &lt;time&gt;*, or a break marker on the record that does not
+verify.
+
+### Tamper-evidence
+
+Every record carries `prev` (the `hash` of the record before it, or `genesis` where the
+chain starts) and `hash` (sha256 over the record's canonical JSON — keys sorted at every
+level, no whitespace, `hash` itself excluded). Editing a record stops its hash matching;
+deleting one stops the next record's link matching. The walk covers the rotated files too,
+oldest first, so a record that was removed across a rotation boundary shows up the same way.
+
+A hash chain cannot see a rewrite of its own head: whoever recomputes the first record's
+hash moves the anchor. Verification anchors at the first hashed record it can see and
+reports that anchor, so a trail that starts at `genesis` is a complete history and one that
+starts at a hash has had older files pruned. Records written before this existed (0.4.4)
+have no hash: they read as *pre-chain* history and the chain starts after them, rather than
+the whole file being reported broken.
+
+### Retention
+
+At 2 MB the live file is renamed to `audit-YYYYMMDD.jsonl` (with `-2`, `-3` on a second
+rotation the same day) and a fresh `audit.jsonl` starts. The newest 14 rotated files are
+kept (`config.audit.retainedFiles`, 1–365); the oldest is deleted only after a new rotation
+has landed, and the newest rotated file is never the one deleted. A 0.4.4 `audit.jsonl.1`
+is treated as the oldest file of the chain and pruned the same way. `audit.list` is a tail
+reader — it fills its window from the live file and then from the newest rotated files.
 
 ## Secret storage
 

@@ -190,6 +190,7 @@ export const RENDERER_METHODS: RpcMethod[] = [
   'portal.status',
   'portal.sync',
   'audit.list',
+  'audit.verify',
   'housekeeping.get',
   'housekeeping.run',
   'housekeeping.apply',

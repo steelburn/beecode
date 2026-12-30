@@ -52,6 +52,7 @@ import type {
   MediaVoiceState,
   ArchivedGoal,
   AuditEntry,
+  AuditVerifyResult,
   BeeCodeConfig,
   CliAgentEntry,
   PolicyDocument,
@@ -423,6 +424,8 @@ interface State {
   /** Workspace folder state — `configured: false` shows the setup gate. */
   workspace?: WorkspaceState;
   audit: AuditEntry[];
+  /** Last walk of the audit chain (audit.verify): the panel prints it above the list. */
+  auditVerify?: AuditVerifyResult;
   subagents: SubagentRunInfo[];
   /** Timed agent runs — the same list the `schedule` tool edits. */
   schedules: Schedule[];
@@ -1090,6 +1093,8 @@ async function readAll(): Promise<void> {
 
 /** The panel half of the bulk load (see `readAll`): everything a usable window does not need. */
 async function loadPanels(): Promise<void> {
+  // The chain walk rides along with the list: both read the same files.
+  const auditVerify = api.invoke('audit.verify', {});
   const [audit, subagents, schedules, housekeeping, agents, tools, mcp, skills, plugins, wallet] = await Promise.all([
     api.invoke('audit.list', { limit: 80 }),
     api.invoke('subagent.list', {}),
@@ -1103,6 +1108,7 @@ async function loadPanels(): Promise<void> {
     api.invoke('wallet.list', {}),
   ]);
   state.audit = audit;
+  state.auditVerify = await auditVerify;
   state.housekeeping = housekeeping;
   state.subagents = subagents;
   state.schedules = schedules.schedules;
@@ -4518,7 +4524,12 @@ function renderPanels(): void {
       await api.invoke('subagent.cancel', { runId });
     },
     refreshAudit: async () => {
-      state.audit = await api.invoke('audit.list', { limit: 80 });
+      const [audit, verify] = await Promise.all([
+        api.invoke('audit.list', { limit: 80 }),
+        api.invoke('audit.verify', {}),
+      ]);
+      state.audit = audit;
+      state.auditVerify = verify;
       renderPanels();
     },
     installPlugins: async (paths: string[]) => {
@@ -4830,7 +4841,7 @@ function renderPanels(): void {
   }
   else if (state.panel === 'media') renderMediaLibrary(host, state.media, mediaCallbacks);
   else if (state.panel === 'housekeeping') renderHousekeeping(host, housekeepingModel(), housekeepingCallbacks);
-  else renderActivity(host, state.audit, callbacks);
+  else renderActivity(host, state.audit, callbacks, state.auditVerify);
   applySlatePulse();
 }
 
