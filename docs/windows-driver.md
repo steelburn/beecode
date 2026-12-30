@@ -30,6 +30,7 @@ desktop_* tool  →  DesktopController  →  DesktopDriver  →  HelperDriver  �
 | `src/service/desktop/helperClient.ts` | Keeps the helper process running and speaks its protocol |
 | `src/service/desktop/mockDriver.ts` | Deterministic driver used off Windows and in tests |
 | `src/service/desktop/types.ts` | `DesktopDriver`, `WindowInfo`, `UiNode`, `ElementSelector`, `clampSize` |
+| `src/renderer/cuaDriverCard.ts` | The Settings → Desktop card: status line, the four buttons, the streaming output |
 
 The service picks the implementation once (`Service.deviceDriver()`) and nothing above the
 interface knows which one is in use — that is what lets it run on a machine that is not
@@ -63,6 +64,17 @@ into the card and re-read the machine afterwards: an installer that exits 0 with
 binary, or an uninstaller that exits 0 with the binary still there, is reported as a failure
 rather than a success. The same surface is on the protocol as `desktop.cua` and
 `desktop.cua.run` with a `desktop.cua.progress` event, both allowlisted in `shared/bridge.ts`.
+
+The card itself is `cuaDriverCard(cb)` in `src/renderer/cuaDriverCard.ts`, mounted by
+`src/renderer/panels.ts` as `{ ...cb, cuaDriverCurrent, cuaDriverUse }`: `cuaDriver`
+(`desktop.cua`) and `cuaDriverRun` (`desktop.cua.run`) come from the Settings callbacks object
+that `main.ts` builds, while `cuaDriverCurrent` (the draft's `desktop.driver`) and
+`cuaDriverUse` (save the draft with the driver set to `cua`) are added at the mount, because
+the panel is the one holding the draft. The card is rebuilt on every Settings repaint, so its
+`desktop.cua.progress` handler is released by a `MutationObserver` when the card leaves the
+document rather than by a paint hook. Every member of `CuaDriverCallbacks` is `optional`: one
+that is not passed leaves a button that does nothing and an error nowhere, so check the mount
+when the card looks dead.
 
 The driver is swapped *inside* the controller rather than by building a new one. The tool
 registry captures the controller object when it is built, so a fresh controller left every

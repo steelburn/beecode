@@ -16,7 +16,7 @@ README](../README.md) is the tour; these pages are the detail.
 | Page | What it covers |
 | --- | --- |
 | [desktop-permissions.md](./desktop-permissions.md) | what "permitted" means, per tool and per window |
-| [windows-driver.md](./windows-driver.md) | the Windows driver: UI Automation tree, input, screenshots |
+| [windows-driver.md](./windows-driver.md) | the Windows driver: UI Automation tree, input, screenshots, the cua-driver card in Settings |
 | [browser.md](./browser.md) | the internal browser: tabs, session policy, the agent's handle on the DOM |
 | [browser-external-signin.md](./browser-external-signin.md) | sign in with Chrome or Edge when a provider refuses the embedded browser |
 | [computer-use-review.md](./computer-use-review.md) | how beeCode compares with trycua/cua and DeskDive |
@@ -30,7 +30,7 @@ README](../README.md) is the tour; these pages are the detail.
 | [notestore.md](./notestore.md) | the knowledge store the agent may read and never write |
 | [media.md](./media.md) | speech, image generation and transcription providers |
 | [media-playback.md](./media-playback.md) | the bundled media toolchain and playback |
-| [voice-mode.md](./voice-mode.md) | talking to the agent |
+| [voice-mode.md](./voice-mode.md) | talking to the agent: the Voices button, the Voice Gallery page, spoken replies |
 
 ## Extending it
 

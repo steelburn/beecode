@@ -211,6 +211,24 @@ It exists for piper, whose voices are separate downloads:
   is also the same element afterwards, so the keyboard stays on it. Only a different set of
   voices — a filter typed, a catalogue loaded — rebuilds.
 
+#### Where the page is wired
+
+`voiceGalleryPage(cb)` in `src/renderer/voicesPage.ts` builds the page; everything it can do
+arrives as a `VoiceGalleryCallbacks` member — `voiceGallery`, `voicePreview`, `voiceInstall`,
+`voicePick`, `voiceInUse`. `src/renderer/main.ts` mounts it as `renderVoices` on the main area
+beside the Skills & MCP gallery and supplies those callbacks **inline at that mount**. Whether
+the tab exists at all is `voiceCatalogue`, set by `refreshVoiceCatalogue` from the answer
+`media.voiceGallery` gave last, and `paintVoicesToggle` paints the topbar button from it;
+`src/renderer/voicesTab.ts` remembers whether the tab was open.
+
+Every member of that interface is `optional`, and an unsupplied one fails silently: the click
+runs `cb.voicePick?.()`, nothing leaves the renderer, and the row it was meant to change stays
+exactly as it was. So add or move a callback where the page is mounted, and read a "missing"
+callback with that in mind — one that is absent from the Settings `callbacks` object is not
+necessarily absent from the app. The ASR row of Settings → Media is the member that does come
+from that object (`mediaAsr`), rather than from the `window.beeCode` reach-in
+`src/renderer/asrModelPanel.ts` keeps as its fallback.
+
 ## Conversation mode
 
 The third voice control (`#converse`, a row of the voice popup) turns the two halves into a
@@ -378,6 +396,9 @@ the gate, without a provider call.
 | Voice picker: options, stored choice, override | `voiceChoices` / `readVoiceName` / `writeVoiceName` in `src/renderer/voice.ts`, `voiceName` in `src/service/service.ts` |
 | Recording / busy / speak-on / conversation-on states | `src/renderer/styles/11-composer.css` |
 | Microphone permission | `src/main/main.ts` (`setPermissionRequestHandler`) |
+| The Voice Gallery page: list, filter, Hear, Install, Remove | `src/renderer/voicesPage.ts` (`voiceGalleryPage`, `VoiceGalleryCallbacks`) |
+| Its tab, its remembered open state, the topbar button | `src/renderer/voicesTab.ts` and `VOICES_TAB` in `src/renderer/docTabs.ts`; `renderVoices` / `paintVoicesToggle` in `src/renderer/main.ts` |
+| Tests of the gallery page | `src/renderer/voicesPage.test.ts`, `src/renderer/voicesTab.test.ts` |
 | Tests | `src/service/voice.test.ts`, `src/renderer/voice.test.ts`, `src/renderer/micSettings.test.ts`, `src/renderer/settingsNav.test.ts` |
 | Live proof of the pack | `scripts/probes/probe-voice-pack.mjs` (+ `.main.ts`): boots the real app twice — TTS on, then off — against a scratch home whose `toolchain` is a junction onto the installed one, and judges the picker options, the Settings rows and the measured WAV that Hear produces. Needs `npm run media:fetch` first |
 | User-facing manual | the `voice` topic in `src/shared/helpTopics.ts` |
