@@ -1430,7 +1430,9 @@ export class BeeCodeService {
         return { schedules: await this.scheduler.list() };
 
       case 'scheduler.save': {
-        const schedule = await this.scheduler.save(args as unknown as ScheduleInput);
+        // The store answers with the saved row *and* the list; the RPC result is
+        // `{ schedule, schedules }` already, so unwrap instead of nesting them twice.
+        const { schedule } = await this.scheduler.save(args as unknown as ScheduleInput);
         const schedules = await this.scheduler.list();
         this.emit({ type: 'scheduler.changed', payload: { schedules } });
         return { schedule, schedules };

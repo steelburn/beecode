@@ -4621,6 +4621,26 @@ function renderPanels(): void {
       paintWorkspaceGate();
       renderPanels();
     },
+    saveSchedule: async (input: ScheduleInput) => {
+      const saved = await api.invoke('scheduler.save', input);
+      state.schedules = saved.schedules;
+      renderPanels();
+    },
+    removeSchedule: async (id: string) => {
+      const removed = await api.invoke('scheduler.remove', { id });
+      state.schedules = removed.schedules;
+      renderPanels();
+    },
+    runSchedule: async (id: string) => {
+      const started = await api.invoke('scheduler.run', { id });
+      return started.sessionId;
+    },
+    openSession: (sessionId: string) => {
+      // A session lives in the chat view, not behind the settings modal.
+      setSettingsOpen(false);
+      return openSession(sessionId);
+    },
+    repaint: () => renderPanels(),
   };
 
   const explorerCallbacks = {
@@ -4658,26 +4678,6 @@ function renderPanels(): void {
     promoteSlate: (id: string, version: number) => promoteSlate(id, version),
     packageSlate: (id: string, version: number) => packageSlate(id, version),
     copyToKnowledge: (path: string) => void copyFileToKnowledge(path),
-    saveSchedule: async (input: ScheduleInput) => {
-      const saved = await api.invoke('scheduler.save', input);
-      state.schedules = saved.schedules;
-      renderPanels();
-    },
-    removeSchedule: async (id: string) => {
-      const removed = await api.invoke('scheduler.remove', { id });
-      state.schedules = removed.schedules;
-      renderPanels();
-    },
-    runSchedule: async (id: string) => {
-      const started = await api.invoke('scheduler.run', { id });
-      return started.sessionId;
-    },
-    openSession: (sessionId: string) => {
-      // A session lives in the chat view, not behind the settings modal.
-      setSettingsOpen(false);
-      return openSession(sessionId);
-    },
-    repaint: () => renderPanels(),
   };
 
   const host = state.settings.open ? els.settingsBody : els.panelBody;
