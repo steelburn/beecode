@@ -36,6 +36,17 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ### Fixed
 
+- **"Install another" in the skill wizard now offers the rest of the gallery instead of the skill
+  just installed.** The button reset the panel and re-read the same entry, so the wizard came
+  straight back to the skill the user had just finished verifying. It now asks the gallery card
+  for the view it was opened from (`openSkillWizard(item, from)` in
+  `src/renderer/galleryPanel.ts`) and lists up to twelve other skills from it, marking the ones
+  already on disk; picking one swaps the entry under review and review, install and verify then
+  run against the new one. `anotherEntries()` filters that list — skills only, never the entry
+  in hand — and the button falls back to closing the wizard when there is no gallery to ask. The
+  header no longer stays on "Install <the skill just verified>" while the picker is up, and when
+  the search that found the entry matches nothing else the picker asks again without it
+  (`query: ''`) and says the list is the rest of the gallery, instead of coming back empty.
 - **The skill wizard now verifies only the skill it just installed.** The verify step was fed
   the service's whole re-scanned shelf, so installing one skill reported "Installed 21 skills"
   and buried the new folder in every skill already on the machine. `gallery.install` answers

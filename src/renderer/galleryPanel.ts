@@ -44,7 +44,8 @@ export interface GalleryCardCallbacks {
   galleryDetail?(id: string): Promise<GalleryDetail>;
   galleryInstall?(id: string, confirm?: boolean): Promise<GalleryInstallResult>;
   openMcpWizard?(item: GalleryItem): void;
-  openSkillWizard?(item: GalleryItem): void;
+  /** `from` is the filter the card is showing, so "Install another" can offer the same view. */
+  openSkillWizard?(item: GalleryItem, from?: GalleryListQuery): void;
   reloadIntegrations?(): Promise<void>;
   /** Switch the main area to the Gallery tab (the settings card is a pointer to it). */
   openGallery?(): void;
@@ -445,7 +446,11 @@ export function renderGalleryCard(cb: GalleryCardCallbacks): HTMLElement {
       return;
     }
     if (item.kind === 'skill' && cb.openSkillWizard && !confirmed) {
-      cb.openSkillWizard(item);
+      cb.openSkillWizard(item, {
+        ...(state.query ? { query: state.query } : {}),
+        ...(state.kind ? { kind: state.kind } : {}),
+        category: state.category,
+      });
       note.textContent = `${item.name}: review the files, then write them.`;
       return;
     }

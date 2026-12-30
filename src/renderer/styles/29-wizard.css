@@ -59,6 +59,18 @@
   resize: vertical;
 }
 
+.wizard-pick {
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  width: 100%;
+}
+
+.wizard-pick-name { font-weight: 600; }
+
+.wizard-pick-note { color: var(--fg-dim); font-size: var(--font-size-12); }
+
 .wizard-code {
   display: inline-block;
   font-family: var(--mono);

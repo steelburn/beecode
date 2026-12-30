@@ -10,6 +10,8 @@ import type {
   GalleryDetail,
   GalleryInstallResult,
   GalleryItem,
+  GalleryKind,
+  GalleryListResult,
   SkillInfo,
   SkillListResult,
   SkillReadResult,
@@ -23,6 +25,13 @@ export interface SkillWizardDeps {
   install(id: string, confirm?: boolean): Promise<GalleryInstallResult>;
   /** Every skill on disk, to check the new one was picked up. */
   list(): Promise<SkillListResult>;
+  /**
+   * Other entries of the gallery view the wizard was opened from. Absent when the host has no
+   * gallery at hand — "Install another" then just closes, back to the list. `query: ''` widens
+   * the view to the whole category, for when the search that found the entry matched nothing
+   * else and the picker would otherwise be empty.
+   */
+  more?(input: { kind?: GalleryKind; limit?: number; query?: string }): Promise<GalleryListResult>;
   /** Read the written `SKILL.md` back. */
   read(name: string): Promise<SkillReadResult>;
   /** The skill list changed on disk; the host re-scans and repaints. */
@@ -48,11 +57,22 @@ interface WizardState {
   /** Installed names the skill scanner did not report back. */
   missing?: string[];
   preview?: string;
+  /** Picking the next entry: "Install another" offers the gallery's, not this one over again. */
+  picker?: {
+    busy: boolean;
+    error?: string;
+    items: GalleryItem[];
+    installed: Set<string>;
+    /** The card's search matched nothing else, so the list is the wider view. */
+    widened?: boolean;
+  };
 }
 
 const PREVIEW_CHARS = 1400;
 const PREVIEW_LINES = 26;
 const GATED_FILES_SHOWN = 8;
+/** How many gallery entries "Install another" offers — one screenful, not a second gallery. */
+const ANOTHER_LIMIT = 12;
 
 /** The head of a `SKILL.md`, so the review step shows the playbook rather than a promise. */
 export function skillPreviewHead(text: string, lines = PREVIEW_LINES, maxChars = PREVIEW_CHARS): string {
@@ -105,8 +125,19 @@ export function splitInstalled(
   return { chosen, bundled: skills.filter((skill) => !chosen.includes(skill)) };
 }
 
-export function openSkillInstallWizard(deps: SkillWizardDeps, item: GalleryItem): void {
+/**
+ * The rows "Install another" offers: skills from the same gallery view, never the one in hand —
+ * re-opening the entry that just installed was the bug this replaced.
+ */
+export function anotherEntries(items: GalleryItem[], currentId: string): GalleryItem[] {
+  return items.filter((next) => next.kind === 'skill' && next.id !== currentId);
+}
+
+export function openSkillInstallWizard(deps: SkillWizardDeps, entry: GalleryItem): void {
   const state: WizardState = { loading: true };
+  /** The entry under review. "Install another" swaps it, so it cannot stay the parameter. */
+  let item = entry;
+  const title = h('span', { text: `Install ${item.name}` });
 
   const body = h('div', { class: 'wizard-body' });
   const steps = h('div', { class: 'wizard-steps' });
@@ -126,7 +157,7 @@ export function openSkillInstallWizard(deps: SkillWizardDeps, item: GalleryItem)
       h(
         'div',
         { class: 'modal-head' },
-        h('span', { text: `Install ${item.name}` }),
+        title,
         h('button', { class: 'btn', text: 'Close', on: { click: close } }),
       ),
       steps,
@@ -324,13 +355,7 @@ export function openSkillInstallWizard(deps: SkillWizardDeps, item: GalleryItem)
         'div',
         { class: 'wizard-foot' },
         action('Done', true, close),
-        action('Install another', false, () => {
-          state.installed = undefined;
-          state.missing = undefined;
-          state.preview = undefined;
-          state.detail = undefined;
-          load();
-        }),
+        action('Install another', false, () => void installAnother()),
       ),
     );
     return nodes;
@@ -417,10 +442,128 @@ export function openSkillInstallWizard(deps: SkillWizardDeps, item: GalleryItem)
     deps.askAgent(prompt);
   };
 
+  /** Step zero: the gallery view the wizard came from, minus the entry already in hand. */
+  const pickerNodes = (picker: NonNullable<WizardState['picker']>): Array<Node | string> => {
+    const nodes: Array<Node | string> = [
+      h('p', {
+        class: 'note',
+        text: 'Pick another skill to review. Nothing is written until you press Install.',
+      }),
+    ];
+    if (picker.busy) {
+      nodes.push(h('p', { class: 'note', text: 'Reading the gallery…' }));
+      return nodes;
+    }
+    if (picker.error) nodes.push(h('p', { class: 'wizard-fail', text: picker.error }));
+    if (picker.widened) {
+      nodes.push(
+        h('p', {
+          class: 'wizard-hint',
+          text: 'Nothing else matched the search — showing the rest of the gallery.',
+        }),
+      );
+    }
+    if (!picker.items.length && !picker.error) {
+      nodes.push(
+        h('p', {
+          class: 'wizard-hint',
+          text: 'Nothing else in this view of the gallery — close this and browse.',
+        }),
+      );
+    }
+    for (const next of picker.items) {
+      nodes.push(
+        h(
+          'button',
+          { class: 'gallery-row wizard-pick', type: 'button', on: { click: () => pick(next) } },
+          h('span', { class: 'wizard-pick-name', text: next.name }),
+          h('span', {
+            class: 'wizard-pick-note',
+            text: picker.installed.has(next.name.toLowerCase())
+              ? 'Already installed — pick it to review or reinstall.'
+              : next.summary ?? '',
+          }),
+        ),
+      );
+    }
+    nodes.push(h('div', { class: 'wizard-foot' }, action('Close', false, close)));
+    return nodes;
+  };
+
+  /** Review a different entry — "another" only means something once the entry changes. */
+  const pick = (next: GalleryItem): void => {
+    item = next;
+    title.textContent = `Install ${next.name}`;
+    state.picker = undefined;
+    state.detail = undefined;
+    state.installed = undefined;
+    state.missing = undefined;
+    state.preview = undefined;
+    state.error = undefined;
+    load();
+  };
+
+  /**
+   * Offer the rest of the gallery view instead of re-opening the entry that just installed. With
+   * no gallery to ask (`deps.more` absent) the honest fallback is to get out of the way.
+   */
+  const installAnother = async (): Promise<void> => {
+    if (!deps.more) {
+      close();
+      return;
+    }
+    state.busy = undefined;
+    state.detail = undefined;
+    state.installed = undefined;
+    state.missing = undefined;
+    state.preview = undefined;
+    state.error = undefined;
+    // The header names the entry under review; while picking, no entry is under review yet.
+    title.textContent = 'Install another skill';
+    state.picker = { busy: true, items: [], installed: new Set<string>() };
+    paint();
+    try {
+      const [page, shelf] = await Promise.all([
+        deps.more({ kind: 'skill', limit: ANOTHER_LIMIT }),
+        deps.list(),
+      ]);
+      let items = anotherEntries(page.items, item.id);
+      let widened = false;
+      if (!items.length) {
+        // The card's search is part of the view it handed over: when it matched this one entry
+        // there is nothing left to offer, so ask again without it instead of an empty picker.
+        const rest = await deps.more({ kind: 'skill', limit: ANOTHER_LIMIT, query: '' });
+        const other = anotherEntries(rest.items, item.id);
+        if (other.length) {
+          items = other;
+          widened = true;
+        }
+      }
+      state.picker = {
+        busy: false,
+        items,
+        widened,
+        installed: new Set(shelf.skills.map((skill) => skill.name.toLowerCase())),
+      };
+    } catch (error) {
+      state.picker = {
+        busy: false,
+        items: [],
+        installed: new Set<string>(),
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+    paint();
+  };
+
   const paint = (): void => {
     paintSteps();
     if (state.loading) {
       body.replaceChildren(h('p', { class: 'note', text: `Reading ${item.name} from the gallery…` }));
+      return;
+    }
+    if (state.picker) {
+      body.replaceChildren(...pickerNodes(state.picker));
       return;
     }
     const children: Array<Node | string> = [];

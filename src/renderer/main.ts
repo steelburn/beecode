@@ -4092,9 +4092,12 @@ const galleryCallbacks: GalleryCardCallbacks = {
     state.config = config;
     return result;
   },
-  openSkillWizard: (item: GalleryItem) => {
+  openSkillWizard: (item: GalleryItem, from?: GalleryListQuery) => {
     openSkillInstallWizard(
       {
+        // The view the user was browsing, so "Install another" offers its neighbours. The
+        // wizard overrides `query` with '' when that view held nothing else to offer.
+        more: (input) => api.invoke('gallery.list', { ...from, ...input }),
         detail: (id: string) => api.invoke('gallery.detail', { id }),
         install: (id: string, confirm?: boolean) =>
           api.invoke('gallery.install', {

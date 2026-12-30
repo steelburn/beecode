@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { GalleryDetail, GalleryInstallResult, GalleryItem, SkillInfo } from '../shared/protocol';
-import { freshlyInstalled, skillAiPrompt, splitInstalled } from './skillWizard';
+import { anotherEntries, freshlyInstalled, skillAiPrompt, splitInstalled } from './skillWizard';
 
 const item: GalleryItem = {
   id: 'skill:3d-ultra-realistic-water',
@@ -114,4 +114,16 @@ test('a collection install says which row was chosen and which came bundled', ()
   // No label to match on: nothing is claimed as the chosen one.
   assert.deepEqual(splitInstalled(shelf, []), { chosen: [], bundled: shelf });
   assert.deepEqual(splitInstalled(shelf, ['not-there']).chosen, []);
+});
+test('Install another offers the rest of the view, never the installed entry again', () => {
+  const view: GalleryItem[] = [
+    { ...item },
+    { ...item, id: 'skill:pdf-forms', slug: 'pdf-forms', name: 'pdf-forms' },
+    { ...item, id: 'mcp:github', kind: 'mcp', slug: 'github', name: 'github' },
+  ];
+  assert.deepEqual(
+    anotherEntries(view, item.id).map((entry) => entry.id),
+    ['skill:pdf-forms'],
+  );
+  assert.deepEqual(anotherEntries([], item.id), []);
 });
