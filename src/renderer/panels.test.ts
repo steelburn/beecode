@@ -21,8 +21,8 @@ import {
   settingsDraftMoved,
   settingsNoteIsDirty,
   usableAgents,
-  policyTitlePatternRefusal,
 } from './panels';
+import { policyTitlePatternRefusal } from './permissionsPanel';
 
 /**
  * The Subagents tab lists what the loop can delegate to *right now*: an agent has to be

@@ -193,7 +193,6 @@ import {
   rebaseSettingsDraft,
   renderActivity,
   renderIntegrations,
-  renderPermissions,
   renderSettings,
   renderSlates,
   renderMemory,
@@ -202,6 +201,7 @@ import {
   renderWallet,
   type ConfigTab,
 } from './panels';
+import { renderPermissions } from './permissionsPanel';
 import { renderScheduler } from './schedulePanel';
 import { renderPlan, renderWorkspaceGate, type WorkspaceActions } from './plan';
 import { openOnboardingWizard } from './onboardingWizard';
