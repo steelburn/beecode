@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { DEFAULT_SHELL_AUTORUN, defaultPolicy } from './defaults';
 import {
   CHAIN_CHARACTERS,
+  EXPANSION_CHARACTERS,
   isChainedCommand,
   splitTiers,
   tierForPrefix,
@@ -128,15 +129,48 @@ test('withDefaultAutoRun is the restore action: it unions and removes nothing', 
   );
 });
 
-test('the characters the panel names are exactly the ones the chain rule refuses', () => {
+test('the characters the panel names are exactly the ones the chain rule reads', () => {
   for (const char of CHAIN_CHARACTERS) {
     assert.equal(isChainedCommand(`dir ${char} x`), true, char);
   }
   assert.equal(isChainedCommand('dir\nx'), true);
   assert.equal(isChainedCommand('dir x'), false);
   // What a path may legitimately carry is not in the list, so naming these does not turn
-  // every path into a refusal.
+  // every path into a card.
   for (const char of ['-', '_', '.', ':', '\\', '/', '"', "'"]) {
     assert.equal(CHAIN_CHARACTERS.includes(char), false, char);
   }
+});
+
+test('only the chain set is a chain: expanding and grouping characters leave one command', () => {
+  for (const char of EXPANSION_CHARACTERS) {
+    assert.equal(CHAIN_CHARACTERS.includes(char), false, char);
+    assert.equal(isChainedCommand(`dir ${char} x`), false, char);
+  }
+  // The three lines that used to be refused as chains with a message about chaining.
+  for (const line of ['git log --format=%H', 'dir "C:\\Program Files (x86)"', 'git commit -m "fix!"']) {
+    assert.equal(isChainedCommand(line), false, line);
+  }
+  // `$` alone is a variable reference; `$(` runs a command, so it stays on the chain side.
+  assert.equal(isChainedCommand('echo $HOME'), false);
+  assert.equal(isChainedCommand('echo $(whoami)'), true);
+});
+
+test('splitTiers keeps a prefix the user opted into and reports the rest', () => {
+  const split = splitTiers(
+    ['git status', 'node --version', 'curl -s http://localhost:3000'],
+    [],
+    ['node --version'],
+  );
+  assert.deepEqual(split.autoRun, ['git status', 'node --version']);
+  assert.deepEqual(split.needsApproval, ['curl -s http://localhost:3000']);
+  assert.deepEqual(split.moved, ['curl -s http://localhost:3000']);
+
+  // The opt-in is a prefix, not a program: trusting one line of `node` trusts no other.
+  assert.equal(tierForPrefix('node -e process.exit()', ['node --version']), 'needsApproval');
+  assert.equal(tierForPrefix('node --version --json', ['node --version']), 'autoRun');
+  // Trusting the program itself covers every line that starts with it — a deliberate choice.
+  assert.equal(tierForPrefix('curl --version', ['curl']), 'autoRun');
+  // Without the opt-in the guarantee is unchanged.
+  assert.equal(tierForPrefix('node --version'), 'needsApproval');
 });

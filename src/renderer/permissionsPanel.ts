@@ -15,7 +15,13 @@ import type {
 import { DESKTOP_ACTIONS } from '../shared/protocol';
 import { DEFAULT_FILESYSTEM_AUTORUN, DEFAULT_SHELL_AUTORUN } from '../shared/defaults';
 import { autoRunRefusal } from '../shared/fileAutoRun';
-import { CHAIN_CHARACTERS, tierForPrefix, withDefaultAutoRun } from '../shared/shellPolicy';
+import {
+  CHAIN_CHARACTERS,
+  EXPANSION_CHARACTERS,
+  isChainedCommand,
+  tierForPrefix,
+  withDefaultAutoRun,
+} from '../shared/shellPolicy';
 import type { InstalledApp } from '../shared/bridge';
 import { clear, h } from './dom';
 import { searchSelect } from './searchSelect';
@@ -136,9 +142,15 @@ export function renderPermissions(
       .split(/\r?\n/)
       .map((s) => s.trim())
       .filter(Boolean);
-    const refused = tier === 'autoRun' ? lines.filter((line) => tierForPrefix(line) !== 'autoRun') : [];
+    // The trusted list is the user's deliberate exception, so the check has to see it: a prefix
+    // they have already opted in is accepted here exactly as the gate would accept it.
+    const trusted = pendingPolicy.shell.trustedAutoRun ?? [];
+    const refused =
+      tier === 'autoRun' ? lines.filter((line) => tierForPrefix(line, trusted) !== 'autoRun') : [];
     if (refused.length) {
-      tierRefusal.textContent = `${refused.join(', ')} cannot be allowed to start without asking — keep it in the asking list.`;
+      tierRefusal.textContent =
+        `${refused.join(', ')} can run other programs, so it is never started without asking — ` +
+        'keep it in the asking list, or list it under the trusted programs below and then add it here.';
       return;
     }
     tierRefusal.textContent = '';
@@ -241,18 +253,43 @@ export function renderPermissions(
       h('p', {
         class: 'sub',
         text:
-          `A line containing any of ${CHAIN_CHARACTERS.join(' ')} or a line break never runs ` +
-          'without asking: those characters can start a second command, redirect output or ' +
-          'expand a variable before the line runs, so a command that mentions them — a path ' +
-          'like "C:\\Program Files (x86)" — always needs your approval.',
+          `A line containing any of ${CHAIN_CHARACTERS.join(' ')} or a line break always needs ` +
+          'your approval, whichever command it starts with: those characters can start a second ' +
+          'command or redirect output. The rest — ' +
+          `${EXPANSION_CHARACTERS.join(' ')} — only expand, escape or group, so a line that ` +
+          'mentions one is still one command: a path such as "C:\\Program Files (x86)", or ' +
+          'git log --format=%H.',
       }),
       h('p', {
         class: 'sub',
-        text: 'Commands that always ask you first, one per line — for example node or npm run. A program that can run other code (node, python, powershell, cmd, …) can never be allowed to start on its own.',
+        text: 'Commands that always ask you first, one per line — for example node or npm run. A program that can run other code (node, python, powershell, cmd, …) is never allowed to start on its own unless it is listed as trusted below.',
       }),
       textArea(policy.shell.needsApproval.join('\n'), (value) => setTier('needsApproval', value)),
       tierRefusal,
       patternRefusal,
+      // The opt-in has to exist for the refusal above not to be a wall: someone whose whole
+      // workflow is `npm run test` can decide that this one program starts on its own. The note
+      // says plainly what it means, because the tier guarantee is exactly what it overrides.
+      h('p', {
+        class: 'sub',
+        text: 'Programs you trust to run on their own, one prefix per line — the deliberate exception to the rule above, for example npm run test or node --version. An entry here really does start with nobody watching, so leave it empty unless you mean it.',
+      }),
+      textArea((policy.shell.trustedAutoRun ?? []).join('\n'), (value) => {
+        const entries = value
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        // A prefix that chains is refused here in the same words the service refuses it in: it
+        // could never match a single command line, so it would promise nothing.
+        const chained = entries.filter((entry) => isChainedCommand(entry));
+        if (chained.length) {
+          tierRefusal.textContent = `${chained.join(', ')} chains commands, so it cannot be a trusted prefix.`;
+          return;
+        }
+        update((draft) => {
+          draft.shell.trustedAutoRun = entries;
+        });
+      }),
       h('p', { class: 'sub', text: 'Words that must never appear in a command, one per line. This is a safety net on top of the two lists above, not the rule itself: a command containing one of these is refused even when a list would allow it.' }),
       textArea(policy.shell.blocked.join('\n'), (value) =>
         update((draft) => {
@@ -284,6 +321,16 @@ export function renderPermissions(
       ),
     ),
   );
+
+  // The one-click way into the write tier: a user whose unattended run has to save a document or
+  // a source file should not have to know the glob syntax to say so. It unions, so patterns
+  // already there stay, and `autoRunRefusal` above still sees the result before it is stored.
+  const grantGlob = (glob: string) =>
+    update((draft) => {
+      const list = draft.filesystem.autoRun ?? [];
+      if (list.some((entry) => entry.trim().toLowerCase() === glob)) return;
+      draft.filesystem.autoRun = [...list, glob];
+    });
 
   host.append(
     h(
@@ -321,6 +368,19 @@ export function renderPermissions(
         }),
       ),
       globRefusal,
+      h(
+        'div',
+        { class: 'actions-grid', style: 'margin-top:8px' },
+        ...['docs/**', 'src/**', 'tests/**', '.local/**'].map((glob) =>
+          h('button', {
+            class: 'btn small ghost',
+            type: 'button',
+            text: `Add ${glob}`,
+            title: `Let an unattended run write below ${glob.replace('/**', '')} — still recorded in the audit trail`,
+            on: { click: () => grantGlob(glob) },
+          }),
+        ),
+      ),
       h('p', {
         class: 'sub',
         text: `Default: ${DEFAULT_FILESYSTEM_AUTORUN.join(', ')}`,

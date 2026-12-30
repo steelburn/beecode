@@ -224,13 +224,15 @@ function withTiers(
   if (split.moved.length) {
     warn?.(
       `shell policy: moved ${split.moved.map((prefix) => `"${prefix}"`).join(', ')} to the approval tier — ` +
-        'a prefix that can run code or reach the network is never run without a human',
+        'a prefix that can run code or reach the network is never run without a human. ' +
+        'If you meant one of them to run unattended, list it under shell.trustedAutoRun as well',
     );
   }
   return {
     enabled: shell.enabled,
     autoRun: split.autoRun,
     needsApproval: split.needsApproval,
+    trustedAutoRun: shell.trustedAutoRun ?? [],
     blocked: shell.blocked ?? [],
   };
 }
@@ -429,6 +431,16 @@ export class PolicyEngine {
     // A pattern that does not compile is refused here, with the rule named, while the user can
     // still see it — not later, deep inside a permission decision.
     this.assertTitlePatterns(policy);
+    // A trusted prefix is a prefix: one that chains commands could never match a single command
+    // line, so storing it would only promise a permission the gate cannot grant.
+    const chainedTrust = (policy.shell?.trustedAutoRun ?? []).find((entry) =>
+      isChainedCommand(entry),
+    );
+    if (chainedTrust) {
+      throw new Error(
+        `shell.trustedAutoRun: "${chainedTrust}" chains commands, so it cannot be a prefix`,
+      );
+    }
     // Same reason for `filesystem.autoRun`: a glob that is absolute, carries `..` or matches
     // every path reaches outside the workspace, so it never becomes policy at all. Checked
     // again in `autoRunGlobFor` on every match, because policy.json is a file a hand can edit.
@@ -604,7 +616,11 @@ export class PolicyEngine {
    * announce it.
    */
   private lockedShell(shell: PolicyDocument['shell']): PolicyDocument['shell'] {
-    return withTiers(shell, splitTiers(shell.autoRun ?? [], shell.needsApproval ?? []), this.warn);
+    return withTiers(
+      shell,
+      splitTiers(shell.autoRun ?? [], shell.needsApproval ?? [], shell.trustedAutoRun ?? []),
+      this.warn,
+    );
   }
 
   /**
@@ -612,7 +628,8 @@ export class PolicyEngine {
    *
    *   - `autoRun`       runs without a card.
    *   - `needsApproval` always raises one.
-   *   - a line that chains or redirects is never auto-run, whatever its first token is.
+   *   - a line that chains or redirects always raises a card, whatever its first token is: the
+   *     whole line is shown and approved as one, and it never runs unattended.
    *
    * `grants` are prefixes the caller vouches for *for this one call*: the per-run grant list a
    * user wrote by hand into a schedule entry. It is read from the schedule store, never from the
@@ -636,19 +653,18 @@ export class PolicyEngine {
     const autoRun = [...cfg.autoRun, ...grants.map((grant) => grant.trim()).filter(Boolean)];
 
     // Classified before the tier lookup: `dir && del /s /q C:\anything` starts with an auto-run
-    // prefix and is still two commands, and the second one was never looked at.
+    // prefix and is still two commands, and the second one was never looked at. The answer is a
+    // card, not a wall — the user reads the whole line before anything runs, which is the only
+    // honest way to approve a chain — and no prefix ever makes one of these run by itself.
     if (isChainedCommand(command)) {
       const approved = match(cfg.needsApproval);
-      if (approved) {
-        return {
-          allowed: true,
-          reason: `command chains or redirects; it matches "${approved}", which needs approval anyway`,
-          requiresApproval: true,
-        };
-      }
-      return DENY(
-        'command chains or redirects; this needs approval — one command per call is supported, so split it and approve each half on its own',
-      );
+      return {
+        allowed: true,
+        reason: approved
+          ? `command chains or redirects; it matches "${approved}", which needs approval anyway`
+          : 'command chains or redirects — approve the line as a whole, or send the commands one at a time',
+        requiresApproval: true,
+      };
     }
 
     const auto = match(autoRun);

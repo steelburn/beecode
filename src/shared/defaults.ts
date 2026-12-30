@@ -178,13 +178,22 @@ export const DEFAULT_SHELL_AUTORUN: readonly string[] = [
  * Workspace-relative globs a fresh install may write without a card, and the set
  * `migratePolicy` adds back to a policy written by an older build.
  *
- * They are the two folders the app's own instructions tell the agent to use: the system
+ * They are the folders the app's own instructions tell the agent to use: the system
  * prompt sends disposable output to `.beecode/tmp` and `create_slate` / `update_slate`
  * write under `.beecode/slates`. Without them an unattended session can neither keep a
  * scratch file nor deliver a document — the same gap `media.autoRunLocal` closed one layer
  * up.
+ *
+ * `docs/**` is the third: a document the agent was asked to write for a person lands there, and
+ * a run that cannot save it has to stop and ask before it has produced anything. Nothing here
+ * reaches a source tree, `policy.json` or the audit trail, and a write that matches one of
+ * these globs is still recorded.
  */
-export const DEFAULT_FILESYSTEM_AUTORUN: readonly string[] = ['.beecode/tmp/**', '.beecode/slates/**'];
+export const DEFAULT_FILESYSTEM_AUTORUN: readonly string[] = [
+  '.beecode/tmp/**',
+  '.beecode/slates/**',
+  'docs/**',
+];
 
 export function defaultPolicy(): PolicyDocument {
   return {
@@ -272,6 +281,9 @@ export function defaultPolicy(): PolicyDocument {
         'ffmpeg',
         ...DEFAULT_SHELL_RUNTIMES,
       ],
+      // Empty on purpose: this is the user's own exception to the tier guarantee, and a fresh
+      // install has not decided to trust an interpreter with nobody watching yet.
+      trustedAutoRun: [],
       blocked: [
         'rm -rf',
         'rmdir /s',

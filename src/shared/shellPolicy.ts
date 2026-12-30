@@ -81,12 +81,16 @@ export const SHELL_OUTSIDE_REACH: readonly string[] = [
 ];
 
 /**
- * Characters that turn a command line into more than one command.
+ * Characters that turn a command line into more than one command, or move its output.
+ *
+ * These, and only these, are a chain: a line that uses one of them can no longer be judged by
+ * its first token, so it goes to the user as an approval card instead of running unattended.
  *
  * `shell_run` hands the whole line to `cmd.exe` (`/d /s /c "…"`, windowsVerbatimArguments) or
  * to `/bin/sh -c`, so every metacharacter in it is interpreted: `&`, `&&`, `||`, `|`, `<`, `>`
- * chain or redirect; `^` escapes; `%VAR%` and `!VAR!` are expanded before the line runs;
- * parentheses open a block; POSIX adds `;`, backticks and `$( )`.
+ * chain or redirect, and POSIX adds `;`, backticks and `$( )`. `^`, `%VAR%`, `!VAR!` and
+ * parentheses are interpreted too, but they expand, escape or group — they never turn one command
+ * into two, so they do not decide the tier (see `EXPANSION_CHARACTERS`).
  *
  * Quotes do NOT save the line, and rejecting them anyway is deliberate: cmd.exe does not
  * honour double quotes around `&` in every position, so `echo "a & b"` still runs `b`. The
@@ -95,15 +99,29 @@ export const SHELL_OUTSIDE_REACH: readonly string[] = [
  */
 // The same characters, spelled out for the settings panel so the line a user reads under the
 // auto-run list is generated from the rule instead of being a copy that can drift away from it.
-export const CHAIN_CHARACTERS: readonly string[] = [
-  '&', '|', '<', '>', '^', '%', '!', '(', ')', '$', '`', ';',
-];
+export const CHAIN_CHARACTERS: readonly string[] = ['&', '|', '<', '>', ';', '`'];
+
+/**
+ * Metacharacters that expand a variable, escape the next character or group words.
+ *
+ * They make a line harder to read, not into two commands, so they never decide a tier on their
+ * own: `git log --format=%H`, `dir "C:\Program Files (x86)"` and `git commit -m "fix!"` are one
+ * command each and stay eligible for the run-without-asking list. `$` alone is a variable
+ * reference, as in `echo $HOME`; `$( )` runs a command and is checked as a chain instead.
+ */
+export const EXPANSION_CHARACTERS: readonly string[] = ['%', '!', '^', '(', ')', '$'];
 
 const CHAIN_CHARS = new RegExp(`[${CHAIN_CHARACTERS.join('')}\\r\\n]`);
+const COMMAND_SUBSTITUTION = /\$\(/;
 
-/** True when the command line is not a single command, so it may never be auto-run. */
+/**
+ * True when the line is more than one command, or moves its output.
+ *
+ * Such a line never runs unattended: `evaluateShell` answers with one approval card that shows
+ * the whole line, so the user approves the commands together or not at all.
+ */
 export function isChainedCommand(command: string): boolean {
-  return CHAIN_CHARS.test(command);
+  return CHAIN_CHARS.test(command) || COMMAND_SUBSTITUTION.test(command);
 }
 
 /**
@@ -122,14 +140,29 @@ export function programOf(command: string): string {
 /**
  * Which tier a prefix belongs to, whether a user wrote it by hand or an older build wrote it
  * into the single `allowedCommands` list. An entry we cannot classify does not run unattended.
+ *
+ * `trusted` is the deliberate opt-in (`shell.trustedAutoRun`): a prefix it covers is exempt from
+ * the guarantee, so a user who has decided that `node --version` may run unattended gets that
+ * exactly and nothing wider. The list is written by hand in `policy.json` or in the settings
+ * panel, never by the model, so no session can talk it into existence.
  */
-export function tierForPrefix(prefix: string): ShellTier {
+export function tierForPrefix(prefix: string, trusted: readonly string[] = []): ShellTier {
   const program = programOf(prefix);
   if (!program) return 'needsApproval';
+  if (isTrustedPrefix(prefix, trusted)) return 'autoRun';
   if (SHELL_INTERPRETERS.includes(program) || SHELL_OUTSIDE_REACH.includes(program)) {
     return 'needsApproval';
   }
   return 'autoRun';
+}
+
+/**
+ * True when one of the hand-written opt-in entries covers this prefix. Matching is the same
+ * token-wise prefix match the gate uses, so trusting `node` also trusts `node --version` while
+ * trusting `node --version` trusts nothing else.
+ */
+export function isTrustedPrefix(prefix: string, trusted: readonly string[] = []): boolean {
+  return trusted.some((entry) => prefixMatches(prefix, entry));
 }
 
 /** The result of sorting a list of prefixes into the two tiers. */
@@ -147,8 +180,15 @@ export interface TierSplit {
  * `allowedCommands` list); `keep` are prefixes that already belong to the asking tier and stay
  * there whatever `tierForPrefix` says. Nothing is ever dropped: a prefix that cannot run
  * unattended moves to `needsApproval` and is reported in `moved`, so the load can say so.
+ *
+ * `trusted` is the user's deliberate opt-in (`shell.trustedAutoRun`): a prefix it covers is not
+ * demoted and is not reported in `moved`. The guarantee is a default, not a cage.
  */
-export function splitTiers(prefixes: readonly string[], keep: readonly string[] = []): TierSplit {
+export function splitTiers(
+  prefixes: readonly string[],
+  keep: readonly string[] = [],
+  trusted: readonly string[] = [],
+): TierSplit {
   const autoRun: string[] = [];
   const needsApproval: string[] = [];
   const moved: string[] = [];
@@ -159,7 +199,7 @@ export function splitTiers(prefixes: readonly string[], keep: readonly string[] 
     const key = prefix.toLowerCase();
     if (!prefix || seen.has(key)) continue;
     seen.add(key);
-    if (tierForPrefix(prefix) === 'autoRun') {
+    if (tierForPrefix(prefix, trusted) === 'autoRun') {
       autoRun.push(prefix);
       continue;
     }
@@ -226,10 +266,14 @@ export function prefixMatches(form: string, prefix: string): boolean {
  * flag clusters are expanded into single-letter tokens before the comparison.
  */
 export function blockedMatches(form: string, entry: string): boolean {
-  const wanted = squash(entry);
+  // The entry keeps its own trailing space: `format ` is spelled that way on purpose, so that it
+  // catches `format c:` and not `git log --format=%H`. Trimming the entry to compare it would
+  // quietly widen the block list to every `--format=` on earth and refuse a read-only command.
+  const pinned = entry.trimStart().toLowerCase().replace(/\s+/g, ' ');
+  const wanted = pinned.trim();
   if (!wanted) return false;
   const text = squash(form);
-  if (text.includes(wanted)) return true;
+  if (text.includes(pinned)) return true;
   return containsRun(expandFlags(text.split(' ')), expandFlags(wanted.split(' ')));
 }
 

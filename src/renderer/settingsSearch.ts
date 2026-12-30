@@ -280,9 +280,16 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
 
   {
     section: 'permissions',
+    title: 'Programs trusted to run on their own',
+    hint: 'The deliberate exception for interpreters and tools outside reach',
+    keywords: 'trusted exception interpreter node npm unattended auto-run opt in',
+  },
+
+  {
+    section: 'permissions',
     title: 'Files and folders',
     hint: 'Where the agent may read and write',
-    keywords: 'paths read write outside workspace allowlist files',
+    keywords: 'paths read write outside workspace allowlist files unattended glob grant docs src',
   },
 
   {

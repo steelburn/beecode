@@ -36,6 +36,7 @@ instance enforces them immediately). `~/.beecode/policy.json` is created from
     "enabled": true,
     "autoRun": ["git status", "git diff", "dir"],        // run without a card
     "needsApproval": ["npm install", "git push"],        // always raise one
+    "trustedAutoRun": ["node --version"],                // the deliberate exception, hand-written
     "blocked": ["rm -rf", "format ", "shutdown"]         // refused outright
   },
   "media": {
@@ -195,14 +196,24 @@ action to be allowed for that app, exactly like `click` and `invoke`.
 `shell_run` is a two-tier gate. A prefix in `autoRun` runs without a card, one in
 `needsApproval` always raises one, and a command matching neither is refused. Blocked
 substrings outrank both tiers (`git status && rm -rf /` fails on the substring). Interpreters
-(`node`, `python`, `cmd`, `bash`, …) are locked out of `autoRun` when the policy loads, so
-editing `policy.json` cannot widen the tier into a shell.
+(`node`, `python`, `cmd`, `bash`, …) and programs that reach outside the agent (`curl`, `gh`,
+`ssh`, …) are moved out of `autoRun` when the policy loads, so editing `policy.json` cannot
+widen the tier into a shell.
 
-One command per call: a line that chains or redirects is classified before its first token is
-matched, so it is never auto-run — it needs an approving `needsApproval` prefix, or it is
-refused and the model is told to split it. The working directory must itself pass the
-filesystem policy. A per-run grant list (a schedule entry's own prefixes) widens `autoRun` for
-that run only.
+The one way to say otherwise is `shell.trustedAutoRun`: a hand-written list of prefixes that
+are exempt from that guarantee, so an unattended run can build and check its work. It is the
+deliberate exception and the only one — the model cannot reach `policy.json`, an entry trusts
+exactly the prefix it names (`node --version` does not trust `node -e …`), and a prefix that
+chains commands is refused when the policy is saved.
+
+One command per call: a line that chains or redirects (`&`, `|`, `<`, `>`, `;`, a backtick, a
+newline or `$( )`) is classified before its first token is matched, so it is never auto-run.
+It raises one approval card that shows the whole line, and no prefix in `autoRun` covers it —
+the user approves the two commands together or not at all. Characters that only expand, escape
+or group (`%`, `!`, `^`, `(`, `)`, a lone `$`) are not a chain, so `git log --format=%H` and
+`dir "C:\Program Files (x86)"` stay one command and keep their tier. The working directory must
+itself pass the filesystem policy. A per-run grant list (a schedule entry's own prefixes)
+widens `autoRun` for that run only.
 
 ## Filesystem
 
@@ -210,6 +221,15 @@ that run only.
 `agent.workingDir` — which falls back to `workspace.root`, so normally the same folder — and
 any `allowedRoots`. `writable: false` blocks all writes. Paths are resolved before comparison,
 so `..` escapes are rejected.
+
+`filesystem.autoRun` is the card-free write tier: workspace-relative globs whose writes skip the
+approval card and are still audited. The default — `.beecode/tmp/**`, `.beecode/slates/**` and
+`docs/**` — covers the scratch folder, the slate store and where a document written for a person
+lands; a glob that is absolute, climbs out with `..` or matches everything is refused at save
+time, and nothing outside the workspace can ever match. **Settings → Permissions → Files and
+folders** edits the list and carries one-click buttons for `docs/**`, `src/**`, `tests/**` and
+`.local/**`, so a user whose unattended run has to save a source file does not have to know glob
+syntax.
 
 The mutating file tools are `fs_write`, `fs_edit`, `fs_mkdir`, `fs_delete`, `fs_move` and
 `fs_redact_image`. A move is

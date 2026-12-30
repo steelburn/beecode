@@ -435,12 +435,20 @@ export interface PolicyDocument {
     /**
      * Command prefixes that run without an approval card: one command, matched token-wise.
      *
-     * Never an interpreter and never a chain — the gate refuses both whatever this list says
-     * (see src/shared/shellPolicy.ts).
+     * At load, a prefix naming an interpreter or a program outside the agent's reach moves to
+     * `needsApproval` unless `trustedAutoRun` names it, and a chain is never auto-run whatever
+     * this list says (see src/shared/shellPolicy.ts).
      */
     autoRun: string[];
     /** Command prefixes permitted in principle that always raise an approval card. */
     needsApproval: string[];
+    /**
+     * Prefixes the user deliberately starts unattended *despite* the tier guarantee: an
+     * interpreter (`node`, `python`) or a program outside the agent's reach (`curl`, `gh`) named
+     * here stays in `autoRun` exactly as written. Written by hand in `policy.json` or in the
+     * settings panel — never by the model — and it exempts only what it matches.
+     */
+    trustedAutoRun?: string[];
     /**
      * Substrings that are always refused. Defence in depth, not the boundary: the tier check
      * above is the boundary, this list survives a prefix list that was widened by hand.

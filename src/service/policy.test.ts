@@ -412,7 +412,7 @@ test('a policy.json written before version 4 gains the bundled runtimes on load'
   }
 });
 
-test('a command that chains or redirects never matches autoRun', () => {
+test('a command that chains or redirects is one approval card, never an auto-run', () => {
   const engine = new PolicyEngine(defaultPolicy(), [process.cwd()]);
   for (const command of [
     'git status && del /s /q *',
@@ -420,21 +420,38 @@ test('a command that chains or redirects never matches autoRun', () => {
     'git log > secrets.txt',
     'git log < input.txt',
     'git status ^& whoami',
-    'git status %COMSPEC%',
-    'git status !PATH!',
     'git status & whoami',
     'echo ok; whoami',
-    '(git status)',
     'git status $(whoami)',
     'git log \u0060whoami\u0060',
     'git status\nwhoami',
   ]) {
     const verdict = engine.evaluateShell(command);
-    assert.equal(verdict.allowed, false, command);
+    // A card, not a wall: the whole line is shown and approved as one, so nothing in it runs
+    // unattended and nothing is refused before the user has seen it.
+    assert.equal(verdict.allowed, true, command);
+    assert.equal(verdict.requiresApproval, true, command);
     assert.match(verdict.reason, /chain|redirect|approval/i, command);
   }
-  // The single-command form of the same line still runs: the rule is about the line, not git.
-  assert.equal(engine.evaluateShell('git status --short').allowed, true);
+  // The single-command form of the same line still runs without a card: the rule is about the
+  // line, not about git.
+  const single = engine.evaluateShell('git status --short');
+  assert.equal(single.allowed, true);
+  assert.equal(single.requiresApproval, false);
+});
+
+test('a character that only expands, escapes or groups no longer costs a card', () => {
+  const engine = new PolicyEngine(defaultPolicy(), [process.cwd()]);
+  for (const command of [
+    'git log --format=%H',
+    'git status %COMSPEC%',
+    'git status !PATH!',
+    'dir "C:\\Program Files (x86)"',
+  ]) {
+    const verdict = engine.evaluateShell(command);
+    assert.equal(verdict.allowed, true, command);
+    assert.equal(verdict.requiresApproval, false, command);
+  }
 });
 
 test('an interpreter called by its absolute path is still gated, not refused for the drive letter', () => {
@@ -458,6 +475,44 @@ test('a blocked entry catches its flags when they are written apart', () => {
   const engine = new PolicyEngine(defaultPolicy(), [process.cwd()]);
   assert.equal(engine.evaluateShell('rm -rf /').allowed, false);
   assert.equal(engine.evaluateShell('rm -r -f /').allowed, false);
+  // The trailing space in the `format ` entry is what keeps it away from `--format=`: reading a
+  // log is not formatting a disk, and the entry has to keep saying so.
+  assert.equal(engine.evaluateShell('format c:').allowed, false);
+  assert.equal(engine.evaluateShell('git log --format=%H').allowed, true);
+});
+
+test('shell.trustedAutoRun is the deliberate exception to the tier guarantee', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bee-policy-trust-'));
+  const file = join(dir, 'policy.json');
+  try {
+    const doc = defaultPolicy();
+    doc.shell.autoRun = [...doc.shell.autoRun, 'node --version', 'curl -s http://localhost:3000'];
+    doc.shell.needsApproval = doc.shell.needsApproval.filter((command) => command !== 'node');
+    doc.shell.trustedAutoRun = ['node --version'];
+    await writeFile(file, JSON.stringify(doc, null, 2), 'utf8');
+
+    const loaded = new PolicyEngine(defaultPolicy(), [WORKSPACE]);
+    await loaded.load(file);
+    const shell = loaded.get().shell;
+    // The opted-in line stays where the user put it; the one that was not opted in moves.
+    assert.equal(shell.autoRun.includes('node --version'), true);
+    assert.equal(shell.needsApproval.includes('node --version'), false);
+    assert.equal(shell.autoRun.includes('curl -s http://localhost:3000'), false);
+    assert.equal(shell.needsApproval.includes('curl -s http://localhost:3000'), true);
+    assert.deepEqual(shell.trustedAutoRun, ['node --version']);
+    // And the gate honours it: the trusted line runs unattended, a wider one does not.
+    assert.equal(loaded.evaluateShell('node --version').requiresApproval, false);
+    assert.equal(loaded.evaluateShell('node -e process.exit()').allowed, false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a trusted prefix that chains commands is refused when the policy is saved', () => {
+  const engine = new PolicyEngine(defaultPolicy(), [process.cwd()]);
+  const doc = defaultPolicy();
+  doc.shell.trustedAutoRun = ['git status && del /s /q *'];
+  assert.throws(() => engine.set(doc), /trustedAutoRun.*chains commands/);
 });
 
 test('a policy.json that puts an interpreter in autoRun is locked back on load', async () => {
@@ -525,13 +580,15 @@ test('a flat allowedCommands list from 0.4.4 is split into the two tiers', async
 // filesystem.autoRun — the tier that lets an unattended session write its own scratch and slates.
 // ---------------------------------------------------------------------------------------------
 
-test('a fresh policy ships the two scratch globs, and they need no card', async () => {
+test('a fresh policy ships the scratch and docs globs, and they need no card', async () => {
   assert.deepEqual(defaultPolicy().filesystem.autoRun, [...DEFAULT_FILESYSTEM_AUTORUN]);
   const policy = await engine();
   for (const target of [
     join(WORKSPACE, '.beecode', 'tmp', 'x.py'),
     join(WORKSPACE, '.beecode', 'slates', 'plan.md'),
     join(WORKSPACE, '.beecode', 'slates', 'nested', 'plan.md'),
+    join(WORKSPACE, 'docs', 'guide.md'),
+    join(WORKSPACE, 'docs', 'nested', 'guide.md'),
   ]) {
     const decision = policy.evaluateFile(target, true);
     assert.equal(decision.allowed, true, target);

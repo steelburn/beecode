@@ -14,9 +14,10 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 - **An unattended session can write its own scratch and slates.** `policy.json` (now version 9)
   gains `filesystem.autoRun`: workspace-relative globs whose writes run without an approval card
-  and are still audited. The default, `[".beecode/tmp/**", ".beecode/slates/**"]`, is where the
-  system prompt sends disposable output and where `create_slate` / `update_slate` keep their
-  documents, so `fs_write`, `create_slate` and `update_slate` work in `autonomous` mode without
+  and are still audited. The default, `[".beecode/tmp/**", ".beecode/slates/**", "docs/**"]`, is
+  where the system prompt sends disposable output, where `create_slate` / `update_slate` keep
+  their documents and where a document written for a person lands, so `fs_write`,
+  `create_slate` and `update_slate` work in `autonomous` mode without
   moving the workspace boundary: every other write keeps its card and is still refused
   unattended. Matching resolves the target through `realpath` and compares the workspace-relative
   path, so a symlink or junction pointing out of the workspace never matches; an absolute glob,
@@ -24,16 +25,44 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
   saved and again on every match, and a knowledge folder stays read-only whatever the list says.
   A policy stored by an earlier version gets the two globs unioned in; a policy already at the
   current version keeps an emptied list empty. **Settings → Permissions → Files** shows the globs
-  editable, with the default spelled out and one line saying these writes skip the card.
-- **The auto-run list names the characters that keep a command from being auto-run.** A line
-  containing `&`, `|`, `<`, `>`, `^`, `%`, `!`, `(`, `)`, a dollar sign, a backtick, `;` or a line
-  break is never auto-run, so a command that mentions "C:\Program Files (x86)" always asks
-  first. Nothing in the UI said so; the line under the list is generated from
-  `CHAIN_CHARACTERS`, the same list `isChainedCommand` builds its rule from, so the explanation
-  cannot drift away from the refusal.
+  editable, with the default spelled out, one line saying these writes skip the card and
+  one-click buttons that add `docs/**`, `src/**`, `tests/**` or `.local/**` to the list: a user
+  whose unattended run has to save a document should not have to know glob syntax to allow it.
+- **Only a chain counts as a chain.** `CHAIN_CHARACTERS` had grown to carry `^`, `%`, `!`, `(`,
+  `)` and a dollar sign beside `&`, `|`, `<`, `>`, `;` and a backtick, so a read-only command the
+  user had already allowed was refused with a message about chaining: `git log --format=%H`,
+  `dir "C:\Program Files (x86)"` and `git commit -m "fix!"` each named a character that expands,
+  escapes or groups and never starts a second command. The set is now the chaining and
+  redirecting characters alone — `$( )` stays on that side because it does run a command — and
+  the rest moved to `EXPANSION_CHARACTERS`. The line under the auto-run list is generated from
+  both lists, the ones `isChainedCommand` builds its rule from, so the explanation cannot drift
+  away from the gate.
+- **A program the user trusts can be opted in to run unattended.** `shell.trustedAutoRun` is a
+  hand-written list of prefixes exempt from the tier guarantee, so a workflow that is
+  `npm run test` end to end no longer costs a card on every call and an unattended run can build
+  and check its work. It is the deliberate exception and nothing else writes it: the model cannot
+  reach `policy.json`, an entry trusts exactly the prefix it names (`node --version` does not
+  trust `node -e …`), a prefix that chains is refused when the policy is saved, and the Settings
+  panel carries the list with a line saying plainly that an entry really does start with nobody
+  watching.
+
+### Changed
+
+- **A chained command is an approval card instead of a dead end.** `evaluateShell` answered a
+  line that chains or redirects with a denial the user could not authorize, so `git status &&
+  git diff` — two prefixes already in the auto-run list — was refused outright, and the reason
+  the model read blamed chaining for characters that never chain. The gate now answers with one
+  card that shows the whole line, so nothing in it runs unattended and nothing is refused before
+  the user has seen it. Newlines and the redirect characters are still never matched by a
+  prefix, so no chain runs by itself.
 
 ### Fixed
 
+- **A block-list entry keeps its own spacing.** `blockedMatches` trimmed the entry before
+  comparing, which turned the seeded `format ` entry — written with a trailing space so that it
+  catches `format c:` — into a substring of `--format=`, so `git log --format=%H` was refused as
+  a disk format. The entry is compared with its spacing intact and the token-wise match is
+  unchanged, so `rm -rf /` and `rm -r -f /` are still caught.
 - **A refusal no longer suggests finding another way around the gate.** The unattended-mode
   refusal ended with "find another way to do it", which is an instruction to look for an
   unguarded path — the one thing an approval gate exists to prevent. It now names the path, the
