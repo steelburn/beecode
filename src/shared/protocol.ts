@@ -363,10 +363,9 @@ export const DESKTOP_ACTIONS: DesktopAction[] = [
  */
 // v4: the bundled runtimes joined the default shell allow-list (see DEFAULT_SHELL_RUNTIMES).
 // v5: the pointer gained a drag gesture, so an app that may be clicked may also be dragged.
-// v6: the shell allow-list split into the `autoRun` / `needsApproval` tiers.
-// v7: `media.autoRunLocal` joined the document, so a capability on its local preset can be
+// v6: `media.autoRunLocal` joined the document, so a capability on its local preset can be
 //     approved for unattended runs instead of being refused outright.
-export const POLICY_DOCUMENT_VERSION = 7;
+export const POLICY_DOCUMENT_VERSION = 6;
 
 export interface AppRule {
   /** Stable id used by tools (`desktop_*` take an `app` id). */
@@ -428,19 +427,9 @@ export interface PolicyDocument {
   deniedExe: string[];
   shell: {
     enabled: boolean;
-    /**
-     * Command prefixes that run without an approval card: one command, matched token-wise.
-     *
-     * Never an interpreter and never a chain — the gate refuses both whatever this list says
-     * (see src/shared/shellPolicy.ts).
-     */
-    autoRun: string[];
-    /** Command prefixes permitted in principle that always raise an approval card. */
-    needsApproval: string[];
-    /**
-     * Substrings that are always refused. Defence in depth, not the boundary: the tier check
-     * above is the boundary, this list survives a prefix list that was widened by hand.
-     */
+    /** Command prefixes that may run without extra scrutiny (still approval-gated by mode). */
+    allowedCommands: string[];
+    /** Substrings that are always refused. */
     blocked: string[];
   };
   filesystem: {
@@ -475,12 +464,7 @@ export interface AuditEntry {
     | 'memory-write'
     | 'memory-delete'
     | 'memory-link'
-    | 'housekeeping'
-    /**
-     * An unattended run wanted something the policy puts behind a card. "Nobody to ask" is not
-     * a yes, so the call was refused and this is what the run wanted and did not get.
-     */
-    | 'autonomous-refusal';
+    | 'housekeeping';
   app?: string;
   target?: string;
   outcome: 'allowed' | 'denied' | 'approved' | 'denied-by-user' | 'cancelled' | 'failed';
@@ -2104,15 +2088,6 @@ export interface Schedule {
   mode: AgentMode;
   /** Working directory override; unset means the configured workspace. */
   cwd?: string;
-  /**
-   * Shell prefixes this job may run *without* an approval card, on top of the policy's
-   * `autoRun` tier — treated exactly like an `autoRun` entry, for this run only.
-   *
-   * Hand-written into `scheduler.json`: no tool and no panel writes it, so nothing the model
-   * emits can reach it. An unattended run that has to widen the policy is a decision the user
-   * makes on purpose, for one job.
-   */
-  grants?: string[];
   enabled: boolean;
   createdAt: string;
   updatedAt: string;
@@ -2138,8 +2113,6 @@ export interface ScheduleInput {
   when?: string;
   mode?: AgentMode;
   cwd?: string;
-  /** Only the file editor sets this — the model-facing schedule tool does not accept it. */
-  grants?: string[];
   enabled?: boolean;
 }
 

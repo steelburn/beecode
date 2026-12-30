@@ -11,7 +11,6 @@ import type {
   SlateRef,
   SessionOrigin,
   SubagentCapability,
-  AuditEntry,
 } from '../../shared/protocol';
 import type { ToolContext, ToolDefinition, ToolResult } from '../../shared/tools';
 import { streamChat, StreamDropError } from '../llm/client';
@@ -119,11 +118,6 @@ export interface SessionState {
   forkOf?: string;
   /** Tool names auto-approved for the rest of this session ("allow for session"). */
   autoApprovedTools: Set<string>;
-  /**
-   * Shell prefixes this run may use without a card, written by hand into the schedule entry
-   * (`grants` in scheduler.json). Treated like an `autoRun` entry, for this run only.
-   */
-  shellGrants?: string[];
   pendingApproval?: ApprovalRequest;
   abort?: AbortController;
   busy: boolean;
@@ -142,8 +136,6 @@ export interface AgentLoopDeps {
    */
   promoteSlates: (session: SessionState, text: string) => Promise<{ refs: SlateRef[]; text: string }>;
   log: Logger;
-  /** Audit trail, so a refusal an unattended run could not get past is on the record too. */
-  recordAudit?: (entry: Omit<AuditEntry, 'id' | 'at'>) => void;
   /** Whatever store is active — legacy JSON or NoteStore — rendered as prompt text. */
     memory: { describe(cwd: string, active?: string[]): Promise<string> };
   /** Permission policy rendered for the system prompt. */
@@ -675,7 +667,6 @@ this.emitFenceDelta(session, entry);
       signal: session.abort?.signal ?? new AbortController().signal,
       parentSessionId: session.parentSessionId,
       depth: session.depth,
-      shellGrants: session.shellGrants,
     };
   }
 
@@ -756,38 +747,13 @@ this.emitFenceDelta(session, entry);
     const config = this.deps.config();
     // A tool flagged `neverAutoApprove` (an external MCP desktop driver) is asked about every
     // time: neither `agent.autoApproveTools` nor a remembered "allow for session" may skip the
-    // prompt.
+    // prompt. Autonomous mode is the user's own blanket answer and stays as it is.
     const pinned = tool.neverAutoApprove === true;
     const autoApproved =
-      !pinned &&
-      (session.autoApprovedTools.has(call.name) ||
-        config.agent.autoApproveTools.includes(call.name));
-
-    // Unattended is not the same as approved. In autonomous mode nobody can answer a card, so a
-    // call the policy puts behind one is refused here instead of being waved through: the model
-    // gets a reason it can plan around, the transcript keeps what it wanted, and the audit trail
-    // records the refusal next to what actually ran. `agent.autoApproveTools` is the user's own
-    // standing decision, not the mode widening the policy, so a tool listed there still runs.
-    if (preview.requiresApproval && !autoApproved && session.mode === 'autonomous') {
-      this.deps.recordAudit?.({
-        sessionId: session.id,
-        tool: call.name,
-        action: 'autonomous-refusal',
-        target: preview.summary,
-        outcome: 'denied',
-        detail: `refused in autonomous mode: ${preview.reason}`,
-      });
-      return this.finishTool(session, call, {
-        content: JSON.stringify({
-          error:
-            `${call.name} needs a human's approval and this run is unattended (autonomous mode), ` +
-            'so it was not executed. Nothing that needs approval can run here: find another way ' +
-            'to do it, or say what you would have done so the user can approve it themselves.',
-          needsApproval: true,
-        }),
-        failed: true,
-      });
-    }
+      session.mode === 'autonomous' ||
+      (!pinned &&
+        (session.autoApprovedTools.has(call.name) ||
+          config.agent.autoApproveTools.includes(call.name)));
 
     if (preview.requiresApproval && !autoApproved) {
       this.setStatus(session, 'awaiting-approval');

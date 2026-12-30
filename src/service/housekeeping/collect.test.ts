@@ -322,7 +322,7 @@ test('an allow-list entry nobody used in the window is offered for removal', () 
     ],
     sessions: [],
     policy: policy({
-      shell: { ...base.shell, autoRun: [...base.shell.autoRun, 'magick '] },
+      shell: { ...base.shell, allowedCommands: [...base.shell.allowedCommands, 'magick '] },
       allowedApps: [
         { id: 'unused-app', name: 'Unused', exe: ['unused.exe'], actions: ['launch'], autoApprove: false },
       ],
@@ -340,7 +340,7 @@ test('an allow-list entry nobody used in the window is offered for removal', () 
   const used = collectDigest({
     audit: [audit({ at: '2024-06-19T10:00:00.000Z', sessionId: 's1', target: 'magick convert a.png b.png' })],
     sessions: [],
-    policy: policy({ shell: { ...base.shell, autoRun: ['magick '] } }),
+    policy: policy({ shell: { ...base.shell, allowedCommands: ['magick '] } }),
     now: NOW,
     archiveAfterDays: 30,
   });

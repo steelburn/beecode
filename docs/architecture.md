@@ -143,12 +143,10 @@ The gate, in `executeTool`, is the security-critical part:
 | user denies | `{ error, denied: true }` |
 | otherwise | execute; thrown errors become `{ error }` |
 
-Auto-approval comes from two places only: "allow for session" (per tool, per session), or
-`agent.autoApproveTools` in config. The policy is a third, narrower one expressed by the
-tool's own `preview()`: the desktop `autoApprove` flag on an app rule, the `shell.autoRun`
-tier, and `media.autoRunLocal` for a media capability on its local preset. A mode is not one of
-them: the gate decides the same in every mode, and `autonomous` differs only in that nobody
-can answer a card, so a call that would raise one is refused instead of running.
+Auto-approval comes from three places only: `mode === 'autonomous'`, "allow for session"
+(per tool, per session), or `agent.autoApproveTools` in config. Policy `autoApprove` is a
+fourth, narrower one expressed by the tool's own `preview()` — the desktop `autoApprove` flag
+on an app rule, and `media.autoRunLocal` for a media capability on its local preset.
 
 A tool may return `meta.images` (screenshots) — the loop turns those into an image message
 so vision models can read the screen, and `meta.awaitingUser` to end the turn (`ask_user`).

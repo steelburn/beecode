@@ -42,8 +42,9 @@ function desktopPreview(
   const appId = str(args, 'app');
   const rule = appId ? policy.findApp(appId) : undefined;
   const summary = text(rule);
-  // An unattended session is not a reason to skip the question: the policy still decides, and
-  // the agent loop refuses a card it cannot raise.
+  if (ctx.mode === 'autonomous' && !ctx.parentSessionId) {
+    return { requiresApproval: false, summary, reason: 'autonomous mode' };
+  }
   if (rule?.autoApprove) {
     return { requiresApproval: false, summary, reason: `"${rule.id}" is auto-approved by policy` };
   }
