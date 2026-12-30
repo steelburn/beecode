@@ -363,7 +363,7 @@ test('media tools: a hosted preset asks even when the capability is listed', asy
   }
 });
 
-test('media tools: autonomous mode does not skip the card, the loop refuses instead', async () => {
+test("media tools: autonomous mode leaves the card's cost reason on the preview", async () => {
   const box = await sandbox();
   const restore = withEnv(box.home);
   try {

@@ -34,7 +34,13 @@ async function harness(t: TestContext): Promise<Harness> {
   const workspace = join(root, 'workspace');
   await mkdir(workspace, { recursive: true });
   const audit = new AuditLog(join(root, 'audit.jsonl'));
-  const policy = new PolicyEngine(defaultPolicy(), [workspace]);
+  // This suite is about the process tree, so the command it runs is granted here: the shipped
+  // allow-list does not hand an interpreter a script on its own.
+  const base = defaultPolicy();
+  const policy = new PolicyEngine(
+    { ...base, shell: { ...base.shell, allowedCommands: [...base.shell.allowedCommands, 'node'] } },
+    [workspace],
+  );
   const tools = new Map(shellTools({ policy, audit }).map((tool) => [tool.name, tool]));
   const ctx: ToolContext = {
     sessionId: 'test',

@@ -16,7 +16,7 @@ function context(overrides: Partial<ToolContext> = {}): ToolContext {
   };
 }
 
-test('subagent_delegate still asks in autonomous mode, so the loop refuses it instead of approving', async () => {
+test('subagent_delegate preview asks in every mode, autonomous included', async () => {
   // `preview()` never touches the runner, so an empty stand-in is enough here.
   const delegate = agentTools({ subagents: {} as SubagentRunner, allowDelegation: true }).find(
     (tool) => tool.name === 'subagent_delegate',

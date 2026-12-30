@@ -34,9 +34,8 @@ instance enforces them immediately). `~/.beecode/policy.json` is created from
   "deniedExe": ["cmd.exe", "powershell.exe", "regedit.exe"],
   "shell": {
     "enabled": true,
-    "autoRun": ["git status", "git diff", "dir"],        // run without a card
-    "needsApproval": ["npm install", "git push"],        // always raise one
-    "blocked": ["rm -rf", "format ", "shutdown"]         // refused outright
+    "allowedCommands": ["git status", "git diff", "npm install"],  // prefixes that may run
+    "blocked": ["rm -rf", "format ", "shutdown"]                   // refused outright
   },
   "media": {
     "autoRunLocal": ["asr", "tts"]                       // capabilities whose LOCAL preset runs without a card
@@ -45,9 +44,8 @@ instance enforces them immediately). `~/.beecode/policy.json` is created from
 }
 ```
 
-`media.autoRunLocal` is the media twin of `shell.autoRun`: a capability listed there may run
-unattended while its preset is `local` (whisper.cpp, Piper/Kokoro), because a local run bills
-nothing. A capability pointed at a hosted provider still asks, whatever the list says. Editable
+`media.autoRunLocal` names the capabilities that may run unattended while their preset is
+`local` (whisper.cpp, Piper/Kokoro), because a local run bills nothing. A capability pointed at a hosted provider still asks, whatever the list says. Editable
 in **Settings → Permissions → Media**.
 
 ## Actions
@@ -192,17 +190,10 @@ action to be allowed for that app, exactly like `click` and `invoke`.
 
 ## Shell
 
-`shell_run` is a two-tier gate. A prefix in `autoRun` runs without a card, one in
-`needsApproval` always raises one, and a command matching neither is refused. Blocked
-substrings outrank both tiers (`git status && rm -rf /` fails on the substring). Interpreters
-(`node`, `python`, `cmd`, `bash`, …) are locked out of `autoRun` when the policy loads, so
-editing `policy.json` cannot widen the tier into a shell.
-
-One command per call: a line that chains or redirects is classified before its first token is
-matched, so it is never auto-run — it needs an approving `needsApproval` prefix, or it is
-refused and the model is told to split it. The working directory must itself pass the
-filesystem policy. A per-run grant list (a schedule entry's own prefixes) widens `autoRun` for
-that run only.
+`shell_run` requires an allow-listed prefix **and** is checked against blocked substrings
+(`git status && rm -rf /` fails on the blocked substring) and is always confirmed outside
+`autonomous` mode. One command per call: the working directory must itself pass the
+filesystem policy.
 
 ## Filesystem
 
@@ -398,13 +389,12 @@ unchanged, so prompts, schedules and the protocol keep working:
 | `act` | Work on it | Does the work, asks when the permission rules say so |
 | `autonomous` | Hands off | Finishes without stopping to ask — only for trusted work |
 
-The label is copy, the gate is the rule: `autonomous` decides nothing by itself. The
-permission rules run in every mode, and the mode only says whether anyone is there to answer a
-card. A call that would need approval is refused in `autonomous` — no `approval.request` is
-raised, the model gets the refusal and its reason, and the audit trail records
-`autonomous-refusal`. What still runs unattended is what needs no approval at all: an
-`autoRun` shell prefix, an action allowed by a rule with `autoApprove: true`, a tool in
-`agent.autoApproveTools`, or one granted "allow for session".
+The label is copy, the gate is the rule: `autonomous` forces the gate open, because nobody
+is there to answer a card. The permission rules still run — a call outside `allowedApps`, over
+a blocked substring or outside `filesystem` is refused in every mode — but nothing that the
+policy permits is held back for want of an answer: an `allowedCommands` shell prefix, an action
+allowed by a rule with `autoApprove: true`, a tool in `agent.autoApproveTools`, or one granted
+"allow for session" runs, and its audit entry is written as usual.
 
 The topbar selector is the field called **how much it decides**. Its options are rendered
 from this module at boot rather than written into `index.html`, so the labels above are the

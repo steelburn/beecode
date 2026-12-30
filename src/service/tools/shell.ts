@@ -29,7 +29,7 @@ export function shellTools(deps: ShellToolDeps): ToolDefinition[] {
     {
       name: 'shell_run',
       description:
-        'Run one shell command in the workspace. A command either matches a prefix the policy runs without asking or it raises an approval card. Chaining or redirecting (& | < > ; and the like) is refused: run one command per call. Every run is audited.',
+        'Run a shell command in the workspace. Only commands matching the policy allow-list may run, and every run is audited.',
       mutating: true,
       group: 'shell',
       inputSchema: {
@@ -44,21 +44,19 @@ export function shellTools(deps: ShellToolDeps): ToolDefinition[] {
       },
       preview: (args, ctx) => {
         const command = String(args.command ?? '');
-        const summary = `$ ${command}`;
-        // The policy answers first: its `requiresApproval` is the tier (`autoRun` false,
-        // `needsApproval` true). A refused command comes back refused, not dressed up as a card
-        // — the handler's denial is the message the model needs to adapt to.
-        const decision = policy.evaluateShell(command, ctx.shellGrants ?? []);
-        if (!decision.allowed) {
-          return { requiresApproval: false, summary, reason: `policy: ${decision.reason}` };
+        const decision = policy.evaluateShell(command);
+        if (ctx.mode === 'autonomous') {
+          return { requiresApproval: false, summary: `$ ${command}`, reason: 'autonomous mode' };
         }
-        // No mode check here: whether a command needs a card is the policy's answer in every
-        // mode, and the agent loop decides what an unattended session does with that answer.
-        return { requiresApproval: decision.requiresApproval, summary, reason: decision.reason };
+        return {
+          requiresApproval: true,
+          summary: `$ ${command}`,
+          reason: decision.allowed ? 'shell commands are always confirmed' : `policy: ${decision.reason}`,
+        };
       },
       async handler(args, ctx) {
         const command = requireStr(args, 'command');
-        const decision = policy.evaluateShell(command, ctx.shellGrants ?? []);
+        const decision = policy.evaluateShell(command);
         if (!decision.allowed) {
           audit.record({
             sessionId: ctx.sessionId,

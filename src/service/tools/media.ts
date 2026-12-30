@@ -180,11 +180,12 @@ function message(error: unknown): string {
 /**
  * Does this call need a human?
  *
- * A hosted preset bills a provider, so it always asks — and autonomous mode refuses it instead
- * of approving it, because nobody is there to answer a card. A capability pointed at `local`
- * spends only time, and that is the one thing `policy.media.autoRunLocal` may approve: listed
- * there, the call runs without a card (and unattended, the loop no longer refuses it); not
- * listed, it asks like anything else. The file policy still judges every path either way.
+ * A hosted preset bills a provider, so it always asks, and the card says what it will cost. A
+ * capability pointed at `local` spends only time, and that is the one thing
+ * `policy.media.autoRunLocal` may approve: listed there, the call runs without a card; not
+ * listed, it asks like anything else. `autonomous` mode is the user's blanket answer, so the
+ * loop approves what asks and a billed call runs unattended. The file policy still judges every
+ * path either way.
  */
 function mediaPreview(
   deps: MediaToolDeps,

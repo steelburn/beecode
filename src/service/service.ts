@@ -560,9 +560,6 @@ export class BeeCodeService {
       emit: (event) => this.emit(event),
       promoteSlates: (session, text) => this.promoteSlateFences(session, text),
       log: this.log,
-      recordAudit: (entry) => {
-        this.audit.record(entry);
-      },
       // The prompt block comes from whichever store is active — notes or legacy JSON.
       memory: { describe: (cwd: string, active?: string[]) => this.describeMemory(cwd, active) },
       describePolicy: () => this.policy.describeAllowedApps(),
@@ -1103,8 +1100,9 @@ export class BeeCodeService {
   private async loadPolicyState(): Promise<void> {
     const p = paths();
     // Start from the shipped defaults (deny-by-default, browser section included) and let
-    // `PolicyEngine.load` widen them from the user's file — never the other way round.
-    // `warn` goes to the service log: a migration or a lock that moved an entry must be visible.
+    // `PolicyEngine.load` widen them from the user's file — never the other way round. The
+    // engine warns into the log: a rule whose window-title pattern does not compile is denied
+    // from the load on, and the reason has to be somewhere the user can find it.
     this.policy = new PolicyEngine(defaultPolicy(), [this.config.agent.workingDir], [], (line) =>
       this.log.warn(line),
     );
@@ -2572,9 +2570,6 @@ export class BeeCodeService {
       title: schedule.name,
       cwd: schedule.cwd ?? this.config.agent.workingDir,
       mode: schedule.mode,
-      // Hand-written into scheduler.json by the user: the only way an unattended job may run a
-      // command the policy otherwise puts behind an approval card.
-      shellGrants: schedule.grants,
     });
     this.sessions.prompt(session.id, `${schedule.prompt}\n\n${SIGN_IN_INSTRUCTION}`);
     return Promise.resolve(session.id);

@@ -211,8 +211,6 @@ export class SessionManager {
     workspace?: string;
     mode?: AgentMode;
     model?: string;
-    /** Per-run shell grants a scheduled job carries from scheduler.json (user-written). */
-    shellGrants?: string[];
     parentSessionId?: string;
     /** Set by the housekeeping runner so its runs group under "Background" in the rail. */
     origin?: SessionOrigin;
@@ -243,7 +241,6 @@ export class SessionManager {
       origin: opts.origin,
       depth: opts.depth ?? 0,
       forkOf: opts.forkOf,
-      shellGrants: opts.shellGrants,
       steering: [],
       autoApprovedTools: new Set(),
       busy: false,

@@ -259,8 +259,8 @@ test('applying a change edits the policy once and reports what it did', () => {
 
   const added = applyChange(base, { kind: 'allow-command', command: 'magick ' });
   assert.equal(added.changed, true);
-  assert.ok(added.policy.shell.autoRun.includes('magick '));
-  assert.equal(base.shell.autoRun.includes('magick '), false, 'the input policy is untouched');
+  assert.ok(added.policy.shell.allowedCommands.includes('magick '));
+  assert.equal(base.shell.allowedCommands.includes('magick '), false, 'the input policy is untouched');
   assert.match(added.summary, /magick/);
 
   // Same change twice (or a case/whitespace variant) is a no-op the second time.
@@ -269,8 +269,7 @@ test('applying a change edits the policy once and reports what it did', () => {
 
   const removed = applyChange(added.policy, { kind: 'remove-command', command: 'magick' });
   assert.equal(removed.changed, true);
-  assert.equal(removed.policy.shell.autoRun.includes('magick '), false);
-  assert.equal(removed.policy.shell.needsApproval.includes('magick '), false);
+  assert.equal(removed.policy.shell.allowedCommands.includes('magick '), false);
   assert.equal(applyChange(removed.policy, { kind: 'remove-command', command: 'magick' }).changed, false);
 });
 

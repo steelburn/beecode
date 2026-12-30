@@ -10,6 +10,36 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ## [Unreleased]
 
+### Changed
+
+- **The shell allow-list is a flat list again, and an unattended run is not refused for
+  asking.** The two-tier shell boundary (0.4.7) and the unattended refusal (0.4.7) are
+  reverted, and with them every switch that existed to get past them: `shell.autoRun` /
+  `shell.needsApproval`, the wider default tiers, `shell.trustedInline`,
+  `shell.autoRunInterpreter`, `filesystem.autoRun`, `filesystem.autoRunWorkspace`, the
+  chain-as-a-card rule, and the workspace-write and interpreter grants the first-run wizard
+  offered. A command that starts with a prefix in `shell.allowedCommands` may run, anything
+  else is refused, and an `autonomous` session forces the gate open the way it did in 0.4.6
+  instead of refusing the call it cannot ask about.
+- **`policy.json` is version 6 again.** `media.autoRunLocal` — the one permission addition
+  kept, because it only takes a card away from a local preset — is the sole v6 change. A
+  document written by 0.4.7 or 0.4.8 carries the shell allow-list as two tiers and no
+  `allowedCommands` at all, so it is folded back when it loads: the approval tier first, then
+  the auto-run tier, the tier keys dropped and duplicates removed. Every prefix the user had
+  granted comes back instead of reading as an empty allow-list.
+- **Settings → Permissions edits that one list.** The two text areas, the save-time refusal
+  of an interpreter in the auto-run tier, and the denial wording built on the tiers are gone
+  with them.
+
+### Fixed
+
+- **The model picker opens under its trigger again.** `place()` in `searchSelect.ts` computed the
+  width, the height cap and the top offset but never assigned `left`, so the `position: fixed`
+  panel fell back to its static position — the left edge of the body — and the filter list floated
+  over the sidebar instead of hanging from the model button. It now starts at the trigger’s left
+  edge, right-aligns to it when that would run past the window edge, and is clamped to the
+  viewport.
+
 ## [0.4.8] - 2026-12-30
 
 ### Changed
