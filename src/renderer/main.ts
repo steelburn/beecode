@@ -110,7 +110,7 @@ import { docLiveHoldsLive, fileDocLiveTarget, slateDocLiveTarget } from './slate
 import type { SlateLiveState } from '../shared/slateSandbox';
 import { initColumns } from './columns';
 import { fillPanelRail, railTabsFrom } from './panelRail';
-import { pinTailWanted, tailPillState } from './tailPill';
+import { createTail } from './tail';
 import {
   createVoice,
   readConverseMode,
@@ -126,7 +126,6 @@ import {
 } from './voice';
 import {
   clear,
-  followTailAfterScroll,
   formatJsonForDisplay,
   h,
   releaseScroll,
@@ -1138,13 +1137,13 @@ function fitInput(): void {
 function bindUi(): void {
   // Before any paint: the options live in shared/modes, not in index.html.
   fillModeOptions();
-  els.tailPill.addEventListener('click', () => jumpToLatest());
-  els.transcript.addEventListener('scroll', () => watchTranscriptScroll(), { passive: true });
+  els.tailPill.addEventListener('click', () => tail.jumpToLatest());
+  els.transcript.addEventListener('scroll', () => tail.watchTranscriptScroll(), { passive: true });
   // What lands inside the transcript grows it without resizing the box and without a scroll
   // event: the answer streaming into a bubble that is already there, the reader's own message,
   // a tool card filling in, a picture decoding after it arrived. The lock has to follow that
   // growth too, which is why the list is watched instead of only the appends the app knows of.
-  new MutationObserver(() => pinTailToContent()).observe(els.transcript, {
+  new MutationObserver(() => tail.pinTailToContent()).observe(els.transcript, {
     childList: true,
     subtree: true,
     characterData: true,
@@ -1153,8 +1152,8 @@ function bindUi(): void {
   // line appearing, the input wrapping) would otherwise leave the last line below the fold
   // with nothing to bring it back. While the view follows the tail, stay pinned to it.
   new ResizeObserver(() => {
-    if (!followingTail || tailGliding || rebuildingTranscript) return;
-    if (!atTail()) scrollToBottom();
+    if (!tail.following() || tail.gliding() || tail.rebuilding()) return;
+    if (!tail.atTail()) tail.scrollToBottom();
   }).observe(els.transcript);
   els.composer.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -1610,7 +1609,7 @@ function startSessionDraft(): void {
   applyLiveSlates(els.docPane, []);
   if (state.panel === 'slates') renderPanels();
   // A draft is a fresh conversation: it starts locked to its latest entry too.
-  armTailLock();
+  tail.armTailLock();
   // The explorer follows the session; a draft shows the folder the session will start in.
   if (state.panel === 'explorer') void openExplorer(state.workspace.root);
   renderSessions();
@@ -1723,7 +1722,7 @@ async function openSession(sessionId: string): Promise<void> {
   renderHeader();
   // A conversation opens locked to its latest entries, whatever the reader had scrolled to in
   // the one they just left.
-  armTailLock();
+  tail.armTailLock();
   renderTranscript(true);
   renderApproval();
   renderQuestion();
@@ -2572,7 +2571,7 @@ async function sendPrompt(delivery: 'auto' | 'queue' = 'auto', suffix = ''): Pro
   // An attachment on its own is a valid prompt ("here is the file, look at it").
   if (!text && !attachments.length) return;
   // Sending is the user asking for the latest, wherever they had scrolled to.
-  scrollToBottom();
+  tail.scrollToBottom();
   if (!state.workspace?.configured) {
     setHint('Choose a workspace folder first — beeCode will not work in an unset directory.');
     paintWorkspaceGate();
@@ -3504,23 +3503,23 @@ function renderTurnActivity(): void {
 function renderTranscript(scroll = true): void {
   // A rebuild must not move a reader who scrolled up: clear() clamps scrollTop to 0, so the
   // offset is captured first and put back once the entries are in.
-  const keepOffset = followingTail ? 0 : els.transcript.scrollTop;
-  rebuildingTranscript = true;
+  const keepOffset = tail.following() ? 0 : els.transcript.scrollTop;
+  tail.setRebuilding(true);
   clear(els.transcript);
   if (!state.entries.length) {
     els.transcript.append(state.ready ? renderWelcome() : renderBootCard());
-    rebuildingTranscript = false;
-    renderTailPill();
+    tail.setRebuilding(false);
+    tail.renderTailPill();
     return;
   }
   for (const entry of state.entries) appendEntryElement(entry);
-  rebuildingTranscript = false;
-  if (scroll && followingTail) scrollToBottom();
+  tail.setRebuilding(false);
+  if (scroll && tail.following()) tail.scrollToBottom();
   else if (keepOffset) els.transcript.scrollTo({ top: keepOffset, behavior: 'instant' });
   // The transcript just placed itself (tail or kept offset): clear() must not put its own
   // reading back over that.
   releaseScroll(els.transcript);
-  renderTailPill();
+  tail.renderTailPill();
 }
 
 /**
@@ -3672,7 +3671,7 @@ function upsertEntry(entry: TranscriptEntry): void {
     }
   }
   appendEntryElement(entry);
-  if (entry.role === 'assistant' || entry.role === 'tool' || entry.role === 'system') noteNewOutput();
+  if (entry.role === 'assistant' || entry.role === 'tool' || entry.role === 'system') tail.noteNewOutput();
 }
 
 function buildEntry(entry: TranscriptEntry): HTMLElement {
@@ -3874,7 +3873,7 @@ function appendDelta(entryId: string, text: string): void {
     );
     entryNodes.set(entryId, node);
     els.transcript.append(node);
-    noteNewOutput();
+    tail.noteNewOutput();
   }
   const body = node.querySelector('.body') as HTMLElement | null;
   if (!body) return;
@@ -3887,7 +3886,7 @@ function appendDelta(entryId: string, text: string): void {
   decorateCopyables(body);
   rememberDelta(entryId, accumulated);
   speakStream(entryId, text);
-  noteNewOutput();
+  tail.noteNewOutput();
 }
 
 function addSystemEntry(text: string): void {
@@ -3899,7 +3898,7 @@ function addSystemEntry(text: string): void {
   };
   rememberEntry(entry);
   appendEntryElement(entry);
-  noteNewOutput();
+  tail.noteNewOutput();
 }
 
 function clearQuestion(): void {
@@ -6171,139 +6170,17 @@ function showExplorerMenu(
   mountPopupAt(menu, at);
 }
 
-/** How close to the tail (px) the view still counts as "reading the latest output". */
-const TAIL_SLACK_PX = 24;
 /**
- * Whether the transcript follows new output. The reader's position wins: scrolling up into the
- * history stops the follow, new output is then announced by the tail pill, and clicking that
- * pill (or sending a prompt) re-arms it.
+ * The tail logic (renderer/tail.ts): following new output, the pill offering the way back and
+ * the glide to it. Constructed here because the elements come from `els`, which belongs to
+ * this module; nothing inside it reads the rest of the renderer.
  */
-let followingTail = true;
-/** The offset the app last set or observed: a scroll event that leaves it unchanged is a resize. */
-let lastTailScrollTop = 0;
-/** Output arrived while the lock was off: the pill announces it rather than only offering the jump. */
-let tailUnseen = false;
-/** A pill click is gliding to the bottom; the scroll events it produces are not the reader's. */
-let tailGliding = false;
-/** renderTranscript is rebuilding the list; the appends it makes are not new output. */
-let rebuildingTranscript = false;
+const tail = createTail({
+  transcript: els.transcript,
+  pill: els.tailPill,
+  pillLabel: els.tailPillLabel,
+});
 
-function atTail(): boolean {
-  const el = els.transcript;
-  return el.scrollHeight - el.scrollTop - el.clientHeight <= TAIL_SLACK_PX;
-}
-
-/** The pill's wording; which one is due is tailPillState's call (renderer/tailPill.ts). */
-const TAIL_PILL_JUMP = 'Jump to the latest message';
-const TAIL_PILL_UNSEEN = 'New messages';
-
-/**
- * Arms the follow lock again without scrolling: what the reader is about to see holds the
- * latest entry, so the next paint lands there and the pill goes away.
- */
-function armTailLock(): void {
-  followingTail = true;
-  tailUnseen = false;
-  renderTailPill();
-}
-
-function renderTailPill(): void {
-  const pill = tailPillState({ following: followingTail, unseen: tailUnseen });
-  els.tailPill.classList.toggle('is-hidden', pill === null);
-  const label = pill?.label === 'new' ? TAIL_PILL_UNSEEN : TAIL_PILL_JUMP;
-  const caption = tailPillCaption();
-  if (caption && caption.textContent !== label) caption.textContent = label;
-}
-
-/**
- * The pill's caption. The id is in the markup (index.html) and a test holds the two together,
- * but the button carries exactly one span — that caption — so a page built from an older copy
- * still gets the wording instead of a null dereference on the paint that follows every scroll.
- */
-function tailPillCaption(): HTMLElement | null {
-  return els.tailPillLabel ?? els.tailPill.querySelector('span');
-}
-
-/**
- * New output arrived: follow it while the reader is at the tail, otherwise leave the view where
- * it is and let the pill offer the jump.
- */
-function noteNewOutput(): void {
-  if (rebuildingTranscript) return;
-  if (followingTail) {
-    scrollToBottom();
-    return;
-  }
-  tailUnseen = true;
-  renderTailPill();
-}
-
-/**
- * Content grew while the lock is on: put the tail back in view. Where the growth came from does
- * not matter to the reader — only that the newest entry is still the one they see.
- */
-function pinTailToContent(): void {
-  const el = els.transcript;
-  const wanted = pinTailWanted({
-    // A glide to the bottom is already on its way and a rebuild puts the view where it belongs
-    // itself, so neither of those counts as following here.
-    following: followingTail && !tailGliding && !rebuildingTranscript,
-    atTail: atTail(),
-    movedUp: el.scrollTop < lastTailScrollTop,
-  });
-  if (!wanted) return;
-  el.scrollTo({ top: el.scrollHeight, behavior: 'instant' });
-  lastTailScrollTop = el.scrollTop;
-}
-
-/** Scrolls to the tail and re-arms following. Instant even under scroll-behavior: smooth, so
- *  the scroll events it fires land on the tail and are not mistaken for the reader leaving. */
-function scrollToBottom(): void {
-  armTailLock();
-  els.transcript.scrollTo({ top: els.transcript.scrollHeight, behavior: 'instant' });
-  lastTailScrollTop = els.transcript.scrollTop;
-}
-
-/** Pill click: glide to the tail and follow new output again from there. */
-function jumpToLatest(): void {
-  armTailLock();
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    scrollToBottom();
-    return;
-  }
-  tailGliding = true;
-  els.transcript.scrollTo({ top: els.transcript.scrollHeight, behavior: 'smooth' });
-  window.setTimeout(() => {
-    tailGliding = false;
-    lastTailScrollTop = els.transcript.scrollTop;
-    // Content that arrived mid-glide sits below the fold: the glide aimed at the tail as it was
-    // when the pill was clicked, not the one that is there now.
-    pinTailToContent();
-  }, 700);
-}
-
-/** The transcript scrolled: scrolling away from the tail stops following, back to it resumes. */
-function watchTranscriptScroll(): void {
-  if (tailGliding) return;
-  const top = els.transcript.scrollTop;
-  const tail = atTail();
-  const next = followTailAfterScroll({
-    following: followingTail,
-    scrollTop: top,
-    lastScrollTop: lastTailScrollTop,
-    atTail: tail,
-  });
-  lastTailScrollTop = top;
-  if (next === followingTail) {
-    // Still following with the tail out of reach: the viewport shrank under us rather than the
-    // reader scrolling up (the composer grew a line). Follow it back down.
-    if (next && !tail) scrollToBottom();
-    return;
-  }
-  followingTail = next;
-  if (next) tailUnseen = false;
-  renderTailPill();
-}
 
 /**
  * A copy the clipboard refused. The button turns into `Copy failed` for a moment, which is
