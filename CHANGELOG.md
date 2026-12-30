@@ -39,8 +39,70 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 - **Settings → Media gained one row saying what was detected and what was picked.** It reads
   `Detected: 16 GB RAM, 6 cores, no GPU → recommended large-v3-turbo q5_0 (~1 GB)`, and carries
   a model dropdown that overrides the recommendation. See `docs/asr-tiering.md`.
+- **The audit trail is hash-chained, verifiable and keeps a month of history.** Every record
+  carries `prev` (the hash before it, or `genesis`) and `hash` (sha256 over its canonical
+  JSON), so an edited line or a removed one shows up on the next walk — `audit.verify`, one
+  line in the Activity panel, and a marker on the record that does not verify. Verification
+  spans the rotated files, and 0.4.4 records without a hash read as pre-chain history instead
+  of a broken file. Rotation now goes to dated `audit-YYYYMMDD.jsonl` files and keeps 14 of
+  them (`config.audit.retainedFiles`, 1–365), oldest pruned last, instead of overwriting
+  `audit.jsonl.1` and losing the older half. See `docs/desktop-permissions.md`.
+
+### Changed
+
+- **The shell allow-list is two tiers instead of one list, and a chained command is refused
+  before either tier is consulted.** `policy.json` (now version 6) splits `shell.autoRun` —
+  `git status`, `dir`, `echo` and friends, which never ask — from `shell.needsApproval`, which
+  asks every time and covers the interpreters (`node`, `npm`, `gh`, `ffmpeg`). `a && b`, a
+  pipe or a redirect is one command per call, never a bypass. A 0.4.4 `allowedCommands` list
+  is split into the two tiers on load with a warning naming what moved, and an interpreter
+  hand-edited into `autoRun` is moved back the same way. Rules live in
+  `src/shared/shellPolicy.ts`.
+- **Autonomous mode goes through the policy gate like every other mode.** It used to switch
+  the gate off for the whole run; now a call that still needs approval is refused with an
+  actionable message to the model and an `autonomous-refusal` audit entry. A tool the user
+  listed in `agent.autoApproveTools` still runs, and a schedule can carry the explicit
+  widening it needs as `grants` in `scheduler.json`.
+- **Stored API keys are sealed with the wallet key instead of sitting in plain text.**
+  `secrets.json` values are now `enc:v1:<iv>:<tag>:<ciphertext>`, a fresh IV per value, sealed
+  by `src/service/sealing.ts` from `BEECODE_WALLET_KEY` or `~/.beecode/wallet.key`. An
+  existing plain-text file is sealed in one atomic pass after a `secrets.json.plain.bak` copy
+  is written, and that copy is deleted on the next start; with no key the store refuses to
+  write rather than falling back to plain text, and Settings says which of the two it is.
+- **The packaged app no longer ships source maps.** `npm run dist` builds with `--no-maps`,
+  `electron-builder.yml` excludes `dist/**/*.map` as a backstop, and the installer check fails
+  on a map or a `sourceMappingURL` comment in the asar. The win32 asar went from 11.2 MB to
+  4.3 MB with the seven maps gone.
+- **The smoke harness is its own bundle (`dist/smoke.js`) and is loaded only when `--smoke` is
+  on the command line.** `dist/main.js` dropped from 577 KB to 425 KB and no probe string
+  ships in it. The gate now redirects `BEECODE_HOME`/`BEECODE_WORKSPACE` at a temp root and
+  fails if the user's real `slates` stores changed (`src/main/smokeRun.ts`).
+- **The renderer monoliths are being split along their seams.** `tail.ts` (the transcript tail
+  and its pill), `schedulePanel.ts` (the scheduler section) and `permissionsPanel.ts` (the
+  permission editor) plus `formControls.ts` now sit beside `main.ts` and `panels.ts`; the
+  remaining sections are named in the commit messages.
 
 ### Fixed
+
+- **A shell command that timed out or was cancelled now takes its whole process tree with
+  it.** Killing the shell left the real work running; `src/service/procTree.ts` kills the
+  tree (`taskkill /T /F` on Windows, the process group elsewhere) and the result settles from
+  the shell's own exit instead of hanging on a surviving grandchild's pipe.
+- **A window-title pattern that does not compile can no longer break the permission gate, and
+  it is refused at save time.** Patterns are compiled once per policy (`compileTitlePatterns`),
+  a broken one matches nothing and denies its rule with the pattern named, and Settings
+  refuses to save one before it ever reaches the gate.
+- **A corrupt `secrets.json` no longer wipes the stored keys.** It is moved aside
+  byte-identical to `secrets.json.corrupt-<epoch>` (newest three kept) and writing stops for
+  the rest of the run instead of saving an empty object over it.
+- **The downloaded installer is verified before it is launched.** The release channel now
+  carries `sha256`, the streamed file is hashed and removed on a mismatch, the check is
+  repeated immediately before launch, and a release without a digest is never fetched or run
+  — the badge offers the release page instead.
+- **A provider that stops answering now fails the turn instead of hanging it.** 60 s to the
+  first token and 30 s between chunks (`FIRST_TOKEN_MS`/`IDLE_MS`, `src/service/llm/client.ts`)
+  abort the request and close the socket; silence before the first token is retried, silence
+  after one is reported with the partial text kept.
 
 - **A `ui` fence that assigns a single widget now draws it even when the statement is not named
   `root`.** The parser demanded a statement literally called `root`, so a fence that wrote
