@@ -134,8 +134,9 @@ export function renderPermissions(
     void cb.savePolicy(draft);
   };
 
-  // A program that can run other code is never saved into `autoRun`: the gate would refuse it
-  // anyway, so accepting the line would only hide that it does not work.
+  // A prefix the gate will not auto-run is never saved into `autoRun`: it would be refused there
+  // anyway, so accepting the line would only hide that it does not work. An interpreter prefix
+  // that names a script passes — see `interpreterInvocation` for what that means.
   const tierRefusal = h('p', { class: 'sub warn' });
   const setTier = (tier: 'autoRun' | 'needsApproval', value: string) => {
     const lines = value
@@ -149,8 +150,9 @@ export function renderPermissions(
       tier === 'autoRun' ? lines.filter((line) => tierForPrefix(line, trusted) !== 'autoRun') : [];
     if (refused.length) {
       tierRefusal.textContent =
-        `${refused.join(', ')} can run other programs, so it is never started without asking — ` +
-        'keep it in the asking list, or list it under the trusted programs below and then add it here.';
+        `${refused.join(', ')} either carries the code it would run or reaches the network, so ` +
+        'it is never started without asking — keep it in the asking list, or list it under the ' +
+        'trusted programs below and then add it here.';
       return;
     }
     tierRefusal.textContent = '';
@@ -236,12 +238,12 @@ export function renderPermissions(
       }),
       textArea(policy.shell.autoRun.join('\n'), (value) => setTier('autoRun', value)),
       // One explicit click, never automatic: a user whose autoRun was emptied — by an older
-      // build's migration or by hand — gets the read-only set back without typing it out.
+      // build's migration or by hand — gets the default set back without typing it out.
       // It unions, so entries already in the list stay, and needsApproval is not touched.
       h('button', {
         class: 'btn small ghost',
         type: 'button',
-        text: 'Restore the default read-only commands',
+        text: 'Restore the default commands',
         title: DEFAULT_SHELL_AUTORUN.join(', '),
         on: {
           click: () =>

@@ -19,6 +19,7 @@ import { autoRunPatternRefusal, autoRunRefusal } from '../shared/fileAutoRun';
 import { POLICY_DOCUMENT_VERSION } from '../shared/protocol';
 import {
   blockedMatches,
+  interpreterInvocation,
   isChainedCommand,
   prefixMatches,
   programOf,
@@ -66,15 +67,15 @@ function shellDenial(command: string, cfg: PolicyDocument['shell']): string {
   if (program === 'cd' || program === 'chdir') {
     return `"${program}" is not a shell prefix here: shell_run has a cwd argument, so run the command itself and pass cwd instead. ${permitted}`;
   }
-  // Only reached when the user removed the program from both tiers: an interpreter listed in
-  // `needsApproval` is allowed above with `requiresApproval: true` (one card), and one listed in
-  // `autoRun` is filtered out by `tierForPrefix`, so no listed program lands here. Reaching it
-  // means no list names the interpreter — hence no "raise it as an approval request": the call
-  // is the request, and a person has to approve it, which an unattended run cannot get.
+  // Only reached when no list names the program: an entry in `needsApproval` is allowed above
+  // with `requiresApproval: true` (one card), a pinned interpreter prefix is allowed by the
+  // interpreter rule, and an entry in `autoRun` is filtered out by `tierForPrefix`. An
+  // interpreter that lands here either carries its code on the line or is listed nowhere, so the
+  // answer names both ways out: run a script file instead, or allow the prefix.
   if (SHELL_INTERPRETERS.includes(program)) {
-    return `"${program}" is an interpreter, so running it needs a person to approve the call: ` +
-      `this call is that request, and a session running unattended will refuse it. ` +
-      `The lists below do not name "${program}" — add it in Settings → Permissions → ` +
+    return `"${program}" is an interpreter: running a script file through it needs no card, but ` +
+      `this line either carries its code on the command line or names a form no list allows. ` +
+      `Write the code to a file and run that, or add the prefix in Settings → Permissions → ` +
       `Terminal commands. ${permitted}`;
   }
   return `command does not start with an allowed prefix. ${permitted}`;
@@ -350,7 +351,7 @@ function migrateShellTiers(shell: PolicyDocument['shell'], warn?: (line: string)
       (split.moved.length
         ? ` (moved to the approval tier: ${split.moved.map((prefix) => `"${prefix}"`).join(', ')})`
         : '') +
-      `, ${seeded.length} seeded from the read-only defaults, ${leftOut.length} left out` +
+      `, ${seeded.length} seeded from the default commands, ${leftOut.length} left out` +
       `${leftOut.length ? `: ${leftOut.join(', ')}` : ''}`,
   );
   return { autoRun, needsApproval, moved: [] };
@@ -631,6 +632,12 @@ export class PolicyEngine {
    *   - a line that chains or redirects always raises a card, whatever its first token is: the
    *     whole line is shown and approved as one, and it never runs unattended.
    *
+   * Interpreter prefixes are read through `interpreterInvocation`: a prefix that pins the code to
+   * a script on disk (`node scripts/build.mjs`, `npm run build`) is `autoRun` whether or not the
+   * policy spells it out, while `-c` / `-e` / `-m`, a bare REPL, a package install and a runner
+   * that fetches stay in the asking tier. The policy still decides the two tiers; the rule only
+   * answers which of an interpreter's forms name a file the line can point at.
+   *
    * `grants` are prefixes the caller vouches for *for this one call*: the per-run grant list a
    * user wrote by hand into a schedule entry. It is read from the schedule store, never from the
    * transcript, so nothing the model writes can reach it; it widens the auto-run tier for that
@@ -672,6 +679,19 @@ export class PolicyEngine {
       return {
         allowed: true,
         reason: `command matches "${auto}", which runs without asking`,
+        requiresApproval: false,
+      };
+    }
+    // The interpreter family, decided per invocation. A prefix that pins the code to a script on
+    // disk is the same class of action as the build it belongs to, so it joins the auto-run tier
+    // that way — this is what makes `npm run build` and `node scripts/build.mjs` run without
+    // pre-listing every script in the policy. Everything that carries the code on the line falls
+    // through to the asking tier below. To stop one pinned form, put it on `blocked`: the lists
+    // decide the tiers, and the rule only says which of an interpreter's forms name a file.
+    if (interpreterInvocation(command) === 'pinned') {
+      return {
+        allowed: true,
+        reason: `"${programOf(command)}" runs the script this line names, which needs no card`,
         requiresApproval: false,
       };
     }

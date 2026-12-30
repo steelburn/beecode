@@ -6,6 +6,8 @@
  *
  *   1. Is this command line a single command?       -> `isChainedCommand`
  *   2. May this prefix run without a human present? -> `tierForPrefix`
+ *   3. Does an interpreter prefix run code on disk, or code on the line?
+ *                                                     -> `interpreterInvocation`
  *
  * Nothing in here touches the filesystem, the process or the policy document.
  */
@@ -17,9 +19,11 @@ export type ShellTier = 'autoRun' | 'needsApproval';
  * Programs whose invocation means "run this code", not "run this tool".
  *
  * An `autoRun` entry naming one of these is the whole hole the two-tier split closes: `node`
- * in `autoRun` is `node -e <anything>` with nobody watching. `tierForPrefix` therefore puts
- * them in `needsApproval`, the migration moves them there, and the settings form refuses to
- * save them in `autoRun`.
+ * in `autoRun` is `node -e <anything>` with nobody watching. So the tier is not decided by the
+ * program alone — `interpreterInvocation` decides it per invocation: a prefix that pins the code
+ * to a script on disk (or to one of the project's own scripts) runs like any other prefix, while
+ * every form that carries the code in the command line — `-e`, `-c`, `-m`, a bare REPL, a
+ * package install, a runner that fetches — stays in `needsApproval`.
  */
 export const SHELL_INTERPRETERS: readonly string[] = [
   'node',
@@ -56,6 +60,86 @@ export const SHELL_INTERPRETERS: readonly string[] = [
   'dash',
   'wsl',
   'eval',
+];
+
+/**
+ * Interpreters that never run unattended, whatever the prefix names: they fetch the code they
+ * run (`npx`, `pipx`, `deno`), or hand the line to another system (`wsl`, `eval`).
+ */
+const SHELL_REMOTE_INTERPRETERS: readonly string[] = [
+  'npx',
+  'pnpx',
+  'bunx',
+  'pipx',
+  'uv',
+  'uvx',
+  'deno',
+  'eval',
+  'wsl',
+];
+
+/**
+ * Flags that carry the code itself, so the command line *is* the program.
+ *
+ * Matched as whole lower-cased tokens. These are the difference between running a script the
+ * policy can point at and running whatever text arrived in the transcript — the shape a prompt
+ * injection takes.
+ */
+const SHELL_INLINE_CODE_FLAGS: readonly string[] = [
+  '-c',
+  '-e',
+  '-m',
+  '-p',
+  '-r',
+  '-x',
+  '-',
+  '--eval',
+  '--print',
+  '--require',
+  '--import',
+  '--loader',
+  '--experimental-loader',
+  '--exec',
+  '--command',
+  '-command',
+  '/c',
+  '/k',
+  '/command',
+];
+
+/** Harmless probes: asking a runtime its version runs nothing. */
+const SHELL_PROBE_FLAGS: readonly string[] = ['-v', '--version', '-h', '--help', '-?', '/?'];
+
+/**
+ * Package-manager verbs that fetch from the network or write outside the workspace.
+ *
+ * `npm run <script>` is the project's own script and runs; `npm install` pulls code from
+ * wherever the registry points today, so it waits for a human.
+ */
+const SHELL_NETWORK_VERBS: readonly string[] = [
+  'install',
+  'i',
+  'add',
+  'ci',
+  'update',
+  'upgrade',
+  'uninstall',
+  'remove',
+  'publish',
+  'link',
+  'unlink',
+  'dlx',
+  'x',
+  'exec',
+  'create',
+  'init',
+  'login',
+  'logout',
+  'adduser',
+  'token',
+  'deprecate',
+  'dist-tag',
+  'config',
 ];
 
 /**
@@ -138,11 +222,44 @@ export function programOf(command: string): string {
 }
 
 /**
+ * What an interpreter prefix actually asks the machine to run.
+ *
+ *   - `pinned`  the code is a script on disk, a project script or a version probe: the command
+ *               line names the file, so the line says what it does
+ *   - `inline`  the code is on the command line (`-c`, `-e`, `-m`, a bare `-`): there is no
+ *               file the policy could have read
+ *   - `network` a package-manager verb that downloads or installs
+ *   - `remote`  an interpreter that fetches the code it runs (`npx`, `pipx`, `deno`, `wsl`)
+ *   - `unnamed` a bare interpreter or a flag with no script: a REPL, or a target nobody named
+ *
+ * `null` when the program is not an interpreter at all, so its prefix alone decides the tier.
+ */
+export type InterpreterInvocation = 'pinned' | 'inline' | 'network' | 'remote' | 'unnamed';
+
+export function interpreterInvocation(command: string): InterpreterInvocation | null {
+  const program = programOf(command);
+  if (!program || !SHELL_INTERPRETERS.includes(program)) return null;
+  if (SHELL_REMOTE_INTERPRETERS.includes(program)) return 'remote';
+  const args = squash(command).split(' ').slice(1).filter(Boolean);
+  if (!args.length) return 'unnamed';
+  if (args.some((token) => SHELL_INLINE_CODE_FLAGS.includes(token))) return 'inline';
+  if (args.some((token) => SHELL_NETWORK_VERBS.includes(token))) return 'network';
+  // A flag can sit in front of the script (`node --env-file=.env scripts/seed.mjs`); what makes
+  // the invocation pinned is that a token names the file at all.
+  if (args.some((token) => !token.startsWith('-'))) return 'pinned';
+  return args.every((token) => SHELL_PROBE_FLAGS.includes(token)) ? 'pinned' : 'unnamed';
+}
+
+/**
  * Which tier a prefix belongs to, whether a user wrote it by hand or an older build wrote it
  * into the single `allowedCommands` list. An entry we cannot classify does not run unattended.
  *
+ * An interpreter is decided by its invocation: a prefix that pins the script (`node
+ * scripts/build.mjs`, `npm run build`) is `autoRun`, everything else an interpreter can be
+ * asked to do is `needsApproval`.
+ *
  * `trusted` is the deliberate opt-in (`shell.trustedAutoRun`): a prefix it covers is exempt from
- * the guarantee, so a user who has decided that `node --version` may run unattended gets that
+ * the guarantee, so a user who has decided that `npx some-tool` may run unattended gets that
  * exactly and nothing wider. The list is written by hand in `policy.json` or in the settings
  * panel, never by the model, so no session can talk it into existence.
  */
@@ -150,9 +267,9 @@ export function tierForPrefix(prefix: string, trusted: readonly string[] = []): 
   const program = programOf(prefix);
   if (!program) return 'needsApproval';
   if (isTrustedPrefix(prefix, trusted)) return 'autoRun';
-  if (SHELL_INTERPRETERS.includes(program) || SHELL_OUTSIDE_REACH.includes(program)) {
-    return 'needsApproval';
-  }
+  const invocation = interpreterInvocation(prefix);
+  if (invocation) return invocation === 'pinned' ? 'autoRun' : 'needsApproval';
+  if (SHELL_OUTSIDE_REACH.includes(program)) return 'needsApproval';
   return 'autoRun';
 }
 
@@ -226,10 +343,10 @@ export function splitTiers(
 }
 
 /**
- * A prefix list with the default read-only entries added back where they are missing.
+ * A prefix list with the default entries added back where they are missing.
  *
  * Shared by `migratePolicy` (a policy written by an older build gets the seeded entries
- * again) and by the **Restore the default read-only commands** action in Settings →
+ * again) and by the **Restore the default commands** action in Settings →
  * Permissions, so both put back exactly the same list. Entries the user added are kept,
  * nothing is removed, and the asking tier is not touched. `defaults` is a parameter so
  * that this module stays free of imports.

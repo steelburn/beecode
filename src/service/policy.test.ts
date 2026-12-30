@@ -3,7 +3,12 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { DEFAULT_FILESYSTEM_AUTORUN, DEFAULT_SHELL_RUNTIMES, defaultPolicy } from '../shared/defaults';
+import {
+  DEFAULT_FILESYSTEM_AUTORUN,
+  DEFAULT_SHELL_AUTORUN,
+  DEFAULT_SHELL_RUNTIMES,
+  defaultPolicy,
+} from '../shared/defaults';
 import { POLICY_DOCUMENT_VERSION } from '../shared/protocol';
 import type { DesktopAction } from '../shared/protocol';
 import { migratePolicy, PolicyEngine } from './policy';
@@ -69,6 +74,18 @@ test('migratePolicy classifies all 19 legacy shell prefixes and drops none', () 
     undefined,
     'the legacy single list is gone, not carried along',
   );
+  // `node --version` and `npm run` are the two the interpreter rule pins; the install and the
+  // bare interpreters keep asking. The rest of the default set is unioned in behind them.
+  const seeded = new Set([
+    'git status',
+    'git diff',
+    'git log',
+    'git branch',
+    'dir',
+    'echo',
+    'npm run',
+    'type',
+  ]);
   assert.deepEqual(migrated.shell.autoRun, [
     'git status',
     'git diff',
@@ -76,12 +93,13 @@ test('migratePolicy classifies all 19 legacy shell prefixes and drops none', () 
     'git branch',
     'dir',
     'echo',
-    'copy',
-    'type',
-  ]);
-  assert.deepEqual(migrated.shell.needsApproval, [
     'node --version',
     'npm run',
+    'copy',
+    'type',
+    ...DEFAULT_SHELL_AUTORUN.filter((entry) => !seeded.has(entry)),
+  ]);
+  assert.deepEqual(migrated.shell.needsApproval, [
     'npm install',
     'python',
     'python3',
@@ -93,16 +111,17 @@ test('migratePolicy classifies all 19 legacy shell prefixes and drops none', () 
     'gh',
   ]);
   const placed = [...migrated.shell.autoRun, ...migrated.shell.needsApproval];
-  assert.equal(placed.length, LEGACY_SHELL.length, '19 in, 19 out');
   for (const prefix of LEGACY_SHELL) {
     assert.equal(placed.filter((entry) => entry === prefix).length, 1, `${prefix} is in one tier`);
   }
+  // Nothing the seeding adds is a second copy of an entry the legacy list already had.
+  assert.equal(new Set(placed).size, placed.length, 'every prefix appears once');
   // One line, with the counts the operator needs to see that nothing went missing.
   assert.equal(lines.length, 1);
   assert.match(lines[0], /migrated 19 prefixes/);
-  assert.match(lines[0], /8 run without asking/);
-  assert.match(lines[0], /11 need approval/);
-  assert.match(lines[0], /7 seeded from the read-only defaults/);
+  assert.match(lines[0], /33 run without asking/);
+  assert.match(lines[0], /9 need approval/);
+  assert.match(lines[0], /31 seeded from the default commands/);
   assert.match(lines[0], /0 left out/);
 });
 
@@ -398,7 +417,7 @@ test('a policy.json written before version 4 gains the bundled runtimes on load'
     assert.equal(policy.evaluateShell('pip install requests').allowed, true);
     // A seeded read-only entry this user had removed comes back as part of the migration —
     // that is the rule, and it is why Settings → Permissions needs the explicit
-    // "Restore the default read-only commands" action for the case it is not wanted back.
+    // "Restore the default commands" action for the case it is not wanted back.
     // What must not be re-seeded is a policy already at the current version: see "an autoRun
     // the user emptied at the current version is left empty".
     assert.equal(policy.evaluateShell('dir').allowed, true);
@@ -534,10 +553,14 @@ test('a policy.json that puts an interpreter in autoRun is locked back on load',
       warnings.some((line) => line.includes('approval tier')),
       warnings.join('\n'),
     );
-    // Still usable, just never without a card.
-    const verdict = engine.evaluateShell('node --version');
-    assert.equal(verdict.allowed, true);
-    assert.equal(verdict.requiresApproval, true);
+    // Still usable, just never without a card: the bare program and the inline code ask, while
+    // the pinned script form runs (see the interpreter rule).
+    const inline = engine.evaluateShell('node -e process.exit()');
+    assert.equal(inline.allowed, true);
+    assert.equal(inline.requiresApproval, true);
+    const pinned = engine.evaluateShell('node scripts/build.mjs');
+    assert.equal(pinned.allowed, true);
+    assert.equal(pinned.requiresApproval, false);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -564,9 +587,9 @@ test('a flat allowedCommands list from 0.4.4 is split into the two tiers', async
     await engine.load(file);
 
     const shell = engine.get().shell;
-    // The seeded read-only set is unioned in, so a 0.4.4 list does not start out with an
+    // The seeded default set is unioned in, so a 0.4.4 list does not start out with an
     // auto-run tier that cannot even run `git diff`.
-    assert.deepEqual(shell.autoRun, ['git status', 'git diff', 'git log', 'git branch', 'dir', 'type', 'echo']);
+    assert.deepEqual(shell.autoRun, [...DEFAULT_SHELL_AUTORUN]);
     assert.ok(shell.needsApproval.includes('node'));
     assert.ok(shell.needsApproval.includes('powershell'));
     assert.equal('allowedCommands' in shell, false, 'the flat list is not carried along');

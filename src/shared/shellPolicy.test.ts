@@ -4,6 +4,7 @@ import { DEFAULT_SHELL_AUTORUN, defaultPolicy } from './defaults';
 import {
   CHAIN_CHARACTERS,
   EXPANSION_CHARACTERS,
+  interpreterInvocation,
   isChainedCommand,
   splitTiers,
   tierForPrefix,
@@ -40,6 +41,9 @@ const LEGACY_0_4_4 = [
 
 test('splitTiers is a partition of the full 0.4.4 list', () => {
   const split = splitTiers(LEGACY_0_4_4);
+  // `node --version` and `npm run` join the auto-run tier: the interpreter rule pins the first to
+  // a probe and the second to the project's own scripts. The bare interpreters, the install and
+  // the outside-reach tools keep asking.
   assert.deepEqual(split.autoRun, [
     'git status',
     'git diff',
@@ -47,12 +51,12 @@ test('splitTiers is a partition of the full 0.4.4 list', () => {
     'git branch',
     'dir',
     'echo',
+    'node --version',
+    'npm run',
     'copy',
     'type',
   ]);
   assert.deepEqual(split.needsApproval, [
-    'node --version',
-    'npm run',
     'npm install',
     'python',
     'python3',
@@ -91,15 +95,39 @@ test('splitTiers puts an un-classifiable entry in the asking tier and says so', 
   assert.deepEqual(kept.moved, []);
 });
 
-test('the default autoRun list is the read-only set, without copy', () => {
+test('the default autoRun list is the read-only set plus the project\'s own scripts, without copy', () => {
   assert.deepEqual([...DEFAULT_SHELL_AUTORUN], [
     'git status',
     'git diff',
     'git log',
     'git branch',
+    'git show',
+    'git rev-parse',
+    'git ls-files',
+    'git blame',
+    'git describe',
+    'git shortlog',
+    'git stash list',
     'dir',
+    'ls',
+    'tree',
+    'cat',
     'type',
+    'head',
+    'tail',
+    'findstr',
+    'wc',
+    'where',
+    'which',
+    'pwd',
     'echo',
+    'printf',
+    'npm run',
+    'npm test',
+    'pnpm run',
+    'yarn run',
+    'pytest',
+    'tsc --noEmit',
   ]);
   assert.deepEqual(defaultPolicy().shell.autoRun, [...DEFAULT_SHELL_AUTORUN]);
   // `copy` writes a file the file policy never sees, so auto-running it would route around
@@ -113,7 +141,7 @@ test('withDefaultAutoRun is the restore action: it unions and removes nothing', 
   // A user's own entries survive, and the defaults already present are not added twice.
   assert.deepEqual(
     withDefaultAutoRun(['my-tool', 'dir'], DEFAULT_SHELL_AUTORUN),
-    ['my-tool', 'dir', 'git status', 'git diff', 'git log', 'git branch', 'type', 'echo'],
+    ['my-tool', 'dir', ...DEFAULT_SHELL_AUTORUN.filter((entry) => entry !== 'dir')],
   );
   // Idempotent: the second click changes nothing.
   const once = withDefaultAutoRun(['dir'], DEFAULT_SHELL_AUTORUN);
@@ -171,6 +199,44 @@ test('splitTiers keeps a prefix the user opted into and reports the rest', () =>
   assert.equal(tierForPrefix('node --version --json', ['node --version']), 'autoRun');
   // Trusting the program itself covers every line that starts with it — a deliberate choice.
   assert.equal(tierForPrefix('curl --version', ['curl']), 'autoRun');
-  // Without the opt-in the guarantee is unchanged.
-  assert.equal(tierForPrefix('node --version'), 'needsApproval');
+  // Without the opt-in the guarantee for a line that carries its code is unchanged.
+  assert.equal(tierForPrefix('node -e process.exit()'), 'needsApproval');
+});
+
+test('an interpreter prefix is read by what it runs, not by its program', () => {
+  // Pinned: the line names the file, so it runs like the build it belongs to.
+  for (const line of [
+    'node scripts/build.mjs',
+    'node --env-file=.env scripts/seed.mjs',
+    'npm run build',
+    'npm test',
+    'python scripts/report.py',
+    'node --version',
+  ]) {
+    assert.equal(interpreterInvocation(line), 'pinned', line);
+    assert.equal(tierForPrefix(line), 'autoRun', line);
+  }
+  // Inline code: there is no file the policy could have read.
+  for (const line of [
+    'node -e "process.exit()"',
+    'node --eval 1',
+    'python -c "print(1)"',
+    'python -m venv .venv',
+    'node -',
+  ]) {
+    assert.equal(interpreterInvocation(line), 'inline', line);
+    assert.equal(tierForPrefix(line), 'needsApproval', line);
+  }
+  // An install pulls code from wherever the registry points today.
+  assert.equal(interpreterInvocation('npm install left-pad'), 'network');
+  assert.equal(tierForPrefix('npm ci'), 'needsApproval');
+  // Runners that fetch the code they run never auto-run, whatever the prefix names.
+  assert.equal(interpreterInvocation('npx cowsay hi'), 'remote');
+  assert.equal(tierForPrefix('npx tsc'), 'needsApproval');
+  // A bare interpreter is a REPL; a flag no probe list knows leaves the target unnamed.
+  assert.equal(interpreterInvocation('node'), 'unnamed');
+  assert.equal(interpreterInvocation('node --inspect-brk'), 'unnamed');
+  // A tool that is not an interpreter is decided by its prefix alone.
+  assert.equal(interpreterInvocation('git status'), null);
+  assert.equal(tierForPrefix('prettier --check .'), 'autoRun');
 });

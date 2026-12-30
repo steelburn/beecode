@@ -156,22 +156,57 @@ export function defaultConfig(): BeeCodeConfig {
 export const DEFAULT_SHELL_RUNTIMES: readonly string[] = ['python', 'python3', 'py', 'pip', 'pip3'];
 
 /**
- * The read-only shell prefixes a fresh install may run without a card, and the set
- * `migratePolicy` adds back to a policy written by an older build.
+ * The shell prefixes a fresh install may run without a card, and the set `migratePolicy` adds
+ * back to a policy written by an older build.
+ *
+ * Two kinds of entry, and nothing else: tools that only read (`git status`, `ls`, `findstr`), and
+ * the project's own scripts and checks (`npm run`, `pytest`). An entry has to be safe to run
+ * with nobody watching, not merely easy to classify — that is what "the project's own" means:
+ * the code the line runs is a file in the repository, not text the line carries.
  *
  * `copy` is deliberately absent. It writes a file the file policy never sees, so seeding
- * it into the auto-run tier would route around the write gate: an entry has to be safe to
- * run with nobody watching, not merely easy to classify. That omission is the reason this
+ * it into the auto-run tier would route around the write gate. That omission is the reason this
  * list is a named constant and not an inline array.
+ *
+ * Interpreter prefixes are covered by the rule in `shellPolicy.interpreterInvocation` rather
+ * than by entries here: `node scripts/build.mjs` and `npm run build` run without being listed,
+ * while `node -e <anything>`, `python -c <anything>`, a bare REPL and `npm install` never do.
  */
 export const DEFAULT_SHELL_AUTORUN: readonly string[] = [
+  // git, read-only
   'git status',
   'git diff',
   'git log',
   'git branch',
+  'git show',
+  'git rev-parse',
+  'git ls-files',
+  'git blame',
+  'git describe',
+  'git shortlog',
+  'git stash list',
+  // listing and reading a file
   'dir',
+  'ls',
+  'tree',
+  'cat',
   'type',
+  'head',
+  'tail',
+  'findstr',
+  'wc',
+  'where',
+  'which',
+  'pwd',
   'echo',
+  'printf',
+  // the project's own scripts and checks
+  'npm run',
+  'npm test',
+  'pnpm run',
+  'yarn run',
+  'pytest',
+  'tsc --noEmit',
 ];
 
 /**
@@ -262,9 +297,10 @@ export function defaultPolicy(): PolicyDocument {
     ],
     shell: {
       enabled: true,
-      // Read-only git, listing and echoing: none of them can change anything, so none of them
-      // needs a card. Everything else asks — see the comment on `needsApproval` below. `copy`
-      // is not here and must not be added; see `DEFAULT_SHELL_AUTORUN` for why.
+      // Read-only tools and the project's own scripts: the code they run is already on disk, so
+      // none of them needs a card. Everything that carries its code on the command line, reaches
+      // the network or writes outside the workspace asks — see `needsApproval` below. `copy` is
+      // not here and must not be added; see `DEFAULT_SHELL_AUTORUN` for why.
       autoRun: [...DEFAULT_SHELL_AUTORUN],
       // Everything that can run code, reach the network or write outside the workspace is
       // permitted in principle but always raises an approval card. The bundled Python is in
@@ -274,9 +310,9 @@ export function defaultPolicy(): PolicyDocument {
       // The prefix covers `python -m venv` and `python -m pip` too, plus the pip shims.
       needsApproval: [
         'node',
-        'npm run',
         'npm install',
         'npm',
+        'npx',
         'gh',
         'ffmpeg',
         ...DEFAULT_SHELL_RUNTIMES,
