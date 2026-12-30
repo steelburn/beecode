@@ -1,13 +1,24 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { defaultConfig, normalizeConfig } from '../shared/defaults';
-import { SecretsStore } from './secrets';
+import { SecretsOptions, SecretsStore } from './secrets';
 import { resolveApiKey, setSecretResolver } from './llm/types';
 
 const tmp = (): string => mkdtempSync(join(tmpdir(), 'beecode-secrets-'));
+
+/**
+ * A store with a key file of its own. The default (`paths().walletKey`) would reach the real
+ * `~/.beecode/wallet.key`, and a test that reads or mints the developer's key is a bug. The
+ * sealing, migration and quarantine cases live in secretsSealed.test.ts.
+ */
+function storeFor(file: string, options: SecretsOptions = {}): SecretsStore {
+  const keyFile = join(file, '..', 'wallet.key');
+  if (!existsSync(keyFile)) writeFileSync(keyFile, `${Buffer.alloc(32, 7).toString('base64')}\n`, 'utf8');
+  return new SecretsStore(file, { keyFile, ...options });
+}
 
 test('secrets store: creates the file 0600 and tightens an existing one', {
   skip: process.platform === 'win32' ? 'Windows reports a synthetic 0666; the profile ACL is the control there' : false,
@@ -15,11 +26,11 @@ test('secrets store: creates the file 0600 and tightens an existing one', {
   const home = tmp();
   const file = join(home, 'secrets.json');
   try {
-    new SecretsStore(file).set('p1', 'sk-created');
+    storeFor(file).set('p1', 'sk-created');
     assert.equal(statSync(file).mode & 0o777, 0o600, 'a new secrets file is created 0600');
 
     chmodSync(file, 0o644);
-    new SecretsStore(file).set('p1', 'sk-updated');
+    storeFor(file).set('p1', 'sk-updated');
     assert.equal(statSync(file).mode & 0o777, 0o600, 'an existing loose file is tightened on save');
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -30,7 +41,7 @@ test('secrets store: set, get, persist and prune', () => {
   const home = tmp();
   try {
     const file = join(home, 'secrets.json');
-    const store = new SecretsStore(file);
+    const store = storeFor(file);
     assert.equal(store.has('env-llm'), false);
 
     store.set('env-llm', 'sk-test-123');
@@ -38,16 +49,16 @@ test('secrets store: set, get, persist and prune', () => {
     assert.equal(store.has('env-llm'), true);
 
     // A fresh instance reads it back from disk.
-    assert.equal(new SecretsStore(file).get('env-llm'), 'sk-test-123');
+    assert.equal(storeFor(file).get('env-llm'), 'sk-test-123');
 
     // An empty value deletes rather than storing a blank.
     store.set('env-llm', '   ');
     assert.equal(store.has('env-llm'), false);
-    assert.equal(new SecretsStore(file).has('env-llm'), false);
+    assert.equal(storeFor(file).has('env-llm'), false);
 
     store.set('a', '1');
     store.set('b', '2');
-    store.prune(['a']);
+    assert.equal(store.prune(['a']), true);
     const onDisk = JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>;
     assert.deepEqual(Object.keys(onDisk), ['a']);
   } finally {
@@ -55,13 +66,19 @@ test('secrets store: set, get, persist and prune', () => {
   }
 });
 
-test('secrets store: a corrupt file is treated as empty, not fatal', () => {
+test('secrets store: a corrupt file is quarantined, not fatal and not overwritten', () => {
   const home = tmp();
   try {
     const file = join(home, 'secrets.json');
-    writeFileSync(file, '{not json', 'utf8');
-    const store = new SecretsStore(file);
+    const raw = '{not json';
+    writeFileSync(file, raw, 'utf8');
+    const warnings: string[] = [];
+    const store = storeFor(file, { now: () => 1700000000000, warn: (line) => warnings.push(line) });
     assert.equal(store.has('env-llm'), false);
+    assert.equal(readFileSync(`${file}.corrupt-1700000000000`, 'utf8'), raw, 'the bytes the user had are kept');
+    assert.ok(warnings.some((line) => line.includes(`${file}.corrupt-1700000000000`)), 'the log names the copy');
+    assert.equal(store.set('env-llm', 'sk-new'), false, 'a run that could not read the file does not write it');
+    assert.equal(store.prune([]), false, 'and it does not prune either');
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

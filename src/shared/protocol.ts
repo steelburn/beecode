@@ -1551,10 +1551,29 @@ export const VOICE_MAX_SPEAK_CHARS = 4000;
  */
 export const VOICE_MAX_NAME_CHARS = 40;
 
+/**
+ * How `secrets.json` (API keys, the portal password, knowledge secrets) is protected at rest,
+ * as the service sees it. Computed on every `config.get`; the renderer prints one line from it
+ * and offers no switch — this is not a preference.
+ */
+export interface SecretsState {
+  /** True when every value in the file is sealed with the wallet key. */
+  sealed: boolean;
+  /** Why it is not sealed, phrased as a clause after "not sealed — ". */
+  reason?: string;
+  /** Where an unreadable file was moved out of the way, when it was. */
+  quarantine?: string;
+}
+
 export interface BeeCodeConfig {
   version: number;
   models: ModelPreset[];
   defaultModelId: string;
+  /**
+   * The state of the credential store, filled in by the service on the way out. Never
+   * persisted: `config.set` drops it before the config is normalized.
+   */
+  secretsState?: SecretsState;
   service: ServiceConfig;
   agent: AgentConfig;
   desktop: DesktopConfig;

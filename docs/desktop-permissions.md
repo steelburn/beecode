@@ -212,28 +212,54 @@ It rotates at 2 MB to `audit.jsonl.1` and is surfaced live in the **Activity** p
 
 ## Secret storage
 
-LLM API keys live in `~/.beecode/secrets.json` -- a plain JSON object keyed by model-preset
-id, created with mode `0600` and never placed in `config.json`:
+LLM API keys live in `~/.beecode/secrets.json` -- a JSON object keyed by model-preset id,
+created with mode `0600` and never placed in `config.json`. Every value is **sealed at rest**
+with AES-256-GCM under the wallet key, the same key and construction the Safe Wallet uses
+(`src/service/sealing.ts`), so the file holds no readable key material:
 
 ```json
-{ "env-llm": "sk-..." }
+{ "env-llm": "enc:v1:<iv>:<tag>:<ciphertext>" }
 ```
+
+The string is self-describing and carries its own random 12-byte IV -- per value, never per
+file, never reused. A value without the `enc:v1:` prefix is plain text written by an older
+version: on the first load that finds one, the file is sealed in one pass and rewritten
+atomically (a temp file in the same directory, renamed over the target). The plain-text
+original is copied to `secrets.json.plain.bak` (mode `0600`) first, and that copy is removed
+on the next start that finds the file sealed. A value that will not open -- a missing key, a
+rotated one, a damaged line -- is reported, skipped for that run, and written back byte for
+byte, so it is never silently an empty string and no later save destroys it.
+
+The key is the host's `BEECODE_WALLET_KEY` (protected by Electron `safeStorage`, see
+`src/main/walletKey.ts`) or, when there is none, `~/.beecode/wallet.key` (mode `0600`, minted
+on a first run that has nothing to orphan). If no key can be resolved while values are already
+on disk, **nothing is written**: the store refuses the save and reports why. Deleting the key
+file does not put the store back into plain text -- the values it sealed become unreadable
+instead, and they stay in the file so the key can be restored.
 
 `config.json` is shareable user state, so a preset only ever *names* the environment variable
 that holds its key (`apiKeyEnv`); the value is resolved from `secrets.json`, then that
-variable, then `.env.llm`. `config.get` reports `hasKey` and never the secret itself.
+variable, then `.env.llm`. `config.get` reports `hasKey` and never the secret itself, and
+Settings shows one line saying whether the store is sealed and, when it is not, why. There is
+no switch for it: this is not a preference.
+
+A `secrets.json` that will not parse is not treated as an empty one. It is moved out of the
+way to `secrets.json.corrupt-<epoch>` in the same directory (the newest three copies are kept,
+older ones removed), the store stays empty for that run, and it refuses both saves and pruning
+until the next start -- a bad read must not become a data-loss event.
 
 The mode is passed to the `open` that *creates* the file, not applied by a `chmod`
 afterwards, so a new secrets file is never briefly world-readable. A umask cannot weaken it:
 the mask only clears group/other bits, and `0600` has none. Files written before this change
 keep whatever mode they had until the next save, which tightens them.
 
-Plaintext is a deliberate trade-off -- no OS keychain or DPAPI wrapper. On POSIX `0600` is
-real. On Windows `chmod` only toggles the read-only attribute, and `fs.stat` reports a
-synthetic `666` for any writable file, so the control that actually applies is the inherited
-profile ACL on the home directory. On a default install that grants the owning user,
-`Administrators` and `SYSTEM` -- and no `Users`/`Everyone` entry -- which can be checked with
-`(Get-Acl "$env:USERPROFILE\.beecode\secrets.json").AccessToString`. A plaintext key is
+Sealing is not a substitute for the account. On POSIX `0600` is real. On Windows `chmod`
+only toggles the read-only attribute, and `fs.stat` reports a synthetic `666` for any
+writable file, so the control that actually applies is the inherited profile ACL on the home
+directory. On a default install that grants the owning user, `Administrators` and `SYSTEM` --
+and no `Users`/`Everyone` entry -- which can be checked with
+`(Get-Acl "$env:USERPROFILE\.beecode\secrets.json").AccessToString`. Anyone who can read
+both `secrets.json` and the key -- or ask the host for it -- can open the file, so a key is
 only as safe as the account and the machine.
 
 The store is pruned when a preset is removed, but nothing expires a key: **if a key is ever

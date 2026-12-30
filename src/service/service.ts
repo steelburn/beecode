@@ -267,7 +267,8 @@ export class BeeCodeService {
    */
   private configSaves = 0;
 
-  private readonly secrets = installSecrets();
+  // Both stores report a migration, a quarantine or a refused write to the service log.
+  private readonly secrets = installSecrets(undefined, { warn: (message) => this.log?.warn(message) });
 
   /** Last portal sync outcome, as Settings sees it (never holds the key or the password). */
   private portalStatus: LlmPortalStatus = {
@@ -279,7 +280,9 @@ export class BeeCodeService {
   };
 
   /** WebDAV passwords, keyed by the mirror path so they never reach config.json. */
-  private readonly knowledgeSecrets = new SecretsStore(join(paths().home, 'knowledge-secrets.json'));
+  private readonly knowledgeSecrets = new SecretsStore(join(paths().home, 'knowledge-secrets.json'), {
+    warn: (message) => this.log?.warn(message),
+  });
   /** Safe Wallet: sealed credentials a remote source points at (see wallet.ts). */
   private readonly wallet = new WalletStore({ warn: (message) => this.log?.warn(message) });
 
@@ -676,6 +679,9 @@ export class BeeCodeService {
         apiKey: undefined,
         hasKey: this.hasApiKey(preset),
       })),
+      // Computed on the way out and dropped on the way back in (see config.set): how the
+      // credential store is protected at rest, for the one line Settings shows about it.
+      secretsState: this.secrets.state(),
     };
   }
 
@@ -723,7 +729,10 @@ export class BeeCodeService {
       return base;
     }
     const typed = (input.password ?? '').trim();
-    if (typed) this.secrets.set(PORTAL_PASSWORD_SECRET, typed);
+    if (typed && !this.secrets.set(PORTAL_PASSWORD_SECRET, typed)) {
+      // A password that cannot be stored would fail the next sync anyway; say so now.
+      return this.finishPortalStatus(base, `the portal password could not be stored: ${this.secrets.state().reason ?? 'unknown reason'}`);
+    }
     const password = typed || this.secrets.get(PORTAL_PASSWORD_SECRET) || '';
     if (!base.email) {
       return this.finishPortalStatus(base, 'add the e-mail address of your portal account');
@@ -739,7 +748,9 @@ export class BeeCodeService {
       const access = await readPortalAccess({ origin: base.origin, email: base.email, password });
       const preset = portalPreset(portal, access);
       const folded = this.config.models.some((entry) => entry.id === preset.id);
-      this.secrets.set(preset.id, access.key);
+      if (!this.secrets.set(preset.id, access.key)) {
+        throw new Error(`the access key could not be stored: ${this.secrets.state().reason ?? 'unknown reason'}`);
+      }
       this.config = {
         ...this.config,
         models: [preset, ...this.config.models.filter((entry) => entry.id !== preset.id)],
@@ -2052,10 +2063,18 @@ export class BeeCodeService {
         // Keys are write-only: pull them out before the config is normalized or persisted.
         for (const preset of next.models) {
           const typed = typeof preset.apiKey === 'string' ? preset.apiKey.trim() : '';
-          if (typed) this.secrets.set(preset.id, typed);
+          // A key that cannot be sealed is not written in the clear and not dropped quietly:
+          // the save fails and says why, instead of answering as if the key were stored.
+          if (typed && !this.secrets.set(preset.id, typed)) {
+            const reason = this.secrets.state().reason ?? 'unknown reason';
+            throw new Error(`the API key for "${preset.id}" could not be stored: ${reason}`);
+          }
         }
+        // `secretsState` is computed by the service on the way out; the renderer echoes it
+        // back, and normalizeConfig spreads what it is given straight into config.json.
+        const { secretsState: _state, ...incoming } = next;
         const sanitized = {
-          ...next,
+          ...incoming,
           models: next.models.map((preset) => {
             const { apiKey: _key, ...rest } = preset;
             return rest;
@@ -3476,7 +3495,9 @@ export class BeeCodeService {
 
     const auth = await this.remoteAuth(source);
     const outcome = await mirrorKnowledgeSource({ source, dest, password: input.password, auth });
-    if (source.kind === 'webdav' && input.password) this.knowledgeSecrets.set(dest, input.password);
+    if (source.kind === 'webdav' && input.password && !this.knowledgeSecrets.set(dest, input.password)) {
+      this.log.warn(`the webdav password for ${dest} was not stored: ${this.knowledgeSecrets.state().reason ?? 'unknown reason'}`);
+    }
     const folder: KnowledgeFolder = {
       path: dest,
       label: (input.label ?? '').trim() || deriveSourceLabel(source),

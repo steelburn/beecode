@@ -1,15 +1,16 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { WalletEntryInput, WalletEntryKind, WalletEntryView } from '../shared/protocol';
 import { paths } from '../shared/tools';
+import { SealingKey } from './sealing';
 
 /**
  * The Safe Wallet: one encrypted place for every credential a remote needs.
  *
- * `config.json` is plain user state and `secrets.json` is plain text, so neither may hold a
+ * `config.json` is plain user state that gets shared in bug reports, so it may not hold a
  * password the user types for a remote folder. Values here are sealed with AES-256-GCM before
- * they touch the disk, under a key the host supplies from the OS keychain (Electron
+ * they touch the disk (the same construction `SecretsStore` uses — src/service/sealing.ts),
+ * under a key the host supplies from the OS keychain (Electron
  * `safeStorage`, passed in as `BEECODE_WALLET_KEY`) or, when there is none, a random key file
  * only this user can read. The renderer never receives a secret value — `list()` returns the
  * field NAMES, and a save that leaves a field out keeps what is already stored, so reusing an
@@ -59,16 +60,16 @@ export interface WalletOptions {
 
 export class WalletStore {
   private entries = new Map<string, WalletEntry>();
-  private key?: Buffer;
   private loaded = false;
   private readonly file: string;
-  private readonly keyFile: string;
+  /** The wallet owned this key file first, so it is the one store allowed to mint it. */
+  private readonly sealing: SealingKey;
   private readonly now: () => number;
   private readonly warn: (message: string) => void;
 
   constructor(options: WalletOptions = {}) {
     this.file = options.file ?? paths().wallet;
-    this.keyFile = options.keyFile ?? paths().walletKey;
+    this.sealing = new SealingKey({ keyFile: options.keyFile, createIfMissing: true });
     this.now = options.now ?? (() => Date.now());
     this.warn = options.warn ?? (() => undefined);
   }
@@ -235,45 +236,13 @@ export class WalletStore {
     }
   }
 
-  /** The sealing key: the host's OS-protected key when there is one, else our own key file. */
-  private sealingKey(): Buffer {
-    if (this.key) return this.key;
-    const fromEnv = process.env.BEECODE_WALLET_KEY ? keyFromText(process.env.BEECODE_WALLET_KEY) : undefined;
-    this.key = fromEnv ?? this.readKeyFile() ?? this.createKeyFile();
-    return this.key;
-  }
-
-  private readKeyFile(): Buffer | undefined {
-    if (!existsSync(this.keyFile)) return undefined;
-    const raw = readFileSync(this.keyFile, 'utf8').trim();
-    return raw ? keyFromText(raw) : undefined;
-  }
-
-  private createKeyFile(): Buffer {
-    const fresh = randomBytes(32);
-    mkdirSync(dirname(this.keyFile), { recursive: true });
-    writeFileSync(this.keyFile, `${fresh.toString('base64')}\n`, { encoding: 'utf8', mode: 0o600 });
-    try {
-      chmodSync(this.keyFile, 0o600);
-    } catch {
-      /* Windows relies on the per-user profile ACL */
-    }
-    return fresh;
-  }
-
+  /** Sealing lives in one place, shared with `SecretsStore` (src/service/sealing.ts). */
   private seal(value: string): string {
-    const iv = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', this.sealingKey(), iv);
-    const body = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
-    return ['v1', iv.toString('base64'), cipher.getAuthTag().toString('base64'), body.toString('base64')].join(':');
+    return this.sealing.seal(value);
   }
 
   private open(sealed: string): string {
-    const [version, iv, tag, body] = sealed.split(':');
-    if (version !== 'v1' || !iv || !tag || !body) throw new Error('unknown entry format');
-    const decipher = createDecipheriv('aes-256-gcm', this.sealingKey(), Buffer.from(iv, 'base64'));
-    decipher.setAuthTag(Buffer.from(tag, 'base64'));
-    return Buffer.concat([decipher.update(Buffer.from(body, 'base64')), decipher.final()]).toString('utf8');
+    return this.sealing.open(sealed);
   }
 
   private uniqueId(base: string): string {
@@ -283,16 +252,6 @@ export class WalletStore {
       if (!this.entries.has(candidate)) return candidate;
     }
   }
-}
-
-/** `24 hex`, a base64 key, or any passphrase (hashed) — whatever the host had to offer. */
-function keyFromText(text: string): Buffer | undefined {
-  const trimmed = text.trim();
-  if (!trimmed) return undefined;
-  if (/^[0-9a-f]{64}$/i.test(trimmed)) return Buffer.from(trimmed, 'hex');
-  const base64 = Buffer.from(trimmed, 'base64');
-  if (base64.length === 32) return base64;
-  return createHash('sha256').update(trimmed, 'utf8').digest();
 }
 
 /** Entry ids are readable slugs of the label: `sharepoint-finance`. */

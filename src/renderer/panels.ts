@@ -3872,6 +3872,18 @@ export function renderSettings(
                   },
                 }),
               ),
+              // One line about how the key is kept at rest. Not a switch: it is not a
+              // preference, and the renderer learns the state, never a value.
+              ...(config.secretsState
+                ? [
+                    h('p', {
+                      class: 'sub',
+                      text: config.secretsState.sealed
+                        ? 'Keys are sealed with the wallet key (AES-256-GCM) in secrets.json.'
+                        : `Keys are not sealed — ${config.secretsState.reason ?? 'the store is unavailable'}.`,
+                    }),
+                  ]
+                : []),
               settingsField(
                 'API key env var',
                 settingsInput(preset.apiKeyEnv ?? '', (next) => {
