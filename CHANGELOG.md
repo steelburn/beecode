@@ -10,6 +10,8 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ## [Unreleased]
 
+## [0.4.9] - 2026-12-31
+
 ### Changed
 
 - **The shell allow-list is a flat list again, and an unattended run is not refused for
