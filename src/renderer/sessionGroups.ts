@@ -121,35 +121,57 @@ export function groupSessions(sessions: SessionSummary[], currentRoot?: string):
   });
 }
 
-/** One rail row: a session and how deep it sits inside its fork thread. */
+/** One rail row: a session and how deep it sits inside its thread. */
 export interface SessionThreadRow {
   session: SessionSummary;
-  /** 0 for the session that starts a thread, 1 for a direct fork of it, and so on. */
+  /**
+   * 0 for the session that starts a thread, 1 for a direct child of it — a fork or a
+   * subagent — and so on.
+   */
   depth: number;
 }
 
 /**
- * Roll a group's flat session list up into threads: a fork follows the session it was forked
- * from and renders one level in, so a branch reads as a branch. A fork whose parent is gone
- * (deleted, or filed under another workspace) starts a thread of its own instead of hiding.
+ * The session a child row sits under, when that parent is in the same list. A fork names the
+ * session it branched from, a subagent the session that started it — both are parents here, so
+ * the rail nests under either.
+ */
+function parentOf(session: SessionSummary, ids: Set<string>): string | undefined {
+  const parent = session.forkOf ?? session.parentSessionId;
+  return parent && parent !== session.id && ids.has(parent) ? parent : undefined;
+}
+
+/**
+ * Creation order, then id: siblings keep the place they were born in. A child that starts
+ * running moves its `updatedAt`, and it must not move its row with it.
+ */
+function byCreation(left: SessionSummary, right: SessionSummary): number {
+  if (left.createdAt !== right.createdAt) return left.createdAt < right.createdAt ? -1 : 1;
+  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+}
+
+/**
+ * Roll a group's flat session list up into threads: a child — a fork of a conversation, or the
+ * session a subagent was started in — follows the session it came from and renders one level
+ * in, so a branch reads as a branch and a running subagent cannot climb above its parent. A
+ * child whose parent is gone (deleted, or filed under another workspace) starts a thread of its
+ * own instead of hiding.
  */
 export function threadSessions(sessions: SessionSummary[]): SessionThreadRow[] {
   const ids = new Set(sessions.map((session) => session.id));
-  const forks = new Map<string, SessionSummary[]>();
+  const children = new Map<string, SessionSummary[]>();
   const roots: SessionSummary[] = [];
   for (const session of sessions) {
-    const parent =
-      session.forkOf && session.forkOf !== session.id && ids.has(session.forkOf)
-        ? session.forkOf
-        : undefined;
+    const parent = parentOf(session, ids);
     if (!parent) {
       roots.push(session);
       continue;
     }
-    const list = forks.get(parent) ?? [];
+    const list = children.get(parent) ?? [];
     list.push(session);
-    forks.set(parent, list);
+    children.set(parent, list);
   }
+  for (const list of children.values()) list.sort(byCreation);
   const rows: SessionThreadRow[] = [];
   const seen = new Set<string>();
   const walk = (session: SessionSummary, depth: number): void => {
@@ -157,10 +179,72 @@ export function threadSessions(sessions: SessionSummary[]): SessionThreadRow[] {
     if (seen.has(session.id)) return;
     seen.add(session.id);
     rows.push({ session, depth });
-    for (const child of forks.get(session.id) ?? []) walk(child, depth + 1);
+    for (const child of children.get(session.id) ?? []) walk(child, depth + 1);
   };
   for (const root of roots) walk(root, 0);
   // Whatever is left is part of a fork cycle; show it rather than lose it.
   for (const session of sessions) walk(session, 0);
+  return rows;
+}
+
+/** How deep a session sits in the store, whether or not its whole thread is on screen. */
+function storeDepth(session: SessionSummary, store: Map<string, SessionSummary>): number {
+  let depth = 0;
+  let cursor: SessionSummary = session;
+  const seen = new Set<string>([session.id]);
+  for (;;) {
+    const parentId = cursor.forkOf ?? cursor.parentSessionId;
+    const parent = parentId ? store.get(parentId) : undefined;
+    // A parent that was deleted ends the thread; a cycle must not loop.
+    if (!parent || seen.has(parent.id)) return depth;
+    seen.add(parent.id);
+    depth += 1;
+    cursor = parent;
+  }
+}
+
+/**
+ * Thread a search result list.
+ *
+ * The hits keep the rank the search gave them — except that a hit whose parent also matched is
+ * pulled up to sit directly under that parent, the place it holds in the rail, instead of
+ * outranking it. Its depth is the one it has in the store, not the number of matched ancestors,
+ * so a hit whose parent did not match stays where the search put it and still reads as the
+ * branch it is rather than passing for a conversation of its own.
+ */
+export function threadMatches(
+  matches: SessionSummary[],
+  sessions: SessionSummary[],
+): SessionThreadRow[] {
+  const store = new Map(sessions.map((session) => [session.id, session]));
+  const ids = new Set(matches.map((session) => session.id));
+  const rank = new Map(matches.map((session, index) => [session.id, index]));
+  const children = new Map<string, SessionSummary[]>();
+  const roots: SessionSummary[] = [];
+  for (const session of matches) {
+    const parent = parentOf(session, ids);
+    if (!parent) {
+      roots.push(session);
+      continue;
+    }
+    const siblings = children.get(parent) ?? [];
+    siblings.push(session);
+    children.set(parent, siblings);
+  }
+  // Relevance still decides the order between siblings; only the parent link outranks it.
+  for (const siblings of children.values()) {
+    siblings.sort((left, right) => (rank.get(left.id) ?? 0) - (rank.get(right.id) ?? 0));
+  }
+  const rows: SessionThreadRow[] = [];
+  const seen = new Set<string>();
+  const walk = (session: SessionSummary): void => {
+    if (seen.has(session.id)) return;
+    seen.add(session.id);
+    rows.push({ session, depth: storeDepth(session, store) });
+    for (const child of children.get(session.id) ?? []) walk(child);
+  };
+  for (const root of roots) walk(root);
+  // Whatever is left is part of a parent cycle; show it rather than lose it.
+  for (const session of matches) walk(session);
   return rows;
 }

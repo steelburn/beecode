@@ -166,6 +166,7 @@ import {
   BACKGROUND_GROUP_KEY,
   groupSessions,
   shortWorkspacePath,
+  threadMatches,
   threadSessions,
   workspaceKey,
   workspaceLabel,
@@ -3138,6 +3139,16 @@ const FORK_GLYPH = {
   ] as IconNode[],
 };
 
+/**
+ * Branch glyph: the elbow that drops out of the parent's column and turns into its child row —
+ * one mark per level of hierarchy, so a subagent reads as nested instead of as a sibling that
+ * happened to sort next to its parent.
+ */
+const BRANCH_GLYPH = {
+  paths: ['M4 4V11A4 4 0 0 0 8 15H20', 'M15 10L20 15L15 20'],
+  nodes: [] as IconNode[],
+};
+
 /** A slate: the page this app can build, run and submit back to the session. */
 const SLATE_GLYPH = {
   paths: ['M6 4.5H18V19.5H6Z', 'M6 9H18'],
@@ -3161,6 +3172,17 @@ function sessionItem(session: SessionSummary, depth = 0): HTMLElement {
   // Same idea for the browser: a page stays with the session that opened it, so the row says
   // which conversation has one — and how many — while the dock may be showing something else.
   const tabs = state.sessionTabs.get(session.id) ?? 0;
+  // A child row is tied to its parent by the branch glyph; the tooltip says which parent,
+  // which is all an orphaned child (parent deleted, or in another workspace) has left.
+  const nested = depth > 0;
+  const parentId = session.parentSessionId ?? session.forkOf;
+  const parent = parentId ? state.sessions.find((other) => other.id === parentId) : undefined;
+  const branchTip = parentId
+    ? `${session.parentSessionId ? 'Subagent' : 'Fork'} of "${parent?.title ?? 'a session outside this list'}"`
+    : '';
+  // Subagent sessions used to have an arrow typed into their title; the glyph below says it
+  // now, so drop the leftover prefix instead of showing the hierarchy twice.
+  const titleText = session.title.replace(/^\u21b3\s+/, '');
   const item = h(
     'div',
     {
@@ -3168,10 +3190,11 @@ function sessionItem(session: SessionSummary, depth = 0): HTMLElement {
       on: { click: () => void openSession(session.id) },
       title: session.cwd,
     },
+    nested ? h('span', { class: 's-branch', 'aria-hidden': 'true' }, svgIcon(BRANCH_GLYPH)) : null,
     h('div', {
       class: 's-title',
-      text: session.parentSessionId ? `↳ ${session.title}` : session.title,
-      title: session.parentSessionId ? `↳ ${session.title}` : session.title,
+      text: titleText,
+      title: branchTip ? `${titleText} — ${branchTip}` : titleText,
     }),
     // A background session keeps working while another one is on screen; this badge is
     // the only signal in the list that it is still running (and that there is new output).
@@ -3253,11 +3276,13 @@ function sessionItem(session: SessionSummary, depth = 0): HTMLElement {
 let sessionQuery = '';
 
 /**
- * The rail's answer to a search: two flat groups, live matches then archived ones.
+ * The rail's answer to a search: two groups, live matches then archived ones.
  *
  * The workspace rollup is dropped while a query is up — a match must never sit inside a
- * collapsed group — and an archived hit is a session row that restores on click, because the
- * zip is the only copy and the row is the only way back to it.
+ * collapsed group — but the hierarchy is not: a hit that branched off another hit sits under
+ * it behind the rail's branch glyph, and a hit whose parent did not match keeps the indent its
+ * depth earns. An archived hit is a session row that restores on click, because the zip is the
+ * only copy and the row is the only way back to it.
  */
 function renderSessionSearch(query: string): void {
   const live = searchSessions(state.sessions, query);
@@ -3270,7 +3295,9 @@ function renderSessionSearch(query: string): void {
     els.sessionList.append(
       h('div', { class: 'rail-section-label', text: `Sessions (${live.length})` }),
     );
-    for (const session of live) els.sessionList.append(sessionItem(session));
+    for (const row of threadMatches(live, state.sessions)) {
+      els.sessionList.append(sessionItem(row.session, row.depth));
+    }
   }
   if (stored.length) {
     els.sessionList.append(
@@ -3386,6 +3413,14 @@ window.__renderRailSample = (): Record<string, number> => {
       forkOf: 'smoke-open-1',
       updatedAt: '2999-01-01T00:00:00.000Z',
     },
+    // A subagent session of the first session, dated newest of all: it must thread under
+    // its parent instead of climbing to the top of the list, and its row wears the branch
+    // glyph that marks the hierarchy.
+    {
+      ...sample('smoke-sub', 'D:\\smoke\\open'),
+      parentSessionId: 'smoke-open-1',
+      updatedAt: '2999-01-02T00:00:00.000Z',
+    },
     sample('smoke-open-2', 'D:\\smoke\\open'),
     sample('smoke-closed', 'D:\\smoke\\closed'),
   ];
@@ -3398,15 +3433,22 @@ window.__renderRailSample = (): Record<string, number> => {
   const parentAt = visible.findIndex(
     (item) => (item.querySelector('.s-title')?.textContent ?? '') === 'smoke-open-1',
   );
+  const subAt = visible.findIndex(
+    (item) => (item.querySelector('.s-title')?.textContent ?? '') === 'smoke-sub',
+  );
   const result: Record<string, number> = {
     groups: groups.length,
     headers: heads.length,
     currentHeaders: heads.filter((head) => head?.classList.contains('current')).length,
     labels: heads.filter((head) => (head?.querySelector('.sg-label')?.textContent ?? '').length > 0).length,
     expandedItems: visible.length,
-    // The fork is a thread of its parent: indented one level and right below it.
+    // A fork and a subagent are both threads of their parent: indented one level.
     forks: visible.filter((item) => item.classList.contains('fork')).length,
     forkAfterParent: forkAt >= 0 && forkAt === parentAt + 1 ? 1 : 0,
+    // A subagent hangs below its parent however recent its own update is.
+    subagentAfterParent: subAt > parentAt ? 1 : 0,
+    // One branch glyph per child row, in place of the arrow that used to sit in the title.
+    branchGlyphs: visible.filter((item) => item.querySelector('.s-branch svg') !== null).length,
     // The button draws the branch glyph — three donut nodes over two lines — not a text rune.
     forkIcons: visible.filter((item) => {
       const glyph = item.querySelector('.s-fork svg');
@@ -3414,6 +3456,24 @@ window.__renderRailSample = (): Record<string, number> => {
     }).length,
     collapsedBodies: els.sessionList.querySelectorAll('.session-group-body[hidden]').length,
   };
+  // The search box applies the same nesting, and the same samples are the sharpest case: the
+  // subagent and the fork outrank their parent on their fresh timestamps, so a flat result list
+  // would put them above it — they have to hang under it instead.
+  sessionQuery = 'smoke';
+  renderSessions('D:\\smoke\\open');
+  const hits = [...els.sessionList.querySelectorAll('.session-item')].filter(
+    (item) => !item.classList.contains('archived'),
+  );
+  const hitAt = (title: string): number =>
+    hits.findIndex((item) => (item.querySelector('.s-title')?.textContent ?? '') === title);
+  const searchParentAt = hitAt('smoke-open-1');
+  result.searchHits = hits.length;
+  result.searchSubagentAfterParent = hitAt('smoke-sub') === searchParentAt + 1 ? 1 : 0;
+  result.searchForkAfterParent = hitAt('smoke-fork') > searchParentAt ? 1 : 0;
+  result.searchBranchGlyphs = hits.filter(
+    (item) => item.querySelector('.s-branch svg') !== null,
+  ).length;
+  sessionQuery = '';
   state.sessions = saved;
   renderSessions();
   return result;

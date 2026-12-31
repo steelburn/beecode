@@ -12,7 +12,7 @@ import type {
   SubagentCapability,
 } from '../../shared/protocol';
 import type { PromptImage } from '../../shared/promptImages';
-import { titleFromPrompt } from '../../shared/sessionTitle';
+import { subagentTitle, titleFromPrompt } from '../../shared/sessionTitle';
 import type { Logger } from '../logger';
 import type { GoalStore, TodoStore } from '../stores';
 import { AgentLoop, snapshotSession, summarizeSession } from './AgentLoop';
@@ -527,7 +527,7 @@ export class SessionManager {
   ): Promise<{ output: string; sessionId: string }> {
     const parent = this.sessions.get(opts.parentSessionId);
     const child = this.create({
-      title: `↳ ${task.slice(0, 48)}`,
+      title: subagentTitle(task),
       cwd: opts.cwd,
       mode: parent?.mode === 'autonomous' ? 'autonomous' : parent?.mode ?? 'act',
       model: parent?.model,

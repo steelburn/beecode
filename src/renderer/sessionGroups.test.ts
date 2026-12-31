@@ -6,6 +6,7 @@ import {
   groupSessions,
   isBackgroundSession,
   shortWorkspacePath,
+  threadMatches,
   threadSessions,
   workspaceKey,
   workspaceLabel,
@@ -102,6 +103,136 @@ test('two sessions forked from each other are shown once each', () => {
     { ...session('b', 'D:\\work\\alpha', '2026-03-02T10:00:00.000Z'), forkOf: 'a' },
   ]);
   assert.deepEqual(rows.map((row) => row.session.id).sort(), ['a', 'b']);
+});
+
+test('a running subagent stays under the session that started it', () => {
+  // The rail is handed the list newest first, so a busy subagent arrives before its parent
+  // and a sibling that just wrote moves to the front. Neither may climb over the parent.
+  const rows = threadSessions([
+    {
+      ...session('child-b', 'D:\\work\\alpha', '2026-03-01T10:09:00.000Z'),
+      createdAt: '2026-03-01T10:06:00.000Z',
+      parentSessionId: 'parent',
+    },
+    {
+      ...session('child-a', 'D:\\work\\alpha', '2026-03-01T10:07:00.000Z'),
+      createdAt: '2026-03-01T10:05:00.000Z',
+      parentSessionId: 'parent',
+    },
+    session('parent', 'D:\\work\\alpha', '2026-03-01T10:00:00.000Z'),
+  ]);
+  assert.deepEqual(
+    rows.map((row) => [row.session.id, row.depth]),
+    [
+      ['parent', 0],
+      ['child-a', 1],
+      ['child-b', 1],
+    ],
+  );
+});
+
+test('a subagent of a fork hangs one level below the fork, not below its root', () => {
+  const rows = threadSessions([
+    session('parent', 'D:\\work\\alpha', '2026-03-01T10:00:00.000Z'),
+    { ...session('fork', 'D:\\work\\alpha', '2026-03-01T10:01:00.000Z'), forkOf: 'parent' },
+    {
+      ...session('sub', 'D:\\work\\alpha', '2026-03-01T10:02:00.000Z'),
+      parentSessionId: 'fork',
+    },
+  ]);
+  assert.deepEqual(
+    rows.map((row) => [row.session.id, row.depth]),
+    [
+      ['parent', 0],
+      ['fork', 1],
+      ['sub', 2],
+    ],
+  );
+});
+
+test('a subagent whose parent is in another group still gets its own row', () => {
+  const rows = threadSessions([
+    {
+      ...session('sub', 'D:\\work\\alpha', '2026-03-01T10:00:00.000Z'),
+      parentSessionId: 'elsewhere',
+    },
+  ]);
+  assert.deepEqual(
+    rows.map((row) => [row.session.id, row.depth]),
+    [['sub', 0]],
+  );
+});
+
+test('a subagent hit sits under its parent instead of outranking it', () => {
+  const parent = session('parent', 'D:\\work\\alpha', '2026-03-01T10:00:00.000Z');
+  const sub = {
+    ...session('sub', 'D:\\work\\alpha', '2026-03-01T10:05:00.000Z'),
+    parentSessionId: 'parent',
+  };
+  const other = session('other', 'D:\\work\\alpha', '2026-03-01T10:02:00.000Z');
+  // The search ranked the fresh subagent first; it still belongs right under its conversation.
+  const rows = threadMatches([sub, other, parent], [parent, sub, other]);
+  assert.deepEqual(
+    rows.map((row) => [row.session.id, row.depth]),
+    [
+      ['other', 0],
+      ['parent', 0],
+      ['sub', 1],
+    ],
+  );
+});
+
+test('a hit whose parent did not match keeps its rank and its depth in the store', () => {
+  const parent = session('parent', 'D:\\work\\alpha', '2026-03-01T10:00:00.000Z');
+  const sub = {
+    ...session('sub', 'D:\\work\\alpha', '2026-03-01T10:05:00.000Z'),
+    parentSessionId: 'parent',
+  };
+  const other = session('other', 'D:\\work\\alpha', '2026-03-01T10:02:00.000Z');
+  const rows = threadMatches([sub, other], [parent, sub, other]);
+  assert.deepEqual(
+    rows.map((row) => [row.session.id, row.depth]),
+    [
+      ['sub', 1],
+      ['other', 0],
+    ],
+  );
+});
+
+test('a grandchild hit is indented for the whole thread, not just the matched part', () => {
+  const parent = session('parent', 'D:\\work\\alpha', '2026-03-01T10:00:00.000Z');
+  const fork = {
+    ...session('fork', 'D:\\work\\alpha', '2026-03-01T10:01:00.000Z'),
+    forkOf: 'parent',
+  };
+  const sub = {
+    ...session('sub', 'D:\\work\\alpha', '2026-03-01T10:02:00.000Z'),
+    parentSessionId: 'fork',
+  };
+  const rows = threadMatches([sub, fork], [parent, fork, sub]);
+  assert.deepEqual(
+    rows.map((row) => [row.session.id, row.depth]),
+    [
+      ['fork', 1],
+      ['sub', 2],
+    ],
+  );
+});
+
+test('a parent cycle among the hits loses no row', () => {
+  const one = {
+    ...session('one', 'D:\\work\\alpha', '2026-03-01T10:00:00.000Z'),
+    parentSessionId: 'two',
+  };
+  const two = {
+    ...session('two', 'D:\\work\\alpha', '2026-03-01T10:01:00.000Z'),
+    parentSessionId: 'one',
+  };
+  const rows = threadMatches([one, two], [one, two]);
+  assert.deepEqual(
+    rows.map((row) => row.session.id).sort(),
+    ['one', 'two'],
+  );
 });
 
 test('a session without a workspace keeps its own group', () => {

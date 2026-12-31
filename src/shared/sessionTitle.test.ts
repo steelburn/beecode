@@ -3,8 +3,10 @@ import { test } from 'node:test';
 import {
   LEGACY_SESSION_TITLE_CHARS,
   SESSION_TITLE_MAX_CHARS,
+  SUBAGENT_TITLE_MAX_CHARS,
   flattenPrompt,
   legacyTitleFromPrompt,
+  subagentTitle,
   titleFromPrompt,
 } from './sessionTitle';
 
@@ -49,4 +51,12 @@ test('a title the legacy clip produced always differs once the prompt is longer 
   const prompt = `${'b'.repeat(59)} and then some more text that the old clip threw away`;
   assert.notEqual(titleFromPrompt(prompt), legacyTitleFromPrompt(prompt));
   assert.ok(legacyTitleFromPrompt(prompt).startsWith('b'.repeat(59)));
+});
+
+test('a subagent title is its task, stored bare — the rail draws the branch', () => {
+  const title = subagentTitle('  Audit the retry loop  ');
+  assert.equal(title, 'Audit the retry loop');
+  // The hierarchy marker is the rail's elbow glyph; a typed arrow here would draw it twice.
+  assert.equal(title.includes('\u21b3'), false);
+  assert.equal(subagentTitle('t'.repeat(200)).length, SUBAGENT_TITLE_MAX_CHARS);
 });

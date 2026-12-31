@@ -151,7 +151,17 @@
 
 .session-item .s-fork svg { width: 14px; height: 14px; display: block; }
 
-/* A fork reads as a branch of its parent: one indent level per fork generation. */
+/*
+ * The branch glyph: the elbow that carries the hierarchy from the parent row into its child.
+ * It sits in front of the title, where the indent starts, so the child reads as nested.
+ */
+.session-item .s-branch { flex: none; display: flex; align-items: center; color: var(--text-faint); }
+
+.session-item .s-branch svg { width: 13px; height: 13px; display: block; }
+
+.session-item:hover .s-branch, .session-item.active .s-branch { color: var(--text-dim); }
+
+/* A child reads as a branch of its parent: one indent level per generation. */
 .session-item.fork { border-left: 2px solid var(--line); }
 
 .session-item.fork-1 { margin-left: var(--space-10); }

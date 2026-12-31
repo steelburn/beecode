@@ -36,6 +36,20 @@ export function titleFromPrompt(text: string, max: number = SESSION_TITLE_MAX_CH
   return (space >= max * 0.6 ? cut.slice(0, space) : cut).trimEnd();
 }
 
+/** A subagent's title is short: it is a step inside a conversation, not a conversation. */
+export const SUBAGENT_TITLE_MAX_CHARS = 48;
+
+/**
+ * The stored title of a subagent session: its task, clipped.
+ *
+ * The rail nests the row under the session that started it and draws the branch itself — the
+ * elbow glyph is the rail's, not the title's — so the task is stored bare. A typed `↳ ` prefix
+ * in the title would draw the hierarchy twice, once in the text and once in the glyph.
+ */
+export function subagentTitle(task: string): string {
+  return task.trim().slice(0, SUBAGENT_TITLE_MAX_CHARS);
+}
+
 /**
  * What the old 60-character clip produced, character for character: slice the trimmed prompt
  * first, flatten the whitespace afterwards. A migration compares a stored title against this to

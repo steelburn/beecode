@@ -12,6 +12,24 @@ explains why it changed, wrapped at 100 columns, so a release can be read withou
 
 ### Fixed
 
+- **A subagent session stays under the session that started it in the rail, and the
+  hierarchy is drawn with a branch glyph instead of a typed arrow.** Subagent sessions were
+  ordinary roots to `threadSessions()`, which only followed `forkOf`, so they were ordered by
+  `updatedAt` like everything else: a busy subagent wrote a message, rose to the top of its
+  workspace and left its parent below it. `threadSessions()` now follows `forkOf` **and**
+  `parentSessionId`, and sorts siblings by creation, so a child keeps its place while it runs.
+  The rail marks a child row with a `corner-down-right` glyph in front of the title, in place
+  of the `↳ ` text prefix `sessionItem()` prepended — `SessionManager.runNested()` had already
+  typed the same arrow into the session title, so a subagent row read `↳ ↳ task`. The stored
+  title is the task itself now — `runNested()` writes it through the new `subagentTitle()`, so
+  nothing is arrowed in storage and older transcripts are cleaned on display — and the glyph
+  tooltip names the parent row it hangs under.
+- **The rail's search box keeps that hierarchy too.** A query drew a ranked, flat list, so a
+  matched subagent — recently active, and therefore ranked first — appeared above the session
+  that started it and lost its branch marker. `threadMatches()` keeps the rank the search gave
+  the hits but pulls a hit whose parent also matched up under that parent, and indents every
+  hit by the depth it has in the store, so the glyph, the indent and the parent named in the
+  tooltip all survive a search.
 - **Pause and Delete in Settings → Scheduled runs work again, because the panel is
   handed its callbacks.** `renderPanels()` built the scheduler entries (`saveSchedule`,
   `removeSchedule`, `runSchedule`, `openSession`, `repaint`) inside the nested

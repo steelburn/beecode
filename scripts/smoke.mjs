@@ -608,16 +608,23 @@ const browserTabOk =
 // The session rail rolls sessions up per workspace: two sample folders have to produce two
 // headers, only the open workspace expanded, and the label/count of each header filled in.
 // A sample fork among them has to render as a thread directly under its parent, and its fork
-// button has to draw the branch glyph rather than a placeholder character.
+// button has to draw the branch glyph rather than a placeholder character. A sample subagent,
+// dated newer than both, has to stay under its parent with the rail's own branch glyph.
 const rail = report.dom?.rail ?? {};
 const railOk =
   rail.groups === 2 &&
   rail.headers === 2 &&
   rail.currentHeaders === 1 &&
   rail.labels === 2 &&
-  rail.expandedItems === 3 &&
-  rail.forks === 1 &&
+  rail.expandedItems === 4 &&
+  rail.forks === 2 &&
   rail.forkAfterParent === 1 &&
+  rail.subagentAfterParent === 1 &&
+  rail.branchGlyphs === 2 &&
+  rail.searchHits === 5 &&
+  rail.searchSubagentAfterParent === 1 &&
+  rail.searchForkAfterParent === 1 &&
+  rail.searchBranchGlyphs === 2 &&
   rail.forkIcons === rail.expandedItems &&
   rail.collapsedBodies === 1;
 
